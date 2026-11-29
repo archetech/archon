@@ -71,11 +71,16 @@ pages name no wallet and say only that one is needed.
 - The service gives the pages the setting by writing it into the page it
   serves, as it writes the head. No route is added.
 
-To settle while building: whether the web wallet takes a challenge and a grant
-request as an `https` address (the standalone client takes `?grant=<DID>`), so
-that "Open in your wallet" can also be offered as a link to the web wallet
-where one is set. If it does, a visitor with no wallet installed can sign in
-without installing anything.
+The web wallet takes a challenge and a grant request at its own address, as
+`?challenge=<DID>` and `?grant=<DID>` (`apps/react-wallet/src/main.tsx`), and
+Herald already sends its users there so. Where a wallet is set, the sign-in form
+and the grant prompt offer "Open in the web wallet" beside "Open in your
+wallet", with the DID taken from the `archon://` link, so a visitor with no
+wallet installed can sign in without installing anything. The service writes
+the address into the head of every page it serves as
+`<meta name="memepool:wallet">`, and the pages use it only where it is an
+`http` or `https` address. A link to the wallet opens a tab of its own, since
+the page that asked goes on waiting for the wallet's answer.
 
 ### 4. It has something to read
 
@@ -108,7 +113,7 @@ Each is one pull request, and each is useful without the ones after it.
    Done.
 2. The wallet's address (decision 3): the setting, `sample.env`, the service's
    README, the compose file, the links, and the answer to the open question
-   above.
+   above. Done.
 3. Featured authors (decision 4): the setting and the timeline on the landing
    page.
 

@@ -41,6 +41,9 @@ export interface PageOptions {
     // The address users reach the service at. Without it a page names no
     // address of its own and no image, which have to be whole addresses.
     publicURL?: string;
+    // The web wallet the site sends its users to. Every page names it in its
+    // head, where the pages read it. Without it they name no wallet.
+    walletURL?: string;
     previews?: Previews;
     isDid: (did: string) => boolean;
     // Milliseconds a page waits to know what to say of itself. What it says
@@ -221,7 +224,7 @@ export function headOf(described: Described, site: string, address?: string, roo
     ].join('\n    ');
 }
 
-export function pageRoutes({ pagesDir, site, publicURL, previews, isDid, wait = 4000 }: PageOptions): express.Router {
+export function pageRoutes({ pagesDir, site, publicURL, walletURL, previews, isDid, wait = 4000 }: PageOptions): express.Router {
     // A path with a slash after it is another address, from which the page's
     // files would be looked for a directory further down.
     const router = express.Router({ strict: true });
@@ -243,6 +246,9 @@ export function pageRoutes({ pagesDir, site, publicURL, previews, isDid, wait = 
         html = html.replace(/(\s(?:src|href)=")\.\//g, `$1${up}`);
         if (head) {
             html = html.replace(/<title>[^<]*<\/title>/, () => head);
+        }
+        if (walletURL) {
+            html = html.replace(/<\/head>/, () => `    <meta name="memepool:wallet" content="${escape(walletURL)}" />\n</head>`);
         }
         res.setHeader('Cache-Control', 'no-cache');
         res.type('html').send(html);

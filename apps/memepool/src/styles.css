@@ -236,3 +236,5 @@ svg.qr { background: #fff; padding: 0.5rem; border-radius: 0.375rem; }
 /* What the landing address tells a visitor before they sign in. */
 .intro p, .intro ol { margin: 0.5rem 0 0; }
 .intro ol { padding-left: 1.4rem; }
+/* The link to get a wallet, set apart from the step after it as from its own words. */
+.intro li > p { margin-bottom: 0.5rem; }

@@ -46,7 +46,7 @@ const previews: Previews = {
 
 const isDid = (did: string) => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200}$/.test(did);
 
-function app(options: { publicURL?: string; previews?: Previews } = { publicURL: 'https://node.example/memepool', previews }) {
+function app(options: { publicURL?: string; previews?: Previews; walletURL?: string } ={ publicURL: 'https://node.example/memepool', previews }) {
     const made = express();
 
     made.use(pageRoutes({ pagesDir: dir, site: 'Memepool', isDid, ...options }));
@@ -319,6 +319,27 @@ describe('the page at the landing address', () => {
         expect(tag(answer.text, 'og:type')).toBe('website');
         expect(tag(answer.text, 'og:url')).toBe('https://node.example/memepool/');
         expect(answer.text).toContain('src="./assets/index-abc.js"');
+    });
+});
+
+describe('the web wallet a page names', () => {
+    const WALLET = 'https://wallet.example/open?from=memepool&say="hi"';
+
+    it('is in the head of the landing page, a publication\'s page and an author\'s page, written as no markup', async () => {
+        const named = app({ publicURL: 'https://node.example/memepool', previews, walletURL: WALLET });
+
+        for (const path of ['/', `/p/${ARTICLE}`, '/p/did:cid:nothing', `/a/${ALICE}`, `/a/${ALICE}/replies`]) {
+            const page = (await request(named).get(path)).text;
+
+            expect([path, tag(page, 'memepool:wallet')]).toStrictEqual([path, 'https://wallet.example/open?from=memepool&amp;say=&quot;hi&quot;']);
+            expect([path, page.split('memepool:wallet').length]).toStrictEqual([path, 2]);
+        }
+    });
+
+    it('is not in any page where the site names none', async () => {
+        for (const path of ['/', `/p/${ARTICLE}`, `/a/${ALICE}`]) {
+            expect([path, (await request(app()).get(path)).text.includes('memepool:wallet')]).toStrictEqual([path, false]);
+        }
     });
 });
 

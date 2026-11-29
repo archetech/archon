@@ -24,6 +24,8 @@ services:
       # Where users reach the service, such as https://node.example/memepool.
       # With it, a wallet sends its answer to a challenge straight back.
       - ARCHON_MEMEPOOL_PUBLIC_URL=${ARCHON_MEMEPOOL_PUBLIC_URL:-}
+      # The web wallet the pages send users to. Unset, they name none.
+      - ARCHON_MEMEPOOL_WALLET_URL=${ARCHON_MEMEPOOL_WALLET_URL:-}
       # The node's Memeplex indexer, which says what a publication is for the
       # page at its address. Unset, it is the indexer's container where the
       # `memeplex` profile is in COMPOSE_PROFILES, and none otherwise: such a

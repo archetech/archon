@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -5216,19 +5216,27 @@ describe('a visitor, who has not signed in', () => {
         expect(about.textContent).toContain('Memepool is a place to publish posts, articles and papers. Each one is published under its author\'s own identity and anchored on a public blockchain, so anyone can check who wrote it and when.');
         expect(about.textContent).toContain('Reading needs nothing. A link to a post or an author opens it for anyone.');
         expect(about.textContent).toContain('Publishing needs an Archon wallet. The wallet holds your key and your identity; this site never holds either.');
-        expect(within(within(steps).getByRole('list')).getAllByRole('listitem').map(item => item.textContent)).toStrictEqual([
-            'Get an Archon wallet and make an identity in it.',
-            'Sign in. Your wallet proves the identity is yours; there is no password.',
-            'Approve a grant. It lets this site publish in your name until it expires or you change or revoke it in your wallet.',
+        const items = within(within(steps).getByRole('list')).getAllByRole('listitem');
+
+        expect(items.map(item => item.textContent)).toStrictEqual([
+            'Get a wallet. It is an app that keeps your identity and its key on your own device. There is no email and no password, and this site never sees the key.',
+            'Sign in. Press the button below, then scan the code with your wallet or open the link on this device.',
+            'Give this site permission to publish for you. You approve it in your wallet, where you can limit it and take it back at any time.',
+        ]);
+        expect(items.map(item => item.querySelector('strong')?.textContent)).toStrictEqual([
+            'Get a wallet.',
+            'Sign in.',
+            'Give this site permission to publish for you.',
         ]);
         expect(within(steps).getByRole('list').tagName).toBe('OL');
+        expect(within(steps).getByText('Already have a wallet? Sign in below.').className).toBe('muted');
         // The introduction, then the steps, then the sign-in.
         expect(about.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(steps.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(screen.getByText('Memepool publishes for you with your permission. Your key stays in your wallet.')).toBeTruthy();
     });
 
-    it('is offered nothing to follow or press in the introduction and the steps', async () => {
+    it('is offered nothing to follow or press in the introduction and the steps where the site names no wallet', async () => {
         const { api } = services({ timeline: both() });
         render(<App api={api} />);
 
@@ -5373,6 +5381,121 @@ describe('a visitor, who has not signed in', () => {
         expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
         expect(await screen.findByText('From Bob.')).toBeTruthy();
         expect(screen.queryByLabelText('Reply')).toBeNull();
+    });
+});
+
+describe('the web wallet the site names', () => {
+    // The wallet as the service names it, in the page's head.
+    const naming = (content: string) => {
+        const tag = document.createElement('meta');
+
+        tag.name = 'memepool:wallet';
+        tag.content = content;
+        document.head.append(tag);
+    };
+
+    afterEach(() => {
+        document.head.querySelectorAll('meta[name="memepool:wallet"]').forEach(tag => tag.remove());
+    });
+
+    const opensApart = (link: HTMLElement) => [link.getAttribute('target'), link.getAttribute('rel')];
+
+    it('is linked to from the steps, in a tab of its own, as the only link in the introduction', async () => {
+        naming('https://wallet.example');
+        const { api } = services();
+        render(<App api={api} />);
+
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+        const steps = screen.getByRole('heading', { name: 'To publish here' }).closest('section')!;
+        const get = within(steps).getByRole('link', { name: 'Get a wallet' });
+
+        expect(get.getAttribute('href')).toBe('https://wallet.example/');
+        expect(opensApart(get)).toStrictEqual(['_blank', 'noopener noreferrer']);
+        // It is in the first step, on its own line.
+        expect(get.closest('li')).toBe(within(steps).getAllByRole('listitem')[0]);
+        expect(get.closest('li > p')).toBeTruthy();
+        expect(screen.getAllByRole('link').filter(link => link.closest('section.intro'))).toStrictEqual([get]);
+        expect(screen.queryAllByRole('button').filter(button => button.closest('section.intro'))).toStrictEqual([]);
+    });
+
+    it('is offered for a sign-in, with the challenge, and how to get one where nothing opened', async () => {
+        naming('https://wallet.example');
+        const { api } = services();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Sign in with your wallet' }));
+        const web = await screen.findByRole('link', { name: 'Open in the web wallet' });
+
+        expect(web.getAttribute('href')).toBe('https://wallet.example/?challenge=did%3Acid%3Achallenge');
+        expect(opensApart(web)).toStrictEqual(['_blank', 'noopener noreferrer']);
+        const nothing = screen.getByText(/^Nothing opened\?/);
+
+        expect(nothing.textContent).toBe('Nothing opened? No wallet on this device took the link. Get a wallet');
+        expect(nothing.className).toBe('muted');
+        const get = within(nothing).getByRole('link', { name: 'Get a wallet' });
+
+        expect(get.getAttribute('href')).toBe('https://wallet.example/');
+        expect(opensApart(get)).toStrictEqual(['_blank', 'noopener noreferrer']);
+    });
+
+    it('keeps the path and the query the wallet\'s address has', async () => {
+        naming('https://node.example/wallet/?lang=en');
+        const { api } = services();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Sign in with your wallet' }));
+
+        expect((await screen.findByRole('link', { name: 'Open in the web wallet' })).getAttribute('href'))
+            .toBe('https://node.example/wallet/?lang=en&challenge=did%3Acid%3Achallenge');
+    });
+
+    it('is offered for a grant request, with the request, and how to get one where nothing opened', async () => {
+        naming('https://wallet.example');
+        const { api } = services({ me: { did: ALICE, pending: [], link: 'archon://auth?grant=did%3Acid%3Arequest' } });
+        render(<App api={api} />);
+
+        const web = await screen.findByRole('link', { name: 'Open in the web wallet' });
+
+        expect(web.getAttribute('href')).toBe('https://wallet.example/?grant=did%3Acid%3Arequest');
+        expect(opensApart(web)).toStrictEqual(['_blank', 'noopener noreferrer']);
+        expect(screen.getByText(/^Nothing opened\?/).textContent).toBe('Nothing opened? No wallet on this device took the link. Get a wallet');
+        expect(within(screen.getByText(/^Nothing opened\?/)).getByRole('link', { name: 'Get a wallet' }).getAttribute('href')).toBe('https://wallet.example/');
+    });
+
+    it('is not offered anywhere where the site names none, and a wallet is said to be needed', async () => {
+        const { api, state } = services();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Sign in with your wallet' }));
+        await screen.findByRole('link', { name: 'Open in your wallet' });
+        expect(screen.queryByRole('link', { name: 'Open in the web wallet' })).toBeNull();
+        expect(screen.queryByRole('link', { name: 'Get a wallet' })).toBeNull();
+        expect(screen.getByText(/^Nothing opened\?/).textContent).toBe('Nothing opened? You need an Archon wallet on this device to open the link.');
+        cleanup();
+
+        state.me = { did: ALICE, pending: [], link: 'archon://auth?grant=did%3Acid%3Arequest' };
+        render(<App api={api} />);
+
+        await screen.findByRole('link', { name: 'Open in your wallet' });
+        expect(screen.queryByRole('link', { name: 'Open in the web wallet' })).toBeNull();
+        expect(screen.queryByRole('link', { name: 'Get a wallet' })).toBeNull();
+        expect(screen.getByText(/^Nothing opened\?/).textContent).toBe('Nothing opened? You need an Archon wallet on this device to open the link.');
+    });
+
+    it('is taken for none where the page names something that is not an http or https address', async () => {
+        naming('javascript:alert(1)');
+        const { api } = services();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Sign in with your wallet' }));
+        await screen.findByRole('link', { name: 'Open in your wallet' });
+        expect(screen.queryByRole('link', { name: 'Open in the web wallet' })).toBeNull();
+        expect(screen.queryByRole('link', { name: 'Get a wallet' })).toBeNull();
+        expect(screen.getByText(/^Nothing opened\?/).textContent).toBe('Nothing opened? You need an Archon wallet on this device to open the link.');
     });
 });
 
