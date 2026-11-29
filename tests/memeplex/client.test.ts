@@ -204,6 +204,43 @@ it('carries a user from a grant link to a thread a reader sees', async () => {
     expect((await indexer.timeline([userDid])).publications.map(each => each.did)).toStrictEqual([post]);
 }, 120_000);
 
+it('withdraws an object whose creation is not anchored, which is then never published', async () => {
+    const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
+    await grantFrom(link);
+    await anchor();
+    const grant = usable(await client.findGrants(request))!;
+    const post = await client.publish(grant, { kind: 'post', text: 'A post to respond to.' });
+    await anchor();
+    const about = { target: post, targetVersion: (await client.publication(post, grant.did)).versions[0].opid };
+
+    // Each is created and withdrawn while both wait in the queue, and the two are anchored together.
+    const responses = [
+        await client.publish(grant, { kind: 'tag', ...about, tag: '❤️' }),
+        await client.publish(grant, { kind: 'rating', ...about, rating: 1, min: 0, max: 1 }),
+        await client.publish(grant, { kind: 'post', ...about }),
+    ];
+
+    for (const did of responses) {
+        expect((await client.publication(did, grant.did)).state).toBe('pending');
+        await client.withdraw(did, grant);
+    }
+    expect((await gatekeeper.getQueue(REGISTRY)).length).toBe(2 * responses.length);
+    await anchor();
+
+    const view = async (path: string) => (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1${path}`)).json();
+
+    for (const did of responses) {
+        // The node took the deletion of a DID whose creation it had not anchored.
+        expect((await gatekeeper.resolveDID(did)).didDocumentMetadata).toMatchObject({ deactivated: true });
+        expect((await client.publication(did, grant.did)).state).toBe('withdrawn');
+        expect(await indexer.publication(did)).toMatchObject({ state: 'withdrawn' });
+    }
+    expect((await indexer.timeline([userDid])).publications.map(each => each.did)).toStrictEqual([post]);
+    expect(await view(`/tags/${encodeURIComponent(post)}`)).toStrictEqual([]);
+    expect(await view(`/ratings/${encodeURIComponent(post)}`)).toMatchObject({ ratings: [] });
+    expect(await view(`/boosts/${encodeURIComponent(post)}`)).toStrictEqual([]);
+}, 120_000);
+
 it('publishes nothing that counts once the user has revoked the grant', async () => {
     const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
     const grantDid = await grantFrom(link);
