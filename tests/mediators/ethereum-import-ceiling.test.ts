@@ -197,6 +197,49 @@ it('does not commit a range whose logs are of another fork than its blocks', asy
     expect(h.gatekeeper.addBlock).not.toHaveBeenCalled();
 });
 
+it('saves nothing of a range in which a later log is of another fork', async () => {
+    const h = harness();
+    h.provider.getLogs.mockResolvedValueOnce([batchLog(93), batchLog(95, 'other-fork')]);
+    await expect(h.api.scanBlocks()).rejects.toThrow('Block 95 changed while it was scanned');
+    expect(h.state()).toMatchObject({ height: 90, discovered: [] });
+    expect(h.gatekeeper.addBlock).not.toHaveBeenCalled();
+
+    // Read again, the range is of the canonical chain, which has no anchor in it.
+    await h.api.scanBlocks();
+    expect(h.state()).toMatchObject({ height: 100, discovered: [] });
+});
+
+it.each(['with no log in it', 'after its logs were read and matched'])('does not commit a range whose last block changes %s', async when => {
+    const h = harness();
+    const getBlock = h.provider.getBlock.getMockImplementation()!;
+    let reads = 0;
+    // The last block of the range is another once it has been read the first time.
+    h.provider.getBlock.mockImplementation(async height =>
+        height === 100 && ++reads > 1 ? { number: 100, hash: 'replaced100', timestamp: 1700000000 } : getBlock(height));
+    if (when !== 'with no log in it') h.provider.getLogs.mockResolvedValueOnce([batchLog(95)]);
+    await expect(h.api.scanBlocks()).rejects.toThrow('Block 100 changed while its range was scanned');
+    expect(h.state()).toMatchObject({ height: 90, hash: 'block90', discovered: [] });
+    expect(h.gatekeeper.addBlock).not.toHaveBeenCalled();
+});
+
+describe('ARCHON_ETH_CONFIRMATIONS', () => {
+    const source = ts.createSourceFile('config.ts',
+        readFileSync('services/mediators/ethereum/src/config.ts', 'utf8'), ts.ScriptTarget.Latest, true);
+    const declared = source.statements.filter(ts.isFunctionDeclaration).find(fn => fn.name?.text === 'toConfirmations')!;
+    const toConfirmations: (value?: string) => number = runInNewContext(ts.transpileModule(
+        `${declared.getText(source)}\n(toConfirmations)`,
+        { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } },
+    ).outputText, { Number, Error });
+
+    it.each([[undefined, 12], ['', 12], ['12', 12], ['0', 0], ['64', 64]])('reads %j as %d blocks', (value, depth) => {
+        expect(toConfirmations(value)).toBe(depth);
+    });
+
+    it.each(['twelve', '-1', '1.5', '12abc', 'NaN', 'Infinity'])('refuses %j', value => {
+        expect(() => toConfirmations(value)).toThrow('ARCHON_ETH_CONFIRMATIONS must be a whole number of blocks');
+    });
+});
+
 it('keeps RPC failures at error level in the sync and import loops', async () => {
     const h = harness();
     h.setCeiling(null);

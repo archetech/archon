@@ -467,13 +467,6 @@ async function scanBlocks(): Promise<void> {
         const end = Math.min(blockCount, start + config.logChunkSize - 1);
         console.log(`${start}-${end}/${blockCount} blocks (${formatSyncProgress(end, blockCount)}%)`);
 
-        const logs = await provider.getLogs({
-            address: config.contractAddress,
-            fromBlock: start,
-            toBlock: end,
-            topics: [registryInterface.getEvent('ArchonBatch')!.topicHash],
-        });
-
         const blockCache = new Map<number, { hash: string; timestamp: number }>();
         const getCachedBlock = async (height: number): Promise<{ hash: string; timestamp: number }> => {
             const cached = blockCache.get(height);
@@ -487,51 +480,69 @@ async function scanBlocks(): Promise<void> {
             return value;
         };
 
+        // The range's last block is read before its logs and again after them.
+        // A reorg anywhere in the range changes that block, so one that happens
+        // while the range is read is seen whatever the logs say.
+        const lastBlock = await getCachedBlock(end);
+
+        const logs = await provider.getLogs({
+            address: config.contractAddress,
+            fromBlock: start,
+            toBlock: end,
+            topics: [registryInterface.getEvent('ArchonBatch')!.topicHash],
+        });
+
+        // Nothing of a range is written until all of it has been read and
+        // checked, so that a range that fails leaves nothing of itself behind.
+        const found: DiscoveredItem[] = [];
         const eventBlockNumbers = new Set<number>();
 
         for (const log of logs) {
             const block = await getCachedBlock(log.blockNumber);
             // A reorg between the two reads would pair one fork's logs with the
-            // other's block: the range is not committed, and is read again.
+            // other's block.
             if (log.blockHash !== block.hash) {
                 throw new Error(`Block ${log.blockNumber} changed while it was scanned`);
             }
             eventBlockNumbers.add(log.blockNumber);
-            const timestamp = new Date(block.timestamp * 1000).toISOString();
-            const item = parseArchonLog(log, timestamp);
-            if (!item) {
-                continue;
+            const item = parseArchonLog(log, new Date(block.timestamp * 1000).toISOString());
+            if (item) {
+                found.push(item);
             }
+        }
 
-            await jsonPersister.updateDb((db) => {
+        const checkpoints: { height: number; hash: string; timestamp: number }[] = [];
+
+        for (let height = start; height <= end; height++) {
+            if (shouldRecordBlockCheckpoint(height) || eventBlockNumbers.has(height)) {
+                checkpoints.push({ height, ...await getCachedBlock(height) });
+            }
+        }
+
+        if ((await provider.getBlock(end))?.hash !== lastBlock.hash) {
+            throw new Error(`Block ${end} changed while its range was scanned`);
+        }
+
+        for (const checkpoint of checkpoints) {
+            await addBlock(checkpoint.height, checkpoint.hash, checkpoint.timestamp);
+        }
+
+        // What was found is saved with the cursor that says it was looked for.
+        await jsonPersister.updateDb((db) => {
+            for (const item of found) {
                 const itemKey = discoveredKey(item);
                 if (!db.discovered.some(discovered => discoveredKey(discovered) === itemKey)) {
                     db.discovered.push(item);
                 }
-            });
-        }
-
-        for (let height = start; height <= end; height++) {
-            if (!shouldRecordBlockCheckpoint(height) && !eventBlockNumbers.has(height)) {
-                continue;
             }
-            const block = await getCachedBlock(height);
-            await addBlock(height, block.hash, block.timestamp);
-        }
-
-        const lastBlock = await getCachedBlock(end);
-        if (lastBlock) {
-            const scannedThrough = end;
-            await jsonPersister.updateDb((db) => {
-                db.height = scannedThrough;
-                db.hash = lastBlock.hash;
-                db.time = new Date(lastBlock.timestamp * 1000).toISOString();
-                db.blocksScanned = scannedThrough - config.startBlock + 1;
-                db.txnsScanned += logs.length;
-                db.blockCount = blockCount;
-                db.blocksPending = blockCount - scannedThrough;
-            });
-        }
+            db.height = end;
+            db.hash = lastBlock.hash;
+            db.time = new Date(lastBlock.timestamp * 1000).toISOString();
+            db.blocksScanned = end - config.startBlock + 1;
+            db.txnsScanned += logs.length;
+            db.blockCount = blockCount;
+            db.blocksPending = blockCount - end;
+        });
 
         start = end + 1;
     }

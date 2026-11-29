@@ -32,7 +32,7 @@ The reference contract is in [`contracts/ArchonRegistry.sol`](contracts/ArchonRe
 | `ARCHON_ETH_RPC_URL` | `http://localhost:8545` | Ethereum JSON-RPC endpoint |
 | `ARCHON_ETH_CONTRACT` | none | Canonical `ArchonRegistry` contract address |
 | `ARCHON_ETH_START_BLOCK` | `0` | First block to scan |
-| `ARCHON_ETH_CONFIRMATIONS` | `12` | Confirmations before import |
+| `ARCHON_ETH_CONFIRMATIONS` | `12` | Blocks deep a block must be before an anchor in it is imported; a whole number, 0 or more, or the mediator does not start |
 | `ARCHON_ETH_LOG_CHUNK_SIZE` | `2000` | Blocks per `eth_getLogs` query |
 | `ARCHON_ETH_PENDING_TX_TIMEOUT_BLOCKS` | `120` | Blocks to wait before bumping a pending anchor transaction |
 | `ARCHON_ETH_MIN_GAS_BALANCE_WEI` | `1000000000000000` | Minimum wallet balance required before anchoring |
