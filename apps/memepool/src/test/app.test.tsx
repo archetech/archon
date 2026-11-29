@@ -323,6 +323,30 @@ describe('the grant', () => {
         expect(screen.queryByRole('button', { name: 'I have approved it' })).toBeNull();
     });
 
+    it('says of the reader\'s grant that ended how and when, above the request for a new one', async () => {
+        const at = '2026-11-02T12:00:00.000Z';
+        const { api, state } = services({ me: { did: ALICE, pending: [], link: 'archon://auth?grant=did:cid:request', ended: { did: 'did:cid:grant', registry: 'BTC:mainnet', how: 'expired', at } } });
+        const view = render(<App api={api} />);
+
+        expect((await screen.findByText(/^Your grant to Memepool expired on /)).textContent).toBe(`Your grant to Memepool expired on ${new Date(at).toLocaleString()}.`);
+        expect(screen.getByRole('button', { name: 'I have approved it' })).toBeTruthy();
+        view.unmount();
+
+        state.me = { did: ALICE, pending: ['did:cid:next'], link: 'archon://auth?grant=did:cid:request', ended: { did: 'did:cid:grant', registry: 'BTC:mainnet', how: 'ended', at } };
+        render(<App api={api} />);
+
+        expect((await screen.findByText(/^Your grant to Memepool was ended on /)).textContent).toBe(`Your grant to Memepool was ended on ${new Date(at).toLocaleString()}.`);
+        expect(screen.getByText(/waiting to be anchored on its chain/)).toBeTruthy();
+    });
+
+    it('says nothing of an ended grant where the service names none', async () => {
+        const { api } = services({ me: { did: ALICE, pending: [], link: 'archon://auth?grant=did:cid:request' } });
+        render(<App api={api} />);
+
+        await screen.findByRole('button', { name: 'I have approved it' });
+        expect(screen.queryByText(/^Your grant to Memepool/)).toBeNull();
+    });
+
     it('says a grant is waiting to be anchored, and checks again when asked', async () => {
         const { api, state } = services({ me: { did: ALICE, pending: ['did:cid:grant'], link: 'archon://auth?grant=abc' } });
         render(<App api={api} />);
@@ -735,6 +759,26 @@ describe('reading and publishing', () => {
         expect(within(shown).queryByText(/not allow is not offered/)).toBeNull();
         // Nothing here changes the grant.
         expect(within(shown).getAllByRole('button').map(each => each.textContent)).toStrictEqual(['Copy grant DID']);
+    });
+
+    it('says of a grant what it no longer allows, where it was narrowed', async () => {
+        const { api } = services({ me: { ...granted, actions: ['memeplex:post', 'memeplex:rate'], held: [
+            { did: 'did:cid:grant', registry: 'BTC:mainnet', actions: ['memeplex:post', 'memeplex:rate'], narrowed: ['memeplex:reply', 'memeplex:tag'] },
+        ] } });
+        render(<App api={api} />);
+
+        const shown = (await screen.findByText(/^Publishing on BTC:mainnet/)).closest('details') as HTMLElement;
+
+        expect(within(shown).getByText(/^No longer allows/).textContent).toBe('No longer allows: Reply and review, Tag and like');
+    });
+
+    it('says nothing of what a grant no longer allows where it was never narrowed', async () => {
+        const { api } = services({ me: { ...granted, actions: ['memeplex:post'], held: [{ did: 'did:cid:grant', registry: 'BTC:mainnet', actions: ['memeplex:post'] }] } });
+        render(<App api={api} />);
+
+        const shown = (await screen.findByText(/^Publishing on BTC:mainnet/)).closest('details') as HTMLElement;
+
+        expect(within(shown).queryByText(/No longer allows/)).toBeNull();
     });
 
     it('shows each of several grants with what it allows, its own registry and its own end', async () => {

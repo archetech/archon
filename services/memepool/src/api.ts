@@ -6,7 +6,7 @@ import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
 import { PERMITTED_REGISTRIES, actionFor } from '@didcid/memeplex';
 import { MemeplexClientError, allows, liveGrants } from '@didcid/memeplex/client';
-import type { MemeplexClient, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
+import type { FoundGrant, MemeplexClient, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
 
 // The Memepool service over HTTP. Memepool is a Memeplex client: an agent DID
 // whose key this service holds. A user signs in by answering a challenge from
@@ -220,6 +220,45 @@ class Expiring<V> {
 
         return live;
     }
+}
+
+// The actions a grant's scope may list, in the protocol's order. A scope that
+// lists none allows all of them.
+const GRANT_ACTIONS = ['memeplex:post', 'memeplex:reply', 'memeplex:rate', 'memeplex:tag'];
+
+// How a grant ended, where it has: `ended` by an anchored version that is no
+// scope update, at the time of that version's block, or `expired` at the
+// expiry of its scope in force, where that is not after `now`. A grant that did
+// both ended by whichever came first. A grant deleted in the wallet is not
+// among those found, since the node's search holds only a DID's current data.
+function endOf({ did, grant }: FoundGrant, now: number): { did: string; registry: string; how: 'expired' | 'ended'; at: string } | undefined {
+    if (grant.status !== 'valid') {
+        return undefined;
+    }
+
+    const { expiresAt } = grant.versions[grant.versions.length - 1];
+    const expired = expiresAt !== undefined && Date.parse(expiresAt) <= now ? expiresAt : undefined;
+    const ended = grant.ended?.time;
+
+    if (ended !== undefined && (expired === undefined || Date.parse(ended) < Date.parse(expired))) {
+        return { did, registry: grant.registry, how: 'ended', at: ended };
+    }
+
+    return expired === undefined ? undefined : { did, registry: grant.registry, how: 'expired', at: expired };
+}
+
+// The actions an earlier anchored scope of a grant allowed and its scope in
+// force does not.
+function narrowedOf(grant: FoundGrant['grant']): string[] {
+    if (grant.status !== 'valid') {
+        return [];
+    }
+
+    const allowed = (actions?: string[]) => actions ?? GRANT_ACTIONS;
+    const inForce = allowed(grant.versions[grant.versions.length - 1].actions);
+    const before = new Set(grant.versions.slice(0, -1).flatMap(version => allowed(version.actions)));
+
+    return GRANT_ACTIONS.filter(action => before.has(action) && !inForce.includes(action));
 }
 
 function cookieOf(req: Request, wanted = COOKIE): string | undefined {
@@ -582,12 +621,17 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                 ...(actions ? { actions } : {}),
                 // Each grant in force as it is, for the user to be shown: `actions` above is what they
                 // allow between them, and each has a registry and an end of its own.
-                held: live.map(each => ({
-                    did: each.did,
-                    registry: each.registry,
-                    ...(each.actions ? { actions: each.actions } : {}),
-                    ...(each.expiresAt ? { expiresAt: each.expiresAt } : {}),
-                })),
+                held: live.map(each => {
+                    const narrowed = narrowedOf(found.find(one => one.did === each.did)!.grant);
+
+                    return {
+                        did: each.did,
+                        registry: each.registry,
+                        ...(each.actions ? { actions: each.actions } : {}),
+                        ...(each.expiresAt ? { expiresAt: each.expiresAt } : {}),
+                        ...(narrowed.length ? { narrowed } : {}),
+                    };
+                }),
             });
             return;
         }
@@ -597,15 +641,20 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         const pending = found
             .filter(each => each.grant.status === 'pending' && reachable(registries)(each.grant))
             .map(each => each.did);
+        // Of the reader's grants that ended, the one that ended last.
+        const ended = found
+            .map(each => endOf(each, now()))
+            .reduce<ReturnType<typeof endOf>>((last, each) => (each && (!last || Date.parse(each.at) > Date.parse(last.at)) ? each : last), undefined);
+        const said = { did: user, pending, ...(ended ? { ended } : {}) };
 
         // A request names where the service can publish. On a node with no
         // registry a grant may be on, there is nothing to ask for.
         if (registries.length === 0) {
-            res.json({ did: user, pending, unavailable: 'this node supports no registry a grant may be made on' });
+            res.json({ ...said, unavailable: 'this node supports no registry a grant may be made on' });
             return;
         }
 
-        res.json({ did: user, pending, link: await asking(cookieOf(req) ?? user, registries) });
+        res.json({ ...said, link: await asking(cookieOf(req) ?? user, registries) });
     });
 
     // `of` names the object a request changes. A change goes under the grant
