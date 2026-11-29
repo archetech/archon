@@ -492,7 +492,9 @@ async function scanBlocks(): Promise<void> {
         for (const log of logs) {
             const block = await getCachedBlock(log.blockNumber);
             // A reorg between the two reads would pair one fork's logs with the
-            // other's block: the range is not committed, and is read again.
+            // other's block. The scan stops here with its cursor where it was,
+            // so the range is read again; what the range's earlier logs gave
+            // has been saved by then, as on the other chains.
             if (log.blockHash !== block.hash) {
                 throw new Error(`Block ${log.blockNumber} changed while it was scanned`);
             }
