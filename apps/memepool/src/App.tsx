@@ -1200,6 +1200,8 @@ function Authors({ publication, api, reader, past = false }: { publication: Publ
     // The reader's confirmation of this revision, where it waits to be anchored.
     const pending = useContext(Pendings);
     const confirmation = pending.all.find(each => each.target === publication.did && each.tag === 'coauthor' && each.version === revision && !each.withdrawn);
+    // A confirmation of it they took back, which the indexer may show until the withdrawal is anchored.
+    const withdrawn = pending.all.some(each => each.target === publication.did && each.tag === 'coauthor' && each.version === revision && each.withdrawn);
 
     useEffect(() => {
         if (!api || past || !publication.did || others.length === 0) {
@@ -1217,13 +1219,19 @@ function Authors({ publication, api, reader, past = false }: { publication: Publ
     const shown = (did: string) => stands?.find(each => each.did === did)?.status;
     const listed = Boolean(reader && others.includes(reader.did));
     // The reader is shown as having confirmed this revision from when they do.
-    const waits = listed && shown(reader!.did) !== 'confirmed' && (confirming || confirmation !== undefined);
-    const standing = (did: string) => (waits && did === reader?.did ? 'confirmed' : shown(did));
+    const waits = listed && (shown(reader!.did) !== 'confirmed' || withdrawn) && (confirming || confirmation !== undefined);
+    const standing = (did: string): Coauthor['status'] | undefined => {
+        if (did !== reader?.did || !listed) {
+            return shown(did);
+        }
+
+        return waits ? 'confirmed' : withdrawn && shown(did) === 'confirmed' ? 'listed' : shown(did);
+    };
     const mine = listed ? standing(reader!.did) : undefined;
 
     // Once the indexer shows the reader's confirmation it waits no more, and
     // one they take back after that is theirs to make once more.
-    const anchored = listed && shown(reader!.did) === 'confirmed';
+    const anchored = listed && shown(reader!.did) === 'confirmed' && !withdrawn;
 
     useEffect(() => {
         if (anchored && confirmation) {
@@ -1982,7 +1990,8 @@ function withPending(read: Responses, pending: Pending[], me: Me): Responses {
     const value = (each: Publication) => {
         const { rating, min, max } = (each.memeplex ?? {}) as { rating?: unknown; min?: unknown; max?: unknown };
 
-        return typeof rating === 'number' && typeof min === 'number' && typeof max === 'number' && max > min ? (rating - min) / (max - min) : 0;
+        // Halved first, so that bounds as large as a number goes give no difference that is not a number.
+        return typeof rating === 'number' && typeof min === 'number' && typeof max === 'number' && max > min ? (rating / 2 - min / 2) / (max / 2 - min / 2) : 0;
     };
     let { boosts, tags } = read;
     let ratings = read.ratings.ratings;
@@ -2066,7 +2075,8 @@ const shownIn = (read: Responses, each: Pending, me: string) => {
         return read.boosts.some(boost => boost.did === each.did);
     }
     if (each.rating !== undefined) {
-        return read.ratings.ratings.some(rating => rating.did === each.did && rating.memeplex?.rating === each.rating);
+        return read.ratings.ratings.some(rating => rating.did === each.did && rating.memeplex?.rating === each.rating
+            && (each.version === undefined || rating.memeplex?.targetVersion === each.version));
     }
 
     const group = read.tags.find(tag => tag.tag === each.tag);
@@ -2126,6 +2136,10 @@ function Respond({ api, me, grants, target, version, past = false }: {
     const [loads, setLoads] = useState(0);
     // What waits, as it is at each render, for an answer to a request made before it.
     const waiting = useRef(here);
+    const revision = target.versions[target.current ?? 0]?.opid;
+    // Whether an entry is the reader's confirmation of the revision of the paper shown, which Authors puts away.
+    const confirming = useCallback((each: Pending) => each.tag === 'coauthor' && target.memeplex?.kind === 'paper' && each.version === revision,
+        [target.memeplex?.kind, revision]);
 
     waiting.current = here;
 
@@ -2140,10 +2154,13 @@ function Respond({ api, me, grants, target, version, past = false }: {
                 setError('');
                 setLoads(count => count + 1);
                 // What the indexer shows has been anchored, and waits no more. A
-                // confirmation that the reader is a paper's coauthor waits until
-                // the paper's coauthors are shown confirmed, which is said apart.
-                if (waiting.current.some(each => !each.withdrawn && each.tag !== 'coauthor' && shownIn(answer, each, me.did))) {
-                    change(now => now.filter(each => each.target !== target.did || each.withdrawn || each.tag === 'coauthor' || !shownIn(answer, each, me.did)));
+                // confirmation that the reader is a coauthor of the revision of
+                // the paper shown waits until the paper's coauthors are shown
+                // confirmed, which is said apart.
+                const settled = (each: Pending) => each.target === target.did && !each.withdrawn && !confirming(each) && shownIn(answer, each, me.did);
+
+                if (waiting.current.some(settled)) {
+                    change(now => now.filter(each => !settled(each)));
                 }
             }
         }
@@ -2152,7 +2169,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                 setError(message(failure));
             }
         }
-    }, [api, target.did, me.did, change]);
+    }, [api, target.did, me.did, change, confirming]);
 
     useEffect(() => {
         load();
@@ -2169,30 +2186,41 @@ function Respond({ api, me, grants, target, version, past = false }: {
         }
 
         let current = true;
-        const asked = waiting.current.filter(each => each.withdrawn || !each.edited);
+        const asked = waiting.current;
 
-        Promise.all(asked.map(async each => {
-            const said = await api.state(each.did).catch(() => undefined);
+        // An edit or a withdrawal is a version of an object made before. The
+        // service gives no identity of it, so it is the object's last version
+        // that the indexer says was attributed or not.
+        Promise.all(asked.map(async (each): Promise<'refused' | 'done' | undefined> => {
+            const said = each.edited ? undefined : await api.state(each.did).catch(() => undefined);
             const never = said?.state === 'none' || said?.state === 'unsupported';
+            const read = each.withdrawn || each.edited ? await api.publication(each.did).catch(() => undefined) : undefined;
+            const last = read?.versions[read.versions.length - 1];
 
+            if (last?.outcome === 'unattributed' && last.type === (each.withdrawn ? 'delete' : 'update')) {
+                return 'refused';
+            }
             if (!each.withdrawn) {
-                return never;
+                return never ? 'refused' : undefined;
             }
 
-            return never || (await api.publication(each.did).catch(() => undefined))?.state === 'withdrawn';
-        })).then(done => {
-            const ended = asked.filter((_, at) => done[at]);
+            return never || read?.state === 'withdrawn' ? 'done' : undefined;
+        })).then(answers => {
+            const ended = asked.filter((_, at) => answers[at]);
 
             if (!current || ended.length === 0) {
                 return;
             }
 
-            // What the reader took back meanwhile is not theirs to be told of.
-            const lost = ended.filter(each => !each.withdrawn && waiting.current.some(now => now.did === each.did && !now.withdrawn));
+            // What the reader took back or made anew meanwhile is not theirs to be told of.
+            const told = ended.filter(each => answers[asked.indexOf(each)] === 'refused'
+                && waiting.current.some(now => now.did === each.did && Boolean(now.withdrawn) === Boolean(each.withdrawn)));
 
             change(now => now.filter(each => !ended.some(gone => gone.did === each.did && Boolean(gone.withdrawn) === Boolean(each.withdrawn))));
-            if (lost.length > 0) {
-                setUnpublished(said => [...said, ...lost.map(each => `${each.what ?? 'What you made of this'} was not published: it was not anchored under a grant in force.`)]);
+            if (told.length > 0) {
+                setUnpublished(said => [...said, ...told.map(each => (each.withdrawn
+                    ? `${each.what ?? 'What you took back'} was not taken back: its withdrawal was not anchored under a grant in force.`
+                    : `${each.what ?? 'What you made of this'} was not published: it was not anchored under a grant in force.`))]);
             }
         });
 
@@ -2298,16 +2326,24 @@ function Respond({ api, me, grants, target, version, past = false }: {
     // soon as it is, so that where a later one fails, trying once more is of
     // those that are left, and each is kept until the indexer shows it
     // withdrawn or the service says it never will be published.
-    const undo = (dids: string[]) => send(
-        dids.map(did => ({ target: target.did!, did, withdrawn: true as const })),
-        async () => {
+    //
+    // A tag's withdrawal keeps the tag and the version it was put on, so that
+    // a coauthor's confirmation taken back is not shown as one.
+    const undo = (dids: string[], what: string, tag?: string) => {
+        const taken = (did: string): Pending => {
+            const version = here.find(each => each.did === did && !each.withdrawn)?.version
+                ?? read?.tags.find(each => each.tag === tag)?.applied?.find(made => made.did === did)?.version;
+
+            return { target: target.did!, did, withdrawn: true, what, ...(tag !== undefined ? { tag } : {}), ...(tag !== undefined && version ? { version } : {}) };
+        };
+
+        return send(dids.map(taken), async () => {
             for (const did of dids) {
                 await api.withdraw(did);
-                withdrawn.add(did);
-                change(now => [...now.filter(each => each.did !== did), { target: target.did!, did, withdrawn: true }]);
+                change(now => [...now.filter(each => each.did !== did), taken(did)]);
             }
-        },
-    );
+        });
+    };
 
     return (
         <div className="respond">
@@ -2333,7 +2369,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                                 className="quiet"
                                 disabled={busy}
                                 title={said(boosts.map(each => each.did!), boosts[0])}
-                                onClick={() => undo(boosts.map(each => each.did!))}
+                                onClick={() => undo(boosts.map(each => each.did!), 'Your boost')}
                             >
                                 Undo boost
                             </button>
@@ -2352,7 +2388,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                                     className="quiet"
                                     disabled={busy}
                                     title={said([ratedShown.did ?? ''], ratedShown)}
-                                    onClick={() => undo([ratedShown.did!])}
+                                    onClick={() => undo([ratedShown.did!], 'Your rating')}
                                 >
                                     Remove rating
                                 </button>
@@ -2387,7 +2423,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                             title={said(tagged(LIKE))}
                             aria-label="Unlike"
                             aria-pressed="true"
-                            onClick={() => undo(tagged(LIKE))}
+                            onClick={() => undo(tagged(LIKE), 'Your like', LIKE)}
                         >
                             {LIKE} ✓
                         </button>
@@ -2398,7 +2434,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                             className="quiet"
                             disabled={busy}
                             title={said(tagged(value))}
-                            onClick={() => undo(tagged(value))}
+                            onClick={() => undo(tagged(value), `Your tag ${value}`, value)}
                         >
                             Remove tag {value}
                         </button>
@@ -2944,9 +2980,13 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
     }, [me.did]);
     const responding = useMemo(() => ({ all: pendings, change }), [pendings, change]);
     // What the reader has withdrawn while signed in, whichever post it was of,
-    // and what they took back that may be shown until the indexer agrees.
-    const [taken, setTaken] = useState<ReadonlySet<string>>(() => new Set(pendings.filter(each => each.withdrawn).map(each => each.did)));
-    const withdrawals = useMemo(() => ({ dids: taken, add: (did: string) => setTaken(had => new Set([...had, did])) }), [taken]);
+    // and the responses they took back that may be shown until the indexer
+    // agrees, which are as long as this browser keeps them.
+    const [taken, setTaken] = useState<ReadonlySet<string>>(new Set());
+    const withdrawals = useMemo(() => ({
+        dids: new Set([...taken, ...pendings.filter(each => each.withdrawn).map(each => each.did)]) as ReadonlySet<string>,
+        add: (did: string) => setTaken(had => new Set([...had, did])),
+    }), [taken, pendings]);
 
     // Before anything else can happen: were it left for later, the reader
     // going back in between would have the address of what was shown put
@@ -3194,7 +3234,8 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
 
     // What another page of this reader writes is what is so: it added what it
     // published and removed what it put away. This page takes it up, so that it
-    // shows the same and does not write back what the other removed.
+    // shows the same and does not write back what the other removed. The same
+    // holds of the reader's responses that wait, and of those taken back.
     useEffect(() => {
         const taken = (event: StorageEvent) => {
             if (event.key === WAITING + me.did) {
@@ -3202,6 +3243,9 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
 
                 kept.current = stored;
                 setWaiting(stored);
+            }
+            if (event.key === PENDING + me.did) {
+                setPendings(readPending(me.did));
             }
         };
 

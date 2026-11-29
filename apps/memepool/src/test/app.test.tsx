@@ -1176,7 +1176,7 @@ describe('responding to a post', () => {
         await screen.findByText(/rated 0% by 1/);
         expect(screen.getByRole('button', { name: 'Remove rating' }).title).toBe('Waiting to be anchored');
 
-        state.responses = { boosts: [], ratings: { ratings: [{ ...under(post('did:cid:new1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:grant', rating: 0 } }], mean: 0 }, tags: [] };
+        state.responses = { boosts: [], ratings: { ratings: [{ ...under(post('did:cid:new1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:grant', ...about, rating: 0 } }], mean: 0 }, tags: [] };
         await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
         await waitFor(() => expect(screen.getByRole('button', { name: 'Remove rating' }).title).toMatch(/^Anchored /));
     });
@@ -1478,6 +1478,101 @@ describe('responding to a post', () => {
             expect(button('Like').disabled).toBe(false);
             expect(screen.queryByRole('button', { name: 'Unlike' })).toBeNull();
             expect(summary()).not.toContain('❤️');
+        });
+
+        it('counts a rating with bounds as large as a number goes when the reader replaces it', async () => {
+            const huge = { ...post('did:cid:r9', ALICE, ''), memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:another', ...about, rating: Number.MAX_VALUE, min: -Number.MAX_VALUE, max: Number.MAX_VALUE } };
+            const { user } = await openedWith({ boosts: [], ratings: { ratings: [huge], mean: 1 }, tags: [] });
+
+            await user.click(button('Thumb down'));
+            await waitFor(() => expect(summary()).toContain('rated 0% by 1'));
+        });
+
+        it('keeps an edit of a rating waiting until the indexer shows it of the version it was made on', async () => {
+            const two = { ...root, current: 1, versions: [...root.versions, { opid: 'op-two', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } }] };
+            const rated = (version: string) => ({ ...under(post('did:cid:r1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:grant', target: 'did:cid:1', targetVersion: version, rating: 1, min: 0, max: 1 } });
+            const { api, state, user } = await opened({ timeline: [two] });
+
+            state.responses = { boosts: [], ratings: { ratings: [rated('op-did:cid:1')], mean: 1 }, tags: [] };
+            await user.click(button('Refresh counts'));
+            await waitFor(() => expect(button('Remove rating').title).toMatch(/^Anchored /));
+            await user.click(button('Thumb up'));
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject([{ did: 'did:cid:r1', rating: 1, version: 'op-two' }]));
+
+            // The indexer still shows the rating of the version before.
+            await user.click(button('Refresh counts'));
+            await waitFor(() => expect(api.responses).toHaveBeenCalledTimes(3));
+            expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1);
+            expect(button('Remove rating').title).toBe('Waiting to be anchored');
+
+            state.responses = { ...state.responses, ratings: { ratings: [rated('op-two')], mean: 1 } };
+            await user.click(button('Refresh counts'));
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
+        });
+
+        it('puts away a coauthor tag the indexer shows on what is no paper', async () => {
+            const { state, user } = await opened();
+
+            await user.type(screen.getByLabelText('Tag'), 'coauthor');
+            await user.click(button('Add tag'));
+            await waitFor(() => expect(button('Remove tag coauthor').title).toBe('Waiting to be anchored'));
+
+            state.responses = { ...state.responses, tags: [{ tag: 'coauthor', authors: [ALICE], applied: [{ did: 'did:cid:new1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }] };
+            await user.click(button('Refresh counts'));
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
+            expect(button('Remove tag coauthor').title).toBe('');
+        });
+
+        it('puts the reader\'s rating back as it was, and says so, when its edit is anchored and not attributed', async () => {
+            const rating = { ...under(post('did:cid:r1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:grant', ...about, rating: 1, min: 0, max: 1 } };
+            const { state, user } = await openedWith({ boosts: [], ratings: { ratings: [rating], mean: 1 }, tags: [] });
+
+            await user.click(button('Thumb down'));
+            await waitFor(() => expect(summary()).toContain('rated 0% by 1'));
+
+            // Its grant had ended when the edit was anchored.
+            state.known['did:cid:r1'] = { ...rating, versions: [...rating.versions, { opid: 'op-edit', type: 'update', outcome: 'unattributed' }] };
+            await user.click(button('Refresh counts'));
+            expect((await screen.findByRole('alert')).textContent).toContain('Your thumb down was not published');
+            expect(summary()).toContain('rated 100% by 1');
+            expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]);
+        });
+
+        it('shows a response again, and says it was not taken back, when its withdrawal is anchored and not attributed', async () => {
+            const { state, user } = await openedWith({
+                boosts: [], ratings: { ratings: [] },
+                tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }],
+            });
+
+            await user.click(await screen.findByRole('button', { name: 'Unlike' }));
+            await waitFor(() => expect(button('Like').disabled).toBe(false));
+
+            state.known['did:cid:l1'] = { ...post('did:cid:l1', ALICE, ''), versions: [...post('did:cid:l1', ALICE, '').versions, { opid: 'op-delete', type: 'delete', outcome: 'unattributed' }] };
+            await user.click(button('Refresh counts'));
+            expect((await screen.findByRole('alert')).textContent).toContain('Your like was not taken back');
+            expect(await screen.findByRole('button', { name: 'Unlike' })).toBeTruthy();
+            expect(summary()).toContain('❤️ 1');
+            expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]);
+        });
+
+        it('follows what another page of the reader does', async () => {
+            await openedWith({
+                boosts: [], ratings: { ratings: [] },
+                tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }],
+            });
+            const another = (entries: unknown[]) => {
+                localStorage.setItem(KEY, JSON.stringify(entries));
+                fireEvent(window, new StorageEvent('storage', { key: KEY, newValue: JSON.stringify(entries) }));
+            };
+
+            await screen.findByRole('button', { name: 'Unlike' });
+            // The other page takes the like back, and then tags the post.
+            another([{ target: 'did:cid:1', did: 'did:cid:l1', withdrawn: true }]);
+            expect(await screen.findByRole('button', { name: 'Like' })).toBeTruthy();
+            expect(summary()).not.toContain('❤️');
+
+            another([{ target: 'did:cid:1', did: 'did:cid:l1', withdrawn: true }, { target: 'did:cid:1', did: 'did:cid:t5', version: 'op-did:cid:1', what: 'Your tag zk', tag: 'zk' }]);
+            expect((await screen.findByRole('button', { name: 'Remove tag zk' })).title).toBe('Waiting to be anchored');
         });
     });
 
@@ -3749,6 +3844,43 @@ describe('a paper', () => {
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
         await waitFor(() => expect(mine().getByText('confirmed').title).toBe(''));
         expect(JSON.parse(localStorage.getItem(`memepool.responding.${ALICE}`)!)).toStrictEqual([]);
+    });
+
+    it('does not show the reader as confirmed once they take a confirmation back, though the indexer shows it before the withdrawal', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [paper()] });
+        state.coauthors['did:cid:9'] = [{ did: ALICE, status: 'listed' }];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('button', { name: 'Confirm this revision' }));
+        await user.click(await screen.findByRole('button', { name: 'Remove tag coauthor' }));
+        await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:new1'));
+        expect(await screen.findByRole('button', { name: 'Confirm this revision' })).toBeTruthy();
+
+        // Its creation was anchored a batch before its withdrawal.
+        state.coauthors['did:cid:9'] = [{ did: ALICE, status: 'confirmed' }];
+        const asked = vi.mocked(api.coauthors).mock.calls.length;
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(vi.mocked(api.coauthors).mock.calls.length).toBeGreaterThan(asked));
+        const hers = () => within(document.querySelector('.authors') as HTMLElement).getByTitle(ALICE).closest('li')!;
+        await waitFor(() => expect(hers().textContent).toContain('listed by the publisher'));
+        expect(screen.getByRole('button', { name: 'Confirm this revision' })).toBeTruthy();
+        expect(within(document.querySelector('.authors') as HTMLElement).queryByText('confirmed')).toBeNull();
+    });
+
+    it('does not show the reader as confirmed once they take back a confirmation the indexer shows', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [paper()] });
+        state.coauthors['did:cid:9'] = [{ did: ALICE, status: 'confirmed' }];
+        state.responses = { boosts: [], ratings: { ratings: [] }, tags: [{ tag: 'coauthor', authors: [ALICE], applied: [{ did: 'did:cid:c1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:9' }] }] };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('button', { name: 'Remove tag coauthor' }));
+        expect(await screen.findByRole('button', { name: 'Confirm this revision' })).toBeTruthy();
     });
 
     it('reads how coauthors stand anew when the paper is, and asks of another revision what it asked of the last', async () => {
