@@ -12,10 +12,6 @@
 
 - Genesis retrieval must validate cached operation shape and DID identity before accepting a cache hit. CID ingress can retain retrieval aliases, so an invalid cache hit must retry IPFS without rewriting historical aliases. Cover recovery through ordinary CID ingress with a corrected upstream response.
 
-- Ethereum discovery, checkpoint sync, and persisted batch retries must use the RPC finalized boundary, with no latest/safe/confirmation-depth fallback. During the finalized-import transition, preserve existing receipts and wait for finality to reach the legacy cursor; withdraw a suffix only after demonstrating a cursor-hash mismatch. Later finalized-history rollback stops imports. Outbound mined-transaction tracking remains independent of import finality.
+- Ethereum imports are bounded by the latest block less `ARCHON_ETH_CONFIRMATIONS` (12 by default), not by finality. Waiting for the `finalized` block made every Ethereum anchor take about 13 minutes to be recognised, where the chain includes it in seconds (#1880, which undid #1273). A block that deep can still be reorganised away, so the mediator's recovery is what keeps it right: a changed checkpoint hash rewinds the scan to a checkpoint that is still canonical and has the Gatekeeper withdraw the orphaned receipts (`rewindRegistry`). Do not remove that recovery as unneeded, and do not bound imports by finality again to simplify it.
 
-- Describe Ethereum scan-cursor metrics neutrally: a preserved legacy cursor can be ahead of finality during upgrade, so it must not be labeled as a finalized height.
-
-- Expected Ethereum legacy-cursor finality waits are informational and must pause checkpoint sync and the entire import cycle, including retries. Keep finalized-history regressions and RPC failures as errors.
-
-- Changes to mediator scan/recovery return contracts must update both focused finality tests and shared `tests/mediators/chain-reorg.test.ts` coverage; search all callers before validating the change.
+- Changes to mediator scan/recovery return contracts must update both the focused tests and shared `tests/mediators/chain-reorg.test.ts` coverage; search all callers before validating the change.

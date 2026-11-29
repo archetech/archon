@@ -363,16 +363,16 @@
       "targets": [
         {
           "expr": "ethereum_block_height{job=\"eth-sepolia-mediator\"}",
-          "legendFormat": "Scan Cursor",
+          "legendFormat": "Scanned Height",
           "refId": "A"
         },
         {
           "expr": "ethereum_block_count{job=\"eth-sepolia-mediator\"}",
-          "legendFormat": "Scan Ceiling",
+          "legendFormat": "Chain Height",
           "refId": "B"
         }
       ],
-      "title": "Scan Cursor and Ceiling",
+      "title": "Blockchain Scan Progress",
       "type": "timeseries"
     },
     {
@@ -675,9 +675,14 @@
           "expr": "rate(ethereum_import_errors_total{job=\"eth-sepolia-mediator\"}[5m])",
           "legendFormat": "Import Errors",
           "refId": "A"
+        },
+        {
+          "expr": "rate(ethereum_reorgs_total{job=\"eth-sepolia-mediator\"}[5m])",
+          "legendFormat": "Reorgs",
+          "refId": "B"
         }
       ],
-      "title": "Import Errors",
+      "title": "Import Errors & Reorgs",
       "type": "timeseries"
     },
     {
