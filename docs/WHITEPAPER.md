@@ -98,7 +98,7 @@ Rather than mandating a single consensus mechanism, Archon supports multiple reg
 | Hyperswarm | Seconds | Free | Eventual; competing updates resolved deterministically | Development, internal systems |
 | Bitcoin-family (`BTC:mainnet`, `BTC:testnet4`, `BTC:signet`) | First confirmation, ~10 minutes on average | Miner fee per batch; testnet/signet use test coins | Strong proof-of-work finality; the mediator rewinds and re-imports after a reorg | Enterprise, legal identity, testing |
 | Zcash (`ZEC:mainnet`, `ZEC:testnet`) | First confirmation in ~75 seconds | ZIP-317 conventional fee per batch; testnet uses test coins | Strong proof-of-work finality | Transparent Zcash anchoring |
-| Ethereum (`ETH:mainnet`, `ETH:sepolia`) | After 12 confirmations by default, ~2.5 minutes | Gas for one `ArchonRegistry` transaction per batch | Proof-of-stake finality follows ~13 minutes after import; the mediator rewinds and re-imports after a reorg | EVM anchoring and contract discovery |
+| Ethereum (`ETH:mainnet`, `ETH:sepolia`) | After 2 confirmations by default, ~24 seconds | Gas for one `ArchonRegistry` transaction per batch | Proof-of-stake finality follows ~13 minutes after import; the mediator rewinds and re-imports after a reorg | EVM anchoring and contract discovery |
 | Solana (`SOL:mainnet-beta`, `SOL:devnet`) | After finalization, ~13 seconds | Lamports for one Memo transaction per batch | Proof-of-stake finality; anchors are imported only once finalized | High-throughput anchoring |
 
 Users select their registry at DID creation based on their specific requirements, enabling a spectrum of security-cost trade-offs. A DID can later migrate to another registry with a signed update. Nodes also support the unanchored `local` and `pin` registries; the [Gatekeeper specification](services/gatekeeper/README.md) describes their semantics.
@@ -581,7 +581,7 @@ Mediators skip batches whose content is not yet available and retry them later, 
 
 **Ethereum**
 - Anchor: an `ArchonBatch` event from the registry's one canonical `ArchonRegistry` contract
-- Import: once the block is `ARCHON_ETH_CONFIRMATIONS` deep (12 by default), before it is finalized, with a rewind and re-import after a reorg
+- Import: once the block is `ARCHON_ETH_CONFIRMATIONS` deep (2 by default), before it is finalized, with a rewind and re-import after a reorg
 - Cost: gas for one transaction per batch
 
 **Solana**

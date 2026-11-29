@@ -78,12 +78,15 @@ function defaultChainId(network: NetworkName): number {
     }
 }
 
-// How many blocks deep a block must be before an anchor in it is imported. A
-// value that is no whole number of blocks is refused: as a number it would be
-// NaN, and no height compares as above a ceiling worked out from that.
+// How many blocks deep a block must be before an anchor in it is imported: two
+// unless it is set. A reorg on Ethereum is almost always of one block, and the
+// nodes behind one RPC address do not all have the newest block at once; two
+// blocks back is past both. A value that is no whole number of blocks is
+// refused: as a number it would be NaN, and no height compares as above a
+// ceiling worked out from that.
 function toConfirmations(value: string | undefined): number {
     if (value === undefined || value.trim() === '') {
-        return 12;
+        return 2;
     }
 
     const depth = Number(value);
