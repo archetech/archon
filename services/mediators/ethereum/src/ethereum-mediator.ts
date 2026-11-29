@@ -117,17 +117,17 @@ promClient.collectDefaultMetrics({ register });
 
 const ethereumBlockHeight = new promClient.Gauge({
     name: 'ethereum_block_height',
-    help: 'Current scanned block height',
+    help: 'Persisted scan cursor block height',
 });
 
 const ethereumBlockCount = new promClient.Gauge({
     name: 'ethereum_block_count',
-    help: 'Total blockchain height',
+    help: 'Persisted scan ceiling block height: the head less the confirmation depth',
 });
 
 const ethereumBlocksPending = new promClient.Gauge({
     name: 'ethereum_blocks_pending',
-    help: 'Remaining confirmed blocks to scan',
+    help: 'Persisted blocks remaining to scan below the ceiling',
 });
 
 const ethereumBlocksScanned = new promClient.Gauge({
@@ -370,43 +370,61 @@ function shouldRecordBlockCheckpoint(height: number): boolean {
     return height === config.startBlock || height % CHECKPOINT_BLOCK_INTERVAL === 0;
 }
 
+// The highest block an anchor is imported from: the head less the confirmation
+// depth. A block that deep is not final, so the scan recovers from a reorg.
+async function getImportCeiling(): Promise<number> {
+    const head = await provider.getBlockNumber();
+    if (!Number.isSafeInteger(head) || head < 0) {
+        throw new Error('Ethereum block height unavailable');
+    }
+    return Math.max(0, head - config.confirmations);
+}
+
 async function resolveScanStart(blockCount: number): Promise<number> {
-    const db = await loadDb();
+    let db = await loadDb();
 
-    if (!db.hash) {
-        return db.height ? db.height + 1 : config.startBlock;
+    if (db.hash) {
+        const block = await provider.getBlock(db.height);
+        if (!block?.hash) throw new Error(`Stored checkpoint unavailable: ${db.height}`);
+        if (block.hash !== db.hash) {
+            // The block the scan stopped at is no longer on the chain: rewind to
+            // a checkpoint that still is, and have the Gatekeeper withdraw what
+            // was imported above it.
+            ethereumReorgs.inc();
+            console.log(`Reorg detected at height ${db.height}`);
+            const from = await rescanStart(db.height, config.startBlock,
+                height => gatekeeper.getBlock(REGISTRY, height), async height => {
+                    const block = await provider.getBlock(height);
+                    if (!block?.hash) throw new Error(`Canonical block unavailable: ${height}`);
+                    return block.hash;
+                });
+            const rewindHeight = from - 1;
+            const rewindBlock = rewindHeight >= config.startBlock
+                ? await gatekeeper.getBlock(REGISTRY, rewindHeight) : null;
+            if (rewindHeight >= config.startBlock && !rewindBlock) throw new Error('Rewind checkpoint unavailable');
+            if (!await gatekeeper.rewindRegistry(REGISTRY, from)) throw new Error('Gatekeeper rewind failed');
+            await jsonPersister.updateDb(data => {
+                data.discovered = data.discovered.filter(item => item.height < from);
+                data.height = rewindHeight;
+                data.hash = rewindBlock?.hash || '';
+                data.time = rewindBlock ? new Date(rewindBlock.time * 1000).toISOString() : '';
+                data.blocksScanned = Math.max(0, rewindHeight - config.startBlock + 1);
+            });
+            db = await loadDb();
+        }
     }
 
-    const block = await provider.getBlock(db.height);
-    if (!block?.hash) throw new Error(`Stored checkpoint unavailable: ${db.height}`);
-    if (block.hash === db.hash) {
-        return db.height + 1;
-    }
-
-    ethereumReorgs.inc();
-    console.log(`Reorg detected at height ${db.height}, rewinding ${config.confirmations} confirmed block(s)...`);
-    const from = await rescanStart(Math.max(config.startBlock, db.height - config.confirmations + 1), config.startBlock,
-        height => gatekeeper.getBlock(REGISTRY, height), async height => {
-            const block = await provider.getBlock(height);
-            if (!block?.hash) throw new Error(`Canonical block unavailable: ${height}`);
-            return block.hash;
+    // The ceiling seen is kept before any block is read, so that a scan that
+    // then fails still reports how far behind it is; it is not written again
+    // while it is unchanged.
+    const blocksPending = Math.max(0, blockCount - Math.max(db.height, config.startBlock - 1));
+    if (db.blockCount !== blockCount || db.blocksPending !== blocksPending) {
+        await jsonPersister.updateDb(data => {
+            data.blockCount = blockCount;
+            data.blocksPending = blocksPending;
         });
-    const rewindHeight = from - 1;
-    const rewindBlock = rewindHeight >= config.startBlock ? await gatekeeper.getBlock(REGISTRY, rewindHeight) : null;
-    if (rewindHeight >= config.startBlock && !rewindBlock) throw new Error('Rewind checkpoint unavailable');
-    if (!await gatekeeper.rewindRegistry(REGISTRY, from)) throw new Error('Gatekeeper rewind failed');
-
-    await jsonPersister.updateDb((data) => {
-        data.discovered = data.discovered.filter(item => item.height <= rewindHeight);
-        data.height = rewindHeight;
-        data.hash = rewindBlock?.hash || '';
-        data.time = rewindBlock?.time ? new Date(rewindBlock.time * 1000).toISOString() : '';
-        data.blocksScanned = Math.max(0, rewindHeight - config.startBlock + 1);
-        data.blockCount = blockCount;
-        data.blocksPending = Math.max(0, blockCount - rewindHeight);
-    });
-
-    return rewindHeight + 1;
+    }
+    return db.hash || db.height ? Math.max(config.startBlock, db.height + 1) : config.startBlock;
 }
 
 function parseArchonLog(log: Log, timestamp: string): DiscoveredItem | undefined {
@@ -434,17 +452,16 @@ function parseArchonLog(log: Log, timestamp: string): DiscoveredItem | undefined
 }
 
 async function scanBlocks(): Promise<void> {
-    const currentHeight = await provider.getBlockNumber();
-    const blockCount = Math.max(0, currentHeight - config.confirmations);
+    const blockCount = await getImportCeiling();
 
-    console.log(`current block height: ${currentHeight}, confirmed scan height: ${blockCount}`);
-
-    if (config.startBlock > blockCount) {
-        console.log(`Skipping ${REGISTRY} scan because start block ${config.startBlock} is ahead of confirmed height ${blockCount}`);
-        return;
-    }
+    console.log(`scan ceiling: ${blockCount}`);
 
     let start = await resolveScanStart(blockCount);
+
+    if (config.startBlock > blockCount) {
+        console.log(`Skipping ${REGISTRY} scan because start block ${config.startBlock} is ahead of the scan ceiling ${blockCount}`);
+        return;
+    }
 
     while (start <= blockCount) {
         const end = Math.min(blockCount, start + config.logChunkSize - 1);
@@ -458,15 +475,13 @@ async function scanBlocks(): Promise<void> {
         });
 
         const blockCache = new Map<number, { hash: string; timestamp: number }>();
-        const getCachedBlock = async (height: number): Promise<{ hash: string; timestamp: number } | undefined> => {
+        const getCachedBlock = async (height: number): Promise<{ hash: string; timestamp: number }> => {
             const cached = blockCache.get(height);
             if (cached) {
                 return cached;
             }
             const block = await provider.getBlock(height);
-            if (!block?.hash) {
-                return undefined;
-            }
+            if (!block?.hash) throw new Error(`Block unavailable: ${height}`);
             const value = { hash: block.hash, timestamp: block.timestamp };
             blockCache.set(height, value);
             return value;
@@ -476,8 +491,10 @@ async function scanBlocks(): Promise<void> {
 
         for (const log of logs) {
             const block = await getCachedBlock(log.blockNumber);
-            if (!block) {
-                continue;
+            // A reorg between the two reads would pair one fork's logs with the
+            // other's block: the range is not committed, and is read again.
+            if (log.blockHash !== block.hash) {
+                throw new Error(`Block ${log.blockNumber} changed while it was scanned`);
             }
             eventBlockNumbers.add(log.blockNumber);
             const timestamp = new Date(block.timestamp * 1000).toISOString();
@@ -499,9 +516,6 @@ async function scanBlocks(): Promise<void> {
                 continue;
             }
             const block = await getCachedBlock(height);
-            if (!block) {
-                continue;
-            }
             await addBlock(height, block.hash, block.timestamp);
         }
 
@@ -531,6 +545,8 @@ async function importBatch(item: DiscoveredItem, retry = false) {
     if (isFullyProcessed(item) && !retry) {
         return;
     }
+
+    if (item.height > await getImportCeiling()) return;
 
     const genesis = await gatekeeper.getGenesis(item.did);
     const batch = (genesis.didDocumentData as { batch?: { version: number; ops: string[] } } | undefined)?.batch;
@@ -991,14 +1007,14 @@ async function waitForChain() {
 
 async function syncBlocks(): Promise<void> {
     try {
-        const currentHeight = await provider.getBlockNumber();
-        const blockCount = Math.max(0, currentHeight - config.confirmations);
+        const blockCount = await getImportCeiling();
+        await resolveScanStart(blockCount);
         const latest = await gatekeeper.getBlock(REGISTRY);
 
-        console.log(`current block height: ${currentHeight}, confirmed sync height: ${blockCount}`);
+        console.log(`sync ceiling: ${blockCount}`);
 
         if (config.startBlock > blockCount) {
-            console.log(`Skipping ${REGISTRY} sync because start block ${config.startBlock} is ahead of confirmed height ${blockCount}`);
+            console.log(`Skipping ${REGISTRY} sync because start block ${config.startBlock} is ahead of the sync ceiling ${blockCount}`);
             return;
         }
 
@@ -1026,9 +1042,7 @@ async function syncBlocks(): Promise<void> {
                 continue;
             }
             const block = await provider.getBlock(height);
-            if (!block?.hash) {
-                continue;
-            }
+            if (!block?.hash) throw new Error(`Block unavailable: ${height}`);
             console.log(`${height}/${blockCount} blocks (${formatSyncProgress(height, blockCount)}%)`);
             await addBlock(height, block.hash, block.timestamp);
         }

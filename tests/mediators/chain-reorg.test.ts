@@ -37,6 +37,7 @@ function mediator(name: string, gatekeeper: Gatekeeper, persisted: any) {
     const program = functions.map(fn => fn.getText(source)).join('\n') + '\n({ resolveScanStart, importBatch })';
     const keymaster = new Keymaster({ gatekeeper, wallet: new Wallet(), cipher: new Cipher(), passphrase: 'test' });
     return runInNewContext(ts.transpileModule(program, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText, {
+        getImportCeiling: async () => Number.MAX_SAFE_INTEGER,
         gatekeeper, keymaster, createHash, REGISTRY: registry, planScanStart, rescanStart,
         config: { startBlock: 1, reorgDepth: 1, confirmations: 1 },
         chain: { header: async (hash: string) => ({ confirmations: hash === 'orphan' ? -1 : 1, time: 1000 }),
@@ -86,16 +87,6 @@ it.each(['satoshi', 'zcash', 'ethereum'])('%s withdraws orphaned anchors before 
     // The same signed operation may be anchored again, even at its old position.
     await api.importBatch(item);
     expect((await gatekeeper.resolveDID(fixture.targetDid)).didDocumentMetadata?.confirmed).toBe(true);
-});
-
-it('ethereum goes on from the cursor that finalized imports left', async () => {
-    const { gatekeeper } = await setup(false);
-    const persisted = { height: 99, hash: 'canonical99', finalizedImports: true, discovered: [] };
-    const rewind = jest.spyOn(gatekeeper, 'rewindRegistry');
-
-    expect(await mediator('ethereum', gatekeeper, persisted).resolveScanStart(200)).toBe(100);
-    expect(rewind).not.toHaveBeenCalled();
-    expect(persisted).toMatchObject({ height: 99, hash: 'canonical99', discovered: [] });
 });
 
 it('retains other anchors of an operation and other registries', async () => {
@@ -254,4 +245,31 @@ it.each(['raw', 'CID'])('rejects rewind while a %s import is in flight', async k
     await gatekeeper.rewindRegistry(registry, 100);
     await gatekeeper.processEvents();
     expect((await gatekeeper.resolveDID(fixture.targetDid)).didDocumentMetadata?.confirmed).toBe(false);
+});
+
+it('ethereum goes on from the cursor that finalized imports left', async () => {
+    const { gatekeeper } = await setup(false);
+    const persisted: any = { height: 99, hash: 'canonical99', finalizedImports: true, discovered: [] };
+    const rewind = jest.spyOn(gatekeeper, 'rewindRegistry');
+
+    expect(await mediator('ethereum', gatekeeper, persisted).resolveScanStart(200)).toBe(100);
+    expect(rewind).not.toHaveBeenCalled();
+    expect(persisted).toMatchObject({ height: 99, hash: 'canonical99', discovered: [] });
+});
+
+it('ethereum recovers a reorg on a node that finalized imports had marked', async () => {
+    const { db, ipfs, gatekeeper } = await setup();
+    const item = { ...fixture.metadata.registration, did: fixture.batchDid, time: fixture.metadata.time,
+        batchHash: `0x${createHash('sha256').update(fixture.batchDid).digest('hex')}` };
+    const persisted: any = { height: 100, hash: 'orphan', txnsScanned: 1, finalizedImports: true, discovered: [item] };
+    const api = mediator('ethereum', gatekeeper, persisted);
+    await api.importBatch(item);
+    expect((await gatekeeper.resolveDID(fixture.targetDid)).didDocumentMetadata?.confirmed).toBe(true);
+    expect(await api.resolveScanStart(100)).toBe(100);
+    expect(persisted).toMatchObject({ height: 99, discovered: [] });
+    for (const current of [gatekeeper, new Gatekeeper({ db, ipfs })]) {
+        const resolved = await current.resolveDID(fixture.targetDid);
+        expect(resolved.didDocumentMetadata?.confirmed).toBe(false);
+        expect(resolved.didDocumentData).toEqual(fixture.successors[0].op.doc.didDocumentData);
+    }
 });

@@ -72,9 +72,9 @@ with their own pending events remain retryable. Older Gatekeepers that omit
 
 ## Reorganization recovery
 
-A changed scan-checkpoint hash triggers a rewind. The confirmation window is
-an initial range: the mediator checks stored Gatekeeper checkpoints backward
-until one still matches the canonical chain, or the configured start is reached.
+A changed scan-checkpoint hash triggers a rewind: the mediator checks stored
+Gatekeeper checkpoints backward from the scan cursor until one still matches
+the canonical chain, or the configured start is reached.
 An unavailable canonical checkpoint pauses recovery. Before saving the new scan
 position, the mediator calls Gatekeeper `rewindRegistry` and removes discovered
 items in the rescanned suffix. Gatekeeper withdraws those receipts and blocks,
