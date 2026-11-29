@@ -1,6 +1,6 @@
 # Memepool: a landing page a newcomer can use (#1887)
 
-Status: proposed.
+Status: in progress.
 
 Someone who opens a Memepool site's address, has not signed in, and does not
 already use Archon is shown a heading, one sentence and a button that says
@@ -105,6 +105,7 @@ Each is one pull request, and each is useful without the ones after it.
 
 1. The introduction and the three steps (decisions 1 and 2), and the
    description in the head (decision 5). Pages and `pages.ts`; no setting.
+   Done.
 2. The wallet's address (decision 3): the setting, `sample.env`, the service's
    README, the compose file, the links, and the answer to the open question
    above.

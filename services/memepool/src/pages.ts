@@ -12,7 +12,8 @@ import type { Request, Response } from 'express';
 // it, and an image where it has one.
 //
 // It is the same page as any other, and the script in it shows the
-// publication to a person as it would have.
+// publication to a person as it would have. The landing address, which names
+// nothing, says in its head what the site is.
 
 // What is known of a publication, which is what an indexer says of it.
 export interface Shown {
@@ -134,10 +135,13 @@ export function embedsIn(markdown: string, most = EMBEDS): { did: string; versio
 interface Described {
     title: string;
     line: string;
-    kind: 'article' | 'profile';
+    kind: 'article' | 'profile' | 'website';
     // The image's path under the service's API.
     image?: string;
 }
+
+// What the landing address says of the site.
+const LANDING = 'Posts, articles and papers, each published under its author\'s own identity and anchored on a public blockchain.';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -265,6 +269,9 @@ export function pageRoutes({ pagesDir, site, publicURL, previews, isDid, wait = 
         await page(res, up, described && headOf(described, site, root && `${root}${req.path}`, root));
     };
 
+    router.get('/', async (req, res) => {
+        await page(res, './', headOf({ title: site, line: LANDING, kind: 'website' }, site, root && `${root}${req.path}`, root));
+    });
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known)));
     // An author's articles, papers and replies are each listed at an address of their own.

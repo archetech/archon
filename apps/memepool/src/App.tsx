@@ -2770,6 +2770,32 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 // What each list of an author's is called.
 const HEADINGS: Record<Listing, string> = { posts: 'Posts', articles: 'Articles', papers: 'Papers', replies: 'Replies' };
 
+// What the landing address tells a visitor before they sign in: what this is,
+// and what publishing here takes. It is the pages' own text, and no link.
+function Introduction() {
+    return (
+        <>
+            <section className="card intro">
+                <h2>What this is</h2>
+                <p>
+                    Memepool is a place to publish posts, articles and papers. Each one is published under its
+                    author's own identity and anchored on a public blockchain, so anyone can check who wrote it and when.
+                </p>
+                <p>Reading needs nothing. A link to a post or an author opens it for anyone.</p>
+                <p>Publishing needs an Archon wallet. The wallet holds your key and your identity; this site never holds either.</p>
+            </section>
+            <section className="card intro">
+                <h2>To publish here</h2>
+                <ol>
+                    <li>Get an Archon wallet and make an identity in it.</li>
+                    <li>Sign in. Your wallet proves the identity is yours; there is no password.</li>
+                    <li>Approve a grant. It lets this site publish in your name until it expires or you change or revoke it in your wallet.</li>
+                </ol>
+            </section>
+        </>
+    );
+}
+
 // Someone who has not signed in, who reads what an address names and does
 // nothing else: they are nobody, with no grant.
 const VISITOR: Me = { did: '' };
@@ -3265,6 +3291,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
                     {visitor && !nowhere && !signing && <button className="quiet" onClick={() => setSigning(true)}>Sign in</button>}
                 </header>
 
+                {nowhere && !arriving && <Introduction />}
                 {visitor && onSignedIn && (signing || (nowhere && !arriving)) && <SignIn api={api} onSignedIn={onSignedIn} onStarted={started} pollMs={pollMs ?? 3000} />}
                 {nowhere && arriving && <p className="muted">Loading…</p>}
                 {!visitor && !me.grant && <GrantPrompt me={me} onChecked={onCheck} />}
