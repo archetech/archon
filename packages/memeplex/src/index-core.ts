@@ -28,8 +28,8 @@ export interface RatingSummary {
     mean?: number;
 }
 
-// An object whose creation is not anchored yet, under a grant that is and that
-// would let its client create it in a block mined now. It is not a publication:
+// An object whose creation is its only version and is not anchored yet, under a
+// grant that is and that would let its client create it in a block mined now. It is not a publication:
 // it may never be attributed, and nothing is made of it. `memeplex` is what its
 // creation says and `registry` is its grant's, where it waits to be anchored.
 export interface Awaiting {
@@ -161,8 +161,10 @@ export class MemeplexIndex {
             }
         }
         // A creation that passed every check but its position, which may be shown
-        // as awaiting it.
-        else if (publication.state === 'pending') {
+        // as awaiting it. One that has been edited or deleted since is not: the
+        // versions after a pending creation are not checked, and what its
+        // creation says is no longer what its author means to publish.
+        else if (publication.state === 'pending' && history.length === 1) {
             const { author, target } = claimed;
 
             if (typeof author === 'string') {

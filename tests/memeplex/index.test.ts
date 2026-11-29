@@ -387,6 +387,24 @@ describe('objects awaiting their anchor', () => {
         expect(awaited(index.awaiting([alice.did], NOW, ['post'], false))).toStrictEqual([pending]);
     });
 
+    it('lists nothing that was edited or deleted before its creation was anchored', () => {
+        const [unanchored] = evidence.get(waits.anchored)!;
+        const edited = [...unanchored, { ...unanchored[0], didDocumentMetadata: { versionId: 'bafkrei-edit' } }];
+        const deleted = [...unanchored, { ...unanchored[0], didDocumentData: {}, didDocumentMetadata: { versionId: 'bafkrei-delete', deactivated: true } }];
+
+        for (const history of [edited, deleted]) {
+            const index = new MemeplexIndex();
+
+            index.put(carolGrant.did, latest(carolGrant.did));
+            index.put(waits.anchored, unanchored);
+            expect(awaited(index.awaiting([carol.did], NOW))).toStrictEqual([waits.anchored]);
+
+            index.put(waits.anchored, history);
+            expect(index.awaiting([carol.did], NOW)).toStrictEqual([]);
+            expect(index.publication(waits.anchored)).toBeUndefined();
+        }
+    });
+
     it('moves an object to the timeline once it is anchored inside its grant\'s authority', () => {
         const index = new MemeplexIndex();
         const [unanchored, anchored] = evidence.get(waits.anchored)!;
