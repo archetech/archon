@@ -35,10 +35,13 @@ export interface Me {
     actions?: string[];
     registry?: string;
     // Each grant in force as it is: what it allows where it is narrowed, the
-    // registry it is on, and when it expires where it does.
-    held?: { did: string; registry: string; actions?: string[]; expiresAt?: string }[];
+    // registry it is on, when it expires where it does, and the actions an
+    // earlier scope of it allowed that it no longer does.
+    held?: { did: string; registry: string; actions?: string[]; expiresAt?: string; narrowed?: string[] }[];
     link?: string;
     pending?: string[];
+    // With no grant in force, the one of theirs that ended last: how, and when.
+    ended?: { did: string; registry: string; how: 'expired' | 'ended'; at: string };
     // Why the service can ask for no grant, when it cannot.
     unavailable?: string;
 }

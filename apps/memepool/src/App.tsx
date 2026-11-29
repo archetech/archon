@@ -460,6 +460,7 @@ function Granted({ me, onChange }: { me: Me; onChange: () => void }) {
                     <ul>
                         {(each.actions ?? Object.keys(ACTIONS)).map(action => <li key={action}>{ACTIONS[action] ?? <span className="mono">{action}</span>}</li>)}
                     </ul>
+                    {each.narrowed && <p className="muted">No longer allows: {each.narrowed.map(action => ACTIONS[action] ?? action).join(', ')}</p>}
                     <dl>
                         <dt>Registry</dt>
                         <dd>{each.registry}: what is published under it is anchored there</dd>
@@ -510,6 +511,11 @@ function GrantPrompt({ me, onChecked }: { me: Me; onChecked: () => Promise<boole
     return (
         <section className="card">
             <h2>Let Memepool publish for you</h2>
+            {me.ended && (
+                <p>
+                    Your grant to Memepool {me.ended.how === 'expired' ? 'expired' : 'was ended'} on {new Date(me.ended.at).toLocaleString()}.
+                </p>
+            )}
             {me.pending && me.pending.length > 0 ? (
                 <>
                     <p>Your grant is waiting to be anchored on its chain. Memepool can publish for you once it is.</p>

@@ -537,6 +537,90 @@ describe('the user\'s grant', () => {
     }, 120_000);
 });
 
+describe('a grant that ended', () => {
+    it('says nothing of one where the user never made a grant', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.get('/api/v1/me')).body.ended).toBeUndefined();
+    });
+
+    it('says that a grant expired, and when', async () => {
+        const agent = await signIn(alice);
+        const grantDid = await grant(alice, (await agent.get('/api/v1/me')).body.link, { expiresAt: '2026-11-02T12:00:00.000Z' });
+        await anchor();
+        clock = Date.UTC(2026, 10, 3);
+
+        const me = (await (await signIn(alice)).get('/api/v1/me')).body;
+
+        expect(me.grant).toBeUndefined();
+        expect(me.ended).toStrictEqual({ did: grantDid, registry: REGISTRY, how: 'expired', at: '2026-11-02T12:00:00.000Z' });
+    }, 120_000);
+
+    it('says that a grant was ended, at the time of the block that anchored the version that ended it', async () => {
+        const { agent, grantDid } = await granted(alice);
+
+        // A version that is no scope update ends the grant, and leaves its data to be found.
+        expect(await alice.mergeData(grantDid, { note: 'not a scope' })).toBe(true);
+        await anchor();
+
+        expect((await agent.get('/api/v1/me')).body.ended).toStrictEqual({ did: grantDid, registry: REGISTRY, how: 'ended', at: blockTime(block) });
+    }, 120_000);
+
+    it('says that a grant expired where it was ended only after its expiry', async () => {
+        const agent = await signIn(alice);
+        const grantDid = await grant(alice, (await agent.get('/api/v1/me')).body.link, { expiresAt: '2026-11-02T02:00:00.000Z' });
+        await anchor();
+        expect(await alice.mergeData(grantDid, { note: 'not a scope' })).toBe(true);
+        await anchor();
+        clock = Date.UTC(2026, 10, 3);
+
+        expect((await (await signIn(alice)).get('/api/v1/me')).body.ended).toStrictEqual({ did: grantDid, registry: REGISTRY, how: 'expired', at: '2026-11-02T02:00:00.000Z' });
+    }, 120_000);
+
+    it('says nothing of a grant deleted in the wallet, which is no longer found by who made it', async () => {
+        const { agent, grantDid } = await granted(alice);
+
+        expect(await alice.revokeDID(grantDid)).toBe(true);
+        await anchor();
+
+        expect((await agent.get('/api/v1/me')).body.ended).toBeUndefined();
+    }, 120_000);
+
+    it('names the grant that ended last', async () => {
+        const agent = await signIn(alice);
+        const link = (await agent.get('/api/v1/me')).body.link;
+        const later = await grant(alice, link, { expiresAt: '2026-11-02T18:00:00.000Z' });
+        await grant(alice, link, { expiresAt: '2026-11-02T12:00:00.000Z' });
+        await anchor();
+        clock = Date.UTC(2026, 10, 3);
+
+        expect((await (await signIn(alice)).get('/api/v1/me')).body.ended).toStrictEqual({ did: later, registry: REGISTRY, how: 'expired', at: '2026-11-02T18:00:00.000Z' });
+    }, 120_000);
+
+    it('says nothing of one while another grant is in force', async () => {
+        const agent = await signIn(alice);
+        await grant(alice, (await agent.get('/api/v1/me')).body.link, { expiresAt: '2026-11-02T12:00:00.000Z' });
+        const lasting = await alice.createAsset({ memeplexGrant: { v: 1, client: serviceDid } }, { registry: REGISTRY });
+        await anchor();
+        clock = Date.UTC(2026, 10, 3);
+
+        expect((await (await signIn(alice)).get('/api/v1/me')).body).toStrictEqual({ did: aliceDid, grant: lasting, registry: REGISTRY, held: [{ did: lasting, registry: REGISTRY }] });
+    }, 120_000);
+
+    it('says of a new grant that it waits, and of the one before that it ended', async () => {
+        const agent = await signIn(alice);
+        const expired = await grant(alice, (await agent.get('/api/v1/me')).body.link, { expiresAt: '2026-11-02T12:00:00.000Z' });
+        await anchor();
+        clock = Date.UTC(2026, 10, 3);
+        const again = await signIn(alice);
+        const next = await grant(alice, (await again.get('/api/v1/me')).body.link);
+
+        expect((await again.get('/api/v1/me')).body).toMatchObject({
+            pending: [next], ended: { did: expired, registry: REGISTRY, how: 'expired', at: '2026-11-02T12:00:00.000Z' },
+        });
+    }, 120_000);
+});
+
 describe('a user with more than one grant', () => {
     it('publishes under the earliest, and changes each object under the grant it was published under', async () => {
         const { agent, grantDid: first } = await granted(alice);
@@ -626,6 +710,22 @@ describe('a grant that allows some kinds', () => {
 
         expect(await client.publication(rated.body.did, ratings)).toMatchObject({ state: 'published', memeplex: { grant: ratings } });
         expect((await agent.post('/api/v1/objects').send({ kind: 'tag', target: posted.body.did, targetVersion, tag: 'x' })).status).toBe(403);
+    }, 120_000);
+
+    it('says of a grant in force what it no longer allows, until it allows it again', async () => {
+        const { agent, grantDid } = await granted(alice);
+
+        expect((await agent.get('/api/v1/me')).body.held).toStrictEqual([{ did: grantDid, registry: REGISTRY }]);
+
+        expect(await alice.updateGrant(grantDid, { actions: ['memeplex:post'] })).toBe(true);
+        await anchor();
+        expect((await agent.get('/api/v1/me')).body.held).toStrictEqual([{
+            did: grantDid, registry: REGISTRY, actions: ['memeplex:post'], narrowed: ['memeplex:reply', 'memeplex:rate', 'memeplex:tag'],
+        }]);
+
+        expect(await alice.updateGrant(grantDid, { actions: null })).toBe(true);
+        await anchor();
+        expect((await agent.get('/api/v1/me')).body.held).toStrictEqual([{ did: grantDid, registry: REGISTRY }]);
     }, 120_000);
 
     it('lists no actions when one of the reader\'s grants allows every kind', async () => {
