@@ -233,3 +233,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 a { color: var(--accent); }
 /* A code to scan is dark on white whatever the page's colours, with room around it. */
 svg.qr { background: #fff; padding: 0.5rem; border-radius: 0.375rem; }
+/* What the landing address tells a visitor before they sign in. */
+.intro p, .intro ol { margin: 0.5rem 0 0; }
+.intro ol { padding-left: 1.4rem; }

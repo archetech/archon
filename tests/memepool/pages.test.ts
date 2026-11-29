@@ -277,6 +277,51 @@ describe('the page at the address of an author', () => {
     });
 });
 
+describe('the page at the landing address', () => {
+    it('says what the site is, with its own address where the service knows it', async () => {
+        const answer = await request(app()).get('/');
+
+        expect(answer.status).toBe(200);
+        expect(answer.headers['cache-control']).toBe('no-cache');
+        expect(answer.text).toContain('<title>Memepool</title>');
+        expect(tag(answer.text, 'og:title')).toBe('Memepool');
+        expect(tag(answer.text, 'og:site_name')).toBe('Memepool');
+        expect(tag(answer.text, 'og:type')).toBe('website');
+        const line = 'Posts, articles and papers, each published under its author&#39;s own identity and anchored on a public blockchain.';
+        expect(tag(answer.text, 'description')).toBe(line);
+        expect(tag(answer.text, 'og:description')).toBe(line);
+        expect(tag(answer.text, 'twitter:title')).toBe('Memepool');
+        expect(tag(answer.text, 'twitter:description')).toBe(line);
+        expect(tag(answer.text, 'twitter:card')).toBe('summary');
+        expect(tag(answer.text, 'og:url')).toBe('https://node.example/memepool/');
+        expect(tag(answer.text, 'og:image')).toBeUndefined();
+        expect(answer.text).toContain('src="./assets/index-abc.js"');
+        expect(answer.text).toContain('<div id="root"></div>');
+        // It is not a publication's, and nothing is asked of the indexer for it.
+        expect(asked).toStrictEqual([]);
+
+        const unaddressed = (await request(app({ previews })).get('/')).text;
+
+        expect(tag(unaddressed, 'og:type')).toBe('website');
+        expect(tag(unaddressed, 'og:url')).toBeUndefined();
+        // A service with no indexer to ask says the same of its landing address.
+        expect(tag((await request(app({})).get('/')).text, 'og:title')).toBe('Memepool');
+    });
+
+    it('says it under a mount, with its files found from there', async () => {
+        const mounted = express();
+
+        mounted.use('/memepool', pageRoutes({ pagesDir: dir, site: 'Memepool', isDid, publicURL: 'https://node.example/memepool' }));
+
+        const answer = await request(mounted).get('/memepool/');
+
+        expect(answer.status).toBe(200);
+        expect(tag(answer.text, 'og:type')).toBe('website');
+        expect(tag(answer.text, 'og:url')).toBe('https://node.example/memepool/');
+        expect(answer.text).toContain('src="./assets/index-abc.js"');
+    });
+});
+
 describe('what a line about a text says', () => {
     it('is its words, without its marks', () => {
         expect(wordsOf('# A *heading*\n\n> quoted, with `code` and ~~struck~~\n\n- an item\n1. another')).toBe('A heading quoted, with code and struck an item another');

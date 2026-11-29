@@ -5205,6 +5205,65 @@ describe('a visitor, who has not signed in', () => {
         expect(api.timeline).not.toHaveBeenCalled();
     });
 
+    it('is told at the landing address what Memepool is and what publishing takes, above the sign-in', async () => {
+        const { api } = services({ timeline: both() });
+        render(<App api={api} />);
+
+        const signIn = await screen.findByRole('button', { name: 'Sign in with your wallet' });
+        const about = screen.getByRole('heading', { name: 'What this is' }).closest('section')!;
+        const steps = screen.getByRole('heading', { name: 'To publish here' }).closest('section')!;
+
+        expect(about.textContent).toContain('Memepool is a place to publish posts, articles and papers. Each one is published under its author\'s own identity and anchored on a public blockchain, so anyone can check who wrote it and when.');
+        expect(about.textContent).toContain('Reading needs nothing. A link to a post or an author opens it for anyone.');
+        expect(about.textContent).toContain('Publishing needs an Archon wallet. The wallet holds your key and your identity; this site never holds either.');
+        expect(within(within(steps).getByRole('list')).getAllByRole('listitem').map(item => item.textContent)).toStrictEqual([
+            'Get an Archon wallet and make an identity in it.',
+            'Sign in. Your wallet proves the identity is yours; there is no password.',
+            'Approve a grant. It lets this site publish in your name until it expires or you change or revoke it in your wallet.',
+        ]);
+        expect(within(steps).getByRole('list').tagName).toBe('OL');
+        // The introduction, then the steps, then the sign-in.
+        expect(about.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(steps.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(screen.getByText('Memepool publishes for you with your permission. Your key stays in your wallet.')).toBeTruthy();
+    });
+
+    it('is offered nothing to follow or press in the introduction and the steps', async () => {
+        const { api } = services({ timeline: both() });
+        render(<App api={api} />);
+
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+        for (const heading of ['What this is', 'To publish here']) {
+            const section = screen.getByRole('heading', { name: heading }).closest('section')!;
+
+            expect([heading, within(section).queryAllByRole('link'), within(section).queryAllByRole('button')]).toStrictEqual([heading, [], []]);
+        }
+    });
+
+    it('is not told what Memepool is when signing in from a publication', async () => {
+        const { api, state } = services({ timeline: both() });
+        state.known['did:cid:2'] = post('did:cid:2', BOB, 'From Bob.');
+        at('p/did:cid:2');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('From Bob.');
+        await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+        expect(await screen.findByRole('button', { name: 'Sign in with your wallet' })).toBeTruthy();
+        expect(screen.queryByRole('heading', { name: 'What this is' })).toBeNull();
+        expect(screen.queryByRole('heading', { name: 'To publish here' })).toBeNull();
+    });
+
+    it('is told nothing of what Memepool is once signed in', async () => {
+        const { api } = services({ me: granted, timeline: both() });
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('heading', { name: /Timeline/ })).toBeTruthy();
+        expect(screen.queryByRole('heading', { name: 'What this is' })).toBeNull();
+        expect(screen.queryByRole('heading', { name: 'To publish here' })).toBeNull();
+    });
+
     it('is told when a link names nothing published, and asked to sign in', async () => {
         const { api } = services({ timeline: both() });
         at('p/did:cid:none');
