@@ -463,19 +463,24 @@ async function scanBlocks(): Promise<void> {
         return;
     }
 
+    // The hash of the block the scan last stopped at, which the first block of
+    // each range has to follow.
+    const cursor = await loadDb();
+    let cursorHash = cursor.hash && cursor.height === start - 1 ? cursor.hash : '';
+
     while (start <= blockCount) {
         const end = Math.min(blockCount, start + config.logChunkSize - 1);
         console.log(`${start}-${end}/${blockCount} blocks (${formatSyncProgress(end, blockCount)}%)`);
 
-        const blockCache = new Map<number, { hash: string; timestamp: number }>();
-        const getCachedBlock = async (height: number): Promise<{ hash: string; timestamp: number }> => {
+        const blockCache = new Map<number, { hash: string; parentHash: string; timestamp: number }>();
+        const getCachedBlock = async (height: number): Promise<{ hash: string; parentHash: string; timestamp: number }> => {
             const cached = blockCache.get(height);
             if (cached) {
                 return cached;
             }
             const block = await provider.getBlock(height);
             if (!block?.hash) throw new Error(`Block unavailable: ${height}`);
-            const value = { hash: block.hash, timestamp: block.timestamp };
+            const value = { hash: block.hash, parentHash: block.parentHash, timestamp: block.timestamp };
             blockCache.set(height, value);
             return value;
         };
@@ -484,6 +489,14 @@ async function scanBlocks(): Promise<void> {
         // A reorg anywhere in the range changes that block, so one that happens
         // while the range is read is seen whatever the logs say.
         const lastBlock = await getCachedBlock(end);
+
+        // The range has to follow the block the scan last stopped at. Where
+        // that block was replaced since it was checked, what was found below
+        // it is of another fork: the range is left, and the next cycle sees
+        // the changed cursor and recovers.
+        if (cursorHash && (await getCachedBlock(start)).parentHash !== cursorHash) {
+            throw new Error(`Block ${start - 1} changed after it was scanned`);
+        }
 
         const logs = await provider.getLogs({
             address: config.contractAddress,
@@ -523,8 +536,8 @@ async function scanBlocks(): Promise<void> {
             throw new Error(`Block ${end} changed while its range was scanned`);
         }
 
-        for (const checkpoint of checkpoints) {
-            await addBlock(checkpoint.height, checkpoint.hash, checkpoint.timestamp);
+        for (const { height, hash, timestamp } of checkpoints) {
+            await addBlock(height, hash, timestamp);
         }
 
         // What was found is saved with the cursor that says it was looked for.
@@ -543,6 +556,7 @@ async function scanBlocks(): Promise<void> {
             db.blockCount = blockCount;
             db.blocksPending = blockCount - end;
         });
+        cursorHash = lastBlock.hash;
 
         start = end + 1;
     }
@@ -1020,7 +1034,27 @@ async function syncBlocks(): Promise<void> {
     try {
         const blockCount = await getImportCeiling();
         await resolveScanStart(blockCount);
-        const latest = await gatekeeper.getBlock(REGISTRY);
+        let latest = await gatekeeper.getBlock(REGISTRY);
+
+        // The sync goes on from the last checkpoint the Gatekeeper holds. With
+        // no scan cursor to have caught it, as where importing is off, one
+        // that is no longer on the chain is withdrawn with what follows it.
+        if (latest) {
+            const canonical = await provider.getBlock(latest.height);
+            if (!canonical?.hash) throw new Error(`Block unavailable: ${latest.height}`);
+            if (canonical.hash !== latest.hash) {
+                ethereumReorgs.inc();
+                console.log(`Reorg detected at checkpoint ${latest.height}`);
+                const from = await rescanStart(latest.height, config.startBlock,
+                    height => gatekeeper.getBlock(REGISTRY, height), async height => {
+                        const block = await provider.getBlock(height);
+                        if (!block?.hash) throw new Error(`Canonical block unavailable: ${height}`);
+                        return block.hash;
+                    });
+                if (!await gatekeeper.rewindRegistry(REGISTRY, from)) throw new Error('Gatekeeper rewind failed');
+                latest = await gatekeeper.getBlock(REGISTRY);
+            }
+        }
 
         console.log(`sync ceiling: ${blockCount}`);
 

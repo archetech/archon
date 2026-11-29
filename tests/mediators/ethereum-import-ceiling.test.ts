@@ -20,7 +20,8 @@ function harness(initial: Record<string, any> = {}) {
             if (head === null) throw new Error('RPC offline');
             return head;
         }),
-        getBlock: jest.fn(async (height: number): Promise<any> => ({ number: height, hash: `block${height}`, timestamp: 1700000000 })),
+        getBlock: jest.fn(async (height: number): Promise<any> =>
+            ({ number: height, hash: `block${height}`, parentHash: `block${height - 1}`, timestamp: 1700000000 })),
         getLogs: jest.fn(async (): Promise<any[]> => []),
     };
     const gatekeeper = {
@@ -220,6 +221,49 @@ it.each(['with no log in it', 'after its logs were read and matched'])('does not
     await expect(h.api.scanBlocks()).rejects.toThrow('Block 100 changed while its range was scanned');
     expect(h.state()).toMatchObject({ height: 90, hash: 'block90', discovered: [] });
     expect(h.gatekeeper.addBlock).not.toHaveBeenCalled();
+});
+
+it('leaves a range that does not follow the block the scan stopped at, for the next cycle to recover', async () => {
+    const h = harness();
+    const getBlock = h.provider.getBlock.getMockImplementation()!;
+    // Block 90 is replaced once the cursor has been checked against it.
+    let replaced = false;
+    h.provider.getBlock.mockImplementation(async height => {
+        const block = await getBlock(height);
+        if (height === 90 && replaced) return { ...block, hash: 'replaced90' };
+        if (height === 90) replaced = true;
+        return height === 91 ? { ...block, parentHash: 'replaced90' } : block;
+    });
+    const before = h.state();
+    await expect(h.api.scanBlocks()).rejects.toThrow('Block 90 changed after it was scanned');
+    expect(h.state()).toMatchObject({ height: before.height, hash: before.hash, discovered: [] });
+    expect(h.gatekeeper.addBlock).not.toHaveBeenCalled();
+
+    // The next cycle finds the cursor changed and rewinds to a checkpoint that is still on the chain.
+    h.gatekeeper.getBlock.mockImplementation(async (_registry: string, height?: number) =>
+        ({ height: height ?? 90, hash: height === 90 ? 'block90' : `block${height}`, time: 1700000000 }));
+    await h.api.scanBlocks();
+    expect(h.reorgs.inc).toHaveBeenCalled();
+    expect(h.gatekeeper.rewindRegistry).toHaveBeenCalled();
+    expect(h.state()).toMatchObject({ height: 100, hash: 'block100' });
+});
+
+it('withdraws a stored checkpoint that is no longer on the chain before the startup sync goes on from it', async () => {
+    const h = harness({ height: 0, hash: '' });
+    h.setCeiling(120);
+    h.gatekeeper.getBlock.mockImplementation(async (_registry: string, height?: number): Promise<any> => {
+        if (h.gatekeeper.rewindRegistry.mock.calls.length > 0) {
+            return height === undefined || height === 100 ? { height: 100, hash: 'block100', time: 1700000000 } : height === 90 ? { height, hash: 'block90', time: 1700000000 } : null;
+        }
+        // Checkpoints are held for every tenth block, the last of them from a fork since replaced.
+        if (height === undefined || height === 110) return { height: 110, hash: 'orphan110', time: 1700000000 };
+        return height % 10 === 0 ? { height, hash: `block${height}`, time: 1700000000 } : null;
+    });
+    await h.api.syncBlocks();
+    expect(h.logger.error).not.toHaveBeenCalled();
+    expect(h.reorgs.inc).toHaveBeenCalled();
+    expect(h.gatekeeper.rewindRegistry).toHaveBeenCalledWith('ETH:mainnet', 101);
+    expect(h.gatekeeper.addBlock.mock.calls.map(call => (call as any)[1].height)).toEqual([110, 120]);
 });
 
 describe('ARCHON_ETH_CONFIRMATIONS', () => {
