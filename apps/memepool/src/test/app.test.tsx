@@ -59,7 +59,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         timeline: start.timeline ?? [],
         published: [] as Record<string, unknown>[],
         edited: [] as { did: string; object: Record<string, unknown> }[],
-        responses: { boosts: [], ratings: { ratings: [] }, tags: [] } as Responses,
+        responses: { boosts: [], tags: [] } as Responses,
         // The bodies the node has, by CID.
         bodies: {} as Record<string, string>,
         // How each coauthor a paper lists stands, by the paper's DID.
@@ -862,7 +862,6 @@ describe('responding to a post', () => {
         const made = services({ me: granted, timeline: [root] });
         made.state.responses = {
             boosts: [post('did:cid:b1', ALICE, ''), post('did:cid:b2', BOB, '')],
-            ratings: { ratings: [post('did:cid:r1', BOB, '')], mean: 0.75 },
             tags: [{ tag: 'cryptography', authors: [ALICE, BOB] }, { tag: '❤️', authors: [BOB] }],
         };
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
@@ -870,7 +869,7 @@ describe('responding to a post', () => {
 
         await userEvent.setup().click(await toOpen());
 
-        expect(await screen.findByText(/2 boosts · rated 75% by 1/)).toBeTruthy();
+        expect(await screen.findByText(/^2 boosts$/)).toBeTruthy();
         expect(screen.getByText(/cryptography 2/)).toBeTruthy();
         expect(made.api.responses).toHaveBeenCalledWith('did:cid:1');
     });
@@ -880,10 +879,10 @@ describe('responding to a post', () => {
         const mine = (did: string, more: Record<string, unknown> = {}) => under({ ...post(did, ALICE, ''), memeplex: { kind: 'post', author: ALICE, ...about, ...more } }, 'did:cid:grant');
         const made = () => ({
             boosts: [mine('did:cid:b1'), under(post('did:cid:b2', BOB, ''), 'did:cid:bobs')],
-            ratings: { ratings: [mine('did:cid:r1', { kind: 'rating', rating: 1, min: 0, max: 1 })], mean: 1 },
             tags: [
                 { tag: 'cryptography', authors: [ALICE, BOB], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant' }, { did: 'did:cid:t2', author: BOB, grant: 'did:cid:bobs' }] },
                 { tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:grant' }] },
+                { tag: '👍', authors: [ALICE], applied: [{ did: 'did:cid:u1', author: ALICE, grant: 'did:cid:grant' }] },
                 { tag: 'theirs', authors: [BOB], applied: [{ did: 'did:cid:t3', author: BOB, grant: 'did:cid:bobs' }] },
             ],
         }) as Responses;
@@ -896,7 +895,7 @@ describe('responding to a post', () => {
             const user = userEvent.setup();
 
             await user.click(await toOpen());
-            await screen.findByText(/\d boosts? · /);
+            await screen.findByText(/^\d boosts?$/);
 
             return { ...services_, user };
         }
@@ -910,7 +909,7 @@ describe('responding to a post', () => {
 
             expect(api.withdraw).toHaveBeenCalledWith('did:cid:b1');
             expect(api.withdraw).not.toHaveBeenCalledWith('did:cid:b2');
-            expect(await screen.findByText(/^1 boost · /)).toBeTruthy();
+            expect(await screen.findByText(/^1 boost$/)).toBeTruthy();
             // It is not asked for twice: what is withdrawn is the reader's to undo no more.
             await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull());
             expect(screen.getByRole('button', { name: 'Boost' })).toBeTruthy();
@@ -918,7 +917,7 @@ describe('responding to a post', () => {
             // Nor when the post is left and come back to, while the indexer still shows the boost.
             await user.click(screen.getByRole('button', { name: 'Back' }));
             await user.click(await toOpen());
-            await screen.findByText(/\d boosts? · /);
+            await screen.findByText(/^\d boosts?$/);
             expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull();
             expect(api.withdraw).toHaveBeenCalledTimes(1);
 
@@ -981,7 +980,7 @@ describe('responding to a post', () => {
 
             // And not offered under the post, which the indexer still shows boosted.
             await user.click((await screen.findByText('A post.', { selector: 'article.post:not(.boost) *' })).closest('article')!);
-            await screen.findByText(/\d boosts? · /);
+            await screen.findByText(/^\d boosts?$/);
             expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull();
             expect(both.api.withdraw).toHaveBeenCalledTimes(1);
         });
@@ -1006,7 +1005,7 @@ describe('responding to a post', () => {
             expect(vi.mocked(api.withdraw).mock.calls.map(call => call[0])).toStrictEqual(['did:cid:b1', 'did:cid:b3', 'did:cid:b3']);
         });
 
-        it('lets a like be taken back by a reader whose grant allows no tag since, and a rating be made after one is removed', async () => {
+        it('lets a like and a thumb be taken back by a reader whose grant allows no tag since', async () => {
             localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
             const narrowed = services({ me: { ...granted, actions: ['memeplex:post', 'memeplex:rate'] }, timeline: [root] });
             narrowed.state.responses = made();
@@ -1014,18 +1013,16 @@ describe('responding to a post', () => {
             const user = userEvent.setup();
 
             await user.click(await toOpen());
-            // No new like or tag, and the ones made are still theirs to take off.
+            // No new like, thumb or tag, and the ones made are still theirs to take off.
             expect(await screen.findByRole('button', { name: 'Unlike' })).toBeTruthy();
-            expect(screen.queryByRole('button', { name: 'Like' })).toBeNull();
+            for (const name of ['Like', 'Thumb up', 'Thumb down']) {
+                expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
+            }
             expect(screen.queryByLabelText('Tag')).toBeNull();
             expect(screen.getByRole('button', { name: 'Remove tag cryptography' })).toBeTruthy();
 
-            // A thumb after the rating is removed makes a rating, and changes none that is gone.
-            await user.click(screen.getByRole('button', { name: 'Remove rating' }));
-            await waitFor(() => expect(narrowed.api.withdraw).toHaveBeenCalledWith('did:cid:r1'));
-            await user.click(screen.getByRole('button', { name: 'Thumb down' }));
-            await waitFor(() => expect(narrowed.state.published).toHaveLength(1));
-            expect(narrowed.api.edit).not.toHaveBeenCalled();
+            await user.click(screen.getByRole('button', { name: 'Undo thumb up' }));
+            await waitFor(() => expect(narrowed.api.withdraw).toHaveBeenCalledWith('did:cid:u1'));
         });
 
         it('is kept until the indexer shows its own objects withdrawn, though another client\'s still applies the tag for the reader', async () => {
@@ -1046,23 +1043,23 @@ describe('responding to a post', () => {
             expect(screen.getByRole('button', { name: 'Like' })).toBeTruthy();
         });
 
-        it('removes the reader\'s rating, like and tag, and no one else\'s', async () => {
+        it('removes the reader\'s thumb, like and tag, and no one else\'s', async () => {
             const { api, user } = await responded();
 
-            await user.click(await screen.findByRole('button', { name: 'Remove rating' }));
-            await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:r1'));
+            await user.click(await screen.findByRole('button', { name: 'Undo thumb up' }));
+            await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:u1'));
             await user.click(screen.getByRole('button', { name: 'Unlike' }));
             await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:l1'));
             await user.click(screen.getByRole('button', { name: 'Remove tag cryptography' }));
             await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:t1'));
 
-            expect(vi.mocked(api.withdraw).mock.calls.map(call => call[0])).toStrictEqual(['did:cid:r1', 'did:cid:l1', 'did:cid:t1']);
+            expect(vi.mocked(api.withdraw).mock.calls.map(call => call[0])).toStrictEqual(['did:cid:u1', 'did:cid:l1', 'did:cid:t1']);
             // A tag only another put on it is not the reader's to take off.
             expect(screen.queryByRole('button', { name: 'Remove tag theirs' })).toBeNull();
             // Each is gone from what is counted at once, and another's tag stays.
-            expect(document.querySelector('.respond > p.muted')!.textContent).toBe('2 boosts · no ratings · cryptography 1 · theirs 1');
+            expect(document.querySelector('.respond > p.muted')!.textContent).toBe('2 boosts · cryptography 1 · theirs 1');
             expect(screen.queryByRole('button', { name: 'Unlike' })).toBeNull();
-            expect(screen.queryByRole('button', { name: 'Remove rating' })).toBeNull();
+            expect(screen.queryByRole('button', { name: 'Undo thumb up' })).toBeNull();
             expect(screen.queryByRole('button', { name: 'Remove tag cryptography' })).toBeNull();
         });
 
@@ -1070,13 +1067,16 @@ describe('responding to a post', () => {
             const elsewhere = made();
 
             elsewhere.boosts = [under(mine('did:cid:b1'), 'did:cid:another')];
-            elsewhere.ratings.ratings = [under(mine('did:cid:r1', { kind: 'rating', rating: 1, min: 0, max: 1 }), 'did:cid:another')];
-            elsewhere.tags = [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:another' }] }];
+            elsewhere.tags = [
+                { tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:another' }] },
+                { tag: '👍', authors: [ALICE], applied: [{ did: 'did:cid:u1', author: ALICE, grant: 'did:cid:another' }] },
+            ];
             await responded(elsewhere);
 
             expect(await screen.findByRole('button', { name: 'Boost' })).toBeTruthy();
             expect(screen.getByRole('button', { name: 'Like' })).toBeTruthy();
-            for (const name of ['Undo boost', 'Remove rating', 'Unlike']) {
+            expect(screen.getByRole('button', { name: 'Thumb up' })).toBeTruthy();
+            for (const name of ['Undo boost', 'Undo thumb up', 'Unlike']) {
                 expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
             }
         });
@@ -1088,7 +1088,7 @@ describe('responding to a post', () => {
             await user.click(await screen.findByRole('button', { name: 'Undo boost' }));
 
             expect((await screen.findByRole('alert')).textContent).toContain('no grant to publish under');
-            expect(screen.getByText(/^2 boosts · /)).toBeTruthy();
+            expect(screen.getByText(/^2 boosts$/)).toBeTruthy();
             expect((await screen.findByRole('button', { name: 'Undo boost' }) as HTMLButtonElement).disabled).toBe(false);
         });
 
@@ -1122,63 +1122,61 @@ describe('responding to a post', () => {
         expect((screen.getByLabelText('Tag') as HTMLInputElement).value).toBe('');
     });
 
-    it('rates with a thumb, and changes the reader\'s rating when they have one', async () => {
+    it('puts a thumb up and a thumb down on the version shown as tags, and makes no rating', async () => {
         const { state, user } = await opened();
 
         await user.click(screen.getByRole('button', { name: 'Thumb up' }));
-        expect(state.published).toStrictEqual([{ kind: 'rating', ...about, rating: 1, min: 0, max: 1 }]);
-    });
-
-    it('edits the rating the reader already has, where a second would not count', async () => {
-        const made = services({ me: granted, timeline: [root] });
-        made.state.responses = { boosts: [], ratings: { ratings: [under(post('did:cid:myrating', ALICE, ''), 'did:cid:grant')], mean: 1 }, tags: [] };
-        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
-        render(<App api={made.api} />);
-        const user = userEvent.setup();
-
-        await user.click(await toOpen());
-        await screen.findByText(/rated 100% by 1/);
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Undo thumb up' }).hasAttribute('disabled')).toBe(false));
         await user.click(screen.getByRole('button', { name: 'Thumb down' }));
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Undo thumb down' }).hasAttribute('disabled')).toBe(false));
 
-        await waitFor(() => expect(made.state.edited).toStrictEqual([
-            { did: 'did:cid:myrating', object: { kind: 'rating', ...about, rating: 0, min: 0, max: 1 } },
-        ]));
-        expect(made.state.published).toStrictEqual([]);
+        expect(state.published).toStrictEqual([
+            { kind: 'tag', ...about, tag: '👍' },
+            { kind: 'tag', ...about, tag: '👎' },
+        ]);
+        expect(state.edited).toStrictEqual([]);
     });
 
-    it('makes a rating of its own when the reader\'s is one this service cannot change', async () => {
-        const made = services({ me: granted, timeline: [root] });
-        made.state.responses = { boosts: [], ratings: { ratings: [under(post('did:cid:elsewhere', ALICE, ''), 'did:cid:another-client')], mean: 1 }, tags: [] };
+    it('offers no thumb to a reader whose grant allows no tag, though it allows rating', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
-        render(<App api={made.api} />);
-        const user = userEvent.setup();
+        const { api } = services({ me: { ...granted, actions: ['memeplex:post', 'memeplex:rate'] }, timeline: [root] });
+        render(<App api={api} />);
 
-        await user.click(await toOpen());
-        await screen.findByText(/rated 100% by 1/);
-        await user.click(screen.getByRole('button', { name: 'Thumb down' }));
+        await userEvent.setup().click(await toOpen());
+        await screen.findByRole('button', { name: 'Boost' });
 
-        await waitFor(() => expect(made.state.published).toStrictEqual([{ kind: 'rating', ...about, rating: 0, min: 0, max: 1 }]));
-        expect(made.state.edited).toStrictEqual([]);
+        for (const name of ['Thumb up', 'Thumb down', 'Like']) {
+            expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
+        }
     });
 
-    it('changes the rating it has just made when the reader thinks again, before the indexer shows it', async () => {
+    it('shows nothing of the ratings the indexer has', async () => {
         const { state, user } = await opened();
 
-        await user.click(screen.getByRole('button', { name: 'Thumb up' }));
-        await waitFor(() => expect(screen.getByText(/rated 100% by 1/)).toBeTruthy());
-        await user.click(screen.getByRole('button', { name: 'Thumb down' }));
-
-        await waitFor(() => expect(state.edited).toStrictEqual([
-            { did: 'did:cid:new1', object: { kind: 'rating', ...about, rating: 0, min: 0, max: 1 } },
-        ]));
-        expect(state.published).toHaveLength(1);
-        // The first thumb is no longer what waits.
-        await screen.findByText(/rated 0% by 1/);
-        expect(screen.getByRole('button', { name: 'Remove rating' }).title).toBe('Waiting to be anchored');
-
-        state.responses = { boosts: [], ratings: { ratings: [{ ...under(post('did:cid:new1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:grant', ...about, rating: 0 } }], mean: 0 }, tags: [] };
+        state.responses = {
+            boosts: [post('did:cid:b1', BOB, '')],
+            ratings: { ratings: [under({ ...post('did:cid:r1', ALICE, ''), memeplex: { kind: 'rating', author: ALICE, ...about, rating: 1, min: 0, max: 1 } }, 'did:cid:grant')], mean: 1 },
+            tags: [],
+        } as unknown as Responses;
         await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Remove rating' }).title).toMatch(/^Anchored /));
+
+        await waitFor(() => expect(document.querySelector('.respond > p.muted')!.textContent).toBe('1 boost'));
+        expect(document.body.textContent).not.toMatch(/rat(ed|ing)/i);
+    });
+
+    it('lists no thumb among the other tags on the post', async () => {
+        const { state, user } = await opened();
+        const applied = (did: string) => [{ did, author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }];
+
+        state.responses = {
+            boosts: [],
+            tags: [{ tag: '👍', authors: [ALICE], applied: applied('did:cid:u1') }, { tag: '👎', authors: [ALICE], applied: applied('did:cid:d1') }, { tag: 'zk', authors: [ALICE], applied: applied('did:cid:t1') }],
+        } as unknown as Responses;
+        await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
+
+        expect(await screen.findByRole('button', { name: 'Undo thumb up' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Undo thumb down' })).toBeTruthy();
+        expect(screen.getAllByRole('button', { name: /^Remove tag/ }).map(each => each.textContent)).toStrictEqual(['Remove tag zk']);
     });
 
     it('keeps a tag the service refused, for the reader to try again', async () => {
@@ -1203,20 +1201,8 @@ describe('responding to a post', () => {
         expect((await screen.findByRole('alert')).textContent).toBe('the index is still being built');
 
         await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
-        await screen.findByText(/0 boosts · no ratings/);
+        await screen.findByText(/^0 boosts$/);
         expect(screen.queryByRole('alert')).toBeNull();
-    });
-
-    it('takes no thumb until it knows whether the reader has a rating', async () => {
-        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
-        const { api } = services({ me: granted, timeline: [root] });
-        vi.mocked(api.responses).mockReturnValue(new Promise(() => undefined));
-        render(<App api={api} />);
-
-        await userEvent.setup().click(await toOpen());
-
-        expect((await screen.findByRole('button', { name: 'Thumb up' }) as HTMLButtonElement).disabled).toBe(true);
-        expect((screen.getByRole('button', { name: 'Boost' }) as HTMLButtonElement).disabled).toBe(false);
     });
 
     it('stops saying a response is waiting once the indexer shows it', async () => {
@@ -1226,7 +1212,7 @@ describe('responding to a post', () => {
         await user.click(screen.getByRole('button', { name: 'Like' }));
         await waitFor(() => expect(screen.getByRole('button', { name: 'Unlike' }).title).toBe('Waiting to be anchored'));
 
-        state.responses = { boosts: [{ ...under(post('did:cid:new1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', ...about } }], ratings: { ratings: [] }, tags: [] };
+        state.responses = { boosts: [{ ...under(post('did:cid:new1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', ...about } }], tags: [] };
         await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
 
         await waitFor(() => expect(screen.getByRole('button', { name: 'Undo boost' }).title).toMatch(/^Anchored /));
@@ -1255,7 +1241,7 @@ describe('responding to a post', () => {
         render(<App api={api} />);
 
         await userEvent.setup().click(await toOpen());
-        await screen.findByText(/0 boosts · no ratings/);
+        await screen.findByText(/^0 boosts$/);
 
         expect(screen.queryByRole('button', { name: 'Boost' })).toBeNull();
     });
@@ -1311,7 +1297,69 @@ describe('responding to a post', () => {
             quiet();
         });
 
-        it('applies and counts a tag, a rating and a boost when each is made', async () => {
+        it('shows each thumb as done and counted when it is pressed, and takes it back at once by its DID', async () => {
+            const { api, state, user } = await opened();
+
+            for (const [thumb, offered, done, did] of [['👍', 'Thumb up', 'Undo thumb up', 'did:cid:new1'], ['👎', 'Thumb down', 'Undo thumb down', 'did:cid:new2']]) {
+                const answer = holding(api, state);
+
+                await user.click(button(offered));
+                expect(button(done).getAttribute('aria-pressed')).toBe('true');
+                expect(button(done).title).toBe('Waiting to be anchored');
+                expect(summary()).toContain(`${thumb} 1`);
+                expect(button(done).disabled).toBe(true);
+
+                await answer();
+                await waitFor(() => expect(button(done).disabled).toBe(false));
+                expect(button(done).title).toBe('Waiting to be anchored');
+
+                await user.click(button(done));
+                expect(summary()).not.toContain(thumb);
+                await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith(did));
+                expect(screen.queryByRole('button', { name: done })).toBeNull();
+                expect(button(offered).title).toBe('');
+            }
+            quiet();
+        });
+
+        it('lets the reader put a thumb up, a thumb down and a like on one post, and take one back leaving the others', async () => {
+            const { api, user } = await opened();
+
+            await user.click(button('Thumb up'));
+            await waitFor(() => expect(button('Undo thumb up').disabled).toBe(false));
+            await user.click(button('Thumb down'));
+            await waitFor(() => expect(button('Undo thumb down').disabled).toBe(false));
+            await user.click(button('Like'));
+            await waitFor(() => expect(button('Unlike').disabled).toBe(false));
+            expect(summary()).toBe('0 boosts · 👍 1 · 👎 1 · ❤️ 1');
+
+            await user.click(button('Undo thumb down'));
+            await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:new2'));
+            expect(api.withdraw).toHaveBeenCalledTimes(1);
+            expect(summary()).toBe('0 boosts · 👍 1 · ❤️ 1');
+            expect(button('Thumb down')).toBeTruthy();
+            expect(button('Undo thumb up').title).toBe('Waiting to be anchored');
+            expect(button('Unlike').title).toBe('Waiting to be anchored');
+        });
+
+        it('drops a rating kept as waiting in this browser, and asks nothing of it', async () => {
+            localStorage.setItem(KEY, JSON.stringify([
+                { target: 'did:cid:1', did: 'did:cid:r1', version: 'op-did:cid:1', what: 'Your thumb up', rating: 1 },
+                { target: 'did:cid:1', did: 'did:cid:t5', version: 'op-did:cid:1', what: 'Your tag zk', tag: 'zk' },
+            ]));
+            const { api, user } = await opened();
+
+            expect((await screen.findByRole('button', { name: 'Remove tag zk' })).title).toBe('Waiting to be anchored');
+            await waitFor(() => expect(api.state).toHaveBeenCalledWith('did:cid:t5'));
+            expect(api.state).not.toHaveBeenCalledWith('did:cid:r1');
+            expect(document.body.textContent).not.toMatch(/rat(ed|ing)/i);
+
+            await user.click(button('Like'));
+            await waitFor(() => expect(button('Unlike').disabled).toBe(false));
+            expect(JSON.parse(localStorage.getItem(KEY)!).map((each: { did: string }) => each.did)).toStrictEqual(['did:cid:t5', 'did:cid:new1']);
+        });
+
+        it('applies and counts a tag, a thumb and a boost when each is made', async () => {
             const { user } = await opened();
 
             await user.type(screen.getByLabelText('Tag'), 'zk');
@@ -1320,8 +1368,8 @@ describe('responding to a post', () => {
             expect(summary()).toContain('zk 1');
 
             await user.click(button('Thumb up'));
-            expect((await screen.findByRole('button', { name: 'Remove rating' })).title).toBe('Waiting to be anchored');
-            expect(summary()).toContain('rated 100% by 1');
+            expect((await screen.findByRole('button', { name: 'Undo thumb up' })).title).toBe('Waiting to be anchored');
+            expect(summary()).toContain('👍 1');
 
             await user.click(button('Boost'));
             expect((await screen.findByRole('button', { name: 'Undo boost' })).title).toBe('Waiting to be anchored');
@@ -1331,7 +1379,7 @@ describe('responding to a post', () => {
 
         it('empties the heart at once when a like the indexer shows is taken back', async () => {
             const { api, user } = await openedWith({
-                boosts: [], ratings: { ratings: [] },
+                boosts: [],
                 tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }],
             });
             let release!: () => void;
@@ -1373,32 +1421,26 @@ describe('responding to a post', () => {
         });
 
         it('says when what the reader made was anchored, once the indexer shows it', async () => {
-            const { state, user } = await openedWith({ boosts: [mine], ratings: { ratings: [] }, tags: [] });
+            const { state, user } = await openedWith({ boosts: [mine], tags: [] });
 
             expect(button('Undo boost').title).toBe(`Anchored ${new Date('2026-11-21T12:00:00Z').toLocaleString()}`);
 
-            await user.click(button('Thumb up'));
-            await waitFor(() => expect(button('Remove rating').title).toBe('Waiting to be anchored'));
             state.responses = {
                 ...state.responses,
-                ratings: {
-                    ratings: [{
-                        ...under(post('did:cid:new1', ALICE, ''), 'did:cid:grant'),
-                        current: 1,
-                        versions: [
-                            { opid: 'bafyone', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
-                            { opid: 'bafytwo', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T08:30:00Z' } },
-                        ],
-                        memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:grant', ...about, rating: 1, min: 0, max: 1 },
-                    }],
-                    mean: 1,
-                },
+                boosts: [{
+                    ...mine,
+                    current: 1,
+                    versions: [
+                        { opid: 'bafyone', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                        { opid: 'bafytwo', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T08:30:00Z' } },
+                    ],
+                }],
             };
             await user.click(button('Refresh counts'));
-            await waitFor(() => expect(button('Remove rating').title).toBe(`Anchored ${new Date('2026-11-22T08:30:00Z').toLocaleString()}`));
+            await waitFor(() => expect(button('Undo boost').title).toBe(`Anchored ${new Date('2026-11-22T08:30:00Z').toLocaleString()}`));
         });
 
-        it('takes back a like, a tag, a rating and a boost that wait, by the DID the service gave each', async () => {
+        it('takes back a like, a tag, a thumb and a boost that wait, by the DID the service gave each', async () => {
             const { api, user } = await opened();
 
             await user.click(button('Like'));
@@ -1416,14 +1458,15 @@ describe('responding to a post', () => {
             expect(summary()).not.toContain('zk');
 
             await user.click(button('Thumb up'));
-            await user.click(await screen.findByRole('button', { name: 'Remove rating' }));
+            await waitFor(() => expect(button('Undo thumb up').disabled).toBe(false));
+            await user.click(button('Undo thumb up'));
             await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:new3'));
-            expect(summary()).toContain('no ratings');
+            expect(summary()).not.toContain('👍');
 
             await user.click(button('Boost'));
             await user.click(await screen.findByRole('button', { name: 'Undo boost' }));
             await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:new4'));
-            expect(summary()).toMatch(/^0 boosts · /);
+            expect(summary()).toBe('0 boosts');
             expect(button('Boost').disabled).toBe(false);
         });
 
@@ -1480,36 +1523,6 @@ describe('responding to a post', () => {
             expect(summary()).not.toContain('❤️');
         });
 
-        it('counts a rating with bounds as large as a number goes when the reader replaces it', async () => {
-            const huge = { ...post('did:cid:r9', ALICE, ''), memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:another', ...about, rating: Number.MAX_VALUE, min: -Number.MAX_VALUE, max: Number.MAX_VALUE } };
-            const { user } = await openedWith({ boosts: [], ratings: { ratings: [huge], mean: 1 }, tags: [] });
-
-            await user.click(button('Thumb down'));
-            await waitFor(() => expect(summary()).toContain('rated 0% by 1'));
-        });
-
-        it('keeps an edit of a rating waiting until the indexer shows it of the version it was made on', async () => {
-            const two = { ...root, current: 1, versions: [...root.versions, { opid: 'op-two', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } }] };
-            const rated = (version: string) => ({ ...under(post('did:cid:r1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:grant', target: 'did:cid:1', targetVersion: version, rating: 1, min: 0, max: 1 } });
-            const { api, state, user } = await opened({ timeline: [two] });
-
-            state.responses = { boosts: [], ratings: { ratings: [rated('op-did:cid:1')], mean: 1 }, tags: [] };
-            await user.click(button('Refresh counts'));
-            await waitFor(() => expect(button('Remove rating').title).toMatch(/^Anchored /));
-            await user.click(button('Thumb up'));
-            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject([{ did: 'did:cid:r1', rating: 1, version: 'op-two' }]));
-
-            // The indexer still shows the rating of the version before.
-            await user.click(button('Refresh counts'));
-            await waitFor(() => expect(api.responses).toHaveBeenCalledTimes(3));
-            expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1);
-            expect(button('Remove rating').title).toBe('Waiting to be anchored');
-
-            state.responses = { ...state.responses, ratings: { ratings: [rated('op-two')], mean: 1 } };
-            await user.click(button('Refresh counts'));
-            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
-        });
-
         it('puts away a coauthor tag the indexer shows on what is no paper', async () => {
             const { state, user } = await opened();
 
@@ -1523,24 +1536,9 @@ describe('responding to a post', () => {
             expect(button('Remove tag coauthor').title).toBe('');
         });
 
-        it('puts the reader\'s rating back as it was, and says so, when its edit is anchored and not attributed', async () => {
-            const rating = { ...under(post('did:cid:r1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'rating', author: ALICE, grant: 'did:cid:grant', ...about, rating: 1, min: 0, max: 1 } };
-            const { state, user } = await openedWith({ boosts: [], ratings: { ratings: [rating], mean: 1 }, tags: [] });
-
-            await user.click(button('Thumb down'));
-            await waitFor(() => expect(summary()).toContain('rated 0% by 1'));
-
-            // Its grant had ended when the edit was anchored.
-            state.known['did:cid:r1'] = { ...rating, versions: [...rating.versions, { opid: 'op-edit', type: 'update', outcome: 'unattributed' }] };
-            await user.click(button('Refresh counts'));
-            expect((await screen.findByRole('alert')).textContent).toContain('Your thumb down was not published');
-            expect(summary()).toContain('rated 100% by 1');
-            expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]);
-        });
-
         it('shows a response again, and says it was not taken back, when its withdrawal is anchored and not attributed', async () => {
             const { state, user } = await openedWith({
-                boosts: [], ratings: { ratings: [] },
+                boosts: [],
                 tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }],
             });
 
@@ -1557,7 +1555,7 @@ describe('responding to a post', () => {
 
         it('follows what another page of the reader does', async () => {
             await openedWith({
-                boosts: [], ratings: { ratings: [] },
+                boosts: [],
                 tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }],
             });
             const another = (entries: unknown[]) => {
@@ -1599,28 +1597,14 @@ describe('a grant that allows some kinds', () => {
         expect(screen.queryByLabelText('Post')).toBeNull();
 
         await user.click(open);
-        await screen.findByText(/0 boosts · no ratings/);
+        await screen.findByText(/^0 boosts$/);
 
         expect(screen.getByLabelText('Reply')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Like' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Add tag' })).toBeTruthy();
         expect(screen.queryByRole('button', { name: 'Boost' })).toBeNull();
-        expect(screen.queryByRole('button', { name: 'Thumb up' })).toBeNull();
-    });
-
-    it('still lets the reader change a rating they made before their grant was narrowed', async () => {
-        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
-        const made = services({ me: { ...granted, actions: ['memeplex:post'] }, timeline: [root] });
-        made.state.responses = { boosts: [], ratings: { ratings: [under(post('did:cid:myrating', ALICE, ''), 'did:cid:grant')], mean: 1 }, tags: [] };
-        render(<App api={made.api} />);
-        const user = userEvent.setup();
-
-        await user.click(await toOpen());
-        await user.click(await screen.findByRole('button', { name: 'Thumb down' }));
-
-        await waitFor(() => expect(made.state.edited).toHaveLength(1));
-        expect(made.state.edited[0].did).toBe('did:cid:myrating');
-        expect(made.state.published).toStrictEqual([]);
+        expect(screen.getByRole('button', { name: 'Thumb up' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Thumb down' })).toBeTruthy();
     });
 
     it('offers everything when the grant names no actions', async () => {
@@ -3874,7 +3858,7 @@ describe('a paper', () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api, state } = services({ me: granted, timeline: [paper()] });
         state.coauthors['did:cid:9'] = [{ did: ALICE, status: 'confirmed' }];
-        state.responses = { boosts: [], ratings: { ratings: [] }, tags: [{ tag: 'coauthor', authors: [ALICE], applied: [{ did: 'did:cid:c1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:9' }] }] };
+        state.responses = { boosts: [], tags: [{ tag: 'coauthor', authors: [ALICE], applied: [{ did: 'did:cid:c1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:9' }] }] };
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -4175,10 +4159,6 @@ describe('the earlier versions of a post', () => {
         ]);
         services_.state.responses = {
             boosts: [made('did:cid:b1', 'v1', {}), made('did:cid:b3', 'v3', {})],
-            ratings: {
-                ratings: [made('did:cid:g1', 'v1', { kind: 'rating', rating: 1, min: 0, max: 1 }), made('did:cid:g3', 'v3', { kind: 'rating', rating: 0, min: 0, max: 1 })],
-                mean: 0.5,
-            },
             tags: [
                 { tag: 'draft', authors: [ALICE], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'v1' }] },
                 { tag: 'final', authors: [ALICE], applied: [{ did: 'did:cid:t3', author: ALICE, grant: 'did:cid:grant', version: 'v3' }] },
@@ -4196,7 +4176,6 @@ describe('the earlier versions of a post', () => {
     it('are what was made of the post at one of them, of all that was made of it', () => {
         const all: Responses = {
             boosts: [made('did:cid:b1', 'v1', {}), made('did:cid:b3', 'v3', {})],
-            ratings: { ratings: [made('did:cid:g1', 'v1', { kind: 'rating', rating: 4, min: 1, max: 5 }), made('did:cid:g3', 'v3', { kind: 'rating', rating: 0, min: 0, max: 1 })], mean: 0.375 },
             tags: [
                 { tag: 'a', authors: [ALICE, BOB], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'g', version: 'v1' }, { did: 'did:cid:t2', author: BOB, grant: 'g', version: 'v3' }] },
                 { tag: 'b', authors: [ALICE], applied: [{ did: 'did:cid:t3', author: ALICE, grant: 'g', version: 'v3' }] },
@@ -4207,10 +4186,8 @@ describe('the earlier versions of a post', () => {
         const first = responsesAt(all, 'v1');
 
         expect(first.boosts.map(each => each.did)).toStrictEqual(['did:cid:b1']);
-        expect(first.ratings.ratings.map(each => each.did)).toStrictEqual(['did:cid:g1']);
-        expect(first.ratings.mean).toBe(0.75);
         expect(first.tags).toStrictEqual([{ tag: 'a', authors: [ALICE], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'g', version: 'v1' }] }]);
-        expect(responsesAt(all, 'v2')).toStrictEqual({ boosts: [], ratings: { ratings: [] }, tags: [] });
+        expect(responsesAt(all, 'v2')).toStrictEqual({ boosts: [], tags: [] });
     });
 
     it('are offered for a post that was edited, each that was published and none that was not', async () => {
@@ -4223,7 +4200,7 @@ describe('the earlier versions of a post', () => {
         expect((screen.getByLabelText('Version') as HTMLSelectElement).value).toBe('v3');
     });
 
-    it('show the post as it was, with the replies, ratings and tags made on that version and no others', async () => {
+    it('show the post as it was, with the replies, boosts and tags made on that version and no others', async () => {
         const { api, user } = await opened();
 
         await user.selectOptions(screen.getByLabelText('Version'), 'v1');
@@ -4237,7 +4214,7 @@ describe('the earlier versions of a post', () => {
         expect(screen.queryByText('To the second.')).toBeNull();
         expect(screen.queryByText('To the latest.')).toBeNull();
         // What was made of it then.
-        expect(await screen.findByText(/1 boost · rated 100% by 1/)).toBeTruthy();
+        expect(await screen.findByText(/^1 boost$/)).toBeTruthy();
         expect(screen.getByText(/draft 1/)).toBeTruthy();
         expect(screen.queryByText(/final/)).toBeNull();
         // Nothing is made of an earlier version from here, and nothing of it is changed.
@@ -4250,7 +4227,7 @@ describe('the earlier versions of a post', () => {
         expect(await screen.findByText('As it was next.')).toBeTruthy();
         expect(screen.getByText('To the second.')).toBeTruthy();
         expect(screen.queryByText('To the first.')).toBeNull();
-        expect(await screen.findByText(/0 boosts · no ratings/)).toBeTruthy();
+        expect(await screen.findByText(/^0 boosts$/)).toBeTruthy();
 
         await user.click(screen.getByRole('button', { name: 'Latest version' }));
         expect(await screen.findByText('As it is.')).toBeTruthy();
@@ -4263,7 +4240,7 @@ describe('the earlier versions of a post', () => {
 
         // An edit puts nothing out of sight: every answer, and all that was made of the post.
         expect(only.checked).toBe(false);
-        expect(await screen.findByText(/2 boosts · rated 50% by 2/)).toBeTruthy();
+        expect(await screen.findByText(/^2 boosts$/)).toBeTruthy();
         for (const text of ['To the first.', 'To that answer.', 'To the second.', 'To the latest.']) {
             expect([text, seen(text)]).toStrictEqual([text, [expect.anything()]]);
         }
@@ -4271,8 +4248,8 @@ describe('the earlier versions of a post', () => {
 
         await user.click(only);
 
-        // What was made of the latest, and no other: its one answer, boost, rating and tag.
-        expect(await screen.findByText(/1 boost · rated 0% by 1/)).toBeTruthy();
+        // What was made of the latest, and no other: its one answer, boost and tag.
+        expect(await screen.findByText(/^1 boost$/)).toBeTruthy();
         expect(seen('To the latest.')).toHaveLength(1);
         for (const text of ['To the first.', 'To that answer.', 'To the second.']) {
             expect([text, seen(text)]).toStrictEqual([text, []]);
@@ -4286,30 +4263,31 @@ describe('the earlier versions of a post', () => {
         expect(screen.getByRole('button', { name: 'Boost' })).toBeTruthy();
 
         await user.click(only);
-        expect(await screen.findByText(/2 boosts · rated 50% by 2/)).toBeTruthy();
+        expect(await screen.findByText(/^2 boosts$/)).toBeTruthy();
         expect(seen('To the first.')).toHaveLength(1);
     });
 
-    it('leave what the reader made of an earlier one theirs to change, though only the latest\'s are counted', async () => {
-        const { api, state, user } = await opened();
+    it('leave what the reader made of an earlier one theirs to take back, though only the latest\'s are counted', async () => {
+        const { state, user } = await opened();
         const mine = (did: string, version: string, more: Record<string, unknown>) => under(made(did, version, more), 'did:cid:grant');
 
-        // The reader rated, boosted and tagged the first version.
+        // The reader boosted, tagged and put a thumb up on the first version.
         state.responses = {
             boosts: [mine('did:cid:b1', 'v1', {})],
-            ratings: { ratings: [mine('did:cid:g1', 'v1', { kind: 'rating', rating: 1, min: 0, max: 1 })], mean: 1 },
-            tags: [{ tag: 'draft', authors: [ALICE], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'v1' }] }],
+            tags: [
+                { tag: 'draft', authors: [ALICE], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'v1' }] },
+                { tag: '👍', authors: [ALICE], applied: [{ did: 'did:cid:g1', author: ALICE, grant: 'did:cid:grant', version: 'v1' }] },
+            ],
         };
         await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
         await screen.findByRole('button', { name: 'Undo boost' });
 
         await user.click(screen.getByLabelText('Only responses to this version'));
         // None of it is of the latest, so none is counted.
-        expect(await screen.findByText(/0 boosts · no ratings/)).toBeTruthy();
-        // It is still theirs: a thumb changes their rating and makes no second, and the rest is theirs to take back.
-        await user.click(screen.getByRole('button', { name: 'Thumb down' }));
-        await waitFor(() => expect(api.edit).toHaveBeenCalledWith('did:cid:g1', expect.objectContaining({ kind: 'rating', rating: 0 })));
-        expect(state.published).toHaveLength(0);
+        expect(await screen.findByText(/^0 boosts$/)).toBeTruthy();
+        expect(screen.queryByText(/👍 1/)).toBeNull();
+        // It is still theirs to take back.
+        expect(screen.getByRole('button', { name: 'Undo thumb up' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Undo boost' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Remove tag draft' })).toBeTruthy();
         expect(screen.queryByRole('button', { name: 'Boost' })).toBeNull();
@@ -4329,7 +4307,7 @@ describe('the earlier versions of a post', () => {
 
         // The post as it was, with every answer: one to another version says so.
         expect(seen('As it was first.')).toHaveLength(1);
-        expect(await screen.findByText(/2 boosts · rated 50% by 2/)).toBeTruthy();
+        expect(await screen.findByText(/^2 boosts$/)).toBeTruthy();
         const later = seen('To the latest.')[0].closest('article')!.parentElement!;
 
         expect(within(later).getByText(/This answered another version/)).toBeTruthy();
@@ -4390,22 +4368,21 @@ describe('the earlier versions of a post', () => {
     });
 
     it('keep what the reader made of the latest while an earlier one is looked at', async () => {
-        const { api, state, user } = await opened();
+        const { state, user } = await opened();
 
-        // A rating of the latest, which waits to be anchored.
+        // A thumb up on the latest, which waits to be anchored.
         await user.click(await screen.findByRole('button', { name: 'Thumb up' }));
         await waitFor(() => expect(state.published).toHaveLength(1));
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Remove rating' }).title).toBe('Waiting to be anchored'));
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Undo thumb up' }).title).toBe('Waiting to be anchored'));
 
         await user.selectOptions(screen.getByLabelText('Version'), 'v1');
         await screen.findByText('As it was first.');
         await user.click(screen.getByRole('button', { name: 'Latest version' }));
         await screen.findByText('As it is.');
 
-        // It is still the reader's rating: another thumb changes it, and makes no second.
-        expect(screen.getByRole('button', { name: 'Remove rating' }).title).toBe('Waiting to be anchored');
-        await user.click(screen.getByRole('button', { name: 'Thumb down' }));
-        await waitFor(() => expect(api.edit).toHaveBeenCalledWith('did:cid:new1', expect.objectContaining({ kind: 'rating', rating: 0 })));
+        // It is still the reader's thumb up, and is not offered again.
+        expect(screen.getByRole('button', { name: 'Undo thumb up' }).title).toBe('Waiting to be anchored');
+        expect(screen.queryByRole('button', { name: 'Thumb up' })).toBeNull();
         expect(state.published).toHaveLength(1);
     });
 
@@ -5131,7 +5108,7 @@ describe('a visitor, who has not signed in', () => {
         const { api, state } = services({ timeline: both() });
         state.known['did:cid:2'] = post('did:cid:2', BOB, 'From Bob.');
         state.people[BOB] = { name: 'Bob B.' };
-        state.responses = { boosts: [{ author: ALICE, did: 'did:cid:b' }], ratings: { ratings: [] }, tags: [] } as never;
+        state.responses = { boosts: [{ author: ALICE, did: 'did:cid:b' }], tags: [] } as never;
         at('p/did:cid:2');
         render(<App api={api} />);
 
@@ -5319,6 +5296,16 @@ describe('the services\' client', () => {
 
         expect(await api.publish({ kind: 'post', text: 'x' })).toBe('did:cid:new');
         expect(asked[0].init).toMatchObject({ method: 'POST', credentials: 'same-origin', body: '{"kind":"post","text":"x"}', headers: { 'Content-Type': 'application/json' } });
+    });
+
+    it('reads an object\'s boosts and tags from the indexer, and not its ratings', async () => {
+        const { api, asked } = answering({
+            'GET /memeplex/api/v1/boosts/did%3Acid%3A1': { status: 200, body: [] },
+            'GET /memeplex/api/v1/tags/did%3Acid%3A1': { status: 200, body: [{ tag: '👍', authors: [ALICE] }] },
+        });
+
+        expect(await api.responses('did:cid:1')).toStrictEqual({ boosts: [], tags: [{ tag: '👍', authors: [ALICE] }] });
+        expect(asked.map(each => each.url).sort()).toStrictEqual(['/memeplex/api/v1/boosts/did%3Acid%3A1', '/memeplex/api/v1/tags/did%3Acid%3A1']);
     });
 
     it('reads an object\'s last version from the node, anchored or not', async () => {
