@@ -2400,13 +2400,19 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             // since the edit was made, and only the node still knows of it.
             const own = (each: Publication) => each.did !== undefined && each.memeplex?.author === me.did && each.state === 'published';
             const last = (each: Publication) => api.unanchored(each.did!).catch(() => undefined);
-            const [thread, latest, mineLast, waits] = await Promise.all([
+            // What waits is shown beside the thread and is no part of it: the
+            // thread is not kept waiting for it, and where the indexer cannot
+            // say, nothing is.
+            api.awaitingReplies(opened.did!).catch(() => []).then(waits => {
+                if (asked === reads.current) {
+                    setEarly(waits);
+                }
+            });
+
+            const [thread, latest, mineLast] = await Promise.all([
                 api.thread(opened.did!),
                 api.publication(opened.did!),
                 own(opened) ? last(opened) : undefined,
-                // What waits is shown beside the thread and is no part of it:
-                // where the indexer cannot say, nothing is.
-                api.awaitingReplies(opened.did!).catch(() => []),
             ]);
 
             // The reader's own replies are read apart, each for itself, so
@@ -2428,7 +2434,6 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
                 onRead?.(thread.flatMap(each => each.publication.did ?? []));
                 setReplies(thread);
-                setEarly(waits);
                 if (latest) {
                     setRoot(latest);
                     setEdited(of => (of !== undefined && versionKey(latest) !== of ? undefined : of));
@@ -2458,8 +2463,16 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // The replies of others that wait, each to be shown after what it answers,
     // and with `version` only those that answer that version of it.
     const unanchored = early.filter(each => !shown.has(each.did) && !kept.some(mine => mine.did === each.did));
-    const waitingFor = (did: string | undefined, depth: number, version?: string | null) => unanchored
-        .filter(each => each.memeplex.target === did && (!version || each.memeplex.targetVersion === version))
+    const waitingOn = new Map<string, Awaiting[]>();
+
+    for (const each of unanchored) {
+        const target = String(each.memeplex.target);
+
+        waitingOn.set(target, [...waitingOn.get(target) ?? [], each]);
+    }
+
+    const waitingFor = (did: string | undefined, depth: number, version?: string | null) => (waitingOn.get(did ?? '') ?? [])
+        .filter(each => !version || each.memeplex.targetVersion === version)
         .map(each => (
             <div key={each.did} style={{ marginLeft: `${Math.min(depth, 6)}rem` }}>
                 <Unanchored api={api} awaiting={each} />
@@ -2690,12 +2703,16 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
             // listed apart. A reader's timeline is all but the replies.
             const kinds = author ? [listing === 'replies' ? 'reply' : listing === 'papers' ? 'paper' : 'post'] : ['post', 'paper'];
             const titled = author && (listing === 'posts' || listing === 'articles') ? [listing === 'articles'] : [];
-            const [page, waits] = await Promise.all([
-                api.timeline(authors, older?.from ?? 0, kinds, ...titled),
-                // What waits is shown beside the timeline and is no part of it:
-                // where the indexer cannot say, nothing is.
-                api.awaiting(authors, kinds, ...titled).catch(() => []),
-            ]);
+            // What waits is shown beside the timeline and is no part of it:
+            // the timeline is not kept waiting for it, and where the indexer
+            // cannot say, nothing is.
+            api.awaiting(authors, kinds, ...titled).catch(() => []).then(waits => {
+                if (mine === reads.current) {
+                    setOthers(waits);
+                }
+            });
+
+            const page = await api.timeline(authors, older?.from ?? 0, kinds, ...titled);
 
             if (mine !== reads.current) {
                 return;
@@ -2706,7 +2723,6 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
             const shown = new Set(read.map(each => each.did));
 
             setTimeline(read);
-            setOthers(waits);
             if (!older) {
                 setRefreshes(count => count + 1);
             }

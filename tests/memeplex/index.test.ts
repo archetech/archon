@@ -370,6 +370,20 @@ describe('objects awaiting their anchor', () => {
         expect(awaited(before.awaiting([alice.did], NOW))).toContain(waits.afterRevoked);
     });
 
+    it('lists nothing under a grant that has a change not anchored yet', () => {
+        const index = filled();
+        const history = latest(aliceGrant.did);
+        const change = { ...history[history.length - 1], didDocumentMetadata: { versionId: 'bafkrei-change' } };
+
+        expect(awaited(index.awaiting([alice.did], NOW))).toContain(pending);
+
+        index.put(aliceGrant.did, [...history, change]);
+        expect(index.awaiting([alice.did], NOW)).toStrictEqual([]);
+
+        index.put(aliceGrant.did, history);
+        expect(awaited(index.awaiting([alice.did], NOW))).toContain(pending);
+    });
+
     it('lists the kinds a timeline holds and no others, a boost being a post', () => {
         const index = filled();
 

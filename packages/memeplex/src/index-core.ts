@@ -185,8 +185,9 @@ export class MemeplexIndex {
     }
 
     // The pending objects filed under a key that are awaiting at `now`: whose
-    // grant is anchored and would permit creating their kind in a block mined
-    // then, so that one under a grant revoked, expired or narrowed since is not.
+    // grant is anchored, has no change waiting to be, and would permit creating
+    // their kind in a block mined then, so that one under a grant revoked,
+    // expired or narrowed since is not.
     // `grants` holds the grants read for one view.
     private awaitingUnder(index: Map<string, Set<string>>, key: string, now: number, grants: Map<string, Grant>): Awaiting[] {
         const time = new Date(now).toISOString();
@@ -197,7 +198,10 @@ export class MemeplexIndex {
 
             grants.set(memeplex?.grant, grant);
 
-            return grant.status === 'valid' && authorityAt(grant, { block: Number.MAX_SAFE_INTEGER, time }, memeplex.kind) === 'permitted'
+            // A change to the grant that is not anchored yet may end or narrow it
+            // before the object is anchored, so nothing is shown under one.
+            return grant.status === 'valid' && grant.pending === 0
+                && authorityAt(grant, { block: Number.MAX_SAFE_INTEGER, time }, memeplex.kind) === 'permitted'
                 ? [{ did, memeplex, registry: grant.registry }]
                 : [];
         });

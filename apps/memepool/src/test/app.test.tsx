@@ -2308,6 +2308,20 @@ describe('what others published that waits to be anchored', () => {
         expect(document.querySelector('article.waiting')).toBeNull();
     });
 
+    it('shows the timeline without waiting to hear what waits', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        let said!: (waits: Awaiting[]) => void;
+        vi.mocked(api.awaiting).mockReturnValue(new Promise(resolve => { said = resolve; }));
+        render(<App api={api} />);
+
+        expect(await screen.findByText('Anchored.')).toBeTruthy();
+        expect(document.querySelector('article.waiting')).toBeNull();
+
+        await act(async () => { said([waits('did:cid:w1', BOB, { kind: 'post', text: 'Said late.' })]); });
+        expect(await cardOf('Said late.')).toBeTruthy();
+    });
+
     it('shows a reply that waits after what it answers, one level below it', async () => {
         const { api, state } = services({ me: granted });
         reading(state);
@@ -2345,6 +2359,22 @@ describe('what others published that waits to be anchored', () => {
         expect(await screen.findByText('An answer.')).toBeTruthy();
         await act(async () => {});
         expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('shows a thread without waiting to hear what replies wait', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        vi.mocked(api.thread).mockResolvedValue([{ publication: post('did:cid:r1', BOB, 'An answer.'), depth: 1 }]);
+        let said!: (waits: Awaiting[]) => void;
+        vi.mocked(api.awaitingReplies).mockReturnValue(new Promise(resolve => { said = resolve; }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        expect(await screen.findByText('An answer.')).toBeTruthy();
+
+        await act(async () => { said([waits('did:cid:wa', ALICE, { kind: 'reply', target: 'did:cid:1', targetVersion: 'op-did:cid:1', text: 'Said late.' })]); });
+        expect(await cardOf('Said late.')).toBeTruthy();
     });
 
     it('is shown to a visitor, in a thread and among an author\'s posts', async () => {
