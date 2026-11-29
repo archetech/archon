@@ -2467,8 +2467,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
     for (const each of unanchored) {
         const target = String(each.memeplex.target);
+        const group = waitingOn.get(target) ?? [];
 
-        waitingOn.set(target, [...waitingOn.get(target) ?? [], each]);
+        group.push(each);
+        waitingOn.set(target, group);
     }
 
     const waitingFor = (did: string | undefined, depth: number, version?: string | null) => (waitingOn.get(did ?? '') ?? [])
@@ -2661,7 +2663,8 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
     const [follows, setFollows] = useState<string[]>(readFollows);
     const [timeline, setTimeline] = useState<Publication[] | null>(null);
     // What the authors of the list created that awaits its anchor, read with it.
-    const [others, setOthers] = useState<Awaiting[]>([]);
+    // They are kept with the list they were read for, and shown with no other.
+    const [others, setOthers] = useState<{ of: string; waits: Awaiting[] }>({ of: '', waits: [] });
     // How many publications the indexer has given, which is where its next page
     // starts, and how many it has in all. Neither is the number shown: a
     // publication that arrives between two reads is given twice and shown once.
@@ -2687,13 +2690,14 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
     // Reads the timeline from its start, or the page after what has been given.
     // A read that another has followed, or that the reader's follows have
     // changed under, is dropped: its answer is to a question no longer asked.
+    const listKey = JSON.stringify([author ?? null, listing, author ? [] : follows]);
     const loadTimeline = useCallback(async (older?: { shown: Publication[]; from: number }) => {
         const mine = reads.current += 1;
 
         // A visitor has no timeline: they follow nobody the service knows of.
         if (visitor && !author) {
             setTimeline([]);
-            setOthers([]);
+            setOthers({ of: listKey, waits: [] });
             return;
         }
 
@@ -2708,7 +2712,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
             // cannot say, nothing is.
             api.awaiting(authors, kinds, ...titled).catch(() => []).then(waits => {
                 if (mine === reads.current) {
-                    setOthers(waits);
+                    setOthers({ of: listKey, waits });
                 }
             });
 
@@ -2737,7 +2741,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
                 setError(message(failure));
             }
         }
-    }, [api, me.did, visitor, follows, author, listing]);
+    }, [api, me.did, visitor, follows, author, listing, listKey]);
 
     useEffect(() => {
         loadTimeline();
@@ -2937,7 +2941,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
     // What others created that waits, below what the reader keeps and none of
     // it twice: not what the list shows, nor what the reader keeps of their own.
     const listed = new Set(timeline?.map(each => each.did));
-    const unanchored = timeline === null ? [] : others.filter(each => !listed.has(each.did) && !pending.some(mine => mine.did === each.did));
+    const unanchored = timeline === null || others.of !== listKey ? [] : others.waits.filter(each => !listed.has(each.did) && !pending.some(mine => mine.did === each.did));
 
     // What each of the reader's own posts in the list says in an edit that
     // waits, as the node has it: the reader is shown their post as they left

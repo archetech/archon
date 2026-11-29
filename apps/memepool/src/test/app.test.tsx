@@ -2393,6 +2393,26 @@ describe('what others published that waits to be anchored', () => {
         expect(within(await cardOf('Bob, early.')).getByRole('status').textContent).toBe('Waiting to be anchored on BTC:mainnet');
         expect(api.awaiting).toHaveBeenCalledWith([BOB], ['post'], false);
     });
+
+    it('shows what waits under the list it was read for and no other', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        state.awaiting = [waits('did:cid:w1', BOB, { text: 'Bob, early.' })];
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await cardOf('Bob, early.')).toBeTruthy();
+
+        // The papers' own are asked for and not yet answered.
+        vi.mocked(api.awaiting).mockReturnValue(new Promise(() => undefined));
+        await user.click(screen.getByRole('tab', { name: 'Papers' }));
+        await waitFor(() => expect(api.awaiting).toHaveBeenLastCalledWith([BOB], ['paper']));
+        await waitFor(() => expect(api.timeline).toHaveBeenLastCalledWith([BOB], 0, ['paper']));
+        await act(async () => {});
+
+        expect(screen.queryByText('Bob, early.')).toBeNull();
+    });
 });
 
 describe('a boost', () => {
