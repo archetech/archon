@@ -15,12 +15,10 @@ export interface Reply {
     depth: number;
 }
 
-// What others have made of an object: who boosted it, the ratings that count
-// (one for each author) with their mean from 0 to 1, and the tags and reactions
-// put on it with who put each.
+// What others have made of an object: who boosted it, and the tags and
+// reactions put on it with who put each.
 export interface Responses {
     boosts: Publication[];
-    ratings: { ratings: Publication[]; mean?: number };
     // `applied` is each object that applies the tag, which its author
     // withdraws to take the tag away, and the version of the object it was put on.
     tags: { tag: string; authors: string[]; applied?: { did: string; author: string; grant: string; version?: string }[] }[];
@@ -247,11 +245,11 @@ export function createApi(bases: { memepool: string; memeplex: string; node?: st
             return json(await call(bases.memeplex, `/coauthors/${encodeURIComponent(did)}`));
         },
         async responses(did) {
-            const [boosts, ratings, tags] = await Promise.all(['boosts', 'ratings', 'tags'].map(
+            const [boosts, tags] = await Promise.all(['boosts', 'tags'].map(
                 async view => json(await call(bases.memeplex, `/${view}/${encodeURIComponent(did)}`)),
             ));
 
-            return { boosts, ratings, tags };
+            return { boosts, tags };
         },
         async publication(did) {
             const response = await call(bases.memeplex, `/publications/${encodeURIComponent(did)}`);

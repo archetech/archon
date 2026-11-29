@@ -1898,6 +1898,14 @@ export function tagWord(written: string): string {
 
 const LIKE = '❤️';
 
+// The reactions a reader puts on an object, each a tag of its own: how it is
+// offered, what the reader is told of it, and how it is taken back.
+const REACTIONS = [
+    { tag: '👍', offer: 'Thumb up', what: 'Your thumb up', undo: 'Undo thumb up' },
+    { tag: '👎', offer: 'Thumb down', what: 'Your thumb down', undo: 'Undo thumb down' },
+    { tag: LIKE, offer: 'Like', what: 'Your like', undo: 'Unlike' },
+];
+
 // Whether the reader's grant lets the service publish with an action. What it
 // does not allow is not offered: it would be refused, or published and never
 // attributed.
@@ -1912,7 +1920,7 @@ const may = (me: Me, action: string) => me.grant !== undefined && (!me.actions |
 const Withdrawn = createContext<{ dids: ReadonlySet<string>; add: (did: string) => void }>({ dids: new Set(), add: () => undefined });
 
 // A response of the reader's that its chain has not anchored yet: an object
-// they made of another, a boost, a tag or a rating, or one of theirs they took
+// they made of another, a boost or a tag, or one of theirs they took
 // back. It is shown as done from when it is made, and kept in this browser, for
 // each reader, so that it is still shown so when the page is read anew.
 //
@@ -1934,10 +1942,6 @@ interface Pending {
     what?: string;
     boost?: true;
     tag?: string;
-    rating?: number;
-    // Whether it changes an object made before, of which the service can say
-    // only how the object stands and not how this version does.
-    edited?: true;
 }
 
 const PENDING = 'memepool.responding.';
@@ -1949,8 +1953,10 @@ function pendingIn(stored: string | null): Pending[] {
     try {
         const read = JSON.parse(stored ?? '[]');
 
+        // A rating this browser kept is dropped: the pages make and show none.
         return Array.isArray(read)
-            ? read.filter(each => each && typeof each === 'object' && typeof each.target === 'string' && typeof each.did === 'string').map(each => ({
+            ? read.filter(each => each && typeof each === 'object' && typeof each.target === 'string' && typeof each.did === 'string'
+                && each.rating === undefined).map(each => ({
                 target: each.target,
                 did: each.did,
                 ...(each.withdrawn === true ? { withdrawn: true as const } : {}),
@@ -1958,8 +1964,6 @@ function pendingIn(stored: string | null): Pending[] {
                 ...(typeof each.what === 'string' ? { what: each.what } : {}),
                 ...(each.boost === true ? { boost: true as const } : {}),
                 ...(typeof each.tag === 'string' ? { tag: each.tag } : {}),
-                ...(typeof each.rating === 'number' ? { rating: each.rating } : {}),
-                ...(each.edited === true ? { edited: true as const } : {}),
             }))
             : [];
     }
@@ -1984,26 +1988,9 @@ const Pendings = createContext<{ all: Pending[]; change: (change: (all: Pending[
 
 // What the indexer shows of an object's responses, with what the reader has
 // done that it does not show yet: what is shown is what it will show once that
-// is anchored. A rating is one for each author, so the reader's is the one they
-// made last.
+// is anchored.
 function withPending(read: Responses, pending: Pending[], me: Me): Responses {
-    const value = (each: Publication) => {
-        const { rating, min, max } = (each.memeplex ?? {}) as { rating?: unknown; min?: unknown; max?: unknown };
-
-        // Halved first, so that bounds as large as a number goes give no difference that is not a number.
-        return typeof rating === 'number' && typeof min === 'number' && typeof max === 'number' && max > min ? (rating / 2 - min / 2) / (max / 2 - min / 2) : 0;
-    };
     let { boosts, tags } = read;
-    let ratings = read.ratings.ratings;
-    let sum = (read.ratings.mean ?? 0) * ratings.length;
-    let rated = false;
-    const unrate = (keep: (each: Publication) => boolean) => {
-        for (const each of ratings.filter(made => !keep(made))) {
-            sum -= value(each);
-            rated = true;
-        }
-        ratings = ratings.filter(keep);
-    };
     const untag = (did: string) => {
         tags = tags.flatMap(each => {
             if (!each.applied?.some(made => made.did === did)) {
@@ -2020,7 +2007,6 @@ function withPending(read: Responses, pending: Pending[], me: Me): Responses {
     for (const each of pending) {
         if (each.withdrawn) {
             boosts = boosts.filter(boost => boost.did !== each.did);
-            unrate(rating => rating.did !== each.did);
             untag(each.did);
             continue;
         }
@@ -2029,7 +2015,7 @@ function withPending(read: Responses, pending: Pending[], me: Me): Responses {
             state: 'published',
             did: each.did,
             versions: [],
-            memeplex: { kind: each.rating !== undefined ? 'rating' : each.tag !== undefined ? 'tag' : 'post', author: me.did, grant: me.grant, target: each.target, targetVersion: each.version },
+            memeplex: { kind: each.tag !== undefined ? 'tag' : 'post', author: me.did, grant: me.grant, target: each.target, targetVersion: each.version },
         };
 
         if (each.boost && !boosts.some(boost => boost.did === each.did)) {
@@ -2049,23 +2035,9 @@ function withPending(read: Responses, pending: Pending[], me: Me): Responses {
                     : group));
             }
         }
-        if (each.rating !== undefined) {
-            const rating: Publication = { ...made, memeplex: { ...made.memeplex!, rating: each.rating, min: 0, max: 1 } };
-
-            unrate(other => other.memeplex?.author !== me.did);
-            ratings = [...ratings, rating];
-            sum += value(rating);
-            rated = true;
-        }
     }
 
-    return {
-        boosts,
-        ratings: rated
-            ? { ratings, ...(ratings.length > 0 ? { mean: sum / ratings.length } : {}) }
-            : { ...read.ratings, ratings },
-        tags,
-    };
+    return { boosts, tags };
 }
 
 // Whether the indexer shows what the reader made. A view of the tags that names
@@ -2074,30 +2046,18 @@ const shownIn = (read: Responses, each: Pending, me: string) => {
     if (each.boost) {
         return read.boosts.some(boost => boost.did === each.did);
     }
-    if (each.rating !== undefined) {
-        return read.ratings.ratings.some(rating => rating.did === each.did && rating.memeplex?.rating === each.rating
-            && (each.version === undefined || rating.memeplex?.targetVersion === each.version));
-    }
 
     const group = read.tags.find(tag => tag.tag === each.tag);
 
     return Boolean(group && (group.applied ? group.applied.some(made => made.did === each.did) : group.authors.includes(me)));
 };
 
-// What was made of an object at one of its versions: the boosts, ratings and
-// tags that name that version, of all that name the object. A response is of
-// the version it was made on, whatever the object has become since.
+// What was made of an object at one of its versions: the boosts and tags that
+// name that version, of all that name the object. A response is of the version
+// it was made on, whatever the object has become since.
 export function responsesAt(all: Responses, version: string): Responses {
-    const ratings = all.ratings.ratings.filter(each => each.memeplex?.targetVersion === version);
-    const values = ratings.flatMap(each => {
-        const { rating, min, max } = each.memeplex as { rating?: unknown; min?: unknown; max?: unknown };
-
-        return typeof rating === 'number' && typeof min === 'number' && typeof max === 'number' && max > min ? [(rating - min) / (max - min)] : [];
-    });
-
     return {
         boosts: all.boosts.filter(each => each.memeplex?.targetVersion === version),
-        ratings: { ratings, ...(values.length ? { mean: values.reduce((sum, value) => sum + value, 0) / values.length } : {}) },
         // A view of the tags that does not say which version each was put on tells nothing of one version.
         tags: all.tags.flatMap(each => {
             const applied = each.applied?.filter(made => made.version === version) ?? [];
@@ -2124,8 +2084,8 @@ function Respond({ api, me, grants, target, version, past = false }: {
     const here = pending.all.filter(each => each.target === target.did);
     const all = read && withPending(read, [...here, ...trying], me);
     // What is counted and shown, which may be one version's. What the reader
-    // has made of the object is looked for among all of it: a rating of an
-    // earlier version is still their rating, to change or take back.
+    // has made of the object is looked for among all of it: a tag of an
+    // earlier version is still theirs to take back.
     const responses = all && version ? responsesAt(all, version) : all;
     const [word, setWord] = useState('');
     const [busy, setBusy] = useState(false);
@@ -2178,8 +2138,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
     }, [load]);
 
     // Each time the responses are read, the service is asked about what the
-    // reader made that waits, and the indexer about what they took back. The
-    // service can say how an object stands, and so nothing of an edit of one.
+    // reader made that waits, and the indexer about what they took back.
     useEffect(() => {
         if (loads === 0) {
             return undefined;
@@ -2188,16 +2147,16 @@ function Respond({ api, me, grants, target, version, past = false }: {
         let current = true;
         const asked = waiting.current;
 
-        // An edit or a withdrawal is a version of an object made before. The
-        // service gives no identity of it, so it is the object's last version
-        // that the indexer says was attributed or not.
+        // A withdrawal is a version of an object made before. The service
+        // gives no identity of it, so it is the object's last version that the
+        // indexer says was attributed or not.
         Promise.all(asked.map(async (each): Promise<'refused' | 'done' | undefined> => {
-            const said = each.edited ? undefined : await api.state(each.did).catch(() => undefined);
+            const said = await api.state(each.did).catch(() => undefined);
             const never = said?.state === 'none' || said?.state === 'unsupported';
-            const read = each.withdrawn || each.edited ? await api.publication(each.did).catch(() => undefined) : undefined;
+            const read = each.withdrawn ? await api.publication(each.did).catch(() => undefined) : undefined;
             const last = read?.versions[read.versions.length - 1];
 
-            if (last?.outcome === 'unattributed' && last.type === (each.withdrawn ? 'delete' : 'update')) {
+            if (last?.outcome === 'unattributed' && last.type === 'delete') {
                 return 'refused';
             }
             if (!each.withdrawn) {
@@ -2228,14 +2187,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
     }, [api, loads, change]);
 
     const about = { target: target.did, targetVersion: target.versions[target.current ?? 0]?.opid };
-    // The reader has one rating of an object: a second thumb changes it. It is
-    // one this service can change, made here or shown by the indexer under a
-    // grant of the reader's to this service. A rating made through another
-    // client is left alone, and a new one made, which counts as the later.
     const withdrawn = useContext(Withdrawn);
-    const mine = all?.ratings.ratings.find(
-        each => each.memeplex?.author === me.did && grants.has(String(each.memeplex.grant)) && !withdrawn.dids.has(each.did ?? ''),
-    )?.did;
 
     // Has a request made, while what it makes is shown as done. Whether it was
     // made: where it was not, what was shown is as it was.
@@ -2271,24 +2223,6 @@ function Respond({ api, me, grants, target, version, past = false }: {
         },
     );
 
-    const rate = (rating: 0 | 1) => {
-        const what = rating ? 'Your thumb up' : 'Your thumb down';
-        // A rating that waits is still the one made, of which the service can say whether it will be published.
-        const before = here.find(each => each.did === mine && each.rating !== undefined && !each.withdrawn);
-        const edited = mine !== undefined && !(before && !before.edited);
-        const rated = (did: string): Pending => ({ ...at, did, what, rating, ...(edited ? { edited: true as const } : {}) });
-
-        return send([rated(mine ?? UNMADE)], async () => {
-            const object = { kind: 'rating', ...about, rating, min: 0, max: 1 };
-            const did = mine ?? await api.publish(object);
-
-            if (mine) {
-                await api.edit(mine, object);
-            }
-            // The reader's last thumb is the one that waits.
-            change(now => [...now.filter(each => each.target !== target.did || each.rating === undefined || each.withdrawn), rated(did)]);
-        });
-    };
     const tag = (value: string, what: string) => make(what, { tag: value }, () => api.publish({ kind: 'tag', ...about, tag: value }));
     const boost = () => make('Your boost', { boost: true }, () => api.publish({ kind: 'post', ...about }));
 
@@ -2310,11 +2244,8 @@ function Respond({ api, me, grants, target, version, past = false }: {
     // Each tag the reader has put on this, with the objects that apply it, read once.
     const mineByTag = new Map(all?.tags.map(each => [each.tag, own(each)] as const).filter(([, dids]) => dids.length > 0));
     const tagged = (value: string) => mineByTag.get(value) ?? [];
-    const myTags = [...mineByTag.keys()].filter(value => value !== LIKE);
+    const myTags = [...mineByTag.keys()].filter(value => !REACTIONS.some(reaction => reaction.tag === value));
 
-    // The reader's rating as it is shown, which is one that can be withdrawn.
-    const ratedShown = all?.ratings.ratings
-        .find(each => byMe(each) && grants.has(String(each.memeplex?.grant)) && !withdrawn.dids.has(each.did ?? ''));
     // What a control of the reader's says of what it shows of theirs: that it
     // waits, or when the indexer says it was anchored, where it has the
     // object's publication. The views of tags give none.
@@ -2350,10 +2281,6 @@ function Respond({ api, me, grants, target, version, past = false }: {
             {responses && (
                 <p className="muted">
                     {responses.boosts.length} {responses.boosts.length === 1 ? 'boost' : 'boosts'}
-                    {' · '}
-                    {responses.ratings.mean === undefined
-                        ? 'no ratings'
-                        : `rated ${Math.round(responses.ratings.mean * 100)}% by ${responses.ratings.ratings.length}`}
                     {responses.tags.map(each => (
                         <span key={each.tag} className="tag" title={each.authors.join(', ')}> · {each.tag} {each.authors.length}</span>
                     ))}
@@ -2375,29 +2302,11 @@ function Respond({ api, me, grants, target, version, past = false }: {
                             </button>
                         )
                         : may(me, 'memeplex:post') && <button className="quiet" disabled={busy} onClick={boost}>Boost</button>}
-                    {/* Not until the ratings have been read: a thumb has to know
-                        whether the reader has a rating to change. A rating the
-                        reader has can be changed whatever the scope is since:
-                        the permission it was made with covers its edits. */}
-                    {(may(me, 'memeplex:rate') || mine) && (
-                        <>
-                            <button className="quiet" disabled={busy || !responses} onClick={() => rate(1)} aria-label="Thumb up">👍</button>
-                            <button className="quiet" disabled={busy || !responses} onClick={() => rate(0)} aria-label="Thumb down">👎</button>
-                            {ratedShown && (
-                                <button
-                                    className="quiet"
-                                    disabled={busy}
-                                    title={said([ratedShown.did ?? ''], ratedShown)}
-                                    onClick={() => undo([ratedShown.did!], 'Your rating')}
-                                >
-                                    Remove rating
-                                </button>
-                            )}
-                        </>
-                    )}
                     {may(me, 'memeplex:tag') && (
                         <>
-                            {tagged(LIKE).length === 0 && <button className="quiet" disabled={busy} onClick={() => tag(LIKE, 'Your like')} aria-label="Like">{LIKE}</button>}
+                            {REACTIONS.filter(reaction => tagged(reaction.tag).length === 0).map(reaction => (
+                                <button key={reaction.tag} className="quiet" disabled={busy} onClick={() => tag(reaction.tag, reaction.what)} aria-label={reaction.offer}>{reaction.tag}</button>
+                            ))}
                             <label className="inline">
                                 Tag
                                 <input value={word} disabled={busy} onChange={event => setWord(event.target.value)} placeholder="a word" />
@@ -2415,19 +2324,20 @@ function Respond({ api, me, grants, target, version, past = false }: {
                             </button>
                         </>
                     )}
-                    {/* A like or a tag the reader put on this is theirs to take off, whatever their grant allows since. */}
-                    {tagged(LIKE).length > 0 && (
+                    {/* A reaction or a tag the reader put on this is theirs to take off, whatever their grant allows since. */}
+                    {REACTIONS.filter(reaction => tagged(reaction.tag).length > 0).map(reaction => (
                         <button
+                            key={reaction.tag}
                             className="quiet"
                             disabled={busy}
-                            title={said(tagged(LIKE))}
-                            aria-label="Unlike"
+                            title={said(tagged(reaction.tag))}
+                            aria-label={reaction.undo}
                             aria-pressed="true"
-                            onClick={() => undo(tagged(LIKE), 'Your like', LIKE)}
+                            onClick={() => undo(tagged(reaction.tag), reaction.what, reaction.tag)}
                         >
-                            {LIKE} ✓
+                            {reaction.tag} ✓
                         </button>
-                    )}
+                    ))}
                     {myTags.map(value => (
                         <button
                             key={value}
