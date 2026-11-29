@@ -102,6 +102,7 @@ export function normalizePath(path: string): string {
         // The Memeplex indexer's views of one object carry its DID, or whatever
         // a caller sends in its place.
         .replace(/\/memeplex\/api\/v1\/(publications|threads|boosts|ratings|tags|coauthors)\/[^/]+/, '/memeplex/api/v1/$1/:did')
+        .replace(/\/memeplex\/api\/v1\/awaiting\/replies\/[^/]+/, '/memeplex/api/v1/awaiting/replies/:did')
         // An object Memepool changes or withdraws is named by its DID, as is
         // the identity whose avatar or name it serves, and an image it serves.
         .replace(/\/memepool\/api\/v1\/(objects|avatars|identities|images)\/[^/]+/, '/memepool/api/v1/$1/:did')
@@ -123,4 +124,4 @@ export function normalizePath(path: string): string {
 }
 
 const MEMEPOOL_ROUTES = /^\/memepool\/(?:p\/:did|a\/:did(?:\/(?:articles|papers|replies))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|objects(?:\/:did(?:\/state)?)?|images|files|(?:avatars|identities|images)\/:did))$/;
-const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;
+const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|awaiting(?:\/replies\/:did)?|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;

@@ -1,7 +1,8 @@
 import { attribute } from './attribution.js';
+import { authorityAt, readGrant } from './grant.js';
 import { coauthors, currentRatings, ratingValue } from './views.js';
 import type { Publication } from './attribution.js';
-import type { ResolvedVersion } from './grant.js';
+import type { Grant, ResolvedVersion } from './grant.js';
 import type { Coauthor } from './views.js';
 
 // An index of publications, derived from the versions of the DIDs it is handed:
@@ -27,7 +28,20 @@ export interface RatingSummary {
     mean?: number;
 }
 
+// An object whose creation is not anchored yet, under a grant that is and that
+// would let its client create it in a block mined now. It is not a publication:
+// it may never be attributed, and nothing is made of it. `memeplex` is what its
+// creation says and `registry` is its grant's, where it waits to be anchored.
+export interface Awaiting {
+    did: string;
+    memeplex: Record<string, any>;
+    registry: string;
+}
+
 const kindOf = (publication: Publication) => publication.memeplex?.kind as string | undefined;
+
+// Whether an object is an article: a post is told from one by its title alone.
+const isArticle = (memeplex: Record<string, any> | undefined) => typeof memeplex?.title === 'string' && memeplex.title.trim() !== '';
 
 // When the version a publication began with was anchored, for ordering.
 function createdAt(publication: Publication): number {
@@ -42,19 +56,27 @@ function newestFirst(a: Publication, b: Publication): number {
     return createdAt(b) - createdAt(a) || (a.did! < b.did! ? -1 : 1);
 }
 
+const byDid = (a: { did: string }, b: { did: string }) => (a.did < b.did ? -1 : 1);
+
 // The kinds of object a timeline holds.
 export const TIMELINE_KINDS = ['post', 'paper', 'reply'] as const;
+
+type Filed = { grant?: string; author?: string; target?: string; pendingAuthor?: string; pendingTarget?: string };
 
 export class MemeplexIndex {
     private histories = new Map<string, ResolvedVersion[]>();
     private publications = new Map<string, Publication>();
     // Where each object is filed, kept apart from the publications handed out so
     // that nothing a caller does to one can leave the index filed wrongly.
-    private filed = new Map<string, { grant?: string; author?: string; target?: string }>();
+    private filed = new Map<string, Filed>();
     // The objects naming each grant, each author and each target.
     private byGrant = new Map<string, Set<string>>();
     private byAuthor = new Map<string, Set<string>>();
     private byTarget = new Map<string, Set<string>>();
+    // The objects whose creation is pending, by author and by target: apart from
+    // the attributed ones, so that no view of publications can find them.
+    private pendingByAuthor = new Map<string, Set<string>>();
+    private pendingByTarget = new Map<string, Set<string>>();
 
     // Records the versions of a DID, replacing any held for it. With no versions
     // the DID is removed. Versions of DIDs that are neither objects nor
@@ -108,6 +130,8 @@ export class MemeplexIndex {
         this.unlink(this.byGrant, before?.grant, did);
         this.unlink(this.byAuthor, before?.author, did);
         this.unlink(this.byTarget, before?.target, did);
+        this.unlink(this.pendingByAuthor, before?.pendingAuthor, did);
+        this.unlink(this.pendingByTarget, before?.pendingTarget, did);
         this.filed.delete(did);
         this.publications.delete(did);
 
@@ -115,7 +139,7 @@ export class MemeplexIndex {
             return;
         }
 
-        const filed: { grant?: string; author?: string; target?: string } = {};
+        const filed: Filed = {};
 
         if (typeof claimed?.grant === 'string') {
             filed.grant = claimed.grant;
@@ -136,12 +160,45 @@ export class MemeplexIndex {
                 this.link(this.byTarget, target, did);
             }
         }
+        // A creation that passed every check but its position, which may be shown
+        // as awaiting it.
+        else if (publication.state === 'pending') {
+            const { author, target } = claimed;
+
+            if (typeof author === 'string') {
+                filed.pendingAuthor = author;
+                this.link(this.pendingByAuthor, author, did);
+            }
+            if (typeof target === 'string') {
+                filed.pendingTarget = target;
+                this.link(this.pendingByTarget, target, did);
+            }
+        }
 
         this.filed.set(did, filed);
     }
 
     private under(index: Map<string, Set<string>>, key: string): Publication[] {
         return [...index.get(key) ?? []].flatMap(did => this.publications.get(did) ?? []);
+    }
+
+    // The pending objects filed under a key that are awaiting at `now`: whose
+    // grant is anchored and would permit creating their kind in a block mined
+    // then, so that one under a grant revoked, expired or narrowed since is not.
+    // `grants` holds the grants read for one view.
+    private awaitingUnder(index: Map<string, Set<string>>, key: string, now: number, grants: Map<string, Grant>): Awaiting[] {
+        const time = new Date(now).toISOString();
+
+        return [...index.get(key) ?? []].flatMap(did => {
+            const memeplex = (this.histories.get(did)?.[0]?.didDocumentData as Record<string, any> | undefined)?.memeplex;
+            const grant = grants.get(memeplex?.grant) ?? readGrant(this.histories.get(memeplex?.grant) ?? []);
+
+            grants.set(memeplex?.grant, grant);
+
+            return grant.status === 'valid' && authorityAt(grant, { block: Number.MAX_SAFE_INTEGER, time }, memeplex.kind) === 'permitted'
+                ? [{ did, memeplex, registry: grant.registry }]
+                : [];
+        });
     }
 
     // Whether the index holds a history for a DID, and every DID it holds one
@@ -203,13 +260,37 @@ export class MemeplexIndex {
     // is told from one by its title alone.
     timeline(authors: string[], kinds: readonly string[] = TIMELINE_KINDS, titled?: boolean): Publication[] {
         const wanted = TIMELINE_KINDS.filter(kind => kinds.includes(kind));
-        const article = (each: Publication) => typeof each.memeplex?.title === 'string' && each.memeplex.title.trim() !== '';
 
         return [...new Set(authors)]
             .flatMap(author => this.under(this.byAuthor, author))
             .filter(each => each.state === 'published' && wanted.includes(kindOf(each) as typeof wanted[number])
-                && (titled === undefined || kindOf(each) !== 'post' || article(each) === titled))
+                && (titled === undefined || kindOf(each) !== 'post' || isArticle(each.memeplex) === titled))
             .sort(newestFirst);
+    }
+
+    // What the authors have created that is awaiting its anchor at `now`, of
+    // the kinds and with `titled` as for a timeline. Ordered by DID, since
+    // what is not anchored has no place on a chain to be ordered by.
+    awaiting(authors: string[], now: number, kinds: readonly string[] = TIMELINE_KINDS, titled?: boolean): Awaiting[] {
+        const wanted = TIMELINE_KINDS.filter(kind => kinds.includes(kind));
+        const grants = new Map<string, Grant>();
+
+        return [...new Set(authors)]
+            .flatMap(author => this.awaitingUnder(this.pendingByAuthor, author, now, grants))
+            .filter(({ memeplex }) => wanted.includes(memeplex.kind)
+                && (titled === undefined || memeplex.kind !== 'post' || isArticle(memeplex) === titled))
+            .sort(byDid);
+    }
+
+    // The replies awaiting their anchor at `now` whose target is an object or
+    // any reply in its thread, by DID: each belongs after what it answers.
+    awaitingReplies(target: string, now: number): Awaiting[] {
+        const grants = new Map<string, Grant>();
+
+        return [target, ...this.thread(target).map(each => each.publication.did!)]
+            .flatMap(did => this.awaitingUnder(this.pendingByTarget, did, now, grants))
+            .filter(({ memeplex }) => memeplex.kind === 'reply')
+            .sort(byDid);
     }
 
     // The replies to an object and the replies to those, each directly after the

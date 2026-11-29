@@ -15,6 +15,15 @@ export interface Reply {
     depth: number;
 }
 
+// An object created under a grant in force whose chain has not anchored it:
+// no publication, and it may never be one. `memeplex` is what its creation
+// says and `registry` is where it waits to be anchored.
+export interface Awaiting {
+    did: string;
+    memeplex: NonNullable<Publication['memeplex']>;
+    registry: string;
+}
+
 // What others have made of an object: who boosted it, the ratings that count
 // (one for each author) with their mean from 0 to 1, and the tags and reactions
 // put on it with who put each.
@@ -78,6 +87,12 @@ export interface Api {
     // articles, or those that have none.
     timeline(authors: string[], offset?: number, kinds?: string[], titled?: boolean): Promise<{ total: number; publications: Publication[]; read?: number }>;
     thread(did: string): Promise<Reply[]>;
+    // What the authors created that awaits its anchor, of the kinds and with
+    // `titled` as for a timeline.
+    awaiting(authors: string[], kinds?: string[], titled?: boolean): Promise<Awaiting[]>;
+    // The replies awaiting their anchor in an object's thread, each to the
+    // object or to one of the replies in its thread.
+    awaitingReplies(did: string): Promise<Awaiting[]>;
     // How each coauthor a paper lists stands towards the revision shown.
     coauthors(did: string): Promise<Coauthor[]>;
     responses(did: string): Promise<Responses>;
@@ -129,6 +144,20 @@ export interface FileRef {
 export interface Person {
     name?: string;
     address?: string;
+}
+
+// The authors, kinds and `titled` of a timeline, as the indexer is asked them.
+function timelineQuery(authors: string[], kinds?: string[], titled?: boolean): URLSearchParams {
+    const query = new URLSearchParams(authors.map(author => ['author', author]));
+
+    for (const kind of kinds ?? []) {
+        query.append('kind', kind);
+    }
+    if (titled !== undefined) {
+        query.set('titled', String(titled));
+    }
+
+    return query;
 }
 
 // The most bytes of a body the pages read, which the node is asked to hold to.
@@ -217,14 +246,8 @@ export function createApi(bases: { memepool: string; memeplex: string; node?: st
                 return { total: 0, publications: [] };
             }
 
-            const query = new URLSearchParams(authors.map(author => ['author', author]));
+            const query = timelineQuery(authors, kinds, titled);
 
-            for (const kind of kinds ?? []) {
-                query.append('kind', kind);
-            }
-            if (titled !== undefined) {
-                query.set('titled', String(titled));
-            }
             if (offset > 0) {
                 query.set('offset', String(offset));
             }
@@ -243,6 +266,14 @@ export function createApi(bases: { memepool: string; memeplex: string; node?: st
                 : page;
         },
         thread: async did => json(await call(bases.memeplex, `/threads/${encodeURIComponent(did)}`)),
+        async awaiting(authors, kinds, titled) {
+            if (authors.length === 0) {
+                return [];
+            }
+
+            return (await json(await call(bases.memeplex, `/awaiting?${timelineQuery(authors, kinds, titled)}`))).awaiting;
+        },
+        awaitingReplies: async did => json(await call(bases.memeplex, `/awaiting/replies/${encodeURIComponent(did)}`)),
         async coauthors(did) {
             return json(await call(bases.memeplex, `/coauthors/${encodeURIComponent(did)}`));
         },

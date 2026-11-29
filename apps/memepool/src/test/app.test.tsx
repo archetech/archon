@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, responsesAt, tagWord } from '../App';
 import { ApiError, createApi } from '../api';
-import type { Api, Coauthor, Me, Publication, Responses } from '../api';
+import type { Api, Awaiting, Coauthor, Me, Publication, Responses } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 
 const ALICE = 'did:cid:bagaaieraalicealicealicealicealicealicealicealicealicealice';
@@ -74,6 +74,9 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         states: {} as Record<string, { state: Publication['state']; registry?: string }>,
         // Publications as they were at a version, by DID and version.
         revisions: {} as Record<string, Publication>,
+        // What the indexer has that awaits its anchor, and the replies awaiting in a thread, by its root.
+        awaiting: [] as Awaiting[],
+        awaitingReplies: {} as Record<string, Awaiting[]>,
     };
     const api: Api = {
         me: vi.fn(async () => state.me),
@@ -91,6 +94,9 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             return { total: all.length, publications: all.slice(offset, offset + PAGE) };
         }),
         thread: vi.fn(async () => []),
+        awaiting: vi.fn(async (authors: string[], kinds?: string[], titled?: boolean) => state.awaiting.filter(({ memeplex }) => authors.includes(memeplex.author)
+            && (!kinds || kinds.includes(memeplex.kind)) && (titled === undefined || memeplex.kind !== 'post' || (typeof memeplex.title === 'string') === titled))),
+        awaitingReplies: vi.fn(async (did: string) => state.awaitingReplies[did] ?? []),
         coauthors: vi.fn(async (did: string) => state.coauthors[did] ?? []),
         responses: vi.fn(async () => state.responses),
         publication: vi.fn(async (did: string) => state.known[did]),
@@ -2211,6 +2217,151 @@ describe('what the reader published that waits to be anchored', () => {
         render(<App api={api} />);
         await user.click((await screen.findByText('From Alice.')).closest('article')!);
         expect(await waitingCard('A reply that waits.')).not.toBeNull();
+    });
+});
+
+describe('what others published that waits to be anchored', () => {
+    const waits = (did: string, author: string, more: Record<string, unknown>): Awaiting =>
+        ({ did, memeplex: { kind: 'post', author, ...more }, registry: 'BTC:mainnet' });
+    const cards = () => [...document.querySelectorAll('article.post')];
+    const cardOf = async (text: string) => (await screen.findByText(text)).closest('article') as HTMLElement;
+    const controls = (card: HTMLElement) => within(card).queryAllByRole('button').filter(each => !each.classList.contains('identity'));
+    const reading = (state: ReturnType<typeof services>['state']) => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        state.timeline = [post('did:cid:1', BOB, 'Anchored.')];
+    };
+
+    it('lists a followed author\'s post before it is anchored, marked as waiting, above what is published', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([{ did: 'did:cid:kept', text: 'Mine.' }]));
+        state.awaiting = [waits('did:cid:w1', BOB, { text: 'Not *yet*.' })];
+        render(<App api={api} />);
+
+        const card = await cardOf('yet');
+        expect(within(card).getByText('yet').tagName).toBe('EM');
+        expect(within(card).getByTitle(BOB)).toBeTruthy();
+        expect(within(card).getByRole('status').textContent).toBe('Waiting to be anchored on BTC:mainnet');
+        await screen.findByText('Anchored.');
+        // The reader's own first, then what others have that waits, then what is published.
+        expect(cards().map(each => each.textContent!.match(/Mine\.|Not yet\.|Anchored\./)?.[0])).toStrictEqual(['Mine.', 'Not yet.', 'Anchored.']);
+        expect(api.awaiting).toHaveBeenCalledWith([ALICE, BOB], ['post', 'paper']);
+    });
+
+    it('lists none twice: not one that is published, nor one the reader keeps', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([{ did: 'did:cid:kept', text: 'Mine.' }]));
+        state.awaiting = [waits('did:cid:1', BOB, { text: 'Anchored.' }), waits('did:cid:kept', ALICE, { text: 'Mine.' })];
+        render(<App api={api} />);
+
+        await screen.findByText('Anchored.');
+        await waitFor(() => expect(api.awaiting).toHaveBeenCalled());
+        await act(async () => {});
+        expect(screen.getAllByText('Anchored.')).toHaveLength(1);
+        expect(screen.getAllByText('Mine.')).toHaveLength(1);
+    });
+
+    it('shows an article\'s whole text, which cannot be opened to read', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        state.bodies.bafybody = 'The **whole** text.';
+        state.awaiting = [waits('did:cid:w1', BOB, { title: 'A title', subtitle: 'Its subtitle', summary: 'What it is about.', content: { cid: 'bafybody', type: 'text/markdown', bytes: 19 } })];
+        render(<App api={api} />);
+
+        const card = await cardOf('whole');
+        expect(within(card).getByText('A title')).toBeTruthy();
+        expect(within(card).getByText('Its subtitle')).toBeTruthy();
+        expect(within(card).getByText('What it is about.')).toBeTruthy();
+        expect(within(card).queryByText('Open it to read the full text.')).toBeNull();
+    });
+
+    it('offers nothing to do with it, and does not open', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        state.awaiting = [waits('did:cid:w1', BOB, { text: 'Not yet.' })];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const card = await cardOf('Not yet.');
+        // Its author's name goes to the author's posts, as on any post; nothing is of the post itself.
+        expect(controls(card)).toStrictEqual([]);
+        expect(within(card).queryAllByRole('link')).toStrictEqual([]);
+        expect(card.classList.contains('opens')).toBe(false);
+        await user.click(card);
+        await act(async () => {});
+        expect(window.location.pathname).toBe('/');
+        expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+        expect(api.thread).not.toHaveBeenCalled();
+    });
+
+    it('leaves the timeline as it is when the indexer cannot say what waits', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        vi.mocked(api.awaiting).mockRejectedValue(new ApiError(404, 'no such route'));
+        render(<App api={api} />);
+
+        expect(await screen.findByText('Anchored.')).toBeTruthy();
+        await waitFor(() => expect(api.awaiting).toHaveBeenCalled());
+        await act(async () => {});
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(document.querySelector('article.waiting')).toBeNull();
+    });
+
+    it('shows a reply that waits after what it answers, one level below it', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        const answer = { ...post('did:cid:r1', BOB, 'First answer.'), memeplex: { kind: 'reply', author: BOB, text: 'First answer.', target: 'did:cid:1', targetVersion: 'op-did:cid:1' } };
+        const later = { ...post('did:cid:r2', ALICE, 'Second answer.'), memeplex: { kind: 'reply', author: ALICE, text: 'Second answer.', target: 'did:cid:1', targetVersion: 'op-did:cid:1' } };
+        vi.mocked(api.thread).mockResolvedValue([{ publication: answer, depth: 1 }, { publication: later, depth: 1 }]);
+        state.awaitingReplies['did:cid:1'] = [
+            waits('did:cid:wa', BOB, { kind: 'reply', target: 'did:cid:1', targetVersion: 'op-did:cid:1', text: 'To the post.' }),
+            waits('did:cid:wb', ALICE, { kind: 'reply', target: 'did:cid:r1', targetVersion: 'op-did:cid:r1', text: 'To the first answer.' }),
+        ];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        const toAnswer = await cardOf('To the first answer.');
+        expect(api.awaitingReplies).toHaveBeenCalledWith('did:cid:1');
+        expect(cards().map(each => each.textContent!.match(/A post\.|Anchored\.|First answer\.|Second answer\.|To the post\.|To the first answer\./)?.[0]))
+            .toStrictEqual(['Anchored.', 'First answer.', 'To the first answer.', 'Second answer.', 'To the post.']);
+        expect((toAnswer.parentElement as HTMLElement).style.marginLeft).toBe('2rem');
+        expect(((await cardOf('To the post.')).parentElement as HTMLElement).style.marginLeft).toBe('1rem');
+        expect(within(toAnswer).getByRole('status').textContent).toBe('Waiting to be anchored on BTC:mainnet');
+        expect(controls(toAnswer)).toStrictEqual([]);
+        expect(toAnswer.classList.contains('opens')).toBe(false);
+    });
+
+    it('leaves a thread as it is when the indexer cannot say what replies wait', async () => {
+        const { api, state } = services({ me: granted });
+        reading(state);
+        vi.mocked(api.thread).mockResolvedValue([{ publication: post('did:cid:r1', BOB, 'An answer.'), depth: 1 }]);
+        vi.mocked(api.awaitingReplies).mockRejectedValue(new ApiError(503, 'the index is still being built'));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        expect(await screen.findByText('An answer.')).toBeTruthy();
+        await act(async () => {});
+        expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('is shown to a visitor, in a thread and among an author\'s posts', async () => {
+        const { api, state } = services({ timeline: [post('did:cid:2', BOB, 'From Bob.')] });
+        state.known['did:cid:2'] = post('did:cid:2', BOB, 'From Bob.');
+        state.awaitingReplies['did:cid:2'] = [waits('did:cid:wa', ALICE, { kind: 'reply', target: 'did:cid:2', targetVersion: 'op-did:cid:2', text: 'An early answer.' })];
+        state.awaiting = [waits('did:cid:w1', BOB, { text: 'Bob, early.' })];
+        window.history.replaceState(null, '', '/p/did:cid:2');
+        const view = render(<App api={api} />);
+
+        expect(within(await cardOf('An early answer.')).getByRole('status').textContent).toBe('Waiting to be anchored on BTC:mainnet');
+        view.unmount();
+
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        expect(within(await cardOf('Bob, early.')).getByRole('status').textContent).toBe('Waiting to be anchored on BTC:mainnet');
+        expect(api.awaiting).toHaveBeenCalledWith([BOB], ['post'], false);
     });
 });
 
@@ -4874,6 +5025,21 @@ describe('the services\' client', () => {
 
         expect(await api.publish({ kind: 'post', text: 'x' })).toBe('did:cid:new');
         expect(asked[0].init).toMatchObject({ method: 'POST', credentials: 'same-origin', body: '{"kind":"post","text":"x"}', headers: { 'Content-Type': 'application/json' } });
+    });
+
+    it('asks the indexer what awaits its anchor, of the authors and kinds a timeline is of', async () => {
+        const waiting = { did: 'did:cid:w', memeplex: { kind: 'post', author: ALICE, text: 'x' }, registry: 'BTC:mainnet' };
+        const { api, asked } = answering({
+            [`GET /memeplex/api/v1/awaiting?author=${encodeURIComponent(ALICE)}&author=${encodeURIComponent(BOB)}&kind=post&titled=true`]: { status: 200, body: { awaiting: [waiting] } },
+            'GET /memeplex/api/v1/awaiting/replies/did%3Acid%3A1': { status: 200, body: [waiting] },
+        });
+
+        expect(await api.awaiting([ALICE, BOB], ['post'], true)).toStrictEqual([waiting]);
+        expect(await api.awaitingReplies('did:cid:1')).toStrictEqual([waiting]);
+        // Of nobody, nothing is asked.
+        expect(await api.awaiting([])).toStrictEqual([]);
+        expect(asked).toHaveLength(2);
+        await expect(api.awaitingReplies('did:cid:2')).rejects.toThrow('no such route');
     });
 
     it('reads an object\'s last version from the node, anchored or not', async () => {

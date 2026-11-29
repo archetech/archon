@@ -442,12 +442,85 @@ describe('the HTTP views', () => {
         expect((await request(app).get('/api/v1/threads/did:cid:nothing')).body).toStrictEqual([]);
     }, 60_000);
 
+    // Objects created and not anchored yet, under a grant that is.
+    async function awaitingServed() {
+        const index = new MemeplexIndex();
+        const first = await post('First.');
+        await anchor(200);
+        await syncing(index).poll();
+
+        const targetVersion = index.publication(first)!.versions[0].opid;
+        const note = await post('Not anchored yet.');
+        const article = await post('Nor this.', { title: 'A title' });
+        const reply = await client.createAsset({
+            memeplex: { v: 1, kind: 'reply', author: userDid, grant, target: first, targetVersion, text: 'Early.' },
+        }, { registry: REGISTRY });
+        const rating = await client.createAsset({
+            memeplex: { v: 1, kind: 'rating', author: userDid, grant, target: first, targetVersion, rating: 4, min: 1, max: 5 },
+        }, { registry: REGISTRY });
+        await syncing(index).rebuild();
+
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+
+        return { app, first, note, article, reply, rating };
+    }
+
+    it('serves what awaits its anchor, apart from the timeline', async () => {
+        const { app, first, note, article, reply } = await awaitingServed();
+        const dids = (body: { awaiting: { did: string }[] }) => body.awaiting.map(each => each.did);
+        const all = await request(app).get('/api/v1/awaiting').query({ author: userDid });
+
+        expect(all.status).toBe(200);
+        expect(dids(all.body)).toStrictEqual([note, article, reply].sort());
+        expect(all.body.awaiting.find((each: { did: string }) => each.did === note))
+            .toStrictEqual({ did: note, memeplex: { v: 1, kind: 'post', author: userDid, grant, text: 'Not anchored yet.' }, registry: REGISTRY });
+        expect((await request(app).get('/api/v1/timeline').query({ author: userDid })).body.publications.map((each: { did: string }) => each.did))
+            .toStrictEqual([first]);
+
+        expect(dids((await request(app).get('/api/v1/awaiting').query({ author: userDid, kind: 'reply' })).body)).toStrictEqual([reply]);
+        expect(dids((await request(app).get('/api/v1/awaiting').query({ author: userDid, kind: ['post', 'paper'] })).body))
+            .toStrictEqual([note, article].sort());
+        expect(dids((await request(app).get('/api/v1/awaiting').query({ author: userDid, kind: 'post', titled: true })).body)).toStrictEqual([article]);
+        expect(dids((await request(app).get('/api/v1/awaiting').query({ author: clientDid })).body)).toStrictEqual([]);
+
+        // In pages, as a timeline is.
+        expect(dids((await request(app).get('/api/v1/awaiting').query({ author: userDid, limit: 1, offset: 1 })).body))
+            .toStrictEqual([[note, article, reply].sort()[1]]);
+    }, 60_000);
+
+    it('serves the replies awaiting their anchor in a thread', async () => {
+        const { app, first, note, reply } = await awaitingServed();
+
+        expect((await request(app).get(`/api/v1/awaiting/replies/${first}`)).body)
+            .toMatchObject([{ did: reply, memeplex: { kind: 'reply', target: first }, registry: REGISTRY }]);
+        expect((await request(app).get(`/api/v1/awaiting/replies/${note}`)).body).toStrictEqual([]);
+        expect((await request(app).get('/api/v1/awaiting/replies/did:cid:nothing')).body).toStrictEqual([]);
+    }, 60_000);
+
+    it.each([
+        ['no author', {}],
+        ['a limit of zero', { author: 'did:cid:a', limit: 0 }],
+        ['a limit too large', { author: 'did:cid:a', limit: 501 }],
+        ['a negative offset', { author: 'did:cid:a', offset: -1 }],
+        ['a kind a timeline does not hold', { author: 'did:cid:a', kind: ['post', 'rating'] }],
+        ['a kind that is empty', { author: 'did:cid:a', kind: '' }],
+        ['a titled that is neither true nor false', { author: 'did:cid:a', titled: 'yes' }],
+    ])('refuses what awaits with %s', async (_name, query) => {
+        const index = new MemeplexIndex();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+
+        expect((await request(app).get('/api/v1/awaiting').query(query)).status).toBe(400);
+    }, 60_000);
+
     it('answers no view until the index has read the whole feed', async () => {
         const { app, first } = await serving(false);
 
         expect((await request(app).get('/api/v1/ready')).body).toBe(false);
         expect((await request(app).get('/api/v1/status')).status).toBe(200);
-        for (const path of [`/api/v1/publications/${first}`, `/api/v1/timeline?author=${userDid}`, `/api/v1/threads/${first}`]) {
+        for (const path of [
+            `/api/v1/publications/${first}`, `/api/v1/timeline?author=${userDid}`, `/api/v1/threads/${first}`,
+            `/api/v1/awaiting?author=${userDid}`, `/api/v1/awaiting/replies/${first}`,
+        ]) {
             expect((await request(app).get(path)).status).toBe(503);
         }
     }, 60_000);

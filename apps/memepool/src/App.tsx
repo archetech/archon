@@ -3,7 +3,7 @@ import { linkTo, pathOf, routeOf } from './route';
 import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import type { Api, Coauthor, FileRef, Me, Person, Publication, Reply, Responses } from './api';
+import type { Api, Awaiting, Coauthor, FileRef, Me, Person, Publication, Reply, Responses } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
@@ -1833,7 +1833,7 @@ function readWaiting(reader: string): Waiting[] {
 
 // What the reader published that the indexer does not show yet, as the post it
 // will be and marked as waiting: who wrote it, where it waits, and what it says.
-function Awaited({ entry, author, onDismiss }: { entry: Waiting; author: string; onDismiss: (did: string) => void }) {
+function Awaited({ entry, author, onDismiss, children }: { entry: Waiting; author: string; onDismiss: (did: string) => void; children?: ReactNode }) {
     return (
         <article className={`post waiting${entry.failed ? ' failed' : ''}`}>
             <header>
@@ -1845,6 +1845,7 @@ function Awaited({ entry, author, onDismiss }: { entry: Waiting; author: string;
             {entry.title !== undefined && <Heading title={entry.title} subtitle={entry.subtitle} />}
             {entry.verdict !== undefined && <Verdict verdict={entry.verdict} />}
             {entry.text !== undefined && <Markdown text={entry.text} />}
+            {children}
             {entry.failed && (
                 <footer>
                     <span className="muted">This was not anchored under a grant in force, and will not be published.</span>{' '}
@@ -1852,6 +1853,30 @@ function Awaited({ entry, author, onDismiss }: { entry: Waiting; author: string;
                 </footer>
             )}
         </article>
+    );
+}
+
+// What another has created under a grant in force that its chain has not
+// anchored yet, as the indexer has it, drawn as what the reader waits on is.
+// It is no publication and may never be one, so nothing is made of it: it does
+// not open, and offers nothing to do with it.
+function Unanchored({ api, awaiting }: { api: Api; awaiting: Awaiting }) {
+    const object = awaiting.memeplex;
+    const words = (field: string) => (typeof object[field] === 'string' && (object[field] as string).trim() ? { [field]: object[field] as string } : {});
+    const entry: Waiting = {
+        did: awaiting.did,
+        registry: awaiting.registry,
+        ...words('title'),
+        ...words('subtitle'),
+        ...(typeof object.verdict === 'string' && object.verdict.trim() ? { verdict: object.verdict.trim() } : {}),
+        ...(typeof object.text === 'string' ? { text: object.text } : {}),
+    };
+
+    return (
+        <Awaited entry={entry} author={object.author} onDismiss={() => undefined}>
+            {/* A body kept apart from the entry is shown whole: there is nothing to open to read it. */}
+            {entry.text === undefined && <Body object={object} full={api} />}
+        </Awaited>
     );
 }
 
@@ -2337,6 +2362,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // edit: the edit is anchored once another version is the one shown.
     const [edited, setEdited] = useState<string | undefined>(undefined);
     const [replies, setReplies] = useState<Reply[] | null>(null);
+    // The replies in the thread that await their anchor.
+    const [early, setEarly] = useState<Awaiting[]>([]);
     const [error, setError] = useState('');
     const reads = useRef(0);
     // What an edit of the reader's says while its chain has not anchored it,
@@ -2373,10 +2400,13 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             // since the edit was made, and only the node still knows of it.
             const own = (each: Publication) => each.did !== undefined && each.memeplex?.author === me.did && each.state === 'published';
             const last = (each: Publication) => api.unanchored(each.did!).catch(() => undefined);
-            const [thread, latest, mineLast] = await Promise.all([
+            const [thread, latest, mineLast, waits] = await Promise.all([
                 api.thread(opened.did!),
                 api.publication(opened.did!),
                 own(opened) ? last(opened) : undefined,
+                // What waits is shown beside the thread and is no part of it:
+                // where the indexer cannot say, nothing is.
+                api.awaitingReplies(opened.did!).catch(() => []),
             ]);
 
             // The reader's own replies are read apart, each for itself, so
@@ -2398,6 +2428,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
                 onRead?.(thread.flatMap(each => each.publication.did ?? []));
                 setReplies(thread);
+                setEarly(waits);
                 if (latest) {
                     setRoot(latest);
                     setEdited(of => (of !== undefined && versionKey(latest) !== of ? undefined : of));
@@ -2422,6 +2453,18 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
     // A reply the indexer shows is a publication, and no longer waits.
     const shown = new Set(replies?.map(each => each.publication.did));
+    // What the reader keeps of their own replies to the post, which is shown as theirs.
+    const kept = waiting.filter(each => each.target === root.did && !shown.has(each.did));
+    // The replies of others that wait, each to be shown after what it answers,
+    // and with `version` only those that answer that version of it.
+    const unanchored = early.filter(each => !shown.has(each.did) && !kept.some(mine => mine.did === each.did));
+    const waitingFor = (did: string | undefined, depth: number, version?: string | null) => unanchored
+        .filter(each => each.memeplex.target === did && (!version || each.memeplex.targetVersion === version))
+        .map(each => (
+            <div key={each.did} style={{ marginLeft: `${Math.min(depth, 6)}rem` }}>
+                <Unanchored api={api} awaiting={each} />
+            </div>
+        ));
 
     // A reply that gives a verdict is a review of the revision it answers.
     const reply = async (text: string, verdict?: string) => {
@@ -2547,7 +2590,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             <Respond api={api} me={me} grants={grants} target={root} version={only ? (looking ?? latest) : undefined} past={Boolean(looking)} />
             {!looking && error && <p role="alert" className="error">{error}</p>}
             {replies === null && !error && <p className="muted">Loading replies…</p>}
-            {(only && (looking ?? latest) ? answering((looking ?? latest) as string) : replies ?? []).map(each => (
+            {(only && (looking ?? latest) ? answering((looking ?? latest) as string) : replies ?? []).flatMap(each => [(
                 <div key={each.publication.did} style={{ marginLeft: `${Math.min(each.depth, 6)}rem` }}>
                     {/* An answer is to the version it names, which may not be the one shown. */}
                     {each.depth === 1 && typeof each.publication.memeplex?.targetVersion === 'string' && each.publication.memeplex.targetVersion !== (looking ?? latest) && (
@@ -2562,9 +2605,11 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         onOpen={open && each.publication.did ? () => open(each.publication) : undefined}
                     />
                 </div>
-            ))}
+            ), ...waitingFor(each.publication.did, each.depth + 1)])}
+            {/* Those that answer the post come after its replies; where only what answered a version is shown, those of that version. */}
+            {replies !== null && waitingFor(root.did, 1, only ? (looking ?? latest) : undefined)}
             <div hidden={Boolean(looking)}>
-                {waiting.filter(each => each.target === root.did && !shown.has(each.did)).map(each => (
+                {kept.map(each => (
                     <Awaited key={each.did} entry={each} author={me.did} onDismiss={onDismiss} />
                 ))}
                 {may(me, 'memeplex:reply') && <Composer label="Reply" onPublish={reply} reviewing={root.memeplex?.kind === 'paper'} />}
@@ -2602,6 +2647,8 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
     });
     const [follows, setFollows] = useState<string[]>(readFollows);
     const [timeline, setTimeline] = useState<Publication[] | null>(null);
+    // What the authors of the list created that awaits its anchor, read with it.
+    const [others, setOthers] = useState<Awaiting[]>([]);
     // How many publications the indexer has given, which is where its next page
     // starts, and how many it has in all. Neither is the number shown: a
     // publication that arrives between two reads is given twice and shown once.
@@ -2633,18 +2680,22 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
         // A visitor has no timeline: they follow nobody the service knows of.
         if (visitor && !author) {
             setTimeline([]);
+            setOthers([]);
             return;
         }
 
         try {
-            const page = await api.timeline(
-                author ? [author] : [me.did, ...follows.filter(did => did !== me.did)],
-                older?.from ?? 0,
-                // An author's posts, articles, papers and replies are each
-                // listed apart. A reader's timeline is all but the replies.
-                author ? [listing === 'replies' ? 'reply' : listing === 'papers' ? 'paper' : 'post'] : ['post', 'paper'],
-                ...(author && (listing === 'posts' || listing === 'articles') ? [listing === 'articles'] : []),
-            );
+            const authors = author ? [author] : [me.did, ...follows.filter(did => did !== me.did)];
+            // An author's posts, articles, papers and replies are each
+            // listed apart. A reader's timeline is all but the replies.
+            const kinds = author ? [listing === 'replies' ? 'reply' : listing === 'papers' ? 'paper' : 'post'] : ['post', 'paper'];
+            const titled = author && (listing === 'posts' || listing === 'articles') ? [listing === 'articles'] : [];
+            const [page, waits] = await Promise.all([
+                api.timeline(authors, older?.from ?? 0, kinds, ...titled),
+                // What waits is shown beside the timeline and is no part of it:
+                // where the indexer cannot say, nothing is.
+                api.awaiting(authors, kinds, ...titled).catch(() => []),
+            ]);
 
             if (mine !== reads.current) {
                 return;
@@ -2655,6 +2706,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
             const shown = new Set(read.map(each => each.did));
 
             setTimeline(read);
+            setOthers(waits);
             if (!older) {
                 setRefreshes(count => count + 1);
             }
@@ -2866,6 +2918,10 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
     const pending = author
         ? (author !== me.did ? [] : waiting.filter(each => belongs(each) === listing))
         : waiting.filter(each => !each.target);
+    // What others created that waits, below what the reader keeps and none of
+    // it twice: not what the list shows, nor what the reader keeps of their own.
+    const listed = new Set(timeline?.map(each => each.did));
+    const unanchored = timeline === null ? [] : others.filter(each => !listed.has(each.did) && !pending.some(mine => mine.did === each.did));
 
     // What each of the reader's own posts in the list says in an edit that
     // waits, as the node has it: the reader is shown their post as they left
@@ -3139,8 +3195,9 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
                         <section id={author ? 'author-list' : undefined} role={author ? 'tabpanel' : undefined} aria-label={author ? HEADINGS[listing] : undefined}>
                             <h2>{author ? HEADINGS[listing] : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
+                            {unanchored.map(each => <Unanchored key={each.did} api={api} awaiting={each} />)}
                             {timeline === null && <p className="muted">Loading…</p>}
-                            {timeline?.length === 0 && pending.length === 0 && <p className="muted">Nothing here yet.</p>}
+                            {timeline?.length === 0 && pending.length === 0 && unanchored.length === 0 && <p className="muted">Nothing here yet.</p>}
                             <Reads.Provider value={refreshes}>{timeline?.map(each => (
                                 <Post
                                     key={each.did}

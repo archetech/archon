@@ -1,7 +1,7 @@
 import { MemeplexIndex } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { History } from './attribution-vectors.ts';
-import { agent, cid, exported } from './grant-vectors.ts';
+import { agent, blockTime, cid, exported } from './grant-vectors.ts';
 import type { Signer } from './grant-vectors.ts';
 
 // The index of publications: docs/plans/memeplex-1436.md, "A graph anyone can
@@ -27,6 +27,14 @@ async function record(history: History): Promise<string> {
     return history.did;
 }
 
+// As record, with the history first as it stood before any of it was anchored:
+// what a node holds of an object between its creation and its anchor.
+async function recordAnchoring(history: History): Promise<string> {
+    await record(history);
+    evidence.get(history.did)!.unshift((await exported(agents, history.steps.map(step => ({ ...step, block: undefined })))).history);
+    return history.did;
+}
+
 const latest = (did: string) => evidence.get(did)!.at(-1)!;
 const filled = (dids: Iterable<string> = evidence.keys()) => {
     const index = new MemeplexIndex();
@@ -44,6 +52,11 @@ let paper: string, post: string, edited: string, withdrawn: string, boost: strin
 let reply: string, nested: string, gone: string, underGone: string;
 let version: string;
 const dids: Record<string, string> = {};
+// Objects not anchored, and the grants some of them are under.
+const waits: Record<string, string> = {};
+let unanchoredGrant: History, expiringGrant: History, postsOnlyGrant: History;
+// A time at which the expiring grant is still in force.
+const NOW = Date.parse(blockTime(500));
 
 beforeAll(async () => {
     [alice, bob, carol, web, bot] = await Promise.all([0x51, 0x52, 0x53, 0x54, 0x55].map(agent));
@@ -98,6 +111,36 @@ beforeAll(async () => {
     dids.carolTag = await record(await respond(carol, carolGrant, web, post, { kind: 'tag', tag: 'archon' }, 302));
     dids.carolHeart = await record(await respond(carol, carolGrant, web, post, { kind: 'tag', tag: '❤️' }, 303));
     dids.removedTag = await record(await (await respond(carol, carolGrant, web, post, { kind: 'tag', tag: 'spam' }, 304)).delete(web, 306));
+
+    unanchoredGrant = await History.create(alice, { memeplexGrant: { v: 1, client: web.did, request: `did:cid:request${requests++}` } });
+    expiringGrant = await grantTo(alice, web, { expiresAt: blockTime(600) });
+    postsOnlyGrant = await grantTo(bob, web, { actions: ['memeplex:post'] });
+    for (const grant of [unanchoredGrant, expiringGrant, postsOnlyGrant]) await record(grant);
+
+    // `pending` is Alice's post under her grant, not anchored.
+    waits.article = await record(await History.create(web, {
+        memeplex: { ...by(alice, aliceGrant), kind: 'post', title: 'An article', text: 'Not anchored yet.' },
+    }));
+    waits.underUnanchored = await record(await History.create(web, { memeplex: { ...by(alice, unanchoredGrant), kind: 'post', text: 'Free.' } }));
+    waits.afterRevoked = await record(await History.create(bot, { memeplex: { ...by(alice, revokedGrant), kind: 'post', text: 'Too late.' } }));
+    // Anchored at block 700, after its grant's expiry at 600.
+    waits.expiring = await recordAnchoring(await History.create(web, { memeplex: { ...by(alice, expiringGrant), kind: 'post', text: 'In time?' } }, 700));
+    waits.outOfScope = await record(await History.create(web, {
+        memeplex: { ...by(bob, postsOnlyGrant), kind: 'reply', target: post, targetVersion: version, text: 'Not allowed.' },
+    }));
+    waits.inScope = await record(await History.create(web, { memeplex: { ...by(bob, postsOnlyGrant), kind: 'post', text: 'Allowed.' } }));
+    waits.rating = await record(await History.create(web, {
+        memeplex: { ...by(alice, aliceGrant), kind: 'rating', target: post, targetVersion: version, rating: 1, min: 0, max: 1 },
+    }));
+    waits.tag = await record(await History.create(web, {
+        memeplex: { ...by(alice, aliceGrant), kind: 'tag', target: post, targetVersion: version, tag: 'archon' },
+    }));
+    waits.boost = await record(await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'post', target: post, targetVersion: version } }));
+    // Anchored at block 270, inside its grant's authority.
+    waits.anchored = await recordAnchoring(await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'post', text: 'Soon there.' } }, 270));
+    waits.reply = await record(await History.create(bot, { memeplex: { ...by(bob, bobGrant), kind: 'reply', target: post, targetVersion: version, text: 'Early.' } }));
+    waits.nested = await record(await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'reply', target: reply, targetVersion: version, text: 'Earlier.' } }));
+    waits.elsewhere = await record(await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'reply', target: paper, targetVersion: version, text: 'On the paper.' } }));
 }, 240_000);
 
 describe('an object as it was at a version', () => {
@@ -290,6 +333,136 @@ describe('views', () => {
     });
 });
 
+describe('objects awaiting their anchor', () => {
+    const awaited = (list: { did: string }[]) => list.map(each => each.did);
+    const byDid = (...list: string[]) => [...list].sort();
+
+    it('lists an object not anchored under a grant that is, with what it says and its grant\'s registry', () => {
+        const index = filled();
+        const listed = index.awaiting([alice.did], NOW);
+
+        expect(awaited(listed)).toStrictEqual(byDid(pending, waits.article));
+        expect(listed.find(each => each.did === pending)).toStrictEqual({
+            did: pending,
+            memeplex: { v: 1, author: alice.did, grant: aliceGrant.did, kind: 'post', text: 'Soon.' },
+            registry: 'BTC:mainnet',
+        });
+        expect(index.publication(pending)).toBeUndefined();
+    });
+
+    it('lists nothing under a grant that is not anchored itself', () => {
+        expect(awaited(filled().awaiting([alice.did], NOW))).not.toContain(waits.underUnanchored);
+    });
+
+    it('lists nothing under a grant that has ended, has expired by the time asked of, or does not permit the kind', () => {
+        const index = filled();
+
+        expect(awaited(index.awaiting([alice.did], NOW))).not.toContain(waits.afterRevoked);
+        index.put(waits.expiring, evidence.get(waits.expiring)![0]);
+        expect(awaited(index.awaiting([alice.did], NOW))).toContain(waits.expiring);
+        expect(awaited(index.awaiting([alice.did], Date.parse(blockTime(600))))).not.toContain(waits.expiring);
+        expect(awaited(index.awaiting([bob.did], NOW))).toStrictEqual(byDid(waits.inScope, waits.reply));
+        expect(index.awaitingReplies(post, NOW).map(each => each.did)).not.toContain(waits.outOfScope);
+
+        // Before the revocation is known, its grant is in force.
+        const before = filled();
+        before.put(revokedGrant.did, evidence.get(revokedGrant.did)![0]);
+        expect(awaited(before.awaiting([alice.did], NOW))).toContain(waits.afterRevoked);
+    });
+
+    it('lists the kinds a timeline holds and no others, a boost being a post', () => {
+        const index = filled();
+
+        expect(awaited(index.awaiting([alice.did], NOW, ['post', 'paper', 'reply', 'rating', 'tag']))).not.toContain(waits.rating);
+        expect(awaited(index.awaiting([alice.did], NOW, ['rating', 'tag']))).toStrictEqual([]);
+        expect(awaited(index.awaiting([carol.did], NOW))).toStrictEqual(byDid(waits.boost, waits.nested, waits.elsewhere));
+        expect(awaited(index.awaiting([carol.did], NOW, ['post']))).toStrictEqual([waits.boost]);
+        expect(awaited(index.awaiting([carol.did], NOW, ['reply']))).toStrictEqual(byDid(waits.nested, waits.elsewhere));
+    });
+
+    it('tells articles from other posts as a timeline does', () => {
+        const index = filled();
+
+        expect(awaited(index.awaiting([alice.did], NOW, ['post'], true))).toStrictEqual([waits.article]);
+        expect(awaited(index.awaiting([alice.did], NOW, ['post'], false))).toStrictEqual([pending]);
+    });
+
+    it('moves an object to the timeline once it is anchored inside its grant\'s authority', () => {
+        const index = new MemeplexIndex();
+        const [unanchored, anchored] = evidence.get(waits.anchored)!;
+
+        index.put(carolGrant.did, latest(carolGrant.did));
+        index.put(waits.anchored, unanchored);
+        expect(awaited(index.awaiting([carol.did], NOW))).toStrictEqual([waits.anchored]);
+        expect(index.timeline([carol.did])).toStrictEqual([]);
+
+        index.put(waits.anchored, anchored);
+        expect(index.awaiting([carol.did], NOW)).toStrictEqual([]);
+        expect(awaited(index.timeline([carol.did]) as { did: string }[])).toStrictEqual([waits.anchored]);
+    });
+
+    it('drops an object anchored outside its grant\'s authority, which then appears nowhere', () => {
+        const index = new MemeplexIndex();
+        const [unanchored, anchored] = evidence.get(waits.expiring)!;
+
+        index.put(expiringGrant.did, latest(expiringGrant.did));
+        index.put(waits.expiring, unanchored);
+        expect(awaited(index.awaiting([alice.did], NOW))).toStrictEqual([waits.expiring]);
+
+        index.put(waits.expiring, anchored);
+        expect(index.awaiting([alice.did], NOW)).toStrictEqual([]);
+        expect(index.timeline([alice.did])).toStrictEqual([]);
+        expect(index.publication(waits.expiring)).toBeUndefined();
+    });
+
+    it('changes none of the attributed views', () => {
+        const without = new Set(Object.values(waits).filter(did => did !== waits.anchored && did !== waits.expiring));
+        const attributed = (index: MemeplexIndex) => JSON.stringify({
+            timeline: index.timeline([alice.did, bob.did, carol.did]),
+            thread: index.thread(post),
+            publication: index.publication(post),
+            boosts: index.boosts(post),
+            ratings: [index.ratings(post), index.ratings(paper)],
+            tags: [...index.tags(post)],
+            snapshot: index.snapshot(),
+        });
+
+        without.add(pending);
+        expect(attributed(filled())).toBe(attributed(filled([...evidence.keys()].filter(did => !without.has(did)))));
+    });
+
+    it('lists by DID whatever the order of arrival', () => {
+        const forwards = filled();
+        const backwards = filled([...evidence.keys()].reverse());
+
+        for (const index of [forwards, backwards]) {
+            const listed = awaited(index.awaiting([alice.did, bob.did, carol.did], NOW));
+
+            expect(listed).toStrictEqual(byDid(...listed));
+            expect(listed).toHaveLength(7);
+        }
+        expect(backwards.awaiting([alice.did, bob.did, carol.did], NOW)).toStrictEqual(forwards.awaiting([alice.did, bob.did, carol.did], NOW));
+    });
+
+    it('finds the replies awaiting to an object and to the replies in its thread', () => {
+        const index = filled();
+
+        expect(awaited(index.awaitingReplies(post, NOW))).toStrictEqual(byDid(waits.reply, waits.nested));
+        expect(awaited(index.awaitingReplies(paper, NOW))).toStrictEqual([waits.elsewhere]);
+        expect(index.awaitingReplies('did:cid:nothing', NOW)).toStrictEqual([]);
+        expect(index.awaitingReplies(post, NOW).find(each => each.did === waits.nested)!.memeplex.target).toBe(reply);
+    });
+
+    it('forgets an object whose history is taken away', () => {
+        const index = filled();
+
+        index.put(waits.reply, []);
+        index.put(pending, []);
+        expect(awaited(index.awaitingReplies(post, NOW))).toStrictEqual([waits.nested]);
+        expect(awaited(index.awaiting([alice.did], NOW))).not.toContain(pending);
+    });
+});
+
 describe('a rebuilt index', () => {
     // A small generator, so that a failing order can be run again.
     const shuffled = <T>(items: T[], seed: number) => {
@@ -312,6 +485,8 @@ describe('a rebuilt index', () => {
         tags: [...index.tags(post)],
         coauthors: index.coauthors(paper),
         boosts: index.boosts(post),
+        awaiting: index.awaiting([alice.did, bob.did, carol.did], NOW),
+        awaitingReplies: index.awaitingReplies(post, NOW),
     });
 
     it('matches one kept up to date, in whatever order the histories arrived and grew', () => {

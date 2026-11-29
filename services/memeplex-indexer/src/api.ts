@@ -88,26 +88,59 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
         res.json(publication);
     });
 
-    router.get('/timeline', (req, res) => {
-        const authors = strings(req.query.author);
-        const limit = count(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT);
-        const offset = count(req.query.offset, 0, Number.MAX_SAFE_INTEGER);
+    // The query of a timeline, or of what awaits its anchor, or undefined when
+    // it is not one.
+    const timelineQuery = (query: express.Request['query']) => {
+        const authors = strings(query.author);
+        const limit = count(query.limit, DEFAULT_LIMIT, MAX_LIMIT);
+        const offset = count(query.offset, 0, Number.MAX_SAFE_INTEGER);
 
         // With `kind`, the kinds of object wanted, of those a timeline holds.
-        const kinds = req.query.kind === undefined ? TIMELINE_KINDS : strings(req.query.kind);
+        const kinds = query.kind === undefined ? TIMELINE_KINDS : strings(query.kind);
 
         // With `titled`, the posts that have a title, which are articles, or those that have none.
-        const titled = req.query.titled === undefined ? undefined : req.query.titled === 'true' ? true : req.query.titled === 'false' ? false : null;
+        const titled = query.titled === undefined ? undefined : query.titled === 'true' ? true : query.titled === 'false' ? false : null;
 
         if (!authors || authors.length === 0 || authors.length > MAX_AUTHORS || !limit || offset === undefined || titled === null
             || !kinds || kinds.length === 0 || kinds.some(kind => !(TIMELINE_KINDS as readonly string[]).includes(kind))) {
-            res.status(400).json({ error: `expected 1 to ${MAX_AUTHORS} author parameters, limit 1 to ${MAX_LIMIT}, offset, any kind parameters among ${TIMELINE_KINDS.join(', ')}, and titled as true or false` });
+            return undefined;
+        }
+
+        return { authors, limit, offset, kinds, titled };
+    };
+    const badTimeline = { error: `expected 1 to ${MAX_AUTHORS} author parameters, limit 1 to ${MAX_LIMIT}, offset, any kind parameters among ${TIMELINE_KINDS.join(', ')}, and titled as true or false` };
+
+    router.get('/timeline', (req, res) => {
+        const query = timelineQuery(req.query);
+
+        if (!query) {
+            res.status(400).json(badTimeline);
             return;
         }
 
+        const { authors, limit, offset, kinds, titled } = query;
         const timeline = index.timeline(authors, kinds, titled);
 
         res.json({ total: timeline.length, publications: timeline.slice(offset, offset + limit) });
+    });
+
+    // What the authors created that awaits its anchor: no publication, and in
+    // no other view.
+    router.get('/awaiting', (req, res) => {
+        const query = timelineQuery(req.query);
+
+        if (!query) {
+            res.status(400).json(badTimeline);
+            return;
+        }
+
+        const { authors, limit, offset, kinds, titled } = query;
+
+        res.json({ awaiting: index.awaiting(authors, Date.now(), kinds, titled).slice(offset, offset + limit) });
+    });
+
+    router.get('/awaiting/replies/:did', (req, res) => {
+        res.json(index.awaitingReplies(req.params.did, Date.now()));
     });
 
     router.get('/threads/:did', (req, res) => {

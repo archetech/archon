@@ -48,13 +48,15 @@ All routes are `GET` and return JSON. A publication is the result of attribution
 | `/api/v1/publications/:did` | The publication of an object. 404 when it has no attributed version. With `?versionId=`, the object as it was at that version, which is what a response to it cites: `current` is that version and `memeplex` what it said, with the object's own `state`. A version that is not in the history, is not attributed, or is the deletion answers 404 with `reason: "no-revision"`, and never with another version. |
 | `/api/v1/timeline?author=<did>&author=…&kind=&titled=&limit=&offset=` | `{ total, publications }`: the posts, papers and replies of up to 1000 authors that are published, newest first. With `kind` parameters, only those kinds among `post`, `paper` and `reply`: an author's posts without the replies, or the replies alone. A boost is a post. With `titled=true`, of the posts only those with a title, which are articles; with `titled=false`, only those without. `limit` is 1 to 500, default 50. |
 | `/api/v1/threads/:did` | The replies to an object and the replies to those, as a flat list in reading order, each with its `depth`. A withdrawn reply stays as a tombstone. |
+| `/api/v1/awaiting?author=<did>&author=…&kind=&titled=&limit=&offset=` | `{ awaiting }`: the posts, papers and replies of the authors whose creation is not anchored yet, under a grant that is anchored and would let its client create that kind in a block mined now. Each is `{ did, memeplex, registry }`: what its creation says and its grant's registry, where it waits to be anchored. None is a publication, and none is in any other view. Ordered by DID; the query and its bounds are those of `/timeline`. |
+| `/api/v1/awaiting/replies/:did` | The replies awaiting their anchor, as `/awaiting` gives them, whose target is the object or a reply in its thread, ordered by DID. |
 | `/api/v1/boosts/:did` | The posts that name the object as their target. |
 | `/api/v1/ratings/:did` | `{ ratings, mean }`: the rating that counts for each author, and their mean on the scale from 0 to 1. |
 | `/api/v1/tags/:did` | `[{ tag, authors, applied }]`: each tag others have applied, with who applied it. `applied` is each object that applies it, `{ did, author, grant, version }`, which is what its author withdraws to take the tag away; `version` is the version of the object it was put on. |
 | `/api/v1/coauthors/:did` | For a paper, how each listed coauthor stands towards the revision shown: `confirmed`, `confirmed-other` or `listed`. |
 | `/metrics` | Prometheus exposition. Not reachable through Drawbridge. |
 
-An object with no attributed version appears in no view: a claim is not a publication.
+An object with no attributed version appears in no view of publications: a claim is not a publication. What awaits its anchor is listed by the two `/awaiting` routes alone, and never as a publication.
 
 ## 4. Metrics
 
