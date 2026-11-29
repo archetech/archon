@@ -478,7 +478,7 @@ ARCHON_GATEKEEPER_REGISTRIES=hyperswarm,ETH:sepolia
 | `ARCHON_ETH_NETWORK` | `mainnet` | Ethereum network name |
 | `ARCHON_ETH_CHAIN_ID` | `1` | EVM chain ID |
 | `ARCHON_ETH_START_BLOCK` | `0` | Block height to start scanning |
-| `ARCHON_ETH_CONFIRMATIONS` | `12` | Confirmations before logs are imported |
+| `ARCHON_ETH_CONFIRMATIONS` | `2` | Blocks deep a block must be before an anchor in it is imported |
 | `ARCHON_ETH_LOG_CHUNK_SIZE` | `2000` | Blocks per `eth_getLogs` request |
 | `ARCHON_ETH_IMPORT_INTERVAL` | `1` | Minutes between import scans; `0` disables importing |
 | `ARCHON_ETH_EXPORT_INTERVAL` | `1` | Minutes between export attempts; `0` makes the mediator read-only |

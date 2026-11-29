@@ -206,7 +206,7 @@ describe('ARCHON_ETH_CONFIRMATIONS', () => {
         { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } },
     ).outputText, { Number, Error });
 
-    it.each([[undefined, 12], ['', 12], ['12', 12], ['0', 0], ['64', 64]])('reads %j as %d blocks', (value, depth) => {
+    it.each([[undefined, 2], ['', 2], ['2', 2], ['12', 12], ['0', 0], ['64', 64]])('reads %j as %d blocks', (value, depth) => {
         expect(toConfirmations(value)).toBe(depth);
     });
 
