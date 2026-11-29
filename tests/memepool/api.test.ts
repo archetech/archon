@@ -566,7 +566,7 @@ describe('a grant that ended', () => {
         expect((await agent.get('/api/v1/me')).body.ended).toStrictEqual({ did: grantDid, registry: REGISTRY, how: 'ended', at: blockTime(block) });
     }, 120_000);
 
-    it('says that a grant ended after it expired expired', async () => {
+    it('says that a grant expired where it was ended only after its expiry', async () => {
         const agent = await signIn(alice);
         const grantDid = await grant(alice, (await agent.get('/api/v1/me')).body.link, { expiresAt: '2026-11-02T02:00:00.000Z' });
         await anchor();
