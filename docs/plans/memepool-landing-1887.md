@@ -51,8 +51,9 @@ from `ARCHON_MEMEPOOL_NAME`, as it does in a grant request.
 ### 2. It says what the two steps are
 
 Beside the sign-in form, three short lines: get a wallet and make an identity
-in it; sign in, which proves the identity is yours; approve a grant, once,
-which lets the site publish in your name until you change or revoke it. The
+in it; sign in, which proves the identity is yours; approve a grant, which
+lets the site publish in your name until it expires or you change or revoke
+it. The
 grant prompt a signed-in reader sees already says the last of these; the
 landing page says all three before the visitor starts.
 
