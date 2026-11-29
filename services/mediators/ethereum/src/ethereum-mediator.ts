@@ -122,12 +122,12 @@ const ethereumBlockHeight = new promClient.Gauge({
 
 const ethereumBlockCount = new promClient.Gauge({
     name: 'ethereum_block_count',
-    help: 'Persisted scan ceiling block height; finalized after the import-policy transition',
+    help: 'Persisted scan ceiling block height: the head less the confirmation depth',
 });
 
 const ethereumBlocksPending = new promClient.Gauge({
     name: 'ethereum_blocks_pending',
-    help: 'Persisted blocks remaining to scan; finalized after the import-policy transition',
+    help: 'Persisted blocks remaining to scan below the ceiling',
 });
 
 const ethereumBlocksScanned = new promClient.Gauge({
@@ -178,6 +178,11 @@ const ethereumWalletUnreachable = new promClient.Gauge({
 const ethereumImportErrors = new promClient.Counter({
     name: 'ethereum_import_errors_total',
     help: 'Failed import attempts',
+});
+
+const ethereumReorgs = new promClient.Counter({
+    name: 'ethereum_reorgs_total',
+    help: 'Chain reorganization events detected',
 });
 
 const ethereumAnchorFailures = new promClient.Counter({
@@ -365,32 +370,28 @@ function shouldRecordBlockCheckpoint(height: number): boolean {
     return height === config.startBlock || height % CHECKPOINT_BLOCK_INTERVAL === 0;
 }
 
-async function getFinalizedHeight(): Promise<number> {
-    const block = await provider.getBlock('finalized');
-    if (!block?.hash || !Number.isSafeInteger(block.number) || block.number < 0) {
-        throw new Error('Finalized Ethereum block unavailable');
+// The highest block an anchor is imported from: the head less the confirmation
+// depth. A block that deep is not final, so the scan recovers from a reorg.
+async function getImportCeiling(): Promise<number> {
+    const head = await provider.getBlockNumber();
+    if (!Number.isSafeInteger(head) || head < 0) {
+        throw new Error('Ethereum block height unavailable');
     }
-    return block.number;
+    return Math.max(0, head - config.confirmations);
 }
 
-async function resolveScanStart(blockCount: number): Promise<number | null> {
+async function resolveScanStart(blockCount: number): Promise<number> {
     let db = await loadDb();
 
-    // Legacy confirmation-depth imports can be ahead of finality. Keep them
-    // intact until their existing cursor can be checked against finalized data.
-    if (db.height > blockCount) {
-        if (db.finalizedImports) {
-            throw new Error('Finalized Ethereum head is behind the scan cursor');
-        }
-        console.log(`Waiting for Ethereum finality to reach scan cursor ${db.height} (finalized ${blockCount})`);
-        return null;
-    }
     if (db.hash) {
         const block = await provider.getBlock(db.height);
         if (!block?.hash) throw new Error(`Stored checkpoint unavailable: ${db.height}`);
         if (block.hash !== db.hash) {
-            if (db.finalizedImports) throw new Error('Finalized Ethereum history changed; automatic rollback is unsupported');
-            // Recover only a demonstrated reorg of legacy history.
+            // The block the scan stopped at is no longer on the chain: rewind to
+            // a checkpoint that still is, and have the Gatekeeper withdraw what
+            // was imported above it.
+            ethereumReorgs.inc();
+            console.log(`Reorg detected at height ${db.height}`);
             const from = await rescanStart(db.height, config.startBlock,
                 height => gatekeeper.getBlock(REGISTRY, height), async height => {
                     const block = await provider.getBlock(height);
@@ -413,11 +414,16 @@ async function resolveScanStart(blockCount: number): Promise<number | null> {
         }
     }
 
-    await jsonPersister.updateDb(data => {
-        data.finalizedImports = true;
-        data.blockCount = blockCount;
-        data.blocksPending = Math.max(0, blockCount - Math.max(data.height, config.startBlock - 1));
-    });
+    // The ceiling seen is kept before any block is read, so that a scan that
+    // then fails still reports how far behind it is; it is not written again
+    // while it is unchanged.
+    const blocksPending = Math.max(0, blockCount - Math.max(db.height, config.startBlock - 1));
+    if (db.blockCount !== blockCount || db.blocksPending !== blocksPending) {
+        await jsonPersister.updateDb(data => {
+            data.blockCount = blockCount;
+            data.blocksPending = blocksPending;
+        });
+    }
     return db.hash || db.height ? Math.max(config.startBlock, db.height + 1) : config.startBlock;
 }
 
@@ -445,18 +451,16 @@ function parseArchonLog(log: Log, timestamp: string): DiscoveredItem | undefined
     };
 }
 
-// False pauses the entire import cycle while the legacy cursor awaits finality.
-async function scanBlocks(): Promise<boolean> {
-    const blockCount = await getFinalizedHeight();
+async function scanBlocks(): Promise<void> {
+    const blockCount = await getImportCeiling();
 
-    console.log(`finalized scan height: ${blockCount}`);
+    console.log(`scan ceiling: ${blockCount}`);
 
     let start = await resolveScanStart(blockCount);
-    if (start === null) return false;
 
     if (config.startBlock > blockCount) {
-        console.log(`Skipping ${REGISTRY} scan because start block ${config.startBlock} is ahead of finalized height ${blockCount}`);
-        return true;
+        console.log(`Skipping ${REGISTRY} scan because start block ${config.startBlock} is ahead of the scan ceiling ${blockCount}`);
+        return;
     }
 
     while (start <= blockCount) {
@@ -477,7 +481,7 @@ async function scanBlocks(): Promise<boolean> {
                 return cached;
             }
             const block = await provider.getBlock(height);
-            if (!block?.hash) throw new Error(`Finalized block unavailable: ${height}`);
+            if (!block?.hash) throw new Error(`Block unavailable: ${height}`);
             const value = { hash: block.hash, timestamp: block.timestamp };
             blockCache.set(height, value);
             return value;
@@ -487,6 +491,13 @@ async function scanBlocks(): Promise<boolean> {
 
         for (const log of logs) {
             const block = await getCachedBlock(log.blockNumber);
+            // A reorg between the two reads would pair one fork's logs with the
+            // other's block. The scan stops here with its cursor where it was,
+            // so the range is read again; what the range's earlier logs gave
+            // has been saved by then, as on the other chains.
+            if (log.blockHash !== block.hash) {
+                throw new Error(`Block ${log.blockNumber} changed while it was scanned`);
+            }
             eventBlockNumbers.add(log.blockNumber);
             const timestamp = new Date(block.timestamp * 1000).toISOString();
             const item = parseArchonLog(log, timestamp);
@@ -526,7 +537,6 @@ async function scanBlocks(): Promise<boolean> {
 
         start = end + 1;
     }
-    return true;
 }
 
 async function importBatch(item: DiscoveredItem, retry = false) {
@@ -538,7 +548,7 @@ async function importBatch(item: DiscoveredItem, retry = false) {
         return;
     }
 
-    if (item.height > await getFinalizedHeight()) return;
+    if (item.height > await getImportCeiling()) return;
 
     const genesis = await gatekeeper.getGenesis(item.did);
     const batch = (genesis.didDocumentData as { batch?: { version: number; ops: string[] } } | undefined)?.batch;
@@ -906,7 +916,7 @@ async function importLoop(): Promise<void> {
     let stage = 'scanBlocks';
 
     try {
-        if (!await scanBlocks()) return;
+        await scanBlocks();
         stage = 'importBatches';
         await importBatches();
         stage = 'retryFailedImports';
@@ -999,14 +1009,14 @@ async function waitForChain() {
 
 async function syncBlocks(): Promise<void> {
     try {
-        const blockCount = await getFinalizedHeight();
-        if (await resolveScanStart(blockCount) === null) return;
+        const blockCount = await getImportCeiling();
+        await resolveScanStart(blockCount);
         const latest = await gatekeeper.getBlock(REGISTRY);
 
-        console.log(`finalized sync height: ${blockCount}`);
+        console.log(`sync ceiling: ${blockCount}`);
 
         if (config.startBlock > blockCount) {
-            console.log(`Skipping ${REGISTRY} sync because start block ${config.startBlock} is ahead of finalized height ${blockCount}`);
+            console.log(`Skipping ${REGISTRY} sync because start block ${config.startBlock} is ahead of the sync ceiling ${blockCount}`);
             return;
         }
 
@@ -1034,7 +1044,7 @@ async function syncBlocks(): Promise<void> {
                 continue;
             }
             const block = await provider.getBlock(height);
-            if (!block?.hash) throw new Error(`Finalized block unavailable: ${height}`);
+            if (!block?.hash) throw new Error(`Block unavailable: ${height}`);
             console.log(`${height}/${blockCount} blocks (${formatSyncProgress(height, blockCount)}%)`);
             await addBlock(height, block.hash, block.timestamp);
         }

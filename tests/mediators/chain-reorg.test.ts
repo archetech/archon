@@ -37,7 +37,7 @@ function mediator(name: string, gatekeeper: Gatekeeper, persisted: any) {
     const program = functions.map(fn => fn.getText(source)).join('\n') + '\n({ resolveScanStart, importBatch })';
     const keymaster = new Keymaster({ gatekeeper, wallet: new Wallet(), cipher: new Cipher(), passphrase: 'test' });
     return runInNewContext(ts.transpileModule(program, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText, {
-        getFinalizedHeight: async () => Number.MAX_SAFE_INTEGER,
+        getImportCeiling: async () => Number.MAX_SAFE_INTEGER,
         gatekeeper, keymaster, createHash, REGISTRY: registry, planScanStart, rescanStart,
         config: { startBlock: 1, reorgDepth: 1, confirmations: 1 },
         chain: { header: async (hash: string) => ({ confirmations: hash === 'orphan' ? -1 : 1, time: 1000 }),
@@ -247,19 +247,26 @@ it.each(['raw', 'CID'])('rejects rewind while a %s import is in flight', async k
     expect((await gatekeeper.resolveDID(fixture.targetDid)).didDocumentMetadata?.confirmed).toBe(false);
 });
 
-it('Ethereum waits for finality before recovering a demonstrated legacy reorg', async () => {
+it('ethereum goes on from the cursor that finalized imports left', async () => {
+    const { gatekeeper } = await setup(false);
+    const persisted: any = { height: 99, hash: 'canonical99', finalizedImports: true, discovered: [] };
+    const rewind = jest.spyOn(gatekeeper, 'rewindRegistry');
+
+    expect(await mediator('ethereum', gatekeeper, persisted).resolveScanStart(200)).toBe(100);
+    expect(rewind).not.toHaveBeenCalled();
+    expect(persisted).toMatchObject({ height: 99, hash: 'canonical99', discovered: [] });
+});
+
+it('ethereum recovers a reorg on a node that finalized imports had marked', async () => {
     const { db, ipfs, gatekeeper } = await setup();
     const item = { ...fixture.metadata.registration, did: fixture.batchDid, time: fixture.metadata.time,
         batchHash: `0x${createHash('sha256').update(fixture.batchDid).digest('hex')}` };
-    const persisted: any = { height: 100, hash: 'orphan', txnsScanned: 1, discovered: [item] };
+    const persisted: any = { height: 100, hash: 'orphan', txnsScanned: 1, finalizedImports: true, discovered: [item] };
     const api = mediator('ethereum', gatekeeper, persisted);
     await api.importBatch(item);
     expect((await gatekeeper.resolveDID(fixture.targetDid)).didDocumentMetadata?.confirmed).toBe(true);
-    await expect(api.resolveScanStart(99)).resolves.toBeNull();
-    expect((await gatekeeper.resolveDID(fixture.targetDid)).didDocumentMetadata?.confirmed).toBe(true);
-    expect(persisted.height).toBe(100);
     expect(await api.resolveScanStart(100)).toBe(100);
-    expect(persisted).toMatchObject({ height: 99, finalizedImports: true, discovered: [] });
+    expect(persisted).toMatchObject({ height: 99, discovered: [] });
     for (const current of [gatekeeper, new Gatekeeper({ db, ipfs })]) {
         const resolved = await current.resolveDID(fixture.targetDid);
         expect(resolved.didDocumentMetadata?.confirmed).toBe(false);
