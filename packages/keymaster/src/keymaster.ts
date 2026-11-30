@@ -4,7 +4,7 @@ import { isPrivateHostname, fetchPublicHttps } from '@didcid/common/net';
 import { CashuWallet, hasCashuState } from './cashu.js';
 import { Polls } from './polls.js';
 import { DidComm } from './didcomm.js';
-import { Lightning } from './lightning.js';
+import { Lightning, hasLightningKeys } from './lightning.js';
 import { anchoredOn, grantIn, grantMember, grantRequestId, grantRequestOf, isDateTime, isNameList } from './grant.js';
 import type { GrantRequestRefusal } from './grant.js';
 import type { CashuHost } from './cashu.js';
@@ -123,12 +123,6 @@ function hasName(map: object | undefined, name: string): boolean {
 
 function setName<T>(map: Record<string, T>, name: string, value: T): void {
     Object.defineProperty(map, name, { value, writable: true, enumerable: true, configurable: true });
-}
-
-// The keys are the only way to reach the funds, and come from LNbits, so the
-// recovery phrase cannot recreate them.
-function hasLightningKeys(idInfo: IDInfo): boolean {
-    return Object.keys(idInfo.lightning ?? {}).length > 0;
 }
 
 function hexToBase64url(hex: string): string {
@@ -368,7 +362,6 @@ export default class Keymaster implements KeymasterInterface {
             gatekeeper: this.gatekeeper,
             mutateWallet: mutator => this.mutateWallet(mutator),
             requireNodeCapability: (capability, humanName) => this.requireNodeCapability(capability, humanName),
-            hasLightningKeys: idInfo => hasLightningKeys(idInfo),
         });
     }
 

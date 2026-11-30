@@ -23,12 +23,17 @@ import type {
 } from '@didcid/keymaster/types';
 import type Keymaster from './keymaster.js';
 
-// The private members of the Keymaster, and the helper of its module, that the Lightning code uses.
+// The keys are the only way to reach the funds, and come from LNbits, so the
+// recovery phrase cannot recreate them.
+export function hasLightningKeys(idInfo: IDInfo): boolean {
+    return Object.keys(idInfo.lightning ?? {}).length > 0;
+}
+
+// The private members of the Keymaster that the Lightning code uses.
 export interface LightningInternals {
     readonly gatekeeper: GatekeeperInterface;
     mutateWallet(mutator: (wallet: WalletFile) => void | Promise<void>): Promise<void>;
     requireNodeCapability(capability: string, humanName: string): Promise<void>;
-    hasLightningKeys(idInfo: IDInfo): boolean;
 }
 
 export class Lightning {
@@ -119,7 +124,7 @@ export class Lightning {
         const idInfo = await this.keymaster.fetchIdInfo(name);
         const did = idInfo.did;
 
-        if (!this.internals.hasLightningKeys(idInfo)) {
+        if (!hasLightningKeys(idInfo)) {
             return true;
         }
 
