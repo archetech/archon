@@ -16,6 +16,21 @@ function nonNegativeInt(name: string, value: string | undefined, fallback: numbe
     return parsed;
 }
 
+function webAddress(name: string, value: string | undefined): string {
+    if (!value) return '';
+    let protocol = '';
+    try {
+        protocol = new URL(value).protocol;
+    }
+    catch {
+        // Not an address at all.
+    }
+    if (protocol !== 'http:' && protocol !== 'https:') {
+        throw new Error(`${name} must be an http or https address, not "${value}"`);
+    }
+    return value;
+}
+
 const env = process.env;
 
 const config = {
@@ -29,6 +44,9 @@ const config = {
     // With it, a challenge names the service's callback and a wallet sends its
     // answer there.
     publicURL: env.ARCHON_MEMEPOOL_PUBLIC_URL || '',
+    // The web wallet the site sends its users to, which the pages link to.
+    // Empty, the pages name no wallet.
+    walletURL: webAddress('ARCHON_MEMEPOOL_WALLET_URL', env.ARCHON_MEMEPOOL_WALLET_URL),
     // The node's Memeplex indexer, which says what a publication is for the
     // page at its address. Empty, such a page says nothing of itself.
     // Under Compose it is the indexer's container where the node runs one,

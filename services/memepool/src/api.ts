@@ -65,6 +65,9 @@ export interface MemepoolOptions {
     // With it, a challenge names the service's callback, and a wallet sends
     // its answer there. Without it, a user carries the answer back by hand.
     publicURL?: string;
+    // The web wallet the site sends its users to, which every page it serves
+    // names. Without it the pages name no wallet.
+    walletURL?: string;
     version: { version: string; commit: string };
     // The registries the service's node supports, as a list or as a way to ask
     // the node. The permitted ones among them are where the service can
@@ -1244,7 +1247,7 @@ export function createMemepoolApp(options: MemepoolOptions): express.Express {
     });
     if (options.pagesDir) {
         app.use(pageRoutes({
-            pagesDir: options.pagesDir, site: 'Memepool', publicURL: options.publicURL, previews: options.previews, isDid,
+            pagesDir: options.pagesDir, site: 'Memepool', publicURL: options.publicURL, walletURL: options.walletURL, previews: options.previews, isDid,
         }));
         // The pages are files a browser may keep; the page that names them is
         // asked for each time, so that a new build is picked up.

@@ -17,6 +17,7 @@ export interface MemepoolSettings {
     bindAddress: string;
     name: string;
     publicURL: string;
+    walletURL?: string;
     indexerURL?: string;
     pagesDir: string;
     dataDir: string;
@@ -181,6 +182,7 @@ export async function startMemepool(
         keymaster,
         name: settings.name,
         publicURL: settings.publicURL || undefined,
+        walletURL: settings.walletURL || undefined,
         pagesDir: settings.pagesDir && existsSync(settings.pagesDir) ? settings.pagesDir : undefined,
         registries: () => gatekeeper.listRegistries(),
         // The node's IPFS pins what is added to it.

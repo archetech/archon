@@ -13,7 +13,8 @@ import type { Request, Response } from 'express';
 //
 // It is the same page as any other, and the script in it shows the
 // publication to a person as it would have. The landing address, which names
-// nothing, says in its head what the site is.
+// nothing, says in its head what the site is, and the page on getting a
+// wallet what it is.
 
 // What is known of a publication, which is what an indexer says of it.
 export interface Shown {
@@ -41,6 +42,9 @@ export interface PageOptions {
     // The address users reach the service at. Without it a page names no
     // address of its own and no image, which have to be whole addresses.
     publicURL?: string;
+    // The web wallet the site sends its users to. Every page names it in its
+    // head, where the pages read it. Without it they name no wallet.
+    walletURL?: string;
     previews?: Previews;
     isDid: (did: string) => boolean;
     // Milliseconds a page waits to know what to say of itself. What it says
@@ -142,6 +146,8 @@ interface Described {
 
 // What the landing address says of the site.
 const LANDING = 'Posts, articles and papers, each published under its author\'s own identity and anchored on a public blockchain.';
+// What the page on getting a wallet says of itself.
+const WALLET = 'The kinds of Archon wallet and where to get each.';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -221,7 +227,7 @@ export function headOf(described: Described, site: string, address?: string, roo
     ].join('\n    ');
 }
 
-export function pageRoutes({ pagesDir, site, publicURL, previews, isDid, wait = 4000 }: PageOptions): express.Router {
+export function pageRoutes({ pagesDir, site, publicURL, walletURL, previews, isDid, wait = 4000 }: PageOptions): express.Router {
     // A path with a slash after it is another address, from which the page's
     // files would be looked for a directory further down.
     const router = express.Router({ strict: true });
@@ -243,6 +249,9 @@ export function pageRoutes({ pagesDir, site, publicURL, previews, isDid, wait = 
         html = html.replace(/(\s(?:src|href)=")\.\//g, `$1${up}`);
         if (head) {
             html = html.replace(/<title>[^<]*<\/title>/, () => head);
+        }
+        if (walletURL) {
+            html = html.replace(/<\/head>/, () => `    <meta name="memepool:wallet" content="${escape(walletURL)}" />\n</head>`);
         }
         res.setHeader('Cache-Control', 'no-cache');
         res.type('html').send(html);
@@ -271,6 +280,9 @@ export function pageRoutes({ pagesDir, site, publicURL, previews, isDid, wait = 
 
     router.get('/', async (req, res) => {
         await page(res, './', headOf({ title: site, line: LANDING, kind: 'website' }, site, root && `${root}${req.path}`, root));
+    });
+    router.get('/wallet', async (req, res) => {
+        await page(res, './', headOf({ title: 'Get an Archon wallet', line: WALLET, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known)));

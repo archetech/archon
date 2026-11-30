@@ -17,6 +17,75 @@ const FOLLOWS = 'memepool.follows';
 // Where an identity's avatar is asked for.
 const Avatars = createContext<((did: string) => string) | undefined>(undefined);
 
+// The web wallet the site sends its users to, where it names one.
+const Wallet = createContext<string | undefined>(undefined);
+
+// The web wallet the service names in the page's head. Only an http or https
+// address is taken; anything else is as if none were named.
+function walletNamed(): string | undefined {
+    const named = document.head.querySelector('meta[name="memepool:wallet"]')?.getAttribute('content');
+
+    try {
+        const address = new URL(named ?? '');
+
+        return address.protocol === 'https:' || address.protocol === 'http:' ? address.href : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+
+// The web wallet's address with what a wallet link hands a wallet: a
+// challenge or a grant request, which it takes as the same parameter.
+function atWallet(wallet: string, link: string, kind: 'challenge' | 'grant'): string | undefined {
+    let did: string | null;
+
+    try {
+        did = new URL(link).searchParams.get(kind);
+    }
+    catch {
+        return undefined;
+    }
+    if (!did) {
+        return undefined;
+    }
+
+    const address = new URL(wallet);
+
+    address.searchParams.set(kind, did);
+
+    return address.href;
+}
+
+// A link to a wallet, or to where to get one. It opens a tab of its own, since
+// the page that asked goes on waiting for the wallet's answer.
+const ToWallet = ({ href, children }: { href: string; children: ReactNode }) => (
+    <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+);
+
+// What a page says under a wallet link, for when nothing opened it: a page
+// cannot tell whether a wallet is installed, so it is said to everyone. The
+// page on getting a wallet opens in a tab of its own, as the wallet does.
+const OpenedNothing = () => (
+    <p className="muted">
+        Nothing opened? No wallet on this device took the link. <ToWallet href={pathOf({ wallet: true })}>Get a wallet</ToWallet>
+    </p>
+);
+
+// A wallet link, and the same at the web wallet where the site names one.
+function OpenIn({ link, kind }: { link: string; kind: 'challenge' | 'grant' }) {
+    const wallet = useContext(Wallet);
+    const web = wallet && atWallet(wallet, link, kind);
+
+    return (
+        <>
+            <p><a href={link}>Open in your wallet</a></p>
+            {web && <p><ToWallet href={web}>Open in the web wallet</ToWallet></p>}
+            <OpenedNothing />
+        </>
+    );
+}
+
 // A number from a DID, the same each time, to tell one author's place from
 // another's where neither has an avatar.
 const hueOf = (did: string) => [...did].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 360, 7);
@@ -231,7 +300,7 @@ function SignIn({ api, onSignedIn, onStarted, pollMs }: {
                 <>
                     <p>Scan this with your wallet, or open it on this device.</p>
                     <QRCodeSVG className="qr" value={asked.link} size={176} aria-label="Sign-in challenge" />
-                    <p><a href={asked.link}>Open in your wallet</a></p>
+                    <OpenIn link={asked.link} kind="challenge" />
                     <p className="muted">Waiting for your wallet…</p>
                     <details>
                         <summary>My wallet gave me a response to paste</summary>
@@ -531,7 +600,7 @@ function GrantPrompt({ me, onChecked }: { me: Me; onChecked: () => Promise<boole
                     {me.link && (
                         <>
                             <QRCodeSVG className="qr" value={me.link} size={176} aria-label="Grant request" />
-                            <p><a href={me.link}>Open in your wallet</a></p>
+                            <OpenIn link={me.link} kind="grant" />
                             <label>
                                 Or copy the grant link
                                 <input readOnly value={me.link} onFocus={event => event.target.select()} />
@@ -2771,7 +2840,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 const HEADINGS: Record<Listing, string> = { posts: 'Posts', articles: 'Articles', papers: 'Papers', replies: 'Replies' };
 
 // What the landing address tells a visitor before they sign in: what this is,
-// and what publishing here takes. It is the pages' own text, and no link.
+// and what publishing here takes. It is the pages' own text, and its only link
+// is to the page on getting a wallet, followed within the pages.
 function Introduction() {
     return (
         <>
@@ -2787,10 +2857,78 @@ function Introduction() {
             <section className="card intro">
                 <h2>To publish here</h2>
                 <ol>
-                    <li>Get an Archon wallet and make an identity in it.</li>
-                    <li>Sign in. Your wallet proves the identity is yours; there is no password.</li>
-                    <li>Approve a grant. It lets this site publish in your name until it expires or you change or revoke it in your wallet.</li>
+                    <li>
+                        <strong>Get a wallet.</strong> It is an app that keeps your identity and its key on your own
+                        device. There is no email and no password, and this site never sees the key.
+                        <p><a className="own" href={pathOf({ wallet: true })}>Get a wallet</a></p>
+                    </li>
+                    <li>
+                        <strong>Sign in.</strong> Press the button below, then scan the code with your wallet or open
+                        the link on this device.
+                    </li>
+                    <li>
+                        <strong>Give this site permission to publish for you.</strong> You approve it in your wallet,
+                        where you can limit it and take it back at any time.
+                    </li>
                 </ol>
+                <p className="muted">Already have a wallet? Sign in below.</p>
+            </section>
+        </>
+    );
+}
+
+// Where the project's releases are, with the wallets each carries.
+const RELEASES = 'https://github.com/archetech/archon/releases/latest';
+
+// The page on getting a wallet: the kinds there are and where to get each.
+// The web wallet is one of them only where the site names one.
+function WalletGuide() {
+    const wallet = useContext(Wallet);
+
+    return (
+        <>
+            <section className="card intro">
+                <h2>Get an Archon wallet</h2>
+                <p>
+                    A wallet keeps your identity and its key on your own device. You make an identity in it once, and
+                    use it to sign in here and anywhere else that takes an Archon identity. Any of the kinds
+                    below works here.
+                </p>
+            </section>
+            {wallet && (
+                <section className="card intro">
+                    <h3>In your browser</h3>
+                    <p>Nothing to install. The wallet runs in a browser tab and keeps your identity in that browser, on this device.</p>
+                    <p><ToWallet href={wallet}>Open the web wallet</ToWallet></p>
+                </section>
+            )}
+            <section className="card intro">
+                <h3>Browser extension</h3>
+                <p>
+                    For Chrome and other Chromium browsers. The wallet sits in your browser's toolbar and answers
+                    sign-in links on its own.
+                </p>
+                <p><ToWallet href={RELEASES}>Download from the latest release</ToWallet></p>
+                <p>
+                    It is installed by hand: unzip the Chrome file into a folder you will keep, open your browser's
+                    extensions page, turn on Developer mode and choose Load unpacked.
+                </p>
+                <p className="muted">The Firefox file is not signed, and Firefox loads it only until it restarts.</p>
+            </section>
+            <section className="card intro">
+                <h3>Android app</h3>
+                <p>For a phone. It scans a sign-in code with the camera.</p>
+                <p><ToWallet href={RELEASES}>Download from the latest release</ToWallet></p>
+                <p>It is installed by hand from the downloaded file, which your phone will ask you to allow.</p>
+            </section>
+            <section className="card intro">
+                <h3>Once you have one</h3>
+                <ol>
+                    <li>Set a passphrase. It protects the wallet on this device.</li>
+                    <li>Create an identity.</li>
+                    <li>Come back here and sign in.</li>
+                </ol>
+                <p><a className="own" href={pathOf(null)}>Back to Memepool</a></p>
             </section>
         </>
     );
@@ -2815,6 +2953,12 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
         const route = routeOf(window.location);
 
         return route !== null && 'publication' in route;
+    });
+    // Whether the page on getting a wallet is shown, in place of anything else.
+    const [guide, setGuide] = useState(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && 'wallet' in route;
     });
     const [follows, setFollows] = useState<string[]>(readFollows);
     const [timeline, setTimeline] = useState<Publication[] | null>(null);
@@ -2896,7 +3040,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
     // What is shown has an address, which is kept as the reader goes from one
     // thing to another, so that the address bar always holds a link to what is
     // on the page and the browser's back button goes to what was shown before.
-    const address = pathOf(open?.did ? { publication: open.did } : author ? { author, list: listing } : null);
+    const address = pathOf(guide ? { wallet: true } : open?.did ? { publication: open.did } : author ? { author, list: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -2979,13 +3123,22 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
         };
 
         setLost('');
+        if (route && 'wallet' in route) {
+            setArriving(false);
+            setGuide(true);
+            return;
+        }
+        // The page on getting a wallet is put away with what is shown in its
+        // place, and not before: a publication is shown once it is read.
         if (!route || !('publication' in route)) {
             setArriving(false);
+            setGuide(false);
             list(route ? route.author : null, route ? route.list ?? 'posts' : 'posts');
             return;
         }
         if (shown.current.open?.did === route.publication) {
             setArriving(false);
+            setGuide(false);
             return;
         }
         setArriving(true);
@@ -3003,6 +3156,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
             return;
         }
         setArriving(false);
+        setGuide(false);
         // What its author withdrew is published no longer.
         if (found?.state === 'published' && found.memeplex) {
             setOpen(found);
@@ -3044,6 +3198,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
     // Goes to one author's posts, or back to the reader's timeline. What was
     // shown is another's list, so it is put away until the new one is read.
     const visit = (did: string | null) => {
+        setGuide(false);
         // The list shown is already this one's: an open post is closed on it,
         // and it is read anew as it is when a post is closed any other way.
         if (did === author) {
@@ -3266,7 +3421,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
     // A visitor whose address names nothing has nothing to read, and signs in.
     // The sign-in is at one place in the page wherever the visitor goes, so
     // that one under way is not put away by going somewhere else.
-    const nowhere = visitor && !open && !author;
+    const nowhere = visitor && !open && !author && !guide;
 
     return (
         <Ways visit={visit} open={setOpen} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined}>
@@ -3274,7 +3429,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
                 not by asking the service for the page anew. */}
             <main
                 onClick={event => {
-                    const link = (event.target as Element).closest?.('a.when');
+                    const link = (event.target as Element).closest?.('a.when, a.own');
                     const path = link?.getAttribute('href');
 
                     if (path && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
@@ -3294,12 +3449,12 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
                 {nowhere && !arriving && <Introduction />}
                 {visitor && onSignedIn && (signing || (nowhere && !arriving)) && <SignIn api={api} onSignedIn={onSignedIn} onStarted={started} pollMs={pollMs ?? 3000} />}
                 {nowhere && arriving && <p className="muted">Loading…</p>}
-                {!visitor && !me.grant && <GrantPrompt me={me} onChecked={onCheck} />}
-                {!visitor && me.grant && <Granted me={me} onChange={onCheck} />}
+                {!visitor && !guide && !me.grant && <GrantPrompt me={me} onChecked={onCheck} />}
+                {!visitor && !guide && me.grant && <Granted me={me} onChange={onCheck} />}
                 {error && <p role="alert" className="error">{error}</p>}
                 {lost && <p role="alert" className="error">{lost}</p>}
 
-                {nowhere ? null : open ? (
+                {guide ? <WalletGuide /> : nowhere ? null : open ? (
                     <Thread
                         key={open.did}
                         api={api}
@@ -3450,6 +3605,8 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
             return answer;
         };
     }, [api]);
+    // The web wallet the site names, read from the page's head once.
+    const [wallet] = useState(walletNamed);
     const [me, setMe] = useState<Me | null | undefined>(undefined);
     const [error, setError] = useState('');
     // Counts sign-outs, so that an answer about who was signed in before one is
@@ -3495,29 +3652,31 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
     }
 
     return (
-        <Avatars.Provider value={api.avatar}>
-            <People.Provider value={people}>
-                <Publications.Provider value={reading}>
-                    {error && <p role="alert" className="error">{error}</p>}
-                    {/* Someone who has not signed in reads what an address names.
-                        Once the service has signed this browser in, whatever a
-                        read of the grant says next, they are shown as signed in. */}
-                    <Reader
-                        key={`${session} ${me?.did ?? ''}`}
-                        api={api}
-                        me={me ?? VISITOR}
-                        pollMs={pollMs}
-                        onSignedIn={did => { setMe({ did }); loadMe(); }}
-                        onCheck={loadMe}
-                        onSignedOut={() => {
-                            sessions.current += 1;
-                            setSession(sessions.current);
-                            setMe(null);
-                            setError('');
-                        }}
-                    />
-                </Publications.Provider>
-            </People.Provider>
-        </Avatars.Provider>
+        <Wallet.Provider value={wallet}>
+            <Avatars.Provider value={api.avatar}>
+                <People.Provider value={people}>
+                    <Publications.Provider value={reading}>
+                        {error && <p role="alert" className="error">{error}</p>}
+                        {/* Someone who has not signed in reads what an address names.
+                            Once the service has signed this browser in, whatever a
+                            read of the grant says next, they are shown as signed in. */}
+                        <Reader
+                            key={`${session} ${me?.did ?? ''}`}
+                            api={api}
+                            me={me ?? VISITOR}
+                            pollMs={pollMs}
+                            onSignedIn={did => { setMe({ did }); loadMe(); }}
+                            onCheck={loadMe}
+                            onSignedOut={() => {
+                                sessions.current += 1;
+                                setSession(sessions.current);
+                                setMe(null);
+                                setError('');
+                            }}
+                        />
+                    </Publications.Provider>
+                </People.Provider>
+            </Avatars.Provider>
+        </Wallet.Provider>
     );
 }

@@ -1,7 +1,7 @@
 // What the pages show is named by their address, so that an address can be
 // given to someone else: a publication of any kind by its DID, and an author
 // by theirs, with the author's articles, papers and replies each apart from
-// their posts.
+// their posts, and the page on getting a wallet by `wallet`.
 //
 // It is a path under the pages' own, `p/<DID>` and `a/<DID>`, since whatever
 // shows a link asks for the address and is given the page that says what is
@@ -15,6 +15,8 @@ export type Listing = typeof LISTS[number];
 export type Route =
     | { publication: string }
     | { author: string; list?: Listing }
+    // The page on getting a wallet.
+    | { wallet: true }
     | null;
 
 const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
@@ -30,6 +32,9 @@ export function setRoot(path: string): void {
 const named = (parts: (string | undefined)[]): Route => {
     const [kind, did, rest, ...more] = parts;
 
+    if (kind === 'wallet' && parts.length === 1) {
+        return { wallet: true };
+    }
     if (more.length > 0 || !DID.test(did ?? '')) {
         return null;
     }
@@ -67,6 +72,9 @@ export function pathOf(route: Route): string {
 
     if ('publication' in route) {
         return `${root}p/${route.publication}`;
+    }
+    if ('wallet' in route) {
+        return `${root}wallet`;
     }
 
     // An author's posts are at the author's own address, and each other list under it.

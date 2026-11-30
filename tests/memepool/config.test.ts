@@ -41,6 +41,7 @@ describe('the Memepool service\'s settings', () => {
             bindAddress: '0.0.0.0',
             name: 'memepool',
             publicURL: '',
+            walletURL: '',
             indexerURL: '',
             pagesDir: 'public',
             dataDir: 'data',
@@ -60,6 +61,7 @@ describe('the Memepool service\'s settings', () => {
             ARCHON_BIND_ADDRESS: '127.0.0.1',
             ARCHON_MEMEPOOL_NAME: 'publisher',
             ARCHON_MEMEPOOL_PUBLIC_URL: 'https://node.example/memepool',
+            ARCHON_MEMEPOOL_WALLET_URL: 'https://wallet.example',
             ARCHON_MEMEPLEX_INDEXER_URL: 'http://indexer:4233',
             ARCHON_MEMEPOOL_PAGES_DIR: '',
             ARCHON_MEMEPOOL_DATA_DIR: '/var/memepool',
@@ -75,6 +77,7 @@ describe('the Memepool service\'s settings', () => {
             bindAddress: '127.0.0.1',
             name: 'publisher',
             publicURL: 'https://node.example/memepool',
+            walletURL: 'https://wallet.example',
             indexerURL: 'http://indexer:4233',
             // Set and empty: the service serves no pages.
             pagesDir: '',
@@ -97,6 +100,13 @@ describe('the Memepool service\'s settings', () => {
         expect((await memepool({ ARCHON_COMPOSE_PROFILES: 'memeplex', ARCHON_MEMEPLEX_INDEXER_URL: 'http://elsewhere:9' })).indexerURL).toBe('http://elsewhere:9');
     });
 
+    it('takes an http or an https address for the web wallet, and none where it is unset or empty', async () => {
+        expect((await memepool({ ARCHON_MEMEPOOL_WALLET_URL: 'https://wallet.example/open?from=memepool' })).walletURL).toBe('https://wallet.example/open?from=memepool');
+        expect((await memepool({ ARCHON_MEMEPOOL_WALLET_URL: 'http://localhost:4228' })).walletURL).toBe('http://localhost:4228');
+        expect((await memepool()).walletURL).toBe('');
+        expect((await memepool({ ARCHON_MEMEPOOL_WALLET_URL: '' })).walletURL).toBe('');
+    });
+
     it.each([
         ['ARCHON_MEMEPOOL_PORT', '0', /ARCHON_MEMEPOOL_PORT must be a positive integer, not "0"/],
         ['ARCHON_MEMEPOOL_PORT', '80.5', /must be a positive integer/],
@@ -105,6 +115,9 @@ describe('the Memepool service\'s settings', () => {
         ['ARCHON_MEMEPOOL_GATEKEEPER_TIMEOUT', '0', /must be a positive integer/],
         ['ARCHON_MEMEPOOL_TRUSTED_PROXIES', '-1', /ARCHON_MEMEPOOL_TRUSTED_PROXIES must be a whole number, not "-1"/],
         ['ARCHON_MEMEPOOL_TRUSTED_PROXIES', '1.5', /must be a whole number/],
+        ['ARCHON_MEMEPOOL_WALLET_URL', 'javascript:alert(1)', /ARCHON_MEMEPOOL_WALLET_URL must be an http or https address, not "javascript:alert\(1\)"/],
+        ['ARCHON_MEMEPOOL_WALLET_URL', 'archon://x', /must be an http or https address/],
+        ['ARCHON_MEMEPOOL_WALLET_URL', 'not a url', /must be an http or https address/],
     ])('does not load with %s set to %s', async (name, value, message) => {
         await expect(memepool({ [name]: value })).rejects.toThrow(message);
     });
