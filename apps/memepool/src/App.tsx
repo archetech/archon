@@ -3470,7 +3470,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
 
                 {nowhere && !arriving && (
                     <Introduction>
-                        {timeline?.length !== 0 && featured.length > 0 && (
+                        {(timeline?.length !== 0 || fetched < total) && featured.length > 0 && (
                             <section>
                                 <h2>Published here</h2>
                                 {timeline === null && <p className="muted">Loading…</p>}

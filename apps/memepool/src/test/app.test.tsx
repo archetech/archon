@@ -5674,6 +5674,16 @@ describe('the authors a site features on its landing page', () => {
         post('did:cid:4', ALICE, 'A reply from Alice.', { memeplex: { kind: 'reply', author: ALICE, text: 'A reply from Alice.', target: 'did:cid:3' } }),
     ];
     const featured = () => screen.queryByRole('heading', { name: 'Published here' })?.closest('section') ?? null;
+    // The section, once it is shown.
+    const shownSection = () => waitFor(() => {
+        const section = featured();
+
+        if (!section) {
+            throw new Error('no section of what is published here is shown');
+        }
+
+        return section;
+    });
 
     it('shows a visitor at the landing address their posts, between what this is and what publishing takes', async () => {
         featuring(`${ALICE},${BOB}`);
@@ -5714,7 +5724,7 @@ describe('the authors a site features on its landing page', () => {
         expect(featured()).toBeNull();
 
         await user.click(screen.getByRole('button', { name: 'Back' }));
-        await user.click(within(await waitFor(() => featured()!)).getAllByTitle('Posts by this author')[0]);
+        await user.click(within(await shownSection()).getAllByTitle('Posts by this author')[0]);
         await waitFor(() => expect(window.location.pathname).toBe(`/a/${ALICE}`));
         expect(featured()).toBeNull();
     });
@@ -5735,6 +5745,26 @@ describe('the authors a site features on its landing page', () => {
         expect(within(featured()!).queryByRole('button', { name: 'Older' })).toBeNull();
     });
 
+    it('offers older posts where a page of theirs had none to show but more remain', async () => {
+        featuring(ALICE);
+        const { api } = services();
+        // An indexer that does not know the question gives what the pages leave out.
+        vi.mocked(api.timeline)
+            .mockResolvedValueOnce({ total: 3, publications: [], read: 2 })
+            .mockResolvedValueOnce({ total: 3, publications: [post('did:cid:older', ALICE, 'An older post.')], read: 1 });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const older = await within(await shownSection()).findByRole('button', { name: 'Older' });
+
+        expect(featured()!.querySelectorAll('article')).toHaveLength(0);
+        await user.click(older);
+
+        expect(await within(featured()!).findByText('An older post.')).toBeTruthy();
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS], [[ALICE], 2, POSTS]]);
+        expect(within(featured()!).queryByRole('button', { name: 'Older' })).toBeNull();
+    });
+
     it('says it is loading while their posts are read', async () => {
         featuring(ALICE);
         const { api } = services({ timeline: listed() });
@@ -5742,7 +5772,7 @@ describe('the authors a site features on its landing page', () => {
         render(<App api={api} />);
 
         await screen.findByRole('button', { name: 'Sign in with your wallet' });
-        const loading = within(await waitFor(() => featured()!)).getByText('Loading…');
+        const loading = within(await shownSection()).getByText('Loading…');
 
         expect(loading.className).toBe('muted');
     });
