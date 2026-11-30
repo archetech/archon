@@ -13,7 +13,8 @@ import type { Request, Response } from 'express';
 //
 // It is the same page as any other, and the script in it shows the
 // publication to a person as it would have. The landing address, which names
-// nothing, says in its head what the site is.
+// nothing, says in its head what the site is, and the page on getting a
+// wallet what it is.
 
 // What is known of a publication, which is what an indexer says of it.
 export interface Shown {
@@ -145,6 +146,8 @@ interface Described {
 
 // What the landing address says of the site.
 const LANDING = 'Posts, articles and papers, each published under its author\'s own identity and anchored on a public blockchain.';
+// What the page on getting a wallet says of itself.
+const WALLET = 'The kinds of Archon wallet and where to get each.';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -277,6 +280,9 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, previews, isD
 
     router.get('/', async (req, res) => {
         await page(res, './', headOf({ title: site, line: LANDING, kind: 'website' }, site, root && `${root}${req.path}`, root));
+    });
+    router.get('/wallet', async (req, res) => {
+        await page(res, './', headOf({ title: 'Get an Archon wallet', line: WALLET, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known)));

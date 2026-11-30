@@ -322,13 +322,50 @@ describe('the page at the landing address', () => {
     });
 });
 
+describe('the page on getting a wallet', () => {
+    it('says what it is, names the web wallet, and finds its files from where it is served', async () => {
+        const answer = await request(app({ publicURL: 'https://node.example/memepool', previews, walletURL: 'https://wallet.example' })).get('/wallet');
+
+        expect(answer.status).toBe(200);
+        expect(answer.headers['content-type']).toContain('text/html');
+        expect(answer.headers['cache-control']).toBe('no-cache');
+        expect(answer.text).toContain('<title>Get an Archon wallet</title>');
+        expect(tag(answer.text, 'og:title')).toBe('Get an Archon wallet');
+        expect(tag(answer.text, 'description')).toBe('The kinds of Archon wallet and where to get each.');
+        expect(tag(answer.text, 'og:description')).toBe('The kinds of Archon wallet and where to get each.');
+        expect(tag(answer.text, 'og:url')).toBe('https://node.example/memepool/wallet');
+        expect(tag(answer.text, 'memepool:wallet')).toBe('https://wallet.example');
+        expect(answer.text).toContain('src="./assets/index-abc.js"');
+        expect(answer.text).toContain('href="./assets/index-abc.css"');
+        // Nothing is asked of the indexer for it.
+        expect(asked).toStrictEqual([]);
+        // What is under it is no page.
+        expect((await request(app()).get('/wallet/')).status).toBe(404);
+        expect((await request(app()).get('/wallet/more')).status).toBe(404);
+    });
+
+    it('says it under a mount, with its files found from there', async () => {
+        const mounted = express();
+
+        mounted.use('/memepool', pageRoutes({ pagesDir: dir, site: 'Memepool', isDid, walletURL: 'https://wallet.example' }));
+
+        const answer = await request(mounted).get('/memepool/wallet');
+
+        expect(answer.status).toBe(200);
+        expect(answer.text).toContain('<title>Get an Archon wallet</title>');
+        expect(tag(answer.text, 'memepool:wallet')).toBe('https://wallet.example');
+        expect(answer.text).toContain('src="./assets/index-abc.js"');
+        expect(answer.text).toContain('href="./assets/index-abc.css"');
+    });
+});
+
 describe('the web wallet a page names', () => {
     const WALLET = 'https://wallet.example/open?from=memepool&say="hi"';
 
     it('is in the head of the landing page, a publication\'s page and an author\'s page, written as no markup', async () => {
         const named = app({ publicURL: 'https://node.example/memepool', previews, walletURL: WALLET });
 
-        for (const path of ['/', `/p/${ARTICLE}`, '/p/did:cid:nothing', `/a/${ALICE}`, `/a/${ALICE}/replies`]) {
+        for (const path of ['/', '/wallet', `/p/${ARTICLE}`, '/p/did:cid:nothing', `/a/${ALICE}`, `/a/${ALICE}/replies`]) {
             const page = (await request(named).get(path)).text;
 
             expect([path, tag(page, 'memepool:wallet')]).toStrictEqual([path, 'https://wallet.example/open?from=memepool&amp;say=&quot;hi&quot;']);

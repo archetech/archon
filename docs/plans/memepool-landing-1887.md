@@ -61,26 +61,31 @@ landing page says all three before the visitor starts.
 
 A new setting, `ARCHON_MEMEPOOL_WALLET_URL`: the address of the web wallet the
 site sends its users to, as `ARCHON_HERALD_WALLET_URL` is for Herald. Unset, the
-pages name no wallet and say only that one is needed.
+pages name no web wallet.
 
-- The landing page links to it: "Get a wallet".
+- Where to get a wallet is a page of the pages' own, at `wallet` beside
+  `p/<DID>` and `a/<DID>`, which the service answers as it does those. It lists
+  the kinds of wallet and where to get each: the web wallet where the site names
+  one, the browser extension and the Android app from the project's
+  latest release, how each is installed, and what to do once one is.
+- The landing page links to that page: "Get a wallet", whether or not the site
+  names a web wallet.
 - The sign-in form and the grant prompt, under "Open in your wallet", say what
-  to do when nothing opens: that no wallet on this device took the link, with
-  the same link to get one. A page cannot tell whether a wallet is installed,
-  so this is said to everyone, quietly.
-- The service gives the pages the setting by writing it into the page it
-  serves, as it writes the head. No route is added.
+  to do when nothing opens: that no wallet on this device took the link, with a
+  link to the same page in a tab of its own. A page cannot tell whether a
+  wallet is installed, so this is said to everyone, quietly.
+- The service gives the pages the setting by writing it into every page it
+  serves, as `<meta name="memepool:wallet">`, and the pages use it only where it
+  is an `http` or `https` address. The only route added is the page's.
 
 The web wallet takes a challenge and a grant request at its own address, as
 `?challenge=<DID>` and `?grant=<DID>` (`apps/react-wallet/src/main.tsx`), and
 Herald already sends its users there so. Where a wallet is set, the sign-in form
 and the grant prompt offer "Open in the web wallet" beside "Open in your
 wallet", with the DID taken from the `archon://` link, so a visitor with no
-wallet installed can sign in without installing anything. The service writes
-the address into the head of every page it serves as
-`<meta name="memepool:wallet">`, and the pages use it only where it is an
-`http` or `https` address. A link to the wallet opens a tab of its own, since
-the page that asked goes on waiting for the wallet's answer.
+wallet installed can sign in without installing anything. A link to a wallet,
+or to the page on getting one from where a wallet link is shown, opens a tab of
+its own, since the page that asked goes on waiting for the wallet's answer.
 
 ### 4. It has something to read
 
@@ -112,8 +117,8 @@ Each is one pull request, and each is useful without the ones after it.
    description in the head (decision 5). Pages and `pages.ts`; no setting.
    Done.
 2. The wallet's address (decision 3): the setting, `sample.env`, the service's
-   README, the compose file, the links, and the answer to the open question
-   above. Done.
+   README, the compose file, the links, the page on getting a wallet, and the
+   answer to the open question above. Done.
 3. Featured authors (decision 4): the setting and the timeline on the landing
    page.
 
