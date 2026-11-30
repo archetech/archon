@@ -814,7 +814,9 @@ function Quoted({ publication }: { publication: Publication }) {
     const [opening, setOpening] = useState(false);
     const [unopened, setUnopened] = useState(false);
     const object = publication.memeplex!;
-    const withdrawn = publication.state === 'withdrawn';
+    // What the reader withdrew is withdrawn from when they did, though the indexer shows it until that is anchored.
+    const taken = useContext(Withdrawn);
+    const withdrawn = publication.state === 'withdrawn' || taken.dids.has(publication.did ?? '');
 
     const open = async () => {
         setOpening(true);
@@ -882,8 +884,12 @@ const boosted = (object: NonNullable<Publication['memeplex']>): { did: string; v
 // A boost is of one version of a post, and that version is what is shown,
 // whatever the post says since. A boost of a boost is of one version of that
 // boost, so the whole way to the post is fixed as well.
-function Boost({ publication, target, onOpen, onWithdraw }: {
+//
+// `waiting` is a boost of the reader's that its chain has not anchored, which
+// says so in the tooltip on the line saying who boosted it.
+function Boost({ publication, target, onOpen, onWithdraw, waiting }: {
     publication: Publication; target: { did: string; version?: string }; onOpen?: (publication: Publication) => void; onWithdraw?: () => void;
+    waiting?: boolean;
 }) {
     const read = useContext(Publications);
     const reads = useContext(Reads);
@@ -938,7 +944,8 @@ function Boost({ publication, target, onOpen, onWithdraw }: {
     const answer = held?.of === of ? held : undefined;
     const shown = answer && answer.found && answer.found !== 'no-revision' && answer.found.memeplex ? answer.found : undefined;
     const address = answer?.did ?? did;
-    const withdrawn = shown?.state === 'withdrawn';
+    const taken = useContext(Withdrawn);
+    const withdrawn = shown?.state === 'withdrawn' || taken.dids.has(shown?.did ?? '');
 
     // The post is opened as it is, which is what there is to read and answer.
     // The version boosted is not opened in its place: an answer would be to a
@@ -969,7 +976,7 @@ function Boost({ publication, target, onOpen, onWithdraw }: {
 
     return (
         <article className={opens ? 'post boost opens' : 'post boost'} onClick={event => { if (opens && !opening && onItself(event)) { open(); } }}>
-            <p className="boosted">
+            <p className="boosted" title={waiting ? WAITS : undefined}>
                 <Identity did={author} />
                 <span>boosted</span>
                 <time title={anchoredWhen(publication)}>{when(publication)}</time>
@@ -2069,6 +2076,16 @@ function readPending(reader: string): Pending[] {
     }
 }
 
+// A boost of the reader's that waits, as the publication it will be. What waits
+// of a boost is kept among the reader's responses and nowhere else: its post
+// and the reader's own lists both show it from there.
+const boostIn = (each: Pending, me: Me): Publication => ({
+    state: 'published',
+    did: each.did,
+    versions: [],
+    memeplex: { kind: 'post', author: me.did, grant: me.grant, target: each.target, targetVersion: each.version },
+});
+
 // What waits of the reader's responses, and how it is changed: each change is
 // made to what this browser keeps, which another page of the reader's may have
 // added to, and what is then kept is what is shown.
@@ -2099,15 +2116,8 @@ function withPending(read: Responses, pending: Pending[], me: Me): Responses {
             continue;
         }
 
-        const made: Publication = {
-            state: 'published',
-            did: each.did,
-            versions: [],
-            memeplex: { kind: each.tag !== undefined ? 'tag' : 'post', author: me.did, grant: me.grant, target: each.target, targetVersion: each.version },
-        };
-
         if (each.boost && !boosts.some(boost => boost.did === each.did)) {
-            boosts = [...boosts, made];
+            boosts = [...boosts, boostIn(each, me)];
         }
         if (each.tag !== undefined) {
             const tag = each.tag;
@@ -2599,6 +2609,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     onRead?: (shown: string[]) => void;
 }) {
     const open = useContext(Opens);
+    // A reply the reader withdrew is shown as withdrawn from when they did.
+    const taken = useContext(Withdrawn);
     // The post as the indexer last showed it, which an edit changes once it is anchored.
     const [root, setRoot] = useState(opened);
 
@@ -2829,7 +2841,9 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         </p>
                     )}
                     <Post
-                        publication={answers[each.publication.did ?? ''] ? { ...each.publication, memeplex: answers[each.publication.did ?? ''] } : each.publication}
+                        publication={taken.dids.has(each.publication.did ?? '')
+                            ? { ...each.publication, state: 'withdrawn' }
+                            : answers[each.publication.did ?? ''] ? { ...each.publication, memeplex: answers[each.publication.did ?? ''] } : each.publication}
                         waiting={Boolean(answers[each.publication.did ?? ''])}
                         onOpen={open && each.publication.did ? () => open(each.publication) : undefined}
                     />
@@ -3274,6 +3288,28 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     const changeable = (each: Publication) =>
         each.memeplex?.author === me.did && each.state === 'published' && grants.has(String(each.memeplex.grant)) && !taken.has(each.did ?? '');
 
+    // The boosts of the reader's that the service is being asked to withdraw,
+    // which are out of the list from when the reader asks.
+    const [undoing, setUndoing] = useState<ReadonlySet<string>>(new Set());
+
+    // Takes back a boost of the reader's from its card in the list, anchored or
+    // waiting. It is kept as taken back, as one taken back under its post is,
+    // so that it stays out of the list until the indexer shows it withdrawn.
+    const unboost = async (did: string, target: string) => {
+        setUndoing(had => new Set([...had, did]));
+        try {
+            await api.withdraw(did);
+            change(now => [...now.filter(each => each.did !== did), { target, did, withdrawn: true, what: 'Your boost' }]);
+            await loadTimeline();
+        }
+        catch (failure) {
+            setError(message(failure));
+        }
+        finally {
+            setUndoing(had => new Set([...had].filter(each => each !== did)));
+        }
+    };
+
     // What the reader has published that waits to be anchored, where the list
     // shown is one it belongs in: the reader's posts in the reader's timeline
     // and among the reader's posts, and the reader's replies among those.
@@ -3285,6 +3321,15 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     const pending = author
         ? (author !== me.did ? [] : waiting.filter(each => belongs(each) === listing))
         : waiting.filter(each => !each.target);
+    // What the list shows of what the indexer gave: none of what the reader has
+    // withdrawn, which the indexer shows until that is anchored.
+    const listed = timeline?.filter(each => !withdrawals.dids.has(each.did ?? '') && !undoing.has(each.did ?? ''));
+    // The reader's boosts that wait to be anchored, which are kept with their
+    // other responses, and are among the reader's posts until the indexer lists them.
+    const boosting = pendings.filter(each => each.boost && !each.withdrawn);
+    const boosts = !author || (author === me.did && listing === 'posts')
+        ? boosting.filter(each => !undoing.has(each.did) && !timeline?.some(shown => shown.did === each.did))
+        : [];
 
     // What each of the reader's own posts in the list says in an edit that
     // waits, as the node has it: the reader is shown their post as they left
@@ -3425,6 +3470,44 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
 
         return () => { current = false; };
     }, [api, held, refreshes]);
+
+    // A boost of the reader's that the list shows is anchored, and waits no more.
+    useEffect(() => {
+        const shown = new Set(timeline?.map(each => each.did));
+        const settled = (each: Pending) => Boolean(each.boost && !each.withdrawn && shown.has(each.did));
+
+        if (pendings.some(settled)) {
+            change(now => now.filter(each => !settled(each)));
+        }
+    }, [timeline, pendings, change]);
+
+    // What the reader was told of their boosts that will never be published.
+    const [unboosted, setUnboosted] = useState<string[]>([]);
+    // The service is asked where each boost that waits stands, as it is of what
+    // else waits. Where a post is open, what waits of the reader's responses to
+    // it is asked about there, and the reader told there.
+    const boostsHeld = open ? '' : boosting.map(each => each.did).join(' ');
+
+    useEffect(() => {
+        if (!boostsHeld) {
+            return undefined;
+        }
+
+        let current = true;
+        const dids = boostsHeld.split(' ');
+
+        Promise.all(dids.map(did => api.state(did).catch(() => undefined))).then(answers => {
+            const never = dids.filter((_, at) => answers[at]?.state === 'none' || answers[at]?.state === 'unsupported');
+
+            if (!current || never.length === 0) {
+                return;
+            }
+            change(now => now.filter(each => !(each.boost && !each.withdrawn && never.includes(each.did))));
+            setUnboosted(said => [...said, ...never.map(() => 'Your boost was not published: it was not anchored under a grant in force.')]);
+        });
+
+        return () => { current = false; };
+    }, [api, boostsHeld, refreshes, change]);
 
     const embedding = useMemo<Embedding>(() => ({
         object: api.revision,
@@ -3577,10 +3660,20 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
 
                         <section id={author ? 'author-list' : undefined} role={author ? 'tabpanel' : undefined} aria-label={author ? HEADINGS[listing] : undefined}>
                             <h2>{author ? HEADINGS[listing] : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
+                            {unboosted.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
                             {timeline === null && <p className="muted">Loading…</p>}
-                            {timeline?.length === 0 && pending.length === 0 && <p className="muted">Nothing here yet.</p>}
-                            <Reads.Provider value={refreshes}>{timeline?.map(each => (
+                            {listed?.length === 0 && pending.length === 0 && boosts.length === 0 && <p className="muted">Nothing here yet.</p>}
+                            <Reads.Provider value={refreshes}>{boosts.map(each => (
+                                <Boost
+                                    key={each.did}
+                                    publication={boostIn(each, me)}
+                                    target={{ did: each.target, version: each.version }}
+                                    waiting
+                                    onOpen={setOpen}
+                                    onWithdraw={() => unboost(each.did, each.target)}
+                                />
+                            ))}{listed?.map(each => (
                                 <Post
                                     key={each.did}
                                     publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
@@ -3588,16 +3681,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                                     answers
                                     onOpen={opened => setOpen(opened.did === each.did ? each : opened)}
                                     undo={changeable(each) && each.memeplex && boosted(each.memeplex)
-                                        ? async () => {
-                                            try {
-                                                await api.withdraw(each.did!);
-                                                withdrawals.add(each.did!);
-                                                await loadTimeline();
-                                            }
-                                            catch (failure) {
-                                                setError(message(failure));
-                                            }
-                                        }
+                                        ? () => unboost(each.did!, boosted(each.memeplex!)!.did)
                                         : undefined}
                                 />
                             ))}</Reads.Provider>
