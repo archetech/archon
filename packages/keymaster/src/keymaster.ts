@@ -365,30 +365,11 @@ export default class Keymaster implements KeymasterInterface {
             receiveDidComm: options => this.receiveDidComm(options),
             ackDidComm: (ids, options) => this.ackDidComm(ids, options),
         });
-        this.polls = new Polls({
+        this.polls = new Polls(this, {
             ephemeralRegistry: this.ephemeralRegistry,
             maxAliasLength: this.maxAliasLength,
-            fetchIdInfo: (id, wallet) => this.fetchIdInfo(id, wallet),
-            lookupDID: name => this.lookupDID(name),
-            resolveDID: (did, options) => this.resolveDID(did, options),
-            listAssets: owner => this.listAssets(owner),
-            encryptJSON: (json, did, options) => this.encryptJSON(json, did, options),
-            decryptJSON: did => this.decryptJSON(did),
-            createNotice: (message, options) => this.createNotice(message, options),
-            createVault: options => this.createVault(options),
-            getVault: (vaultId, options) => this.getVault(vaultId, options),
-            testVault: (id, options) => this.testVault(id, options),
             decryptVault: vault => this.decryptVault(vault),
             generateSaltedId: (vault, memberDID) => this.generateSaltedId(vault, memberDID),
-            addVaultMember: (vaultId, memberId) => this.addVaultMember(vaultId, memberId),
-            removeVaultMember: (vaultId, memberId) => this.removeVaultMember(vaultId, memberId),
-            listVaultMembers: vaultId => this.listVaultMembers(vaultId),
-            addVaultItem: (vaultId, name, buffer) => this.addVaultItem(vaultId, name, buffer),
-            removeVaultItem: (vaultId, name) => this.removeVaultItem(vaultId, name),
-            listVaultItems: (vaultId, options) => this.listVaultItems(vaultId, options),
-            getVaultItem: (vaultId, name, options) => this.getVaultItem(vaultId, name, options),
-            getPoll: id => this.getPoll(id),
-            testPoll: id => this.testPoll(id),
         });
     }
 

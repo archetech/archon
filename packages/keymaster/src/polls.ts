@@ -3,13 +3,6 @@ import {
     KeymasterError,
 } from '@didcid/common/errors';
 import type {
-    DidCidDocument,
-    ResolveDIDOptions,
-} from '@didcid/clients/gatekeeper-types';
-import type {
-    CreateAssetOptions,
-    EncryptOptions,
-    IDInfo,
     NoticeMessage,
     PollConfig,
     PollResults,
@@ -17,35 +10,15 @@ import type {
     VaultOptions,
     ViewBallotResult,
     ViewPollResult,
-    WalletFile,
 } from '@didcid/keymaster/types';
+import type Keymaster from './keymaster.js';
 
-// What the poll code uses of the Keymaster. Its own public methods are here too,
-// so that a replacement of one on the Keymaster is seen by the others.
-export interface PollsHost {
+// The private members of the Keymaster that the poll code uses.
+export interface PollInternals {
     readonly ephemeralRegistry: string;
     readonly maxAliasLength: number;
-    fetchIdInfo(id?: string, wallet?: WalletFile): Promise<IDInfo>;
-    lookupDID(name: string): Promise<string>;
-    resolveDID(did: string, options?: ResolveDIDOptions): Promise<DidCidDocument>;
-    listAssets(owner?: string): Promise<string[]>;
-    encryptJSON(json: unknown, did: string, options?: EncryptOptions): Promise<string>;
-    decryptJSON(did: string): Promise<unknown>;
-    createNotice(message: NoticeMessage, options?: CreateAssetOptions): Promise<string>;
-    createVault(options?: VaultOptions): Promise<string>;
-    getVault(vaultId: string, options?: ResolveDIDOptions): Promise<Vault>;
-    testVault(id: string, options?: ResolveDIDOptions): Promise<boolean>;
     decryptVault(vault: Vault): Promise<unknown>;
     generateSaltedId(vault: Vault, memberDID: string): string;
-    addVaultMember(vaultId: string, memberId: string): Promise<boolean>;
-    removeVaultMember(vaultId: string, memberId: string): Promise<boolean>;
-    listVaultMembers(vaultId: string): Promise<Record<string, any>>;
-    addVaultItem(vaultId: string, name: string, buffer: Buffer): Promise<boolean>;
-    removeVaultItem(vaultId: string, name: string): Promise<boolean>;
-    listVaultItems(vaultId: string, options?: ResolveDIDOptions): Promise<Record<string, any>>;
-    getVaultItem(vaultId: string, name: string, options?: ResolveDIDOptions): Promise<Buffer | null>;
-    getPoll(id: string): Promise<PollConfig | null>;
-    testPoll(id: string): Promise<boolean>;
 }
 
 export enum PollItems {
@@ -54,7 +27,7 @@ export enum PollItems {
 }
 
 export class Polls {
-    constructor(private readonly host: PollsHost) { }
+    constructor(private readonly keymaster: Keymaster, private readonly internals: PollInternals) { }
 
     async pollTemplate(): Promise<PollConfig> {
         const now = new Date();
@@ -104,21 +77,21 @@ export class Polls {
             throw new InvalidParameterError('poll.deadline');
         }
 
-        const vaultDid = await this.host.createVault(options);
+        const vaultDid = await this.keymaster.createVault(options);
         const buffer = Buffer.from(JSON.stringify(config), 'utf-8');
-        await this.host.addVaultItem(vaultDid, PollItems.POLL, buffer);
+        await this.keymaster.addVaultItem(vaultDid, PollItems.POLL, buffer);
 
         return vaultDid;
     }
 
     async getPoll(id: string): Promise<PollConfig | null> {
-        const isVault = await this.host.testVault(id);
+        const isVault = await this.keymaster.testVault(id);
         if (!isVault) {
             return null;
         }
 
         try {
-            const buffer = await this.host.getVaultItem(id, PollItems.POLL);
+            const buffer = await this.keymaster.getVaultItem(id, PollItems.POLL);
             if (!buffer) {
                 return null;
             }
@@ -133,7 +106,7 @@ export class Polls {
 
     async testPoll(id: string): Promise<boolean> {
         try {
-            const config = await this.host.getPoll(id);
+            const config = await this.keymaster.getPoll(id);
             return config !== null;
         }
         catch {
@@ -142,11 +115,11 @@ export class Polls {
     }
 
     async listPolls(owner?: string): Promise<string[]> {
-        const assets = await this.host.listAssets(owner);
+        const assets = await this.keymaster.listAssets(owner);
         const polls: string[] = [];
 
         for (const did of assets) {
-            const isPoll = await this.host.testPoll(did);
+            const isPoll = await this.keymaster.testPoll(did);
 
             if (isPoll) {
                 polls.push(did);
@@ -157,41 +130,41 @@ export class Polls {
     }
 
     async addPollVoter(pollId: string, memberId: string): Promise<boolean> {
-        const config = await this.host.getPoll(pollId);
+        const config = await this.keymaster.getPoll(pollId);
         if (!config) {
             throw new InvalidParameterError('pollId');
         }
 
-        return this.host.addVaultMember(pollId, memberId);
+        return this.keymaster.addVaultMember(pollId, memberId);
     }
 
     async removePollVoter(pollId: string, memberId: string): Promise<boolean> {
-        const config = await this.host.getPoll(pollId);
+        const config = await this.keymaster.getPoll(pollId);
         if (!config) {
             throw new InvalidParameterError('pollId');
         }
 
-        return this.host.removeVaultMember(pollId, memberId);
+        return this.keymaster.removeVaultMember(pollId, memberId);
     }
 
     async listPollVoters(pollId: string): Promise<Record<string, any>> {
-        const config = await this.host.getPoll(pollId);
+        const config = await this.keymaster.getPoll(pollId);
         if (!config) {
             throw new InvalidParameterError('pollId');
         }
 
-        return this.host.listVaultMembers(pollId);
+        return this.keymaster.listVaultMembers(pollId);
     }
 
     async viewPoll(pollId: string): Promise<ViewPollResult> {
-        const id = await this.host.fetchIdInfo();
-        const config = await this.host.getPoll(pollId);
+        const id = await this.keymaster.fetchIdInfo();
+        const config = await this.keymaster.getPoll(pollId);
 
         if (!config) {
             throw new InvalidParameterError('pollId');
         }
 
-        const doc = await this.host.resolveDID(pollId);
+        const doc = await this.keymaster.resolveDID(pollId);
         const isOwner = (doc.didDocument?.controller === id.did);
         const voteExpired = Date.now() > new Date(config.deadline).getTime();
 
@@ -200,11 +173,11 @@ export class Polls {
         const ballots: string[] = [];
 
         try {
-            const vault = await this.host.getVault(pollId);
-            const members = await this.host.listVaultMembers(pollId);
+            const vault = await this.keymaster.getVault(pollId);
+            const members = await this.keymaster.listVaultMembers(pollId);
             isEligible = isOwner || !!members[id.did];
 
-            const items = await this.host.listVaultItems(pollId);
+            const items = await this.keymaster.listVaultItems(pollId);
             for (const itemName of Object.keys(items)) {
                 if (itemName !== PollItems.POLL && itemName !== PollItems.RESULTS) {
                     ballots.push(itemName);
@@ -234,7 +207,7 @@ export class Polls {
         }
         else {
             try {
-                const resultsBuffer = await this.host.getVaultItem(pollId, PollItems.RESULTS);
+                const resultsBuffer = await this.keymaster.getVaultItem(pollId, PollItems.RESULTS);
                 if (resultsBuffer) {
                     view.results = JSON.parse(resultsBuffer.toString('utf-8'));
                 }
@@ -246,9 +219,9 @@ export class Polls {
     }
 
     private async computePollResults(pollId: string, config: PollConfig): Promise<PollResults> {
-        const vault = await this.host.getVault(pollId);
-        const members = await this.host.listVaultMembers(pollId);
-        const items = await this.host.listVaultItems(pollId);
+        const vault = await this.keymaster.getVault(pollId);
+        const members = await this.keymaster.listVaultMembers(pollId);
+        const items = await this.keymaster.listVaultItems(pollId);
 
         const results: PollResults = {
             tally: [],
@@ -268,7 +241,7 @@ export class Polls {
         }
 
         // Include owner in mapping
-        const id = await this.host.fetchIdInfo();
+        const id = await this.keymaster.fetchIdInfo();
         const ownerKey = this.generateBallotKey(vault, id.did);
         keyToMember[ownerKey] = id.did;
 
@@ -279,13 +252,13 @@ export class Polls {
                 continue;
             }
 
-            const ballotBuffer = await this.host.getVaultItem(pollId, itemName);
+            const ballotBuffer = await this.keymaster.getVaultItem(pollId, itemName);
             if (!ballotBuffer) {
                 continue;
             }
 
             const ballotDid = ballotBuffer.toString('utf-8');
-            const decrypted = await this.host.decryptJSON(ballotDid) as { vote: number };
+            const decrypted = await this.keymaster.decryptJSON(ballotDid) as { vote: number };
             const vote = decrypted.vote;
             const voterDID = keyToMember[itemName] || itemName;
 
@@ -322,10 +295,10 @@ export class Polls {
         vote: number,
         options: { registry?: string; validUntil?: string } = {}
     ): Promise<string> {
-        const id = await this.host.fetchIdInfo();
-        const didPoll = await this.host.lookupDID(pollId);
-        const doc = await this.host.resolveDID(didPoll);
-        const config = await this.host.getPoll(pollId);
+        const id = await this.keymaster.fetchIdInfo();
+        const didPoll = await this.keymaster.lookupDID(pollId);
+        const doc = await this.keymaster.resolveDID(didPoll);
+        const config = await this.keymaster.getPoll(pollId);
 
         if (!config) {
             throw new InvalidParameterError('pollId');
@@ -344,8 +317,8 @@ export class Polls {
         }
         else {
             try {
-                const vault = await this.host.getVault(didPoll);
-                await this.host.decryptVault(vault);
+                const vault = await this.keymaster.getVault(didPoll);
+                await this.internals.decryptVault(vault);
                 isEligible = true;
             }
             catch {
@@ -375,61 +348,61 @@ export class Polls {
         };
 
         // Encrypt for owner and sender (voter can view their own ballot)
-        return await this.host.encryptJSON(ballot, owner, options);
+        return await this.keymaster.encryptJSON(ballot, owner, options);
     }
 
     async sendPoll(pollId: string): Promise<string> {
-        const didPoll = await this.host.lookupDID(pollId);
-        const config = await this.host.getPoll(didPoll);
+        const didPoll = await this.keymaster.lookupDID(pollId);
+        const config = await this.keymaster.getPoll(didPoll);
 
         if (!config) {
             throw new InvalidParameterError('pollId');
         }
 
-        const members = await this.host.listVaultMembers(didPoll);
+        const members = await this.keymaster.listVaultMembers(didPoll);
         const voters = Object.keys(members);
 
         if (voters.length === 0) {
             throw new KeymasterError('No poll voters found');
         }
 
-        const registry = this.host.ephemeralRegistry;
+        const registry = this.internals.ephemeralRegistry;
         const validUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
         const message: NoticeMessage = {
             to: voters,
             dids: [didPoll],
         };
 
-        return this.host.createNotice(message, { registry, validUntil });
+        return this.keymaster.createNotice(message, { registry, validUntil });
     }
 
     async sendBallot(ballotDid: string, pollId: string): Promise<string> {
-        const didPoll = await this.host.lookupDID(pollId);
-        const config = await this.host.getPoll(didPoll);
+        const didPoll = await this.keymaster.lookupDID(pollId);
+        const config = await this.keymaster.getPoll(didPoll);
 
         if (!config) {
             throw new InvalidParameterError('pollId is not a valid poll');
         }
 
-        const pollDoc = await this.host.resolveDID(didPoll);
+        const pollDoc = await this.keymaster.resolveDID(didPoll);
         const ownerDid = pollDoc.didDocument?.controller;
 
         if (!ownerDid) {
             throw new KeymasterError('poll owner not found');
         }
 
-        const registry = this.host.ephemeralRegistry;
+        const registry = this.internals.ephemeralRegistry;
         const validUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
         const message: NoticeMessage = {
             to: [ownerDid],
             dids: [ballotDid],
         };
 
-        return this.host.createNotice(message, { registry, validUntil });
+        return this.keymaster.createNotice(message, { registry, validUntil });
     }
 
     async viewBallot(ballotDid: string): Promise<ViewBallotResult> {
-        const docBallot = await this.host.resolveDID(ballotDid);
+        const docBallot = await this.keymaster.resolveDID(ballotDid);
         const voter = docBallot.didDocument?.controller;
 
         const result: ViewBallotResult = {
@@ -438,11 +411,11 @@ export class Polls {
         };
 
         try {
-            const data = await this.host.decryptJSON(ballotDid) as { poll: string; vote: number };
+            const data = await this.keymaster.decryptJSON(ballotDid) as { poll: string; vote: number };
             result.poll = data.poll;
             result.vote = data.vote;
 
-            const config = await this.host.getPoll(data.poll);
+            const config = await this.keymaster.getPoll(data.poll);
             if (config && data.vote > 0 && data.vote <= config.options.length) {
                 result.option = config.options[data.vote - 1];
             }
@@ -458,15 +431,15 @@ export class Polls {
     }
 
     async updatePoll(ballot: string): Promise<boolean> {
-        const id = await this.host.fetchIdInfo();
+        const id = await this.keymaster.fetchIdInfo();
 
-        const didBallot = await this.host.lookupDID(ballot);
-        const docBallot = await this.host.resolveDID(ballot);
+        const didBallot = await this.keymaster.lookupDID(ballot);
+        const docBallot = await this.keymaster.resolveDID(ballot);
         const didVoter = docBallot.didDocument!.controller!;
         let dataBallot: { poll: string; vote: number };
 
         try {
-            dataBallot = await this.host.decryptJSON(didBallot) as { poll: string; vote: number };
+            dataBallot = await this.keymaster.decryptJSON(didBallot) as { poll: string; vote: number };
 
             if (!dataBallot.poll || dataBallot.vote === undefined) {
                 throw new InvalidParameterError('ballot');
@@ -477,9 +450,9 @@ export class Polls {
         }
 
         const didPoll = dataBallot.poll;
-        const docPoll = await this.host.resolveDID(didPoll);
+        const docPoll = await this.keymaster.resolveDID(didPoll);
         const didOwner = docPoll.didDocument!.controller!;
-        const config = await this.host.getPoll(didPoll);
+        const config = await this.keymaster.getPoll(didPoll);
 
         if (!config) {
             throw new KeymasterError('Cannot find poll related to ballot');
@@ -490,9 +463,9 @@ export class Polls {
         }
 
         // Check voter is a vault member
-        const vault = await this.host.getVault(didPoll);
+        const vault = await this.keymaster.getVault(didPoll);
         const voterBallotKey = this.generateBallotKey(vault, didVoter);
-        const members = await this.host.listVaultMembers(didPoll);
+        const members = await this.keymaster.listVaultMembers(didPoll);
         const isMember = !!members[didVoter] || didVoter === id.did;
 
         if (!isMember) {
@@ -514,7 +487,7 @@ export class Polls {
 
         // Store ballot DID as vault item keyed by voter's ballot key
         const buffer = Buffer.from(didBallot, 'utf-8');
-        await this.host.addVaultItem(didPoll, voterBallotKey, buffer);
+        await this.keymaster.addVaultItem(didPoll, voterBallotKey, buffer);
 
         return true;
     }
@@ -525,15 +498,15 @@ export class Polls {
     ): Promise<boolean> {
         const { reveal = false } = options;
 
-        const id = await this.host.fetchIdInfo();
-        const doc = await this.host.resolveDID(pollId);
+        const id = await this.keymaster.fetchIdInfo();
+        const doc = await this.keymaster.resolveDID(pollId);
         const owner = doc.didDocument?.controller;
 
         if (id.did !== owner) {
             throw new InvalidParameterError('only owner can publish a poll');
         }
 
-        const config = await this.host.getPoll(pollId);
+        const config = await this.keymaster.getPoll(pollId);
 
         if (!config) {
             throw new InvalidParameterError(pollId);
@@ -550,37 +523,37 @@ export class Polls {
         }
 
         const buffer = Buffer.from(JSON.stringify(results), 'utf-8');
-        await this.host.addVaultItem(pollId, PollItems.RESULTS, buffer);
+        await this.keymaster.addVaultItem(pollId, PollItems.RESULTS, buffer);
 
         return true;
     }
 
     async unpublishPoll(pollId: string): Promise<boolean> {
-        const id = await this.host.fetchIdInfo();
-        const doc = await this.host.resolveDID(pollId);
+        const id = await this.keymaster.fetchIdInfo();
+        const doc = await this.keymaster.resolveDID(pollId);
         const owner = doc.didDocument?.controller;
 
         if (id.did !== owner) {
             throw new InvalidParameterError(pollId);
         }
 
-        const config = await this.host.getPoll(pollId);
+        const config = await this.keymaster.getPoll(pollId);
 
         if (!config) {
             throw new InvalidParameterError(pollId);
         }
 
-        return this.host.removeVaultItem(pollId, PollItems.RESULTS);
+        return this.keymaster.removeVaultItem(pollId, PollItems.RESULTS);
     }
 
     private generateBallotKey(vault: Vault, memberDID: string): string {
-        return this.host.generateSaltedId(vault, memberDID).slice(0, this.host.maxAliasLength);
+        return this.internals.generateSaltedId(vault, memberDID).slice(0, this.internals.maxAliasLength);
     }
 
     async isBallot(ballotDid: string): Promise<boolean> {
         let payload: any;
         try {
-            payload = await this.host.decryptJSON(ballotDid);
+            payload = await this.keymaster.decryptJSON(ballotDid);
         } catch {
             return false;
         }
