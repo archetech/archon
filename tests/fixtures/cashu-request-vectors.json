@@ -100,7 +100,7 @@
         },
         {
             "name": "a transport",
-            "request": "creqAp2F0gaNhdGRwb3N0YWF4HGh0dHBzOi8vcGF5LmV4YW1wbGUvY2FsbGJhY2thZ_dhaWRkZW1vYWEKYXVjc2F0YW2BeBpodHRwczovL21pbnQuZXhhbXBsZS9jYXNodWFkbUEgcHJpY2VkIGNhbGxhc_U=",
+            "request": "creqAp2F0gaJhdGRwb3N0YWF4HGh0dHBzOi8vcGF5LmV4YW1wbGUvY2FsbGJhY2thaWRkZW1vYWEKYXVjc2F0YW2BeBpodHRwczovL21pbnQuZXhhbXBsZS9jYXNodWFkbUEgcHJpY2VkIGNhbGxhc_U=",
             "amount": 10,
             "mints": [
                 "https://mint.example/cashu"
