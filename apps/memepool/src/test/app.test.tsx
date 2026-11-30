@@ -3091,6 +3091,19 @@ describe('a boost', () => {
             expect(boostCards()).toStrictEqual([]);
         });
 
+        it('stays out of a list read before the indexer showed it withdrawn, after its entry is put away', async () => {
+            const anchored = boostOf('did:cid:boost', ALICE, ORIGINAL);
+            const { api, state } = following([anchored, original]);
+            localStorage.setItem(KEY, JSON.stringify([{ target: ORIGINAL, did: 'did:cid:boost', withdrawn: true, what: 'Your boost' }]));
+            state.known['did:cid:boost'] = { ...anchored, state: 'withdrawn' };
+            render(<App api={api} />);
+
+            await screen.findByText('What Bob wrote.');
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
+            await act(async () => undefined);
+            expect(boostCards()).toStrictEqual([]);
+        });
+
         it('is shown again, and the reader told, when its withdrawal from its card is anchored and not attributed', async () => {
             const anchored = boostOf('did:cid:boost', ALICE, ORIGINAL);
             const { api, state } = following([anchored, original]);
@@ -3351,7 +3364,7 @@ describe('what the reader withdrew', () => {
         });
 
         it('follows what another page of the reader withdraws', async () => {
-            const { api } = withdrawing();
+            const { api, state } = withdrawing();
             render(<App api={api} />);
             const another = (dids: string[]) => {
                 localStorage.setItem(KEY, JSON.stringify(dids));
@@ -3361,8 +3374,68 @@ describe('what the reader withdrew', () => {
             await screen.findByText('Mine.');
             another([MINE]);
             await waitFor(() => expect(screen.queryByText('Mine.')).toBeNull());
+            // The other page puts it away because its withdrawal was not attributed.
+            state.known[MINE] = { ...mine, versions: [...mine.versions, { opid: 'op-delete', type: 'delete', outcome: 'unattributed' }] };
             another([]);
             expect(await screen.findByText('Mine.')).toBeTruthy();
+        });
+
+        it('keeps out of the page what another page of the reader put away once the indexer showed it withdrawn', async () => {
+            const { api, state } = withdrawing();
+            render(<App api={api} />);
+            const user = userEvent.setup();
+            const another = (dids: string[]) => {
+                localStorage.setItem(KEY, JSON.stringify(dids));
+                fireEvent(window, new StorageEvent('storage', { key: KEY, newValue: JSON.stringify(dids) }));
+            };
+
+            await screen.findByText('Mine.');
+            another([MINE]);
+            await waitFor(() => expect(screen.queryByText('Mine.')).toBeNull());
+            // The indexer shows it withdrawn, and the other page puts it away; the list read here still has it.
+            state.known[MINE] = { ...mine, state: 'withdrawn' };
+            another([]);
+            await waitFor(() => expect(api.publication).toHaveBeenCalledWith(MINE));
+            await act(async () => undefined);
+            expect(screen.queryByText('Mine.')).toBeNull();
+            await user.click(screen.getByRole('button', { name: 'Refresh' }));
+            await waitFor(() => expect(vi.mocked(api.timeline).mock.calls.length).toBeGreaterThan(1));
+            await screen.findByText('Bob\'s.');
+            expect(screen.queryByText('Mine.')).toBeNull();
+        });
+
+        // The indexer catches up between the read of the list and the read of the publication.
+        it('keeps a withdrawn post out of a list read before the indexer showed it withdrawn, after the entry is put away', async () => {
+            const { api, state } = withdrawing();
+            localStorage.setItem(KEY, JSON.stringify([MINE]));
+            state.known[MINE] = { ...mine, state: 'withdrawn' };
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await screen.findByText('Bob\'s.');
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
+            await act(async () => undefined);
+            expect(screen.queryByText('Mine.')).toBeNull();
+
+            await user.click(screen.getByRole('button', { name: 'Refresh' }));
+            await waitFor(() => expect(vi.mocked(api.timeline).mock.calls.length).toBeGreaterThan(1));
+            await screen.findByText('Bob\'s.');
+            expect(screen.queryByText('Mine.')).toBeNull();
+        });
+
+        it('keeps a card that embeds a withdrawn post saying so, though its copy was read as published, after the entry is put away', async () => {
+            const embedding = post('did:cid:2', BOB, `On this:\n\n![a post](${MINE}?versionId=bafymine)`);
+            localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+            const { api, state } = services({ me: granted, timeline: [embedding] });
+            state.revisions[`${MINE} bafymine`] = mine;
+            state.known[MINE] = { ...mine, state: 'withdrawn' };
+            localStorage.setItem(KEY, JSON.stringify([MINE]));
+            render(<App api={api} />);
+
+            expect(await screen.findByText('Its author has since withdrawn this.')).toBeTruthy();
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
+            await act(async () => undefined);
+            expect(screen.getByText('Its author has since withdrawn this.')).toBeTruthy();
         });
     });
 });
