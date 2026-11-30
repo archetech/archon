@@ -22,6 +22,22 @@ function creqBOf(fields) {
     return bech32m.encode('creqb', bech32m.toWords(Uint8Array.from(bytes)), 1023).toUpperCase();
 }
 
+// A creqA whose mint list is the CBOR given, for requests cashu-ts will not
+// encode: the plain request's bytes with its list of one mint replaced.
+function creqAWithMints(cbor) {
+    const bytes = [...Buffer.from(request().toEncodedCreqA().slice(5), 'base64')];
+    const url = [...new TextEncoder().encode(MINT)];
+    // An array of one text string, its length in one byte.
+    const listed = [0x81, 0x78, url.length, ...url];
+    const at = bytes.findIndex((_, index) => listed.every((byte, offset) => bytes[index + offset] === byte));
+
+    if (at < 0) {
+        throw new Error('the plain request does not hold its mint list as expected');
+    }
+    bytes.splice(at, listed.length, ...cbor);
+    return 'creqA' + Buffer.from(bytes).toString('base64');
+}
+
 const u64 = value => [0, 0, 0, 0, 0, 0, 0, value];
 const mintField = [0x05, [...new TextEncoder().encode(MINT)]];
 
@@ -82,7 +98,13 @@ const refused = [
     { name: 'no mint list, creqA', request: request({ mints: null }).toEncodedCreqA(), error: 'request: names no mint' },
     { name: 'no mint list, creqB', request: request({ mints: null }).toEncodedCreqB(), error: 'request: names no mint' },
     { name: 'only an unusable mint', request: request({ mints: ['not a url'] }).toEncodedCreqA(), error: 'request: names no mint' },
-    { name: 'a mint list that is not a list', request: request({ mints: 42 }).toEncodedCreqA(), error: 'request: names no mint' },
+    { name: 'a mint list that is not a list', request: creqAWithMints([0x18, 42]), error: 'request: names no mint' },
+    {
+        name: 'a mint list that holds what is not text',
+        // An array of the mint and the unsigned integer 42.
+        request: creqAWithMints([0x82, 0x78, MINT.length, ...new TextEncoder().encode(MINT), 0x18, 42]),
+        error: 'request: names no mint',
+    },
     {
         name: 'payment methods, creqA',
         request: request({ methods: [{ method: 'bolt12' }] }).toEncodedCreqA(),

@@ -100,7 +100,7 @@
         },
         {
             "name": "a transport",
-            "request": "creqAp2F0gaNhdGRwb3N0YWF4HGh0dHBzOi8vcGF5LmV4YW1wbGUvY2FsbGJhY2thZ_dhaWRkZW1vYWEKYXVjc2F0YW2BeBpodHRwczovL21pbnQuZXhhbXBsZS9jYXNodWFkbUEgcHJpY2VkIGNhbGxhc_U=",
+            "request": "creqAp2F0gaJhdGRwb3N0YWF4HGh0dHBzOi8vcGF5LmV4YW1wbGUvY2FsbGJhY2thaWRkZW1vYWEKYXVjc2F0YW2BeBpodHRwczovL21pbnQuZXhhbXBsZS9jYXNodWFkbUEgcHJpY2VkIGNhbGxhc_U=",
             "amount": 10,
             "mints": [
                 "https://mint.example/cashu"
@@ -181,6 +181,11 @@
         {
             "name": "a mint list that is not a list",
             "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbRgqYWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request: names no mint"
+        },
+        {
+            "name": "a mint list that holds what is not text",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYJ4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1GCphZG1BIHByaWNlZCBjYWxsYXP1",
             "error": "request: names no mint"
         },
         {
