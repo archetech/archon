@@ -5513,6 +5513,42 @@ describe('the web wallet the site names, and the page on getting a wallet', () =
         expect(screen.queryByRole('heading', { name: 'Get an Archon wallet' })).toBeNull();
     });
 
+    it('goes from itself to whatever the history names next: a publication read late, an author, the landing address', async () => {
+        const go = (path: string) => {
+            window.history.pushState(null, '', path);
+            fireEvent(window, new PopStateEvent('popstate'));
+        };
+        const { api, state } = services();
+        let answer!: (found: Publication) => void;
+        vi.mocked(api.publication).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+        window.history.replaceState(null, '', '/wallet');
+        render(<App api={api} />);
+
+        await guide();
+        go('/p/did:cid:2');
+        await new Promise(resolve => setTimeout(resolve, 50));
+        answer(post('did:cid:2', BOB, 'From Bob.'));
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(window.location.pathname).toBe('/p/did:cid:2');
+        expect(screen.queryByRole('heading', { name: 'Get an Archon wallet' })).toBeNull();
+
+        go('/wallet');
+        await guide();
+        state.timeline = [post('did:cid:3', BOB, 'Also from Bob.')];
+        go(`/a/${BOB}`);
+        expect(await screen.findByText('Also from Bob.')).toBeTruthy();
+        expect(window.location.pathname).toBe(`/a/${BOB}`);
+        expect(screen.queryByRole('heading', { name: 'Get an Archon wallet' })).toBeNull();
+
+        go('/wallet');
+        await guide();
+        go('/');
+        expect(await screen.findByRole('heading', { name: 'To publish here' })).toBeTruthy();
+        expect(window.location.pathname).toBe('/');
+        expect(screen.queryByRole('heading', { name: 'Get an Archon wallet' })).toBeNull();
+    });
+
     it('is open to a signed-in reader too', async () => {
         window.history.replaceState(null, '', '/wallet');
         render(<App api={services({ me: granted }).api} />);

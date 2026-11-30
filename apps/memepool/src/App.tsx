@@ -3128,14 +3128,17 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
             setGuide(true);
             return;
         }
-        setGuide(false);
+        // The page on getting a wallet is put away with what is shown in its
+        // place, and not before: a publication is shown once it is read.
         if (!route || !('publication' in route)) {
             setArriving(false);
+            setGuide(false);
             list(route ? route.author : null, route ? route.list ?? 'posts' : 'posts');
             return;
         }
         if (shown.current.open?.did === route.publication) {
             setArriving(false);
+            setGuide(false);
             return;
         }
         setArriving(true);
@@ -3153,6 +3156,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
             return;
         }
         setArriving(false);
+        setGuide(false);
         // What its author withdrew is published no longer.
         if (found?.state === 'published' && found.memeplex) {
             setOpen(found);
