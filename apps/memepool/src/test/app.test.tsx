@@ -5765,6 +5765,43 @@ describe('the authors a site features on its landing page', () => {
         expect(within(featured()!).queryByRole('button', { name: 'Older' })).toBeNull();
     });
 
+    it('leaves the section out where their posts cannot be read again on the way back from one', async () => {
+        featuring(ALICE);
+        const many = Array.from({ length: PAGE + 2 }, (_, at) => post(`did:cid:many${at}`, ALICE, `Post ${at}.`));
+        const { api, state } = services({ timeline: many });
+        state.known['did:cid:many0'] = many[0];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Post 0.')).closest('article')!);
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:many0'));
+        vi.mocked(api.timeline).mockRejectedValue(new Error('the indexer is down'));
+        await user.click(await screen.findByRole('button', { name: 'Back' }));
+
+        await screen.findByRole('heading', { name: 'What this is' });
+        await waitFor(() => expect(vi.mocked(api.timeline).mock.calls).toHaveLength(2));
+        await waitFor(() => expect(featured()).toBeNull());
+        expect(screen.queryByRole('button', { name: 'Older' })).toBeNull();
+        expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('keeps the posts shown where older ones cannot be read', async () => {
+        featuring(ALICE);
+        const many = Array.from({ length: PAGE + 2 }, (_, at) => post(`did:cid:many${at}`, ALICE, `Post ${at}.`));
+        const { api } = services({ timeline: many });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Post 0.')).toBeTruthy();
+        vi.mocked(api.timeline).mockRejectedValue(new Error('the indexer is down'));
+        await user.click(within(featured()!).getByRole('button', { name: 'Older' }));
+
+        await waitFor(() => expect(vi.mocked(api.timeline).mock.calls).toHaveLength(2));
+        expect(within(featured()!).getByText('Post 0.')).toBeTruthy();
+        expect(within(featured()!).getByRole('button', { name: 'Older' })).toBeTruthy();
+        expect(screen.queryByRole('alert')).toBeNull();
+    });
+
     it('says it is loading while their posts are read', async () => {
         featuring(ALICE);
         const { api } = services({ timeline: listed() });

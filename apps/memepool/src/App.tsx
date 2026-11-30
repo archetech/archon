@@ -3043,9 +3043,14 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
             setError('');
         }
         catch (failure) {
-            // What the site features is left out where it cannot be read.
+            // What the site features is left out where it cannot be read. An
+            // older page that cannot be read leaves what is shown as it is.
             if (mine === reads.current && visitor && !author) {
                 setTimeline(older?.shown ?? []);
+                if (!older) {
+                    setFetched(0);
+                    setTotal(0);
+                }
             }
             else if (mine === reads.current) {
                 setError(message(failure));
