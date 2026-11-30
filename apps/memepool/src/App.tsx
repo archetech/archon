@@ -3181,10 +3181,6 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     const holding = useRef({ taken, tookBack: pendings.filter(each => each.withdrawn).map(each => each.did) });
 
     holding.current = { taken, tookBack: pendings.filter(each => each.withdrawn).map(each => each.did) };
-    // Withdrawals another page put away, which stay withdrawn here until the
-    // indexer is asked why: put away as shown withdrawn, they stay so, and put
-    // away as not attributed, they are shown again.
-    const [doubted, setDoubted] = useState<string[]>([]);
 
     // Before anything else can happen: were it left for later, the reader
     // going back in between would have the address of what was shown put
@@ -3485,25 +3481,21 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                 kept.current = stored;
                 setWaiting(stored);
             }
-            // What another page put away of a withdrawal is withdrawn here until asked about.
-            const doubt = (dropped: string[]) => {
-                if (dropped.length > 0) {
-                    settle(dropped);
-                    setDoubted(had => [...had, ...dropped]);
-                }
-            };
-
+            // What another page put away of a withdrawal stays withdrawn here
+            // while the page is open, and nothing is asked about it: one put
+            // away because it was not attributed stays out of sight here until
+            // the page is read anew, and the page that found that tells the reader.
             if (event.key === PENDING + me.did) {
                 const stored = readPending(me.did);
                 const still = new Set(stored.filter(each => each.withdrawn).map(each => each.did));
 
-                doubt(holding.current.tookBack.filter(did => !still.has(did)));
+                settle(holding.current.tookBack.filter(did => !still.has(did)));
                 setPendings(stored);
             }
             if (event.key === WITHDRAWN + me.did) {
                 const stored = new Set(readWithdrawn(me.did));
 
-                doubt([...holding.current.taken].filter(did => !stored.has(did)));
+                settle([...holding.current.taken].filter(did => !stored.has(did)));
                 setTaken(stored);
             }
         };
@@ -3512,33 +3504,6 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
 
         return () => window.removeEventListener('storage', taken);
     }, [me.did, settle]);
-
-    // A withdrawal another page put away because it was not attributed is
-    // shown again here; any other stays withdrawn while the page is open.
-    useEffect(() => {
-        if (doubted.length === 0) {
-            return undefined;
-        }
-
-        let current = true;
-
-        Promise.all(doubted.map(did => api.publication(did).catch(() => undefined))).then(read => {
-            if (!current) {
-                return;
-            }
-
-            const refused = doubted.filter((_, at) => {
-                const last = read[at]?.versions[read[at]!.versions.length - 1];
-
-                return last?.outcome === 'unattributed' && last.type === 'delete';
-            });
-
-            setSettled(had => new Set([...had].filter(did => !refused.includes(did))));
-            setDoubted(had => had.filter(did => !doubted.includes(did)));
-        });
-
-        return () => { current = false; };
-    }, [api, doubted]);
 
     // Asks the service where each thing that waits stands, when the list or a
     // thread is read and when there is something new to ask about. The indexer

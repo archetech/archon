@@ -3364,7 +3364,7 @@ describe('what the reader withdrew', () => {
         });
 
         it('follows what another page of the reader withdraws', async () => {
-            const { api, state } = withdrawing();
+            const { api } = withdrawing();
             render(<App api={api} />);
             const another = (dids: string[]) => {
                 localStorage.setItem(KEY, JSON.stringify(dids));
@@ -3374,10 +3374,6 @@ describe('what the reader withdrew', () => {
             await screen.findByText('Mine.');
             another([MINE]);
             await waitFor(() => expect(screen.queryByText('Mine.')).toBeNull());
-            // The other page puts it away because its withdrawal was not attributed.
-            state.known[MINE] = { ...mine, versions: [...mine.versions, { opid: 'op-delete', type: 'delete', outcome: 'unattributed' }] };
-            another([]);
-            expect(await screen.findByText('Mine.')).toBeTruthy();
         });
 
         it('keeps out of the page what another page of the reader put away once the indexer showed it withdrawn', async () => {
@@ -3395,7 +3391,6 @@ describe('what the reader withdrew', () => {
             // The indexer shows it withdrawn, and the other page puts it away; the list read here still has it.
             state.known[MINE] = { ...mine, state: 'withdrawn' };
             another([]);
-            await waitFor(() => expect(api.publication).toHaveBeenCalledWith(MINE));
             await act(async () => undefined);
             expect(screen.queryByText('Mine.')).toBeNull();
             await user.click(screen.getByRole('button', { name: 'Refresh' }));
