@@ -151,7 +151,13 @@ export function cashuRequestTerms(request: string): CashuRequestTerms {
         // NUT-26 has decoders take the creqA prefix in either case.
         asked = decodePaymentRequest(request.trim().replace(/^creqa/i, 'creqA'));
     }
-    catch {
+    catch (error) {
+        // cashu-ts refuses a mint list that is no list of strings. Such a
+        // request names no mint that can be used, and is refused as one that
+        // names none, which is what the Python port says of it.
+        if (error instanceof Error && /\bm must be a list of strings$/.test(error.message)) {
+            throw new InvalidParameterError('request: names no mint');
+        }
         throw new InvalidParameterError('request');
     }
     if (asked.unit !== UNIT) {

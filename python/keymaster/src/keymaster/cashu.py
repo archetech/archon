@@ -135,6 +135,10 @@ def cashu_request_terms(request: Any) -> tuple[int, list[str]]:
         raise _invalid("request: asks for particular payment methods")
     mints = []
     listed = asked.get("m")
+    # A list that holds what is no text is no list of mints, and names none:
+    # cashu-ts refuses such a request whole, and so does this.
+    if isinstance(listed, list) and not all(isinstance(mint, str) for mint in listed):
+        listed = None
     for mint in listed if isinstance(listed, list) else []:
         try:
             mints.append(normalize_mint_url(mint))
