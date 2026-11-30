@@ -3053,6 +3053,27 @@ describe('a boost', () => {
             expect(boostCards()).toStrictEqual([]);
         });
 
+        it('shows the list the reader went to, when an undoing made before they went completes', async () => {
+            const { api } = following([boostOf('did:cid:boost', ALICE, ORIGINAL), post('did:cid:m', ALICE, 'From Alice.'), original]);
+            let release!: () => void;
+            vi.mocked(api.withdraw).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(); }));
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(() => expect(boostCards()).toHaveLength(1));
+            await user.click(within(boostCards()[0]).getByRole('button', { name: 'Undo boost' }));
+            await user.click(within(screen.getByText('What Bob wrote.').closest('article')!).getByRole('button', { name: /did:cid/ }));
+            await screen.findByRole('tab', { name: 'Posts', selected: true });
+            await waitFor(() => expect(screen.queryByText('From Alice.')).toBeNull());
+            const asked = vi.mocked(api.timeline).mock.calls.length;
+
+            await act(async () => release());
+            await waitFor(() => expect(vi.mocked(api.timeline).mock.calls.length).toBeGreaterThan(asked));
+            expect(vi.mocked(api.timeline).mock.lastCall![0]).toStrictEqual([BOB]);
+            await screen.findByText('What Bob wrote.');
+            expect(screen.queryByText('From Alice.')).toBeNull();
+        });
+
         it('is put away once undone from its card when the indexer shows it withdrawn, though its post is not opened', async () => {
             const anchored = boostOf('did:cid:boost', ALICE, ORIGINAL);
             const { api, state } = following([anchored, original]);
@@ -3269,6 +3290,64 @@ describe('what the reader withdrew', () => {
             expect((await screen.findByRole('alert')).textContent).toContain('Your post was not withdrawn');
             expect(await screen.findByText('Mine.')).toBeTruthy();
             expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]);
+        });
+
+        // A post that is withdrawn is shown as the indexer will show it, with nothing to answer or change.
+        const respondsNot = () => {
+            expect(screen.queryByRole('button', { name: 'Boost' })).toBeNull();
+            expect(screen.queryByRole('button', { name: 'Like' })).toBeNull();
+            expect(screen.queryByLabelText('Reply')).toBeNull();
+            expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+        };
+
+        it('shows a withdrawn post opened by its address as withdrawn, though the indexer still shows it published', async () => {
+            const { api } = withdrawing();
+            localStorage.setItem(KEY, JSON.stringify([MINE]));
+            window.history.replaceState(null, '', pathOf({ publication: MINE }));
+            render(<App api={api} />);
+
+            expect(await screen.findByText('Withdrawn')).toBeTruthy();
+            await waitFor(() => expect(api.thread).toHaveBeenCalledWith(MINE));
+            expect(screen.queryByText('Mine.')).toBeNull();
+            respondsNot();
+        });
+
+        it('shows the post that is open as withdrawn when another page of the reader withdraws it', async () => {
+            const { api } = withdrawing();
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await user.click((await screen.findByText('Mine.')).closest('article')!);
+            expect(await screen.findByRole('button', { name: 'Boost' })).toBeTruthy();
+            localStorage.setItem(KEY, JSON.stringify([MINE]));
+            fireEvent(window, new StorageEvent('storage', { key: KEY, newValue: JSON.stringify([MINE]) }));
+
+            expect(await screen.findByText('Withdrawn')).toBeTruthy();
+            expect(screen.queryByText('Mine.')).toBeNull();
+            respondsNot();
+        });
+
+        it('shows an earlier version of a withdrawn post as withdrawn', async () => {
+            const time = (day: number) => ({ block: day, time: `2026-11-2${day}T12:00:00Z` });
+            const twice: Publication = {
+                ...mine, current: 1,
+                versions: [{ opid: 'v1', type: 'create', outcome: 'attributed', position: time(1) }, { opid: 'v2', type: 'update', outcome: 'attributed', position: time(2) }],
+                memeplex: { ...mine.memeplex!, text: 'Mine, edited.' },
+            };
+            const { api, state } = withdrawing();
+            state.known[MINE] = twice;
+            state.revisions[`${MINE} v1`] = { ...twice, current: 0, memeplex: { ...mine.memeplex!, text: 'Mine, first.' } };
+            localStorage.setItem(KEY, JSON.stringify([MINE]));
+            window.history.replaceState(null, '', pathOf({ publication: MINE }));
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await user.selectOptions(await screen.findByLabelText('Version'), 'v1');
+            await waitFor(() => expect(api.revision).toHaveBeenCalledWith(MINE, 'v1'));
+            await waitFor(() => expect([...document.querySelectorAll('article')].filter(each => !each.closest('[hidden]')).map(each => each.textContent)).toContain('Withdrawn'));
+            expect(screen.queryByText('Mine, first.')).toBeNull();
+            expect(screen.queryByText('Mine, edited.')).toBeNull();
+            respondsNot();
         });
 
         it('follows what another page of the reader withdraws', async () => {

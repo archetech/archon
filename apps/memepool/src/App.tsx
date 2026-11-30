@@ -2796,6 +2796,11 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         </label>
     );
 
+    // A post the reader withdrew is shown as the indexer will show it once
+    // that is anchored, at any version, with nothing to answer or change.
+    const gone = root.state === 'withdrawn' || taken.dids.has(root.did ?? '');
+    const asGone = (publication: Publication): Publication => (gone ? { ...publication, state: 'withdrawn' } : publication);
+
     const withdraw = async () => {
         try {
             await api.withdraw(root.did!);
@@ -2829,7 +2834,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             {looking && then === undefined && <p className="muted">Reading that version.</p>}
             {looking && then === null && <p role="alert" className="error">That version could not be read.</p>}
             {looking && then === 'no-revision' && <p className="muted">That version is no longer in its history.</p>}
-            {looking && then && then !== 'no-revision' && <Post publication={then} full={api} past opened />}
+            {looking && then && then !== 'no-revision' && <Post publication={asGone(then)} full={api} past opened />}
             {/* The latest is put out of sight while an earlier version is looked at, and
                 not put away: what the reader was writing of it, and what they have
                 made of it that waits, is there when they come back. */}
@@ -2837,7 +2842,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 {/* The reader's own post is shown as their edit leaves it, with a tooltip saying that the edit waits. */}
                 <Reads.Provider value={loads}>
                     <Post
-                        publication={waits ? { ...root, memeplex: waits } : root}
+                        publication={asGone(waits ? { ...root, memeplex: waits } : root)}
                         full={api}
                         waiting={Boolean(waits) || edited !== undefined}
                         reader={me}
@@ -2848,14 +2853,14 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     />
                 </Reads.Provider>
                 {/* One edit at a time: the next is of the post as the last one left it. */}
-                {mine && root.state === 'published' && (root.memeplex?.text !== undefined || root.memeplex?.content !== undefined) && !editing && edited === undefined && waits === null && (
+                {mine && !gone && (root.memeplex?.text !== undefined || root.memeplex?.content !== undefined) && !editing && edited === undefined && waits === null && (
                     <button className="quiet" onClick={() => setEditing(true)}>Edit</button>
                 )}
                 {/* An editor is of one version. When another is shown it starts again from that one,
                     so that what is saved was written against what the reader saw. */}
-                {editing && <Edit key={versionKey(root)} api={api} publication={root} blocked={waits !== null} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
+                {editing && !gone && <Edit key={versionKey(root)} api={api} publication={root} blocked={waits !== null} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
             </div>
-            <Respond api={api} me={me} grants={grants} target={root} version={only ? (looking ?? latest) : undefined} past={Boolean(looking)} />
+            {!gone && <Respond api={api} me={me} grants={grants} target={root} version={only ? (looking ?? latest) : undefined} past={Boolean(looking)} />}
             {!looking && error && <p role="alert" className="error">{error}</p>}
             {replies === null && !error && <p className="muted">Loading replies…</p>}
             {(only && (looking ?? latest) ? answering((looking ?? latest) as string) : replies ?? []).map(each => (
@@ -2880,7 +2885,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 {waiting.filter(each => each.target === root.did && !shown.has(each.did)).map(each => (
                     <Awaited key={each.did} entry={each} author={me.did} onDismiss={onDismiss} />
                 ))}
-                {may(me, 'memeplex:reply') && <Composer label="Reply" onPublish={reply} reviewing={root.memeplex?.kind === 'paper'} />}
+                {may(me, 'memeplex:reply') && !gone && <Composer label="Reply" onPublish={reply} reviewing={root.memeplex?.kind === 'paper'} />}
             </div>
         </section>
     );
@@ -3341,7 +3346,8 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
         try {
             await api.withdraw(did);
             change(now => [...now.filter(each => each.did !== did), { target, did, withdrawn: true, what: 'Your boost' }]);
-            await loadTimeline();
+            // The list the reader is at when it is done, which may not be the one it was undone in.
+            await shown.current.loadTimeline();
         }
         catch (failure) {
             setError(message(failure));
