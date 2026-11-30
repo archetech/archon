@@ -584,7 +584,7 @@ describe('authenticated sender binding', () => {
         const senderKa = await keymaster.fetchDidCommKeyPair(senderName);
         const senderDid = (await keymaster.fetchIdInfo(senderName)).did;
         const recipientDoc = await keymaster.resolveDID(recipientDid);
-        const recipientKa = (keymaster as any).resolveKeyAgreement(recipientDoc);
+        const recipientKa = (keymaster as any).didcomm.resolveKeyAgreement(recipientDoc);
 
         return packDidCommMessage(
             {
@@ -636,7 +636,7 @@ describe('authenticated sender binding', () => {
         await keymaster.publishDidComm('https://bob.example/didcomm', 'Bob');
 
         const recipientDoc = await keymaster.resolveDID(aliceDid);
-        const recipientKa = (keymaster as any).resolveKeyAgreement(recipientDoc);
+        const recipientKa = (keymaster as any).didcomm.resolveKeyAgreement(recipientDoc);
         const packed = packDidCommMessage(
             {
                 id: 'anon-1',
