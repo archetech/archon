@@ -582,7 +582,8 @@ function GrantPrompt({ me, onChecked }: { me: Me; onChecked: () => Promise<boole
         }
     };
     const waiting = Boolean(me.pending && me.pending.length > 0);
-    const said = checked && !checking && (
+    // It stays while the service is asked again, and changes when that answers.
+    const said = checked && (
         <p className="muted" role="status">
             {waiting ? 'Not anchored yet' : 'No grant of yours was found'}, as of {checked.toLocaleTimeString()}.
             {waiting && ' A chain can take from minutes to hours.'}
