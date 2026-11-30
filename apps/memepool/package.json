@@ -24,6 +24,9 @@
     "remark-parse": "^11.0.0",
     "unified": "^11.0.5"
   },
+  "overrides": {
+    "katex": "$katex"
+  },
   "devDependencies": {
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
