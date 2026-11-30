@@ -175,7 +175,7 @@ export function cashuRequestTerms(request: string): CashuRequestTerms {
         throw new InvalidParameterError('request: asks for particular payment methods');
     }
     const mints: string[] = [];
-    // cashu-ts passes the list through as it was encoded, whatever its type.
+    // cashu-ts gives the list only where it is one of text; any other is refused above.
     for (const mint of Array.isArray(asked.mints) ? asked.mints : []) {
         try {
             mints.push(normalizeMintUrl(mint));
