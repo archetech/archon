@@ -13,7 +13,7 @@
   "author": "David McFadzean <davidmc@gmail.com>",
   "license": "MIT",
   "dependencies": {
-    "katex": "^0.16.47",
+    "katex": "^0.18.2",
     "qrcode.react": "^4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -23,6 +23,9 @@
     "remark-math": "^6.0.0",
     "remark-parse": "^11.0.0",
     "unified": "^11.0.5"
+  },
+  "overrides": {
+    "katex": "$katex"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^7.0.1",
