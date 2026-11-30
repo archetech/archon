@@ -42,6 +42,7 @@ describe('the Memepool service\'s settings', () => {
             name: 'memepool',
             publicURL: '',
             walletURL: '',
+            featured: [],
             indexerURL: '',
             pagesDir: 'public',
             dataDir: 'data',
@@ -62,6 +63,7 @@ describe('the Memepool service\'s settings', () => {
             ARCHON_MEMEPOOL_NAME: 'publisher',
             ARCHON_MEMEPOOL_PUBLIC_URL: 'https://node.example/memepool',
             ARCHON_MEMEPOOL_WALLET_URL: 'https://wallet.example',
+            ARCHON_MEMEPOOL_FEATURED: 'did:cid:alice',
             ARCHON_MEMEPLEX_INDEXER_URL: 'http://indexer:4233',
             ARCHON_MEMEPOOL_PAGES_DIR: '',
             ARCHON_MEMEPOOL_DATA_DIR: '/var/memepool',
@@ -78,6 +80,7 @@ describe('the Memepool service\'s settings', () => {
             name: 'publisher',
             publicURL: 'https://node.example/memepool',
             walletURL: 'https://wallet.example',
+            featured: ['did:cid:alice'],
             indexerURL: 'http://indexer:4233',
             // Set and empty: the service serves no pages.
             pagesDir: '',
@@ -107,6 +110,21 @@ describe('the Memepool service\'s settings', () => {
         expect((await memepool({ ARCHON_MEMEPOOL_WALLET_URL: '' })).walletURL).toBe('');
     });
 
+    it('takes the featured authors as DIDs separated by commas, and none where it is unset or empty', async () => {
+        expect((await memepool({ ARCHON_MEMEPOOL_FEATURED: 'did:cid:alice' })).featured).toStrictEqual(['did:cid:alice']);
+        expect((await memepool({ ARCHON_MEMEPOOL_FEATURED: ' did:cid:alice ,did:cid:bob,  did:test:carol' })).featured)
+            .toStrictEqual(['did:cid:alice', 'did:cid:bob', 'did:test:carol']);
+        expect((await memepool()).featured).toStrictEqual([]);
+        expect((await memepool({ ARCHON_MEMEPOOL_FEATURED: '' })).featured).toStrictEqual([]);
+    });
+
+    it('takes as many featured authors as the indexer\'s timeline does, and refuses one more', async () => {
+        const authors = (count: number) => Array.from({ length: count }, (_, at) => `did:cid:author${at}`).join(',');
+
+        expect((await memepool({ ARCHON_MEMEPOOL_FEATURED: authors(1000) })).featured).toHaveLength(1000);
+        await expect(memepool({ ARCHON_MEMEPOOL_FEATURED: authors(1001) })).rejects.toThrow('ARCHON_MEMEPOOL_FEATURED names 1001 authors, and the most it may name is 1000');
+    });
+
     it.each([
         ['ARCHON_MEMEPOOL_PORT', '0', /ARCHON_MEMEPOOL_PORT must be a positive integer, not "0"/],
         ['ARCHON_MEMEPOOL_PORT', '80.5', /must be a positive integer/],
@@ -118,6 +136,10 @@ describe('the Memepool service\'s settings', () => {
         ['ARCHON_MEMEPOOL_WALLET_URL', 'javascript:alert(1)', /ARCHON_MEMEPOOL_WALLET_URL must be an http or https address, not "javascript:alert\(1\)"/],
         ['ARCHON_MEMEPOOL_WALLET_URL', 'archon://x', /must be an http or https address/],
         ['ARCHON_MEMEPOOL_WALLET_URL', 'not a url', /must be an http or https address/],
+        ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:alice,alice', /ARCHON_MEMEPOOL_FEATURED must list DIDs separated by commas, and "alice" is not one/],
+        ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:alice,,did:cid:bob', /and "" is not one/],
+        ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:al ice', /and "did:cid:al ice" is not one/],
+        ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:alice, did:cid:bob ,did:cid:alice', /ARCHON_MEMEPOOL_FEATURED names did:cid:alice twice/],
     ])('does not load with %s set to %s', async (name, value, message) => {
         await expect(memepool({ [name]: value })).rejects.toThrow(message);
     });

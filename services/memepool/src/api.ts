@@ -68,6 +68,9 @@ export interface MemepoolOptions {
     // The web wallet the site sends its users to, which every page it serves
     // names. Without it the pages name no wallet.
     walletURL?: string;
+    // The authors whose posts the landing page shows, which every page it
+    // serves names. Without them it shows none.
+    featured?: string[];
     version: { version: string; commit: string };
     // The registries the service's node supports, as a list or as a way to ask
     // the node. The permitted ones among them are where the service can
@@ -1235,7 +1238,7 @@ export const EMBEDDED = { types: IMAGE_TYPES, limit: IMAGE_LIMIT, pixels: IMAGE_
 // stranger's document is asked of the node only where it has: the node's
 // client puts it in the path of its request, where anything else would name
 // something other than a DID.
-const isDid = (did: string): boolean => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200}$/.test(did);
+export const isDid = (did: string): boolean => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200}$/.test(did);
 
 export function createMemepoolApp(options: MemepoolOptions): express.Express {
     const app = express();
@@ -1247,7 +1250,7 @@ export function createMemepoolApp(options: MemepoolOptions): express.Express {
     });
     if (options.pagesDir) {
         app.use(pageRoutes({
-            pagesDir: options.pagesDir, site: 'Memepool', publicURL: options.publicURL, walletURL: options.walletURL, previews: options.previews, isDid,
+            pagesDir: options.pagesDir, site: 'Memepool', publicURL: options.publicURL, walletURL: options.walletURL, featured: options.featured, previews: options.previews, isDid,
         }));
         // The pages are files a browser may keep; the page that names them is
         // asked for each time, so that a new build is picked up.

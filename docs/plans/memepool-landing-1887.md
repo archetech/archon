@@ -1,6 +1,6 @@
 # Memepool: a landing page a newcomer can use (#1887)
 
-Status: in progress.
+Status: implemented.
 
 Someone who opens a Memepool site's address, has not signed in, and does not
 already use Archon is shown a heading, one sentence and a button that says
@@ -120,7 +120,7 @@ Each is one pull request, and each is useful without the ones after it.
    README, the compose file, the links, the page on getting a wallet, and the
    answer to the open question above. Done.
 3. Featured authors (decision 4): the setting and the timeline on the landing
-   page.
+   page. Done.
 
 How the landing page looks is checked in a browser at each step: a built page
 served through `pageRoutes` under a mount, as the pages' other layout is.
