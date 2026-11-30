@@ -8,6 +8,7 @@ import { Lightning, hasLightningKeys } from './lightning.js';
 import { Addresses } from './addresses.js';
 import { Grants } from './grants.js';
 import { Groups } from './groups.js';
+import { Nostr } from './nostr.js';
 import type { CashuHost } from './cashu.js';
 import { imageSize } from 'image-size';
 import { fileTypeFromBuffer } from 'file-type';
@@ -274,6 +275,7 @@ export default class Keymaster implements KeymasterInterface {
     private readonly addresses: Addresses;
     private readonly grants: Grants;
     private readonly groups: Groups;
+    private readonly nostr: Nostr;
     private _mutations: Promise<unknown> = Promise.resolve();
     // Node capability manifest (`<nodeURL>/api/v1/capabilities`), memoized once a
     // read settles it. `undefined` = not yet settled; `null` = node has no manifest
@@ -362,6 +364,10 @@ export default class Keymaster implements KeymasterInterface {
             updateFromDocument: (did, doc, current) => this.updateFromDocument(did, doc, current),
         });
         this.groups = new Groups(this);
+        this.nostr = new Nostr(this, {
+            cipher: this.cipher,
+            mutateWallet: mutator => this.mutateWallet(mutator),
+        });
     }
 
     async listRegistries(): Promise<string[]> {
@@ -2929,115 +2935,12 @@ export default class Keymaster implements KeymasterInterface {
         return true;
     }
 
-    private async storeNostrNsec(nsec: string, name?: string): Promise<void> {
-        await this.mutateWallet(async (wallet) => {
-            const id = await this.fetchIdInfo(name, wallet);
-            id.nostr = {
-                ...id.nostr,
-                nsec,
-            };
-        });
-    }
-
-    private async removeStoredNostr(name?: string): Promise<void> {
-        await this.mutateWallet(async (wallet) => {
-            const id = await this.fetchIdInfo(name, wallet);
-            delete id.nostr;
-        });
-    }
-
-    private async fetchNostrKeyPair(name?: string): Promise<EcdsaJwkPair> {
-        const wallet = await this.loadWallet();
-        const id = await this.fetchIdInfo(name, wallet);
-
-        if (typeof id.nostr?.nsec === 'string' && id.nostr.nsec) {
-            return this.cipher.nsecToJwk(id.nostr.nsec);
-        }
-
-        const keypair = await this.fetchKeyPair(name);
-        if (!keypair) {
-            throw new InvalidParameterError('id');
-        }
-
-        return keypair;
-    }
-
-    async addNostr(name?: string): Promise<NostrKeys> {
-        const keypair = await this.fetchKeyPair(name);
-        if (!keypair) {
-            throw new InvalidParameterError('id');
-        }
-        const nostr = this.cipher.jwkToNostr(keypair.publicJwk);
-        const nsec = this.cipher.jwkToNsec(keypair.privateJwk);
-        const id = await this.fetchIdInfo(name);
-        await this.mergeData(id.did, { nostr });
-        await this.storeNostrNsec(nsec, name);
-        return nostr;
-    }
-
-    async importNostr(nsec: string, name?: string): Promise<NostrKeys> {
-        if (!nsec || typeof nsec !== 'string') {
-            throw new InvalidParameterError('nsec');
-        }
-
-        let keypair: EcdsaJwkPair;
-        try {
-            keypair = this.cipher.nsecToJwk(nsec);
-        }
-        catch {
-            throw new InvalidParameterError('nsec');
-        }
-
-        const nostr = this.cipher.jwkToNostr(keypair.publicJwk);
-        const id = await this.fetchIdInfo(name);
-        await this.mergeData(id.did, { nostr });
-        await this.storeNostrNsec(nsec, name);
-        return nostr;
-    }
-
-    async removeNostr(name?: string): Promise<boolean> {
-        const id = await this.fetchIdInfo(name);
-        const removed = await this.mergeData(id.did, { nostr: null });
-        await this.removeStoredNostr(name);
-        return removed;
-    }
-
-    async exportNsec(name?: string): Promise<string> {
-        const wallet = await this.loadWallet();
-        const id = await this.fetchIdInfo(name, wallet);
-
-        if (typeof id.nostr?.nsec === 'string' && id.nostr.nsec) {
-            return id.nostr.nsec;
-        }
-
-        const keypair = await this.fetchKeyPair(name);
-        if (!keypair) {
-            throw new InvalidParameterError('id');
-        }
-
-        return this.cipher.jwkToNsec(keypair.privateJwk);
-    }
-
-    async signNostrEvent(event: NostrEvent): Promise<NostrEvent> {
-        const keypair = await this.fetchNostrKeyPair();
-        const nostr = this.cipher.jwkToNostr(keypair.publicJwk);
-        const serialized = JSON.stringify([
-            0,
-            nostr.pubkey,
-            event.created_at,
-            event.kind,
-            event.tags,
-            event.content,
-        ]);
-        const id = this.cipher.hashMessage(serialized);
-        const sig = this.cipher.signSchnorr(id, keypair.privateJwk);
-        return {
-            ...event,
-            id,
-            pubkey: nostr.pubkey,
-            sig,
-        };
-    }
+    // Nostr methods (see nostr.ts)
+    addNostr(name?: string): Promise<NostrKeys> { return this.nostr.addNostr(name); }
+    importNostr(nsec: string, name?: string): Promise<NostrKeys> { return this.nostr.importNostr(nsec, name); }
+    removeNostr(name?: string): Promise<boolean> { return this.nostr.removeNostr(name); }
+    exportNsec(name?: string): Promise<string> { return this.nostr.exportNsec(name); }
+    signNostrEvent(event: NostrEvent): Promise<NostrEvent> { return this.nostr.signNostrEvent(event); }
 
     // Cashu methods (see cashu.ts)
     private compressedKeyHex(publicJwk: EcdsaJwkPublic): string {
