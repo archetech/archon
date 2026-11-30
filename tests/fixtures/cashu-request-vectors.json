@@ -184,6 +184,11 @@
             "error": "request: names no mint"
         },
         {
+            "name": "a mint list that holds what is not text",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYJ4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1GCphZG1BIHByaWNlZCBjYWxsYXP1",
+            "error": "request: names no mint"
+        },
+        {
             "name": "payment methods, creqA",
             "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WJzbYGhYm1uZmJvbHQxMg==",
             "error": "request: asks for particular payment methods"

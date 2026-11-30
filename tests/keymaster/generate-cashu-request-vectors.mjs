@@ -100,6 +100,12 @@ const refused = [
     { name: 'only an unusable mint', request: request({ mints: ['not a url'] }).toEncodedCreqA(), error: 'request: names no mint' },
     { name: 'a mint list that is not a list', request: creqAWithMints([0x18, 42]), error: 'request: names no mint' },
     {
+        name: 'a mint list that holds what is not text',
+        // An array of the mint and the unsigned integer 42.
+        request: creqAWithMints([0x82, 0x78, MINT.length, ...new TextEncoder().encode(MINT), 0x18, 42]),
+        error: 'request: names no mint',
+    },
+    {
         name: 'payment methods, creqA',
         request: request({ methods: [{ method: 'bolt12' }] }).toEncodedCreqA(),
         error: 'request: asks for particular payment methods',
