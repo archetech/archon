@@ -1477,6 +1477,61 @@ describe('responding to a post', () => {
             expect(summary()).toContain('❤️ 1');
         });
 
+        it('keeps a thumb and a tag that wait across a reload', async () => {
+            const { api, view, user } = await opened();
+
+            await user.click(button('Thumb up'));
+            await waitFor(() => expect(button('Undo thumb up').disabled).toBe(false));
+            await user.type(screen.getByLabelText('Tag'), 'zk');
+            await user.click(button('Add tag'));
+            await waitFor(() => expect(button('Remove tag zk').disabled).toBe(false));
+            view.unmount();
+
+            render(<App api={api} />);
+            await user.click(await toOpen());
+            expect((await screen.findByRole('button', { name: 'Undo thumb up' })).title).toBe('Waiting to be anchored');
+            expect(button('Remove tag zk').title).toBe('Waiting to be anchored');
+            expect(summary()).toBe('0 boosts · 👍 1 · zk 1');
+            quiet();
+        });
+
+        it('keeps a boost that waits counted, and the reader\'s to undo, across a reload', async () => {
+            const { api, view, user } = await opened();
+
+            await user.click(button('Boost'));
+            await waitFor(() => expect(button('Undo boost').disabled).toBe(false));
+            view.unmount();
+
+            render(<App api={api} />);
+            await user.click(await toOpen());
+            expect((await screen.findByRole('button', { name: 'Undo boost' })).title).toBe('Waiting to be anchored');
+            expect(summary()).toBe('1 boost');
+            quiet();
+        });
+
+        it('keeps a thumb and a tag taken back off across a reload, though the indexer still shows them', async () => {
+            const { api, view, user } = await openedWith({
+                boosts: [],
+                tags: [
+                    { tag: '👍', authors: [ALICE], applied: [{ did: 'did:cid:u1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] },
+                    { tag: 'zk', authors: [ALICE], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] },
+                ],
+            });
+
+            await user.click(await screen.findByRole('button', { name: 'Undo thumb up' }));
+            await waitFor(() => expect(button('Thumb up').disabled).toBe(false));
+            await user.click(button('Remove tag zk'));
+            await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:t1'));
+            view.unmount();
+
+            render(<App api={api} />);
+            await user.click(await toOpen());
+            expect(await screen.findByRole('button', { name: 'Thumb up' })).toBeTruthy();
+            expect(screen.queryByRole('button', { name: 'Undo thumb up' })).toBeNull();
+            expect(screen.queryByRole('button', { name: 'Remove tag zk' })).toBeNull();
+            expect(summary()).toBe('0 boosts');
+        });
+
         it('says when what the reader made was anchored, once the indexer shows it', async () => {
             const { state, user } = await openedWith({ boosts: [mine], tags: [] });
 
@@ -2458,6 +2513,19 @@ describe('what the reader published that waits to be anchored', () => {
         expect(screen.queryByText('Kept across a reload.')).toBeNull();
     });
 
+    it('carries the same tooltip, and nothing else, among the reader\'s own posts', async () => {
+        const { state, user } = await publishing('Not anchored yet.', 'did:cid:new');
+        state.states['did:cid:new'] = { state: 'pending', registry: 'BTC:mainnet' };
+        await waitingCard('Not anchored yet.');
+
+        await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
+        await screen.findByRole('tab', { name: 'Posts', selected: true });
+        const card = await waitingCard('Not anchored yet.');
+        await waitFor(() => expect(waits(card)).toBe('Waiting to be anchored on BTC:mainnet'));
+        expect(card.querySelector('.badge')).toBeNull();
+        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+    });
+
     it('is put away once the indexer shows it, or the service says it is published', async () => {
         const { api, state, view, user } = await publishing('Soon published.', 'did:cid:new');
         await waitingCard('Soon published.');
@@ -2960,6 +3028,65 @@ describe('a boost', () => {
             expect(boostCards()).toStrictEqual([]);
         });
 
+        it('leaves the reader\'s own posts when it is undone there, after a reload too', async () => {
+            const { api } = following([boostOf('did:cid:boost', ALICE, ORIGINAL), original]);
+            const view = render(<App api={api} />);
+            const user = userEvent.setup();
+            const toMyself = async () => {
+                await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
+                await screen.findByRole('tab', { name: 'Posts', selected: true });
+            };
+
+            await waitFor(() => expect(boostCards()).toHaveLength(1));
+            await toMyself();
+            await waitFor(() => expect(boostCards()).toHaveLength(1));
+            await user.click(within(boostCards()[0]).getByRole('button', { name: 'Undo boost' }));
+            expect(boostCards()).toStrictEqual([]);
+            await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:boost'));
+            view.unmount();
+            window.history.replaceState(null, '', '/');
+
+            render(<App api={api} />);
+            await screen.findByText('What Bob wrote.');
+            await toMyself();
+            expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
+            expect(boostCards()).toStrictEqual([]);
+        });
+
+        it('is put away once undone from its card when the indexer shows it withdrawn, though its post is not opened', async () => {
+            const anchored = boostOf('did:cid:boost', ALICE, ORIGINAL);
+            const { api, state } = following([anchored, original]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(() => expect(boostCards()).toHaveLength(1));
+            await user.click(within(boostCards()[0]).getByRole('button', { name: 'Undo boost' }));
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1));
+
+            state.known['did:cid:boost'] = { ...anchored, state: 'withdrawn' };
+            state.timeline = [original];
+            await user.click(screen.getByRole('button', { name: 'Refresh' }));
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
+            expect(boostCards()).toStrictEqual([]);
+        });
+
+        it('is shown again, and the reader told, when its withdrawal from its card is anchored and not attributed', async () => {
+            const anchored = boostOf('did:cid:boost', ALICE, ORIGINAL);
+            const { api, state } = following([anchored, original]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(() => expect(boostCards()).toHaveLength(1));
+            await user.click(within(boostCards()[0]).getByRole('button', { name: 'Undo boost' }));
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1));
+
+            state.known['did:cid:boost'] = { ...anchored, versions: [...anchored.versions, { opid: 'op-delete', type: 'delete', outcome: 'unattributed' }] };
+            await user.click(screen.getByRole('button', { name: 'Refresh' }));
+            expect((await screen.findByRole('alert')).textContent).toContain('Your boost was not taken back');
+            await waitFor(() => expect(boostCards()).toHaveLength(1));
+            expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]);
+        });
+
         it('leaves the timeline when it is undone under the post, anchored or waiting, after a reload too', async () => {
             const anchored = boostOf('did:cid:boost', ALICE, ORIGINAL);
             const { api, state } = following([anchored, original]);
@@ -3039,6 +3166,125 @@ describe('what the reader withdrew', () => {
         expect(await screen.findByText('Its author has since withdrawn this.')).toBeTruthy();
         expect(screen.getByText('Its author has since withdrawn this post.')).toBeTruthy();
         expect(screen.getAllByText('Mine.')).toHaveLength(2);
+    });
+
+    // What the reader withdrew is kept in this browser until the indexer shows it withdrawn.
+    describe('across a reload', () => {
+        const KEY = `memepool.withdrawn.${ALICE}`;
+        const bobs = post('did:cid:2', BOB, 'Bob\'s.');
+
+        // The reader follows Bob. The indexer shows the reader's post until its withdrawal is anchored.
+        function withdrawing() {
+            localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+            const made = services({ me: granted, timeline: [mine, bobs] });
+            made.state.known[MINE] = mine;
+            vi.mocked(made.api.withdraw).mockResolvedValue(undefined);
+
+            return made;
+        }
+        async function withdraw(user: ReturnType<typeof userEvent.setup>) {
+            await user.click((await screen.findByText('Mine.')).closest('article')!);
+            await choose(user, 'Withdraw');
+            await screen.findByRole('heading', { name: /Timeline/ });
+            await screen.findByText('Bob\'s.');
+        }
+        const toMyself = async (user: ReturnType<typeof userEvent.setup>) => {
+            await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
+            await screen.findByRole('tab', { name: 'Posts', selected: true });
+        };
+
+        it('keeps a withdrawn post out of the timeline and the reader\'s Posts, while the indexer still shows it published', async () => {
+            const { api } = withdrawing();
+            const view = render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await withdraw(user);
+            expect(screen.queryByText('Mine.')).toBeNull();
+            await toMyself(user);
+            expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
+            view.unmount();
+            window.history.replaceState(null, '', '/');
+
+            render(<App api={api} />);
+            await screen.findByText('Bob\'s.');
+            expect(screen.queryByText('Mine.')).toBeNull();
+            await toMyself(user);
+            expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
+        });
+
+        it('keeps a withdrawn reply shown as withdrawn in its thread, and out of the reader\'s Replies', async () => {
+            const root = post('did:cid:1', BOB, 'A post.');
+            const reply = under({ ...post('did:cid:r1', ALICE, 'My reply.'), memeplex: { kind: 'reply', author: ALICE, text: 'My reply.', target: 'did:cid:1', targetVersion: 'op-did:cid:1' } }, 'did:cid:grant');
+            localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+            const { api } = services({ me: granted, timeline: [root, reply] });
+            vi.mocked(api.thread).mockImplementation(async did => (did === 'did:cid:1' ? [{ publication: reply, depth: 1 }] : []));
+            vi.mocked(api.withdraw).mockResolvedValue(undefined);
+            const view = render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await user.click(await toOpen());
+            await user.click((await screen.findByText('My reply.')).closest('article')!);
+            await screen.findByRole('button', { name: 'Back' });
+            await choose(user, 'Withdraw');
+            await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:r1'));
+            await screen.findByRole('heading', { name: /Timeline/ });
+            view.unmount();
+            window.history.replaceState(null, '', '/');
+
+            render(<App api={api} />);
+            await user.click(await toOpen());
+            expect(await screen.findByText('Withdrawn')).toBeTruthy();
+            expect(screen.queryByText('My reply.')).toBeNull();
+            await user.click(screen.getByRole('button', { name: 'Back' }));
+            await toMyself(user);
+            await user.click(screen.getByRole('tab', { name: 'Replies' }));
+            expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
+        });
+
+        it('is put away once the indexer shows it withdrawn', async () => {
+            const { api, state } = withdrawing();
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await withdraw(user);
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([MINE]));
+
+            state.known[MINE] = { ...mine, state: 'withdrawn' };
+            state.timeline = [bobs];
+            await user.click(screen.getByRole('button', { name: 'Refresh' }));
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
+            expect(screen.queryByText('Mine.')).toBeNull();
+            expect(screen.queryByRole('alert')).toBeNull();
+        });
+
+        it('shows the post again, and says it was not withdrawn, when its withdrawal is anchored and not attributed', async () => {
+            const { api, state } = withdrawing();
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await withdraw(user);
+            state.known[MINE] = { ...mine, versions: [...mine.versions, { opid: 'op-delete', type: 'delete', outcome: 'unattributed' }] };
+            await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+            expect((await screen.findByRole('alert')).textContent).toContain('Your post was not withdrawn');
+            expect(await screen.findByText('Mine.')).toBeTruthy();
+            expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]);
+        });
+
+        it('follows what another page of the reader withdraws', async () => {
+            const { api } = withdrawing();
+            render(<App api={api} />);
+            const another = (dids: string[]) => {
+                localStorage.setItem(KEY, JSON.stringify(dids));
+                fireEvent(window, new StorageEvent('storage', { key: KEY, newValue: JSON.stringify(dids) }));
+            };
+
+            await screen.findByText('Mine.');
+            another([MINE]);
+            await waitFor(() => expect(screen.queryByText('Mine.')).toBeNull());
+            another([]);
+            expect(await screen.findByText('Mine.')).toBeTruthy();
+        });
     });
 });
 
@@ -4157,6 +4403,26 @@ describe('a paper', () => {
         expect(await screen.findByRole('button', { name: 'Confirm this revision' })).toBeTruthy();
     });
 
+    it('does not show the reader as confirmed after a reload, once they take back a confirmation the indexer shows', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [paper()] });
+        state.coauthors['did:cid:9'] = [{ did: ALICE, status: 'confirmed' }];
+        state.responses = { boosts: [], tags: [{ tag: 'coauthor', authors: [ALICE], applied: [{ did: 'did:cid:c1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:9' }] }] };
+        const view = render(<App api={api} />);
+        const user = userEvent.setup();
+        const hers = () => within(document.querySelector('.authors') as HTMLElement).getByTitle(ALICE).closest('li')!;
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('button', { name: 'Remove tag coauthor' }));
+        await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:c1'));
+        view.unmount();
+
+        render(<App api={api} />);
+        await user.click(await toOpen());
+        expect(await screen.findByRole('button', { name: 'Confirm this revision' })).toBeTruthy();
+        await waitFor(() => expect(hers().textContent).toContain('listed by the publisher'));
+    });
+
     it('reads how coauthors stand anew when the paper is, and asks of another revision what it asked of the last', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api, state } = services({ me: granted, timeline: [paper()] });
@@ -4931,6 +5197,26 @@ describe('editing', () => {
         expect(screen.getByText('From Bob.')).toBeTruthy();
         expect(screen.queryByText('Not yet.')).toBeNull();
         expect(api.unanchored).not.toHaveBeenCalledWith('did:cid:2');
+    });
+
+    it('lists the reader\'s own post and reply as an edit that waits leaves them, among the reader\'s own posts and replies', async () => {
+        const mine = under(post('did:cid:1', ALICE, 'As it was.'), 'did:cid:grant');
+        const reply = under({ ...post('did:cid:r1', ALICE, 'A reply as it was.'), memeplex: { kind: 'reply', author: ALICE, text: 'A reply as it was.', target: 'did:cid:0', targetVersion: 'op-0' } }, 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine, reply] });
+        state.unanchored['did:cid:1'] = { versionId: 'op-edit', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        state.unanchored['did:cid:r1'] = { versionId: 'op-edit-r1', memeplex: { ...reply.memeplex!, text: 'A reply as I left it.' } };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('As I left it.');
+        await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
+        await screen.findByRole('tab', { name: 'Posts', selected: true });
+        expect(editWaits((await screen.findByText('As I left it.')).closest('article')!)).not.toBeNull();
+        expect(screen.queryByText('As it was.')).toBeNull();
+
+        await user.click(screen.getByRole('tab', { name: 'Replies' }));
+        expect(editWaits((await screen.findByText('A reply as I left it.')).closest('article')!)).not.toBeNull();
+        expect(screen.queryByText('A reply as it was.')).toBeNull();
     });
 
     it('asks the node for nothing of another\'s post, and shows no edit where the node has the version shown', async () => {
