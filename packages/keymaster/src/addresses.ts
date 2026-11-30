@@ -1,5 +1,4 @@
 import { isPrivateHostname, fetchPublicHttps } from '@didcid/common/net';
-import { CID } from 'multiformats/cid';
 import {
     InvalidParameterError,
     KeymasterError,
@@ -15,36 +14,14 @@ import type {
 } from '@didcid/keymaster/types';
 import type Keymaster from './keymaster.js';
 
-export function isValidDID(did: string): boolean {
-    if (typeof did !== 'string' || !did.startsWith('did:')) {
-        return false;
-    }
-
-    const parts = did.split(':');
-    if (parts.length < 3) {
-        return false;
-    }
-
-    const suffix = parts.pop();
-    if (!suffix) {
-        return false;
-    }
-
-    try {
-        CID.parse(suffix);
-        return true;
-    }
-    catch {
-        return false;
-    }
-}
-
 const ADDRESS_CHALLENGE_RESPONSE_RETRIES = 5;
 const ADDRESS_CHALLENGE_RESPONSE_DELAY_MS = 1000;
 
-// The private members of the Keymaster that the address code uses.
+// The private member of the Keymaster and the helper of its module that the
+// address code uses.
 export interface AddressInternals {
     mutateWallet(mutator: (wallet: WalletFile) => void | Promise<void>): Promise<void>;
+    isValidDID(did: string): boolean;
 }
 
 export class Addresses {
@@ -221,7 +198,7 @@ export class Addresses {
                 const data = await this.getResponseData(response);
                 const candidate = data?.relayAgent ?? data?.heraldRelayAgent;
 
-                if (typeof candidate === 'string' && isValidDID(candidate)) {
+                if (typeof candidate === 'string' && this.internals.isValidDID(candidate)) {
                     return candidate;
                 }
             }

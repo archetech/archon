@@ -5,7 +5,7 @@ import { CashuWallet, hasCashuState } from './cashu.js';
 import { Polls } from './polls.js';
 import { DidComm } from './didcomm.js';
 import { Lightning, hasLightningKeys } from './lightning.js';
-import { Addresses, isValidDID } from './addresses.js';
+import { Addresses } from './addresses.js';
 import { anchoredOn, grantIn, grantMember, grantRequestId, grantRequestOf, isDateTime, isNameList } from './grant.js';
 import type { GrantRequestRefusal } from './grant.js';
 import type { CashuHost } from './cashu.js';
@@ -14,6 +14,7 @@ import { fileTypeFromBuffer } from 'file-type';
 import { base64url } from 'multiformats/bases/base64';
 import { ed25519PublicKeyToMultikey, multikeyToEd25519PublicKey, multibaseToBytes, bytesToMultibase } from '@didcid/cipher/multikey';
 import type { Ed25519JwkPair } from '@didcid/cipher/types';
+import { CID } from 'multiformats/cid';
 import {
     ArchonError,
     InvalidDIDError,
@@ -132,6 +133,30 @@ function hexToBase64url(hex: string): string {
 function base64urlToHex(b64: string): string {
     const bytes = base64url.baseDecode(b64);
     return Buffer.from(bytes).toString('hex');
+}
+
+function isValidDID(did: string): boolean {
+    if (typeof did !== 'string' || !did.startsWith('did:')) {
+        return false;
+    }
+
+    const parts = did.split(':');
+    if (parts.length < 3) {
+        return false;
+    }
+
+    const suffix = parts.pop();
+    if (!suffix) {
+        return false;
+    }
+
+    try {
+        CID.parse(suffix);
+        return true;
+    }
+    catch {
+        return false;
+    }
 }
 
 const REMOTE_NAME_LOOKUP_TIMEOUT_MS = 2000;
@@ -339,6 +364,7 @@ export default class Keymaster implements KeymasterInterface {
         });
         this.addresses = new Addresses(this, {
             mutateWallet: mutator => this.mutateWallet(mutator),
+            isValidDID,
         });
     }
 
