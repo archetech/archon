@@ -46,7 +46,7 @@ const previews: Previews = {
 
 const isDid = (did: string) => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200}$/.test(did);
 
-function app(options: { publicURL?: string; previews?: Previews; walletURL?: string } ={ publicURL: 'https://node.example/memepool', previews }) {
+function app(options: { publicURL?: string; previews?: Previews; walletURL?: string; featured?: string[] } ={ publicURL: 'https://node.example/memepool', previews }) {
     const made = express();
 
     made.use(pageRoutes({ pagesDir: dir, site: 'Memepool', isDid, ...options }));
@@ -376,6 +376,29 @@ describe('the web wallet a page names', () => {
     it('is not in any page where the site names none', async () => {
         for (const path of ['/', `/p/${ARTICLE}`, `/a/${ALICE}`]) {
             expect([path, (await request(app()).get(path)).text.includes('memepool:wallet')]).toStrictEqual([path, false]);
+        }
+    });
+});
+
+describe('the authors a site features', () => {
+    it('are in the head of the landing page and a publication\'s page, written as no markup', async () => {
+        const named = app({ publicURL: 'https://node.example/memepool', previews, featured: [ALICE, 'did:cid:"bob"<'] });
+
+        for (const path of ['/', `/p/${ARTICLE}`, '/p/did:cid:nothing', `/a/${ALICE}`]) {
+            const page = (await request(named).get(path)).text;
+
+            expect([path, tag(page, 'memepool:featured')]).toStrictEqual([path, `${ALICE},did:cid:&quot;bob&quot;&lt;`]);
+            expect([path, page.split('memepool:featured').length]).toStrictEqual([path, 2]);
+        }
+    });
+
+    it('are not in any page where the site features none', async () => {
+        for (const featured of [undefined, []]) {
+            const page = app({ publicURL: 'https://node.example/memepool', previews, featured });
+
+            for (const path of ['/', `/p/${ARTICLE}`, `/a/${ALICE}`]) {
+                expect([path, (await request(page).get(path)).text.includes('memepool:featured')]).toStrictEqual([path, false]);
+            }
         }
     });
 });

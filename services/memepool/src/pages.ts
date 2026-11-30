@@ -45,6 +45,9 @@ export interface PageOptions {
     // The web wallet the site sends its users to. Every page names it in its
     // head, where the pages read it. Without it they name no wallet.
     walletURL?: string;
+    // The authors whose posts the landing page shows. Every page names them
+    // in its head, where the pages read them. Without them it shows none.
+    featured?: string[];
     previews?: Previews;
     isDid: (did: string) => boolean;
     // Milliseconds a page waits to know what to say of itself. What it says
@@ -227,7 +230,7 @@ export function headOf(described: Described, site: string, address?: string, roo
     ].join('\n    ');
 }
 
-export function pageRoutes({ pagesDir, site, publicURL, walletURL, previews, isDid, wait = 4000 }: PageOptions): express.Router {
+export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, previews, isDid, wait = 4000 }: PageOptions): express.Router {
     // A path with a slash after it is another address, from which the page's
     // files would be looked for a directory further down.
     const router = express.Router({ strict: true });
@@ -252,6 +255,9 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, previews, isD
         }
         if (walletURL) {
             html = html.replace(/<\/head>/, () => `    <meta name="memepool:wallet" content="${escape(walletURL)}" />\n</head>`);
+        }
+        if (featured?.length) {
+            html = html.replace(/<\/head>/, () => `    <meta name="memepool:featured" content="${escape(featured.join(','))}" />\n</head>`);
         }
         res.setHeader('Cache-Control', 'no-cache');
         res.type('html').send(html);

@@ -5652,6 +5652,186 @@ describe('the web wallet the site names, and the page on getting a wallet', () =
     });
 });
 
+describe('the authors a site features on its landing page', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    // The authors as the service names them, in the page's head.
+    const featuring = (content: string) => {
+        const tag = document.createElement('meta');
+
+        tag.name = 'memepool:featured';
+        tag.content = content;
+        document.head.append(tag);
+    };
+
+    afterEach(() => {
+        document.head.querySelectorAll('meta[name="memepool:featured"]').forEach(tag => tag.remove());
+    });
+
+    const listed = () => [
+        post('did:cid:1', ALICE, 'From Alice.'),
+        post('did:cid:2', BOB, 'From Bob.', { memeplex: { kind: 'post', author: BOB, title: 'An article by Bob', text: 'Its body.' } }),
+        post('did:cid:3', CAROL, 'From Carol.'),
+        post('did:cid:4', ALICE, 'A reply from Alice.', { memeplex: { kind: 'reply', author: ALICE, text: 'A reply from Alice.', target: 'did:cid:3' } }),
+    ];
+    const featured = () => screen.queryByRole('heading', { name: 'Published here' })?.closest('section') ?? null;
+
+    it('shows a visitor at the landing address their posts, between what this is and what publishing takes', async () => {
+        featuring(`${ALICE},${BOB}`);
+        const { api } = services({ timeline: listed() });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        const section = featured()!;
+        const about = screen.getByRole('heading', { name: 'What this is' }).closest('section')!;
+        const steps = screen.getByRole('heading', { name: 'To publish here' }).closest('section')!;
+        const signIn = screen.getByRole('button', { name: 'Sign in with your wallet' });
+
+        expect(within(section).getByText('From Alice.')).toBeTruthy();
+        expect(within(section).getByText('An article by Bob')).toBeTruthy();
+        expect(screen.queryByText('From Carol.')).toBeNull();
+        expect(screen.queryByText('A reply from Alice.')).toBeNull();
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE, BOB], 0, POSTS]]);
+        // What this is, then what is published here, then what publishing takes, then the sign-in.
+        expect(about.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(section.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(steps.compareDocumentPosition(signIn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        // Nothing that publishes is offered.
+        for (const name of ['Boost', 'Reply', 'Edit', 'Withdraw', 'Follow', 'Refresh']) {
+            expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
+        }
+        expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('opens a post a visitor clicks at its address, and its author at theirs', async () => {
+        featuring(`${ALICE},${BOB}`);
+        const { api } = services({ timeline: listed() });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('From Alice.')).closest('article')!);
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:1'));
+        expect(await screen.findByRole('button', { name: 'Back' })).toBeTruthy();
+        expect(featured()).toBeNull();
+
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+        await user.click(within(await waitFor(() => featured()!)).getAllByTitle('Posts by this author')[0]);
+        await waitFor(() => expect(window.location.pathname).toBe(`/a/${ALICE}`));
+        expect(featured()).toBeNull();
+    });
+
+    it('reads the next page of their posts when a visitor asks for older ones', async () => {
+        featuring(ALICE);
+        const many = Array.from({ length: PAGE + 2 }, (_, at) => post(`did:cid:many${at}`, ALICE, `Post ${at}.`));
+        const { api } = services({ timeline: many });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Post 0.')).toBeTruthy();
+        expect(screen.queryByText(`Post ${PAGE}.`)).toBeNull();
+        await user.click(within(featured()!).getByRole('button', { name: 'Older' }));
+
+        expect(await screen.findByText(`Post ${PAGE + 1}.`)).toBeTruthy();
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS], [[ALICE], PAGE, POSTS]]);
+        expect(within(featured()!).queryByRole('button', { name: 'Older' })).toBeNull();
+    });
+
+    it('says it is loading while their posts are read', async () => {
+        featuring(ALICE);
+        const { api } = services({ timeline: listed() });
+        vi.mocked(api.timeline).mockImplementation(() => new Promise(() => undefined));
+        render(<App api={api} />);
+
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+        const loading = within(await waitFor(() => featured()!)).getByText('Loading…');
+
+        expect(loading.className).toBe('muted');
+    });
+
+    it('shows no section and asks the indexer for no timeline where the site features nobody', async () => {
+        const { api } = services({ timeline: listed() });
+        render(<App api={api} />);
+
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+        expect(screen.getByRole('heading', { name: 'What this is' })).toBeTruthy();
+        expect(featured()).toBeNull();
+        expect(api.timeline).not.toHaveBeenCalled();
+    });
+
+    it('shows no section and no error where their posts cannot be read, or there are none', async () => {
+        for (const read of ['fails', 'is empty']) {
+            featuring(ALICE);
+            const { api } = services({ timeline: read === 'is empty' ? [] : listed() });
+            if (read === 'fails') {
+                vi.mocked(api.timeline).mockRejectedValue(new Error('the indexer is down'));
+            }
+            render(<App api={api} />);
+
+            await screen.findByRole('button', { name: 'Sign in with your wallet' });
+            await waitFor(() => expect(api.timeline).toHaveBeenCalled());
+            await waitFor(() => expect([read, featured()]).toStrictEqual([read, null]));
+            expect([read, screen.queryByRole('alert'), screen.queryByText(/the indexer is down/)]).toStrictEqual([read, null, null]);
+            expect([read, screen.queryByText('Nothing here yet.')]).toStrictEqual([read, null]);
+            expect(screen.getByRole('heading', { name: 'What this is' })).toBeTruthy();
+            expect(screen.getByRole('heading', { name: 'To publish here' })).toBeTruthy();
+            cleanup();
+            document.head.querySelectorAll('meta[name="memepool:featured"]').forEach(tag => tag.remove());
+        }
+    });
+
+    it('shows them as well to a visitor who followed a link that names nothing published', async () => {
+        featuring(ALICE);
+        const { api } = services({ timeline: listed() });
+        window.history.replaceState(null, '', '/p/did:cid:none');
+        render(<App api={api} />);
+
+        expect((await screen.findByRole('alert')).textContent).toMatch(/Nothing is published at that link/);
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(within(featured()!).getByText('From Alice.')).toBeTruthy();
+        expect(screen.getByRole('heading', { name: 'What this is' })).toBeTruthy();
+    });
+
+    it('leaves a signed-in reader\'s timeline as it is, of the authors they read', async () => {
+        featuring(`${BOB},${CAROL}`);
+        const { api } = services({ me: granted, timeline: listed() });
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('heading', { name: /Timeline/ })).toBeTruthy();
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(screen.queryByText('From Carol.')).toBeNull();
+        expect(featured()).toBeNull();
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS]]);
+    });
+
+    it('asks for only the entries that are DIDs', async () => {
+        featuring(`${ALICE},alice,did:cid:has space,,${BOB}, ${CAROL}`);
+        const { api } = services({ timeline: listed() });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE, BOB], 0, POSTS]]);
+    });
+
+    it('asks for nobody where no entry is a DID', async () => {
+        featuring('alice, bob');
+        const { api } = services({ timeline: listed() });
+        render(<App api={api} />);
+
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+        expect(featured()).toBeNull();
+        expect(api.timeline).not.toHaveBeenCalled();
+    });
+
+    it('asks for no more authors than the indexer\'s timeline takes', async () => {
+        const authors = Array.from({ length: 1001 }, (_, at) => `did:cid:author${at}`);
+        featuring(authors.join(','));
+        const { api } = services({ timeline: listed() });
+        render(<App api={api} />);
+
+        await waitFor(() => expect(api.timeline).toHaveBeenCalled());
+        expect(vi.mocked(api.timeline).mock.calls[0][0]).toStrictEqual(authors.slice(0, 1000));
+    });
+});
+
 describe('the services\' client', () => {
     const answering = (answers: Record<string, { status: number; body: unknown }>) => {
         const asked: { url: string; init?: RequestInit }[] = [];

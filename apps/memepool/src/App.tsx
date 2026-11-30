@@ -35,6 +35,18 @@ function walletNamed(): string | undefined {
     }
 }
 
+// The most authors the Memeplex indexer's timeline is asked for at once.
+const TIMELINE_AUTHORS = 1000;
+
+// The authors whose posts the landing page shows, as the service names them
+// in the page's head. Only what looks like a DID is taken, and no more of
+// them than the indexer's timeline takes.
+function featuredNamed(): string[] {
+    const named = document.head.querySelector('meta[name="memepool:featured"]')?.getAttribute('content') ?? '';
+
+    return named.split(',').filter(each => /^did:\S+$/.test(each)).slice(0, TIMELINE_AUTHORS);
+}
+
 // The web wallet's address with what a wallet link hands a wallet: a
 // challenge or a grant request, which it takes as the same parameter.
 function atWallet(wallet: string, link: string, kind: 'challenge' | 'grant'): string | undefined {
@@ -2841,8 +2853,9 @@ const HEADINGS: Record<Listing, string> = { posts: 'Posts', articles: 'Articles'
 
 // What the landing address tells a visitor before they sign in: what this is,
 // and what publishing here takes. It is the pages' own text, and its only link
-// is to the page on getting a wallet, followed within the pages.
-function Introduction() {
+// is to the page on getting a wallet, followed within the pages. What the site
+// features is read between the two.
+function Introduction({ children }: { children?: ReactNode }) {
     return (
         <>
             <section className="card intro">
@@ -2854,6 +2867,7 @@ function Introduction() {
                 <p>Reading needs nothing. A link to a post or an author opens it for anyone.</p>
                 <p>Publishing needs an Archon wallet. The wallet holds your key and your identity; this site never holds either.</p>
             </section>
+            {children}
             <section className="card intro">
                 <h2>To publish here</h2>
                 <ol>
@@ -2938,10 +2952,12 @@ function WalletGuide() {
 // nothing else: they are nobody, with no grant.
 const VISITOR: Me = { did: '' };
 
-function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
+function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }: {
     api: Api; me: Me; onCheck: () => Promise<boolean>; onSignedOut: () => void;
     // How a visitor signs in, from wherever they are.
     onSignedIn?: (did: string) => void; pollMs?: number;
+    // The authors whose posts a visitor is shown where the address names nothing.
+    featured: string[];
 }) {
     const visitor = me === VISITOR;
     // Whether a visitor has asked to sign in, from something they are reading.
@@ -2991,14 +3007,16 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
         const mine = reads.current += 1;
 
         // A visitor has no timeline: they follow nobody the service knows of.
-        if (visitor && !author) {
+        // Where the address names nothing they are shown the site's featured
+        // authors in its place, or nothing where it names none.
+        if (visitor && !author && featured.length === 0) {
             setTimeline([]);
             return;
         }
 
         try {
             const page = await api.timeline(
-                author ? [author] : [me.did, ...follows.filter(did => did !== me.did)],
+                author ? [author] : visitor ? featured : [me.did, ...follows.filter(did => did !== me.did)],
                 older?.from ?? 0,
                 // An author's posts, articles, papers and replies are each
                 // listed apart. A reader's timeline is all but the replies.
@@ -3025,11 +3043,15 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
             setError('');
         }
         catch (failure) {
-            if (mine === reads.current) {
+            // What the site features is left out where it cannot be read.
+            if (mine === reads.current && visitor && !author) {
+                setTimeline(older?.shown ?? []);
+            }
+            else if (mine === reads.current) {
                 setError(message(failure));
             }
         }
-    }, [api, me.did, visitor, follows, author, listing]);
+    }, [api, me.did, visitor, featured, follows, author, listing]);
 
     useEffect(() => {
         loadTimeline();
@@ -3446,7 +3468,22 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs }: {
                     {visitor && !nowhere && !signing && <button className="quiet" onClick={() => setSigning(true)}>Sign in</button>}
                 </header>
 
-                {nowhere && !arriving && <Introduction />}
+                {nowhere && !arriving && (
+                    <Introduction>
+                        {timeline?.length !== 0 && featured.length > 0 && (
+                            <section>
+                                <h2>Published here</h2>
+                                {timeline === null && <p className="muted">Loading…</p>}
+                                <Reads.Provider value={refreshes}>{timeline?.map(each => (
+                                    <Post key={each.did} publication={each} answers onOpen={opened => setOpen(opened.did === each.did ? each : opened)} />
+                                ))}</Reads.Provider>
+                                {timeline && fetched < total && (
+                                    <button className="quiet" onClick={() => loadTimeline({ shown: timeline, from: fetched })}>Older</button>
+                                )}
+                            </section>
+                        )}
+                    </Introduction>
+                )}
                 {visitor && onSignedIn && (signing || (nowhere && !arriving)) && <SignIn api={api} onSignedIn={onSignedIn} onStarted={started} pollMs={pollMs ?? 3000} />}
                 {nowhere && arriving && <p className="muted">Loading…</p>}
                 {!visitor && !guide && !me.grant && <GrantPrompt me={me} onChecked={onCheck} />}
@@ -3607,6 +3644,8 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
     }, [api]);
     // The web wallet the site names, read from the page's head once.
     const [wallet] = useState(walletNamed);
+    // The authors the site features, read from the page's head once.
+    const [featured] = useState(featuredNamed);
     const [me, setMe] = useState<Me | null | undefined>(undefined);
     const [error, setError] = useState('');
     // Counts sign-outs, so that an answer about who was signed in before one is
@@ -3665,6 +3704,7 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
                             api={api}
                             me={me ?? VISITOR}
                             pollMs={pollMs}
+                            featured={featured}
                             onSignedIn={did => { setMe({ did }); loadMe(); }}
                             onCheck={loadMe}
                             onSignedOut={() => {

@@ -1,3 +1,5 @@
+import { isDid } from './api.js';
+
 function positiveInt(name: string, value: string | undefined, fallback: number): number {
     if (!value) return fallback;
     const parsed = Number(value);
@@ -31,6 +33,28 @@ function webAddress(name: string, value: string | undefined): string {
     return value;
 }
 
+// The most authors the Memeplex indexer's timeline is asked for at once
+// (`MAX_AUTHORS` in services/memeplex-indexer/src/api.ts).
+const TIMELINE_AUTHORS = 1000;
+
+function authors(name: string, value: string | undefined): string[] {
+    if (!value?.trim()) return [];
+    const listed = value.split(',').map(each => each.trim());
+
+    for (const [at, did] of listed.entries()) {
+        if (!isDid(did)) {
+            throw new Error(`${name} must list DIDs separated by commas, and "${did}" is not one`);
+        }
+        if (listed.indexOf(did) !== at) {
+            throw new Error(`${name} names ${did} twice`);
+        }
+    }
+    if (listed.length > TIMELINE_AUTHORS) {
+        throw new Error(`${name} names ${listed.length} authors, and the most it may name is ${TIMELINE_AUTHORS}`);
+    }
+    return listed;
+}
+
 const env = process.env;
 
 const config = {
@@ -47,6 +71,9 @@ const config = {
     // The web wallet the site sends its users to, which the pages link to.
     // Empty, the pages name no wallet.
     walletURL: webAddress('ARCHON_MEMEPOOL_WALLET_URL', env.ARCHON_MEMEPOOL_WALLET_URL),
+    // The authors whose posts the landing page shows: the site's front page,
+    // which is its operator's to choose. Empty, it shows none.
+    featured: authors('ARCHON_MEMEPOOL_FEATURED', env.ARCHON_MEMEPOOL_FEATURED),
     // The node's Memeplex indexer, which says what a publication is for the
     // page at its address. Empty, such a page says nothing of itself.
     // Under Compose it is the indexer's container where the node runs one,
