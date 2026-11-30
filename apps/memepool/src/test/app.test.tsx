@@ -5448,7 +5448,7 @@ describe('the web wallet the site names, and the page on getting a wallet', () =
 
         const page = await guide();
 
-        expect(page.textContent).toContain('A wallet keeps your identity and its key on your own device. You make an identity in it once, and use it to sign in here and anywhere else that takes an Archon identity. There are three kinds, and any of them works here.');
+        expect(page.textContent).toContain('A wallet keeps your identity and its key on your own device. You make an identity in it once, and use it to sign in here and anywhere else that takes an Archon identity. Any of the kinds below works here.');
         expect(within(page).getAllByRole('heading', { level: 3 }).map(heading => heading.textContent))
             .toStrictEqual(['In your browser', 'Browser extension', 'Android app', 'Once you have one']);
 

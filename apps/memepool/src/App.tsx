@@ -2891,8 +2891,8 @@ function WalletGuide() {
                 <h2>Get an Archon wallet</h2>
                 <p>
                     A wallet keeps your identity and its key on your own device. You make an identity in it once, and
-                    use it to sign in here and anywhere else that takes an Archon identity. There are three kinds, and
-                    any of them works here.
+                    use it to sign in here and anywhere else that takes an Archon identity. Any of the kinds
+                    below works here.
                 </p>
             </section>
             {wallet && (
