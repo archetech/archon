@@ -230,7 +230,11 @@ jobs:
           build-args: |
             GIT_COMMIT=${{ steps.source.outputs.sha }}
 
+      # The scan reports and gates nothing (`fail-build: false`), and by now
+      # the image is pushed: a scanner that cannot be installed does not make
+      # a published image look like a failed publish.
       - name: Run Anchore vulnerability scanner
+        continue-on-error: true
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6
         with:
           image: ${{ env.REGISTRY }}/archetech/${{ matrix.image }}:${{

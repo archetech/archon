@@ -184,7 +184,12 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=min,scope=${{ matrix.image }}
 
+      # The scan reports and gates nothing (`fail-build: false`), so a scanner
+      # that cannot be installed does not fail the job either: its result is
+      # whether the image built. The scanner is downloaded in every leg, and
+      # one failed download would otherwise fail the required rollup.
       - name: Run Anchore vulnerability scanner
+        continue-on-error: true
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6
         with:
           image: ${{ env.REGISTRY }}/archetech/${{ matrix.image }}:${{
