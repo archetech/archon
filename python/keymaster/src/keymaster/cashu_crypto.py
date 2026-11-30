@@ -480,6 +480,54 @@ def _decode_request_tlv(data: bytes) -> dict[str, Any]:
     return request
 
 
+def _absent(value: Any) -> bool:
+    return value is None or value is cbor2.undefined
+
+
+def _tags(value: Any) -> bool:
+    return _absent(value) or (
+        isinstance(value, list)
+        and all(isinstance(tag, list) and all(isinstance(item, str) for item in tag) for tag in value)
+    )
+
+
+def _check_request_types(request: dict[str, Any]) -> None:
+    """Refuses a creqA whose fields have a type cashu-ts's PaymentRequest.fromRawRequest
+    refuses. The mint list is left to the caller, which refuses one of the wrong type
+    as naming no mint, as the TypeScript port does."""
+    transports = request.get("t")
+    if not _absent(transports) and not (
+        isinstance(transports, list)
+        and all(
+            isinstance(transport, dict)
+            and isinstance(transport.get("t"), str)
+            and isinstance(transport.get("a"), str)
+            and _tags(transport.get("g"))
+            for transport in transports
+        )
+    ):
+        raise CashuTokenError("Invalid payment request")
+    lock = request.get("nut10")
+    if not _absent(lock) and not (
+        isinstance(lock, dict)
+        and isinstance(lock.get("k"), str)
+        and isinstance(lock.get("d"), str)
+        and _tags(lock.get("t"))
+    ):
+        raise CashuTokenError("Invalid payment request")
+    if not all(_absent(request.get(key)) or isinstance(request.get(key), str) for key in ("i", "u", "d")):
+        raise CashuTokenError("Invalid payment request")
+    methods = request.get("sm")
+    if not _absent(methods) and not (
+        isinstance(methods, list)
+        and all(isinstance(method, dict) and isinstance(method.get("mn"), str) for method in methods)
+    ):
+        raise CashuTokenError("Invalid payment request")
+    # A mint preference is a boolean, or 0 or 1.
+    if not _absent(request.get("mp")) and request.get("mp") not in (0, 1):
+        raise CashuTokenError("Invalid payment request")
+
+
 def decode_payment_request(request: str) -> dict[str, Any]:
     """The amount, unit, mints, lock and payment methods of a NUT-18 request, from creqA
     or creqB (NUT-26).
@@ -500,5 +548,6 @@ def decode_payment_request(request: str) -> dict[str, Any]:
         raise CashuTokenError("Invalid payment request") from exc
     if not isinstance(decoded, dict):
         raise CashuTokenError("Invalid payment request")
+    _check_request_types(decoded)
     return {key: decoded[key] for key in ("a", "u", "m", "nut10", "sm") if decoded.get(key) is not None}
 
