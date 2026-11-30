@@ -10,6 +10,7 @@ import { bech32m } from '@scure/base';
 
 const MINT = 'https://mint.example/cashu';
 const OTHER = 'https://other.example';
+const CALLBACK = 'https://pay.example/callback';
 
 // A field given as null is left out of the request.
 function request({ amount = 10, unit = 'sat', mints = [MINT], nut10, preferred, transport, methods } = {}) {
@@ -36,6 +37,28 @@ function creqAWithMints(cbor) {
     }
     bytes.splice(at, listed.length, ...cbor);
     return 'creqA' + Buffer.from(bytes).toString('base64');
+}
+
+// CBOR for a text string of fewer than 256 bytes, and for a map of fewer than
+// 24 [key, CBOR] pairs.
+function text(value) {
+    const bytes = [...new TextEncoder().encode(value)];
+    return [...(bytes.length < 24 ? [0x60 + bytes.length] : [0x78, bytes.length]), ...bytes];
+}
+const map = pairs => [0xa0 + pairs.length, ...pairs.flatMap(([key, cbor]) => [...text(key), ...cbor])];
+
+// A creqA with the plain request's fields but for the one given as CBOR, for
+// requests cashu-ts will not encode.
+function creqAWith(key, cbor) {
+    const fields = new Map([
+        ['i', text('demo')],
+        ['a', [0x0a]],
+        ['u', text('sat')],
+        ['m', [0x81, ...text(MINT)]],
+        ['d', text('A priced call')],
+        ['s', [0xf5]],
+    ]);
+    return 'creqA' + Buffer.from(map([...fields.set(key, cbor)])).toString('base64');
 }
 
 const u64 = value => [0, 0, 0, 0, 0, 0, 0, value];
@@ -115,6 +138,47 @@ const refused = [
         request: request({ methods: [{ method: 'bolt12' }] }).toEncodedCreqB(),
         error: 'request: asks for particular payment methods',
     },
+    // cashu-ts refuses a request whose fields have the wrong type, each here the
+    // unsigned integer 42.
+    { name: 'an id that is not text', request: creqAWith('i', [0x18, 42]), error: 'request' },
+    { name: 'a unit that is not text', request: creqAWith('u', [0x18, 42]), error: 'request' },
+    { name: 'a description that is not text', request: creqAWith('d', [0x18, 42]), error: 'request' },
+    { name: 'transports that are not a list', request: creqAWith('t', [0x18, 42]), error: 'request' },
+    { name: 'a transport that is not a map', request: creqAWith('t', [0x81, 0x18, 42]), error: 'request' },
+    {
+        name: 'a transport whose type is not text',
+        request: creqAWith('t', [0x81, ...map([['t', [0x18, 42]], ['a', text(CALLBACK)]])]),
+        error: 'request',
+    },
+    {
+        name: 'a transport whose target is not text',
+        request: creqAWith('t', [0x81, ...map([['t', text('post')], ['a', [0x18, 42]]])]),
+        error: 'request',
+    },
+    {
+        name: 'a transport whose tags are not a list of tags',
+        request: creqAWith('t', [0x81, ...map([['t', text('post')], ['a', text(CALLBACK)], ['g', [0x18, 42]]])]),
+        error: 'request',
+    },
+    { name: 'a lock that is not a map', request: creqAWith('nut10', [0x18, 42]), error: 'request' },
+    {
+        name: 'a lock whose kind is not text',
+        request: creqAWith('nut10', map([['k', [0x18, 42]], ['d', text(lock.data)]])),
+        error: 'request',
+    },
+    {
+        name: 'a lock whose data is not text',
+        request: creqAWith('nut10', map([['k', text('P2PK')], ['d', [0x18, 42]]])),
+        error: 'request',
+    },
+    {
+        name: 'a lock whose tags are not a list of tags',
+        request: creqAWith('nut10', map([['k', text('P2PK')], ['d', text(lock.data)], ['t', [0x18, 42]]])),
+        error: 'request',
+    },
+    { name: 'payment methods that are not a list', request: creqAWith('sm', [0x18, 42]), error: 'request' },
+    { name: 'a payment method that is not a map', request: creqAWith('sm', [0x81, 0x18, 42]), error: 'request' },
+    { name: 'a mint preference that is not a boolean', request: creqAWith('mp', [0x18, 42]), error: 'request' },
     { name: 'two amounts', request: creqBOf([[0x02, u64(30)], [0x02, u64(1)], [0x03, [0]], mintField]), error: 'request' },
     { name: 'two units', request: creqBOf([[0x02, u64(30)], [0x03, [0]], [0x03, [0]], mintField]), error: 'request' },
 ];
