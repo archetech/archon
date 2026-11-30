@@ -491,6 +491,25 @@ def _tags(value: Any) -> bool:
     )
 
 
+def _request_amount(value: Any) -> int | None:
+    """A creqA's amount as cashu-ts's Amount.from reads it, refusing what it refuses.
+    Its decoder gives a simple value from 32 up as that number, and an integer that is
+    not a safe number as a bigint, which Amount.from also takes as a map's `value`."""
+    if _absent(value):
+        return None
+    if isinstance(value, cbor2.CBORSimpleValue) and value.value >= 32:
+        value = value.value
+    elif isinstance(value, dict) and isinstance(value.get("value"), int) and value["value"] > 2**53 - 1:
+        value = value["value"]
+    elif isinstance(value, float) and value.is_integer() and 0 <= value <= 2**53 - 1:
+        value = int(value)
+    elif isinstance(value, str) and len(value) <= 20 and re.fullmatch("0|[1-9][0-9]*", value):
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 2**64 - 1:
+        raise CashuTokenError("Invalid payment request")
+    return value
+
+
 def _check_request_types(request: dict[str, Any]) -> None:
     """Refuses a creqA whose fields have a type cashu-ts's PaymentRequest.fromRawRequest
     refuses. The mint list is left to the caller, which refuses one of the wrong type
@@ -523,9 +542,17 @@ def _check_request_types(request: dict[str, Any]) -> None:
         and all(isinstance(method, dict) and isinstance(method.get("mn"), str) for method in methods)
     ):
         raise CashuTokenError("Invalid payment request")
+    for method in methods if isinstance(methods, list) else []:
+        _request_amount(method.get("mf"))
     # A mint preference is a boolean, or 0 or 1.
     if not _absent(request.get("mp")) and request.get("mp") not in (0, 1):
         raise CashuTokenError("Invalid payment request")
+
+
+# What JavaScript's String.prototype.trim takes from either end, which is not
+# what str.strip takes: it takes a byte order mark, and leaves U+001C to U+001F
+# and a next-line character.
+_JS_WHITESPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
 def decode_payment_request(request: str) -> dict[str, Any]:
@@ -537,7 +564,7 @@ def decode_payment_request(request: str) -> dict[str, Any]:
     """
     if not isinstance(request, str):
         raise CashuTokenError("Invalid payment request")
-    request = request.strip()
+    request = request.strip(_JS_WHITESPACE)
     if request[:5].lower() == "creqb":
         return _decode_request_tlv(_bech32m_decode(request, "creqb"))
     if request[:5].lower() != "creqa":
@@ -549,5 +576,6 @@ def decode_payment_request(request: str) -> dict[str, Any]:
     if not isinstance(decoded, dict):
         raise CashuTokenError("Invalid payment request")
     _check_request_types(decoded)
-    return {key: decoded[key] for key in ("a", "u", "m", "nut10", "sm") if decoded.get(key) is not None}
+    decoded["a"] = _request_amount(decoded.get("a"))
+    return {key: decoded[key] for key in ("a", "u", "m", "nut10", "sm") if not _absent(decoded.get(key))}
 
