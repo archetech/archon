@@ -61,6 +61,15 @@ function creqAWith(key, cbor) {
     return 'creqA' + Buffer.from(map([...fields.set(key, cbor)])).toString('base64');
 }
 
+// CBOR for a double-precision float.
+function float(value) {
+    const bytes = Buffer.alloc(9, 0xfb);
+    bytes.writeDoubleBE(value, 1);
+    return [...bytes];
+}
+// CBOR for the unsigned integer 2^53, the least that is not a safe number.
+const unsafe = [0x1b, 0, 0x20, 0, 0, 0, 0, 0, 0];
+
 const u64 = value => [0, 0, 0, 0, 0, 0, 0, value];
 const mintField = [0x05, [...new TextEncoder().encode(MINT)]];
 
@@ -102,6 +111,15 @@ const accepted = [
         name: 'a transport',
         request: request({ transport: [{ type: 'post', target: 'https://pay.example/callback' }] }).toEncodedCreqA(),
     },
+    // cashu-ts reads an amount given in other forms than an integer.
+    { name: 'an amount that is a whole float', request: creqAWith('a', float(42)), amount: 42 },
+    { name: 'an amount that is decimal text', request: creqAWith('a', text('42')), amount: 42 },
+    // Its decoder gives a simple value from 32 up as that number.
+    { name: 'an amount that is a simple value', request: creqAWith('a', [0xf8, 42]), amount: 42 },
+    // Its decoder gives an undefined field as absent.
+    { name: 'a lock that is undefined', request: creqAWith('nut10', [0xf7]) },
+    // JavaScript's trim takes a byte order mark from either end.
+    { name: 'a leading byte order mark', request: '\ufeff' + plain.toEncodedCreqA() },
 ].map(({ amount = 10, mints = [MINT], ...rest }) => ({ ...rest, amount, mints }));
 
 const lock = { kind: 'P2PK', data: '02'.padEnd(66, 'a'), tags: [] };
@@ -179,6 +197,36 @@ const refused = [
     { name: 'payment methods that are not a list', request: creqAWith('sm', [0x18, 42]), error: 'request' },
     { name: 'a payment method that is not a map', request: creqAWith('sm', [0x81, 0x18, 42]), error: 'request' },
     { name: 'a mint preference that is not a boolean', request: creqAWith('mp', [0x18, 42]), error: 'request' },
+    // cashu-ts refuses an amount in a form it does not read, and a payment
+    // method's fee, which it reads as an amount.
+    { name: 'an amount that is null', request: creqAWith('a', [0xf6]), error: 'request: names no amount' },
+    { name: 'an amount of zero', request: creqAWith('a', [0x00]), error: 'request: names no amount' },
+    { name: 'an amount that is negative', request: creqAWith('a', [0x29]), error: 'request' },
+    { name: 'an amount that is not a safe number', request: creqAWith('a', unsafe), error: 'request: names no amount' },
+    { name: 'an amount that is a float not whole', request: creqAWith('a', float(2.5)), error: 'request' },
+    { name: 'an amount that is not a number', request: creqAWith('a', float(NaN)), error: 'request' },
+    { name: 'an amount that is infinite', request: creqAWith('a', float(Infinity)), error: 'request' },
+    { name: 'an amount that is text with a sign', request: creqAWith('a', text('+10')), error: 'request' },
+    { name: 'an amount that is text with a leading zero', request: creqAWith('a', text('010')), error: 'request' },
+    { name: 'an amount that is text with a space', request: creqAWith('a', text(' 10')), error: 'request' },
+    { name: 'an amount that is text with a decimal point', request: creqAWith('a', text('10.0')), error: 'request' },
+    { name: 'an amount that is text with an exponent', request: creqAWith('a', text('1e1')), error: 'request' },
+    { name: 'an amount that is empty text', request: creqAWith('a', text('')), error: 'request' },
+    { name: 'an amount that is text and no number', request: creqAWith('a', text('ten')), error: 'request' },
+    { name: 'an amount that is a boolean', request: creqAWith('a', [0xf5]), error: 'request' },
+    { name: 'an amount that is a list', request: creqAWith('a', [0x81, 0x0a]), error: 'request' },
+    // cashu-ts takes a map whose value is a bigint, which its decoder makes
+    // only of an integer that is not a safe number.
+    { name: 'an amount that is a map with a value', request: creqAWith('a', map([['value', unsafe]])), error: 'request: names no amount' },
+    { name: 'an amount that is a map without a value', request: creqAWith('a', map([['amount', [0x0a]]])), error: 'request' },
+    { name: 'an amount that is a byte string', request: creqAWith('a', [0x41, 0x0a]), error: 'request' },
+    {
+        name: 'a payment method whose fee is not an amount',
+        request: creqAWith('sm', [0x81, ...map([['mn', text('bolt11')], ['mf', [0xf5]]])]),
+        error: 'request',
+    },
+    // JavaScript's trim leaves a next-line character where it is.
+    { name: 'a leading next-line character', request: '\u0085' + plain.toEncodedCreqA(), error: 'request' },
     { name: 'two amounts', request: creqBOf([[0x02, u64(30)], [0x02, u64(1)], [0x03, [0]], mintField]), error: 'request' },
     { name: 'two units', request: creqBOf([[0x02, u64(30)], [0x03, [0]], [0x03, [0]], mintField]), error: 'request' },
 ];

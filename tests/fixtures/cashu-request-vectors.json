@@ -105,6 +105,46 @@
             "mints": [
                 "https://mint.example/cashu"
             ]
+        },
+        {
+            "name": "an amount that is a whole float",
+            "request": "creqApmFpZGRlbW9hYftARQAAAAAAAGF1Y3NhdGFtgXgaaHR0cHM6Ly9taW50LmV4YW1wbGUvY2FzaHVhZG1BIHByaWNlZCBjYWxsYXP1",
+            "amount": 42,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "an amount that is decimal text",
+            "request": "creqApmFpZGRlbW9hYWI0MmF1Y3NhdGFtgXgaaHR0cHM6Ly9taW50LmV4YW1wbGUvY2FzaHVhZG1BIHByaWNlZCBjYWxsYXP1",
+            "amount": 42,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "an amount that is a simple value",
+            "request": "creqApmFpZGRlbW9hYfgqYXVjc2F0YW2BeBpodHRwczovL21pbnQuZXhhbXBsZS9jYXNodWFkbUEgcHJpY2VkIGNhbGxhc/U=",
+            "amount": 42,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "a lock that is undefined",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WVudXQxMPc=",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "a leading byte order mark",
+            "request": "﻿creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
         }
     ],
     "refused": [
@@ -271,6 +311,111 @@
         {
             "name": "a mint preference that is not a boolean",
             "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WJtcBgq",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is null",
+            "request": "creqApmFpZGRlbW9hYfZhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request: names no amount"
+        },
+        {
+            "name": "an amount of zero",
+            "request": "creqApmFpZGRlbW9hYQBhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request: names no amount"
+        },
+        {
+            "name": "an amount that is negative",
+            "request": "creqApmFpZGRlbW9hYSlhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is not a safe number",
+            "request": "creqApmFpZGRlbW9hYRsAIAAAAAAAAGF1Y3NhdGFtgXgaaHR0cHM6Ly9taW50LmV4YW1wbGUvY2FzaHVhZG1BIHByaWNlZCBjYWxsYXP1",
+            "error": "request: names no amount"
+        },
+        {
+            "name": "an amount that is a float not whole",
+            "request": "creqApmFpZGRlbW9hYftABAAAAAAAAGF1Y3NhdGFtgXgaaHR0cHM6Ly9taW50LmV4YW1wbGUvY2FzaHVhZG1BIHByaWNlZCBjYWxsYXP1",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is not a number",
+            "request": "creqApmFpZGRlbW9hYft/+AAAAAAAAGF1Y3NhdGFtgXgaaHR0cHM6Ly9taW50LmV4YW1wbGUvY2FzaHVhZG1BIHByaWNlZCBjYWxsYXP1",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is infinite",
+            "request": "creqApmFpZGRlbW9hYft/8AAAAAAAAGF1Y3NhdGFtgXgaaHR0cHM6Ly9taW50LmV4YW1wbGUvY2FzaHVhZG1BIHByaWNlZCBjYWxsYXP1",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is text with a sign",
+            "request": "creqApmFpZGRlbW9hYWMrMTBhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is text with a leading zero",
+            "request": "creqApmFpZGRlbW9hYWMwMTBhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is text with a space",
+            "request": "creqApmFpZGRlbW9hYWMgMTBhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is text with a decimal point",
+            "request": "creqApmFpZGRlbW9hYWQxMC4wYXVjc2F0YW2BeBpodHRwczovL21pbnQuZXhhbXBsZS9jYXNodWFkbUEgcHJpY2VkIGNhbGxhc/U=",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is text with an exponent",
+            "request": "creqApmFpZGRlbW9hYWMxZTFhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is empty text",
+            "request": "creqApmFpZGRlbW9hYWBhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is text and no number",
+            "request": "creqApmFpZGRlbW9hYWN0ZW5hdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is a boolean",
+            "request": "creqApmFpZGRlbW9hYfVhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is a list",
+            "request": "creqApmFpZGRlbW9hYYEKYXVjc2F0YW2BeBpodHRwczovL21pbnQuZXhhbXBsZS9jYXNodWFkbUEgcHJpY2VkIGNhbGxhc/U=",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is a map with a value",
+            "request": "creqApmFpZGRlbW9hYaFldmFsdWUbACAAAAAAAABhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request: names no amount"
+        },
+        {
+            "name": "an amount that is a map without a value",
+            "request": "creqApmFpZGRlbW9hYaFmYW1vdW50CmF1Y3NhdGFtgXgaaHR0cHM6Ly9taW50LmV4YW1wbGUvY2FzaHVhZG1BIHByaWNlZCBjYWxsYXP1",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is a byte string",
+            "request": "creqApmFpZGRlbW9hYUEKYXVjc2F0YW2BeBpodHRwczovL21pbnQuZXhhbXBsZS9jYXNodWFkbUEgcHJpY2VkIGNhbGxhc/U=",
+            "error": "request"
+        },
+        {
+            "name": "a payment method whose fee is not an amount",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WJzbYGiYm1uZmJvbHQxMWJtZvU=",
+            "error": "request"
+        },
+        {
+            "name": "a leading next-line character",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
             "error": "request"
         },
         {
