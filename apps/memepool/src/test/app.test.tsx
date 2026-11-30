@@ -303,6 +303,15 @@ describe('the grant', () => {
         expect(button.disabled).toBe(false);
         expect(screen.getByRole('status').textContent).toMatch(/^Not anchored yet, as of .+\. A chain can take from minutes to hours\.$/);
 
+        // What was found last stays while the service is asked again: a line
+        // that went and came back would read as something missed.
+        await user.click(button);
+        expect(button.textContent).toBe('Checking…');
+        expect(screen.getByRole('status').textContent).toMatch(/^Not anchored yet, as of /);
+        answer({ did: ALICE, pending: ['did:cid:grant'] });
+        await waitFor(() => expect(button.textContent).toBe('Check again'));
+        expect(screen.getByRole('status').textContent).toMatch(/^Not anchored yet, as of /);
+
         // A check the service did not answer says why, and nothing of what was found.
         vi.mocked(api.me).mockRejectedValueOnce(new ApiError(502, 'the service did not answer'));
         await user.click(button);
