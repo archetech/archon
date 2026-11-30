@@ -7,6 +7,7 @@ import { DidComm } from './didcomm.js';
 import { Lightning, hasLightningKeys } from './lightning.js';
 import { Addresses } from './addresses.js';
 import { Grants } from './grants.js';
+import { Groups } from './groups.js';
 import type { CashuHost } from './cashu.js';
 import { imageSize } from 'image-size';
 import { fileTypeFromBuffer } from 'file-type';
@@ -58,7 +59,6 @@ import {
     FileAsset,
     FixWalletResult,
     Group,
-    GroupData,
     Vault,
     VaultOptions,
     DidCommReceivedMessage,
@@ -273,6 +273,7 @@ export default class Keymaster implements KeymasterInterface {
     private readonly lightning: Lightning;
     private readonly addresses: Addresses;
     private readonly grants: Grants;
+    private readonly groups: Groups;
     private _mutations: Promise<unknown> = Promise.resolve();
     // Node capability manifest (`<nodeURL>/api/v1/capabilities`), memoized once a
     // read settles it. `undefined` = not yet settled; `null` = node has no manifest
@@ -360,6 +361,7 @@ export default class Keymaster implements KeymasterInterface {
         this.grants = new Grants(this, {
             updateFromDocument: (did, doc, current) => this.updateFromDocument(did, doc, current),
         });
+        this.groups = new Groups(this);
     }
 
     async listRegistries(): Promise<string[]> {
@@ -3860,165 +3862,13 @@ export default class Keymaster implements KeymasterInterface {
         return version === 1 ? responseDoc.didDocument?.controller : undefined;
     }
 
-    async createGroup(
-        name: string,
-        options: CreateAssetOptions = {}
-    ): Promise<string> {
-        const group: GroupData = {
-            version: 2,
-            members: [],
-        };
-
-        return this.createAsset({ name, group }, options);
-    }
-
-    async getGroup(id: string): Promise<Group | null> {
-        const asset = await this.resolveAsset(id) as any;
-        if (!asset) {
-            return null;
-        }
-
-        // V2: { name, group: { version: 2, members } }
-        if (asset.group?.version === 2) {
-            return { name: asset.name, members: asset.group.members };
-        }
-
-        // V1: { group: { name, members } }
-        if (asset.group?.name && Array.isArray(asset.group?.members)) {
-            const group: Group = asset.group;
-            await this.mergeData(id, { name: group.name, group: { version: 2, members: group.members } });
-            return group;
-        }
-
-        return null;
-    }
-
-    async addGroupMember(
-        groupId: string,
-        memberId: string
-    ): Promise<boolean> {
-        const groupDID = await this.lookupDID(groupId);
-        const memberDID = await this.lookupDID(memberId);
-
-        // Can't add a group to itself
-        if (memberDID === groupDID) {
-            throw new InvalidParameterError("can't add a group to itself");
-        }
-
-        try {
-            // test for valid member DID
-            await this.resolveDID(memberDID);
-        }
-        catch {
-            throw new InvalidParameterError('memberId');
-        }
-
-        const group = await this.getGroup(groupId);
-
-        if (!group?.members) {
-            throw new InvalidParameterError('groupId');
-        }
-
-        // If already a member, return immediately
-        if (group.members.includes(memberDID)) {
-            return true;
-        }
-
-        // Can't add a mutual membership relation
-        const isMember = await this.testGroup(memberId, groupId);
-
-        if (isMember) {
-            throw new InvalidParameterError("can't create mutual membership");
-        }
-
-        const members = new Set(group.members);
-        members.add(memberDID);
-        const updatedMembers = Array.from(members);
-
-        return this.mergeData(groupDID, { group: { version: 2, members: updatedMembers } });
-    }
-
-    async removeGroupMember(
-        groupId: string,
-        memberId: string
-    ): Promise<boolean> {
-        const groupDID = await this.lookupDID(groupId);
-        const memberDID = await this.lookupDID(memberId);
-        const group = await this.getGroup(groupDID);
-
-        if (!group?.members) {
-            throw new InvalidParameterError('groupId');
-        }
-
-        try {
-            // test for valid member DID
-            await this.resolveDID(memberDID);
-        }
-        catch {
-            throw new InvalidParameterError('memberId');
-        }
-
-        // If not already a member, return immediately
-        if (!group.members.includes(memberDID)) {
-            return true;
-        }
-
-        const members = new Set(group.members);
-        members.delete(memberDID);
-        const updatedMembers = Array.from(members);
-
-        return this.mergeData(groupDID, { group: { version: 2, members: updatedMembers } });
-    }
-
-    async testGroup(
-        groupId: string,
-        memberId?: string
-    ): Promise<boolean> {
-        try {
-            const group = await this.getGroup(groupId);
-
-            if (!group) {
-                return false;
-            }
-
-            if (!memberId) {
-                return true;
-            }
-
-            const didMember = await this.lookupDID(memberId);
-            let isMember = group.members.includes(didMember);
-
-            if (!isMember) {
-                for (const did of group.members) {
-                    isMember = await this.testGroup(did, didMember);
-
-                    if (isMember) {
-                        break;
-                    }
-                }
-            }
-
-            return isMember;
-        }
-        catch (error) {
-            return false;
-        }
-    }
-
-    async listGroups(owner?: string): Promise<string[]> {
-        const assets = await this.listAssets(owner);
-        const groups = [];
-
-        for (const did of assets) {
-            const isGroup = await this.testGroup(did);
-
-            if (isGroup) {
-                groups.push(did);
-            }
-        }
-
-        return groups;
-    }
+    // Group methods (see groups.ts)
+    createGroup(name: string, options: CreateAssetOptions = {}): Promise<string> { return this.groups.createGroup(name, options); }
+    getGroup(id: string): Promise<Group | null> { return this.groups.getGroup(id); }
+    addGroupMember(groupId: string, memberId: string): Promise<boolean> { return this.groups.addGroupMember(groupId, memberId); }
+    removeGroupMember(groupId: string, memberId: string): Promise<boolean> { return this.groups.removeGroupMember(groupId, memberId); }
+    testGroup(groupId: string, memberId?: string): Promise<boolean> { return this.groups.testGroup(groupId, memberId); }
+    listGroups(owner?: string): Promise<string[]> { return this.groups.listGroups(owner); }
 
     private validateSchema(schema: unknown): boolean {
         try {
