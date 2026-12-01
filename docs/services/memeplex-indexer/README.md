@@ -49,7 +49,7 @@ All routes are `GET` and return JSON. A publication is the result of attribution
 | `/api/v1/publications/:did` | The publication of an object. 404 when it has no attributed version. With `?versionId=`, the object as it was at that version, which is what a response to it cites: `current` is that version and `memeplex` what it said, with the object's own `state`. A version that is not in the history, is not attributed, or is the deletion answers 404 with `reason: "no-revision"`, and never with another version. |
 | `/api/v1/timeline?author=<did>&author=…&kind=&titled=&limit=&offset=` | `{ total, publications }`: the posts, papers and replies of up to 1000 authors that are published, newest first. With `kind` parameters, only those kinds among `post`, `paper` and `reply`: an author's posts without the replies, or the replies alone. A boost is a post. With `titled=true`, of the posts only those with a title, which are articles; with `titled=false`, only those without. `limit` is 1 to 500, default 50. |
 | `/api/v1/activity?author=<did>&kind=&limit=&offset=` | `{ total, publications }`: what other people did to one author's publications, newest first. That is every published object by someone else whose target is one of the author's objects (replies, boosts, quote posts, tags and ratings), and every published paper by someone else that lists the author in `authors`. Withdrawn objects are left out. With `kind` parameters, only those kinds among `post`, `paper`, `reply`, `rating` and `tag`. `limit` is 1 to 500, default 50. |
-| `/api/v1/threads/:did` | The replies to an object and the replies to those, as a flat list in reading order, each with its `depth`. A withdrawn reply stays as a tombstone. A blocked reply is replaced by `{ did, state: "withdrawn", versions: [] }`, with no content and no author, so the replies under it keep their place. |
+| `/api/v1/threads/:did` | The replies to an object and the replies to those, as a flat list in reading order, each with its `depth`. A withdrawn reply stays as a tombstone. A blocked reply is left out along with every reply under it. |
 | `/api/v1/boosts/:did` | The posts that name the object as their target. |
 | `/api/v1/ratings/:did` | `{ ratings, mean }`: the rating that counts for each author, and their mean on the scale from 0 to 1. |
 | `/api/v1/tags/:did` | `[{ tag, authors, applied }]`: each tag others have applied, with who applied it. `applied` is each object that applies it, `{ did, author, grant, version }`, which is what its author withdraws to take the tag away; `version` is the version of the object it was put on. |
@@ -74,7 +74,7 @@ An object is blocked when its DID or its author's DID is a member of any list. A
 
 - it is not in a timeline, activity list, boost list or coauthor view, and a blocked tag or rating is not counted;
 - `/api/v1/publications/:did` answers 404 for it, with or without `versionId`;
-- in a thread it is replaced by a placeholder, as described above.
+- a blocked reply is left out of a thread along with every reply under it, and a blocked object has no thread.
 
 Responses by other authors to a blocked object are not blocked themselves.
 

@@ -1,5 +1,5 @@
 import { MemeplexIndex } from '@didcid/memeplex';
-import type { ResolvedVersion } from '@didcid/memeplex';
+import type { Reply, ResolvedVersion } from '@didcid/memeplex';
 import { History } from './attribution-vectors.ts';
 import { agent, cid, exported } from './grant-vectors.ts';
 import type { Signer } from './grant-vectors.ts';
@@ -380,7 +380,6 @@ describe('block lists', () => {
         index.setBlocked(dids);
         return index;
     };
-    const placeholder = (did: string) => ({ did, state: 'withdrawn', versions: [] });
 
     it('leaves a blocked author\'s objects out of every view', () => {
         const index = blocking([bob.did]);
@@ -415,21 +414,32 @@ describe('block lists', () => {
         expect(index.activity(alice.did).map(each => each.did)).not.toContain(dids.carolHeart);
         expect(index.coauthors(paper)).toStrictEqual([]);
         expect(index.activity(bob.did).map(each => each.did)).toStrictEqual([nested, dids.carolPaper]);
-        // Replies to a blocked object are not blocked themselves.
-        expect(index.thread(post)).toStrictEqual(filled().thread(post));
+        // A blocked object has no thread. Other responses to it are not blocked themselves.
+        expect(index.thread(post)).toStrictEqual([]);
         expect(index.boosts(post)).toStrictEqual(filled().boosts(post));
     });
 
-    it('replaces a blocked reply in a thread with a placeholder, keeping the replies under it in place', () => {
-        const thread = blocking([bob.did]).thread(post);
+    it('leaves a blocked reply out of a thread with every reply under it, and gives a blocked object no thread', () => {
+        // The full thread without the replies `gone` selects and everything nested under them.
+        const without = (gone: (reply: Reply) => boolean) => {
+            let under: number | undefined;
 
-        expect(thread).toStrictEqual([
-            { publication: placeholder(reply), depth: 1 },
-            { publication: filled().publication(nested), depth: 2 },
-            { publication: filled().publication(gone), depth: 1 },
-            { publication: placeholder(underGone), depth: 2 },
-        ]);
-        expect(blocking([nested]).thread(post)[1]).toStrictEqual({ publication: placeholder(nested), depth: 2 });
+            return filled().thread(post).filter(each => {
+                if (under !== undefined && each.depth > under) {
+                    return false;
+                }
+                under = gone(each) ? each.depth : undefined;
+
+                return under === undefined;
+            });
+        };
+        const byBob = without(each => each.publication.memeplex?.author === bob.did);
+
+        expect(byBob.length).toBeLessThan(filled().thread(post).length - 1);
+        expect(blocking([bob.did]).thread(post)).toStrictEqual(byBob);
+        expect(blocking([reply]).thread(post)).toStrictEqual(without(each => each.publication.did === reply));
+        expect(blocking([reply]).thread(post).some(each => each.publication.did === nested)).toBe(false);
+        expect(blocking([post]).thread(post)).toStrictEqual([]);
     });
 
     it('restores what it blocked when the DID is taken off the list', () => {

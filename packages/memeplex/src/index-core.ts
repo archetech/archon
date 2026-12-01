@@ -263,29 +263,28 @@ export class MemeplexIndex {
     // The replies to an object and the replies to those, each directly after the
     // one it answers and the replies to one object oldest first. A withdrawn
     // reply stays as a tombstone so that the replies under it keep their place.
-    // A blocked reply does too, as a withdrawn placeholder that keeps only its
-    // DID: no content, no author and no versions.
+    // A blocked reply is left out with every reply under it, and a blocked
+    // object has no thread.
     //
     // The list is flat and built without recursion: anyone can publish a chain of
     // replies as long as they like, and a thread must not fail for its depth. A
     // reply names its target in its creation, which its own DID is the hash of, so
     // no reply can be above itself.
     thread(target: string): Reply[] {
-        const repliesTo = (did: string, depth: number): Reply[] => this.under(this.byTarget, did, true)
+        const repliesTo = (did: string, depth: number): Reply[] => this.under(this.byTarget, did)
             .filter(each => kindOf(each) === 'reply')
             .sort(newestFirst)
             .map(publication => ({ publication, depth }));
 
         const thread: Reply[] = [];
+        const root = this.publications.get(target);
         // Newest first on the stack, so that the oldest is taken first.
-        const waiting = repliesTo(target, 1);
+        const waiting = root && this.blocked(root) ? [] : repliesTo(target, 1);
 
         while (waiting.length > 0) {
             const reply = waiting.pop()!;
 
-            thread.push(this.blocked(reply.publication)
-                ? { publication: { did: reply.publication.did, state: 'withdrawn', versions: [] }, depth: reply.depth }
-                : reply);
+            thread.push(reply);
             for (const below of repliesTo(reply.publication.did!, reply.depth + 1)) {
                 waiting.push(below);
             }

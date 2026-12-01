@@ -241,7 +241,16 @@ export async function startMemepool(
     log.log(`Memepool listening on ${settings.bindAddress}:${settings.port}`);
 
     if (blocklists.lists.length > 0) {
-        const refresh = setInterval(() => void blocklists.read(), BLOCKLIST_REFRESH);
+        // One read at a time: a slow read that finished after a later one
+        // would put back the members it read earlier.
+        let reading = false;
+        const refresh = setInterval(() => {
+            if (reading) {
+                return;
+            }
+            reading = true;
+            void blocklists.read().finally(() => { reading = false; });
+        }, BLOCKLIST_REFRESH);
 
         refresh.unref();
         server.once('close', () => clearInterval(refresh));

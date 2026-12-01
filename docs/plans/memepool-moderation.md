@@ -91,9 +91,8 @@ An operator can stop their site from showing or publishing for listed DIDs.
     listing an author leaves out all of theirs, and listing one post leaves out
     only that post;
   - `/publications/:did` returns 404 for it;
-  - in a thread, a blocked reply is replaced by a placeholder with no content
-    and no author, the way a withdrawn reply is today, so that replies under it
-    by other authors keep their place.
+  - in a thread, a blocked reply is left out along with every reply under it,
+    and a blocked object has no thread.
 - **The filter is applied when a view is built, not when an object is indexed.**
   The index still stores every version, so removing a DID from a list restores
   its content without a rebuild, and a rebuilt index still matches a running one
@@ -178,8 +177,7 @@ is a labeller that some site or user trusts, so it can wait until one exists.
 - Mute: page tests for each place content is hidden, for "Show", for the unread
   count, and for the list surviving a reload.
 - Block lists: index tests that a blocked author or object is absent from every
-  view, that a blocked reply leaves a placeholder with the replies under it in
-  place, that removing a DID from the list restores its content,
+  view, that a blocked reply is left out of a thread with the replies under it, that removing a DID from the list restores its content,
   and that a rebuilt index matches a running one with lists applied. Service
   tests for the 403 and the 404s, including a listed image named as an avatar,
   and for the head of a listed author's page and its sub-pages.
