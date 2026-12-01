@@ -307,6 +307,8 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
         await page(res, './', headOf({ title: 'Notifications', line: NOTIFICATIONS, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
+    // The list of a publication's boosts is described as the publication is.
+    router.get('/p/:did/boosts', serve('../../', (did, known) => publicationAt(did, site, known)));
     // The thread of a publication opened at one of its replies. The link is about the reply, so the head describes the reply.
     router.get('/p/:root/r/:did', serve('../../../', (did, known) => publicationAt(did, site, known), 'root'));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known, blocked(did))));

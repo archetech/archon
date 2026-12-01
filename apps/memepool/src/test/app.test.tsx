@@ -5690,6 +5690,33 @@ describe('the earlier versions of a post', () => {
         expect(seen('To the first.')).toHaveLength(1);
     });
 
+    it('open a list of boosts of the version shown when only its responses are shown', async () => {
+        const { user } = await opened();
+
+        await user.click(screen.getByLabelText('Only responses to this version'));
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+        expect(await screen.findByText('Only boosts of the version you were viewing.')).toBeTruthy();
+        await waitFor(() => expect(document.querySelectorAll('.boost-list > article')).toHaveLength(1));
+        // The address names the list of every boost, which a reload shows.
+        expect(window.location.pathname).toBe('/p/did:cid:1/boosts');
+    });
+
+    it('open a list of boosts under the earlier version that is shown, with that version\'s boosts', async () => {
+        const { user } = await opened();
+
+        await user.selectOptions(screen.getByLabelText('Version'), 'v1');
+        expect(await screen.findByText('As it was first.')).toBeTruthy();
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+        await screen.findByRole('heading', { name: 'Boosts' });
+        const card = document.querySelector('.boost-list .embed.card') as HTMLElement;
+        expect(within(card).getByText('As it was first.')).toBeTruthy();
+        expect(within(card).queryByText('As it is.')).toBeNull();
+        expect(screen.getByText('Only boosts of the version you were viewing.')).toBeTruthy();
+        await waitFor(() => expect(document.querySelectorAll('.boost-list > article')).toHaveLength(1));
+    });
+
     it('removes with a badge only the tag that badge counts, and keeps a button for the same tag on another version', async () => {
         const { state, user } = await opened();
 
@@ -6305,6 +6332,237 @@ describe('editing', () => {
     });
 });
 
+describe('the list of boosts', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    const root = post('did:cid:1', BOB, 'A post.');
+    const timed = (publication: Publication, time: string): Publication =>
+        ({ ...publication, versions: [{ ...publication.versions[0], position: { block: 1, time } }] });
+    // A plain boost, and a quote, which is a post with text that names the post it quotes.
+    const boost = (did: string, author: string, time: string) =>
+        timed({ ...post(did, author, ''), memeplex: { kind: 'post', author, target: 'did:cid:1', targetVersion: 'op-did:cid:1' } }, time);
+    const quote = (did: string, author: string, text: string, time: string) =>
+        timed({ ...post(did, author, text), memeplex: { kind: 'post', author, text, target: 'did:cid:1', targetVersion: 'op-did:cid:1' } }, time);
+    const people = (state: ReturnType<typeof services>['state']) => {
+        state.people[ALICE] = { name: 'Alice A.' };
+        state.people[BOB] = { name: 'Bob B.' };
+        state.people[CAROL] = { name: 'Carol C.' };
+    };
+    // Who each entry of the list is by, in the order shown.
+    const listed = () => [...document.querySelectorAll('.boost-list > article, .boost-list > .collapsed')]
+        .map(each => each.querySelector('.called strong')?.textContent ?? each.textContent);
+    const at = (path: string) => window.history.replaceState(null, '', `/${path}`);
+
+    async function opened(boosts: Publication[]) {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const made = services({ me: granted, timeline: [root] });
+
+        made.state.responses = { boosts, tags: [] };
+        made.state.known['did:cid:1'] = root;
+        // A quote is read again on its own, with its labels.
+        for (const each of boosts.filter(one => one.memeplex?.text)) {
+            made.state.known[each.did!] = each;
+        }
+        people(made.state);
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByRole('button', { name: 'Boost' });
+
+        return { ...made, user };
+    }
+
+    it('links the boost count to the list when there are boosts, and leaves a count of 0 as plain text', async () => {
+        await opened([]);
+
+        expect(await screen.findByText(/^0 boosts$/)).toBeTruthy();
+        expect(screen.queryByRole('link', { name: /boosts?$/ })).toBeNull();
+        cleanup();
+        at('');
+
+        await opened([boost('did:cid:b1', ALICE, '2026-11-22T12:00:00Z'), boost('did:cid:b2', CAROL, '2026-11-23T12:00:00Z')]);
+
+        const link = await screen.findByRole('link', { name: '2 boosts' });
+
+        expect(link.getAttribute('href')).toBe('/p/did:cid:1/boosts');
+        expect(link.className).toContain('tag');
+    });
+
+    it('lists the boosts newest first under a card of the post, and Back returns to the post', async () => {
+        const { user } = await opened([
+            boost('did:cid:b1', ALICE, '2026-11-22T12:00:00Z'),
+            quote('did:cid:q1', CAROL, 'Worth reading.', '2026-11-24T12:00:00Z'),
+            boost('did:cid:b2', BOB, '2026-11-23T12:00:00Z'),
+        ]);
+
+        await user.click(await screen.findByRole('link', { name: '3 boosts' }));
+
+        expect(await screen.findByRole('heading', { name: 'Boosts' })).toBeTruthy();
+        expect(window.location.pathname).toBe('/p/did:cid:1/boosts');
+        // The post itself, as a card.
+        const card = document.querySelector('.boost-list .embed.card') as HTMLElement;
+        expect(within(card).getByText('A post.')).toBeTruthy();
+        await waitFor(() => expect(listed()).toStrictEqual(['Carol C.', 'Bob B.', 'Alice A.']));
+        // A plain boost is who boosted it and when; a quote also has its text.
+        expect(screen.getByText('Worth reading.')).toBeTruthy();
+        expect(screen.getAllByText('boosted')).toHaveLength(2);
+        // The thread is hidden, not offered, while the list is shown.
+        expect(screen.queryByRole('button', { name: 'Boost' })).toBeNull();
+
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:1'));
+        expect(screen.queryByRole('heading', { name: 'Boosts' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Boost' })).toBeTruthy();
+        expect(screen.getByRole('link', { name: '3 boosts' })).toBeTruthy();
+    });
+
+    it('opens a quote from the list when it is clicked', async () => {
+        const { api, user } = await opened([quote('did:cid:q1', CAROL, 'Worth reading.', '2026-11-24T12:00:00Z')]);
+
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+        await user.click(await screen.findByText('Worth reading.'));
+
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:q1'));
+        expect(screen.queryByRole('heading', { name: 'Boosts' })).toBeNull();
+        await waitFor(() => expect(api.thread).toHaveBeenCalledWith('did:cid:q1'));
+    });
+
+    it('shows the user\'s own quote as their pending edit leaves it', async () => {
+        const mine = quote('did:cid:q1', ALICE, 'As it was.', '2026-11-24T12:00:00Z');
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const made = services({ me: granted, timeline: [root] });
+
+        made.state.responses = { boosts: [mine], tags: [] };
+        made.state.known['did:cid:1'] = root;
+        made.state.known['did:cid:q1'] = mine;
+        made.state.unanchored['did:cid:q1'] = { versionId: 'bafyedited', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+        expect(await screen.findByText('As I left it.')).toBeTruthy();
+        expect(screen.queryByText('As it was.')).toBeNull();
+    });
+
+    it('leaves a quote the user withdrew out of the count and the list, though the indexer still lists it', async () => {
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify(['did:cid:q1']));
+        const { user } = await opened([
+            quote('did:cid:q1', ALICE, 'Withdrawn by me.', '2026-11-24T12:00:00Z'),
+            quote('did:cid:q2', CAROL, 'Still here.', '2026-11-23T12:00:00Z'),
+        ]);
+
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+        expect(await screen.findByText('Still here.')).toBeTruthy();
+        expect(screen.queryByText('Withdrawn by me.')).toBeNull();
+    });
+
+    it('shows the user\'s own post as their pending edit leaves it when the list is opened by its address', async () => {
+        const mine = post('did:cid:1', ALICE, 'As it was.');
+        const made = services({ me: granted, timeline: [mine] });
+
+        made.state.responses = { boosts: [boost('did:cid:b1', BOB, '2026-11-23T12:00:00Z')], tags: [] };
+        made.state.known['did:cid:1'] = mine;
+        made.state.unanchored['did:cid:1'] = { versionId: 'bafyedited', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        at('p/did:cid:1/boosts');
+        render(<App api={made.api} />);
+
+        await screen.findByRole('heading', { name: 'Boosts' });
+        // The card of the list itself: the thread is in the page too, out of sight.
+        const list = within(document.querySelector<HTMLElement>('.boost-list')!);
+        expect(await list.findByText('As I left it.')).toBeTruthy();
+        expect(list.queryByText('As it was.')).toBeNull();
+    });
+
+    it('collapses a quote by a muted author, and Show reveals it', async () => {
+        localStorage.setItem(`memepool.muted.${ALICE}`, JSON.stringify([CAROL]));
+        const { user } = await opened([quote('did:cid:q1', CAROL, 'Worth reading.', '2026-11-24T12:00:00Z')]);
+
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+        expect(await screen.findByText('Post from an author you muted')).toBeTruthy();
+        expect(screen.queryByText('Worth reading.')).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'Show' }));
+        expect(screen.getByText('Worth reading.')).toBeTruthy();
+    });
+
+    it('collapses a quote that a labeller in effect labelled spam, and Show reveals it', async () => {
+        const meta = document.createElement('meta');
+
+        meta.name = 'memepool:labellers';
+        meta.content = CAROL;
+        document.head.appendChild(meta);
+        try {
+            localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+            const made = services({ me: granted, timeline: [root] });
+            const spam = quote('did:cid:q1', BOB, 'Buy now.', '2026-11-24T12:00:00Z');
+
+            made.state.responses = { boosts: [spam], tags: [] };
+            made.state.known['did:cid:q1'] = spam;
+            made.state.labels['did:cid:q1'] = [{ tag: 'spam', author: CAROL }];
+            render(<App api={made.api} />);
+            const user = userEvent.setup();
+
+            await user.click(await toOpen());
+            await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+            const line = await waitFor(() => {
+                const found = document.querySelector<HTMLElement>('.boost-list .collapsed');
+
+                if (!found) {
+                    throw new Error('no quote is collapsed');
+                }
+
+                return found;
+            });
+            expect(line.textContent).toMatch(/^Post labelled spam by /);
+            expect(screen.queryByText('Buy now.')).toBeNull();
+            await user.click(within(line).getByRole('button', { name: 'Show' }));
+            expect(screen.getByText('Buy now.')).toBeTruthy();
+        }
+        finally {
+            meta.remove();
+        }
+    });
+
+    it('includes the user\'s own pending boost, as the count does', async () => {
+        const { user } = await opened([boost('did:cid:b1', BOB, '2026-11-22T12:00:00Z')]);
+
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.click(await screen.findByRole('link', { name: '2 boosts' }));
+
+        await waitFor(() => expect(listed()).toStrictEqual(['Alice A.', 'Bob B.']));
+        expect(document.querySelector('.boost-list .boosted')!.getAttribute('title')).toBe('Waiting to be anchored');
+    });
+
+    it('is shown when its address is opened directly, also to a visitor, and Back goes to the post', async () => {
+        const { api, state } = services({ timeline: [root] });
+
+        state.responses = { boosts: [boost('did:cid:b1', ALICE, '2026-11-22T12:00:00Z')], tags: [] };
+        state.known['did:cid:1'] = root;
+        people(state);
+        at('p/did:cid:1/boosts');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByRole('heading', { name: 'Boosts' })).toBeTruthy();
+        await waitFor(() => expect(listed()).toStrictEqual(['Alice A.']));
+        expect(window.location.pathname).toBe('/p/did:cid:1/boosts');
+        expect(screen.queryByText(/Only boosts of the version/)).toBeNull();
+        for (const name of ['Boost', 'Reply']) {
+            expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
+        }
+
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:1'));
+        expect(await screen.findByRole('link', { name: '1 boost' })).toBeTruthy();
+    });
+});
+
 describe('the address of what is shown', () => {
     const both = () => [post('did:cid:1', ALICE, 'From Alice.'), post('did:cid:2', BOB, 'From Bob.')];
     const lastRead = (api: Api) => vi.mocked(api.timeline).mock.calls.slice(-1)[0];
@@ -6318,6 +6576,8 @@ describe('the address of what is shown', () => {
         const at = (pathname: string) => routeOf({ pathname });
 
         expect(at(`/p/${BOB}`)).toStrictEqual({ publication: BOB });
+        expect(at(`/p/${BOB}/boosts`)).toStrictEqual({ publication: BOB, boosts: true });
+        expect(pathOf({ publication: BOB, boosts: true })).toBe(`/p/${BOB}/boosts`);
         expect(at(`/a/${BOB}`)).toStrictEqual({ author: BOB, list: 'posts' });
         expect(at(`/a/${BOB}/replies`)).toStrictEqual({ author: BOB, list: 'replies' });
         expect(at(`/a/${BOB}/articles`)).toStrictEqual({ author: BOB, list: 'articles' });
@@ -6334,13 +6594,13 @@ describe('the address of what is shown', () => {
         expect(pathOf({ wallet: true })).toBe('/wallet');
         expect(at('/notifications')).toStrictEqual({ notifications: true });
         expect(pathOf({ notifications: true })).toBe('/notifications');
-        for (const path of ['/wallet/', '/wallet/more', '/notifications/', '/notifications/more', '/', '/p/', '/p/not-a-did', `/x/${BOB}`, `/p/${BOB}/replies`, `/a/${BOB}/posts`, `/a/${BOB}/replies/more`, '/p/did:cid:<b>', '/p/%E0%A4%A', '/assets/index.js']) {
+        for (const path of ['/wallet/', '/wallet/more', '/notifications/', '/notifications/more', '/', '/p/', '/p/not-a-did', `/x/${BOB}`, `/p/${BOB}/replies`, `/p/${BOB}/boosts/`, `/p/${BOB}/boosts/more`, `/a/${BOB}/boosts`, `/a/${BOB}/posts`, `/a/${BOB}/replies/more`, '/p/did:cid:<b>', '/p/%E0%A4%A', '/assets/index.js']) {
             expect([path, at(path)]).toStrictEqual([path, null]);
         }
 
         // An address is read back as the route it was made from.
         // A DID's own part may have colons in it.
-        for (const route of [{ publication: BOB }, { publication: BOB, reply: ALICE }, { author: BOB, list: 'posts' as const }, { author: BOB, list: 'articles' as const }, { author: BOB, list: 'papers' as const }, { author: BOB, list: 'replies' as const }, { publication: 'did:web:example.org:users:alice' }]) {
+        for (const route of [{ publication: BOB }, { publication: BOB, reply: ALICE }, { publication: BOB, boosts: true as const }, { author: BOB, list: 'posts' as const }, { author: BOB, list: 'articles' as const }, { author: BOB, list: 'papers' as const }, { author: BOB, list: 'replies' as const }, { publication: 'did:web:example.org:users:alice' }]) {
             expect(at(pathOf(route))).toStrictEqual(route);
         }
         expect(pathOf(null)).toBe('/');
@@ -6358,6 +6618,8 @@ describe('the address of what is shown', () => {
             expect(pathOf({ notifications: true })).toBe('/memepool/notifications');
             expect(routeOf({ pathname: '/memepool/notifications' })).toStrictEqual({ notifications: true });
             expect(routeOf({ pathname: `/memepool/a/${BOB}/replies` })).toStrictEqual({ author: BOB, list: 'replies' });
+            expect(pathOf({ publication: BOB, boosts: true })).toBe(`/memepool/p/${BOB}/boosts`);
+            expect(routeOf({ pathname: `/memepool/p/${BOB}/boosts` })).toStrictEqual({ publication: BOB, boosts: true });
             expect(pathOf({ publication: BOB, reply: ALICE })).toBe(`/memepool/p/${BOB}/r/${ALICE}`);
             expect(routeOf({ pathname: `/memepool/p/${BOB}/r/${ALICE}` })).toStrictEqual({ publication: BOB, reply: ALICE });
             // A path that is not under the pages' own names nothing.

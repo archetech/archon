@@ -46,6 +46,7 @@ describe('metrics route labels', () => {
         ['/memepool/api/v1/anything-a-caller-sends', '/memepool/:other'],
         ['/memepool/metrics', '/memepool/:other'],
         ['/memepool/p/did:cid:bagaaiera', '/memepool/p/:did'],
+        ['/memepool/p/did:cid:bagaaiera/boosts', '/memepool/p/:did/boosts'],
         ['/memepool/p/did:cid:bagaaiera/r/did:cid:bagaaierareply', '/memepool/p/:did/r/:reply'],
         ['/memepool/p/did:cid:bagaaiera/r', '/memepool/:other'],
         ['/memepool/p/did:cid:bagaaiera/r/did:cid:bagaaierareply/more', '/memepool/:other'],

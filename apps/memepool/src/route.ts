@@ -16,8 +16,8 @@ export const LISTS = ['posts', 'articles', 'papers', 'replies'] as const;
 export type Listing = typeof LISTS[number];
 
 export type Route =
-    // A publication, or the thread of one with a reply in it marked.
-    | { publication: string; reply?: string }
+    // A publication, the list of its boosts with `boosts`, or its thread with a reply in it marked.
+    | { publication: string; boosts?: true; reply?: string }
     | { author: string; list?: Listing }
     // The page on getting a wallet.
     | { wallet: true }
@@ -49,6 +49,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (kind === 'p' && rest === undefined) {
         return { publication: did as string };
+    }
+    if (kind === 'p' && rest === 'boosts') {
+        return { publication: did as string, boosts: true };
     }
     if (kind === 'p' && rest === 'r' && more.length === 1 && DID.test(more[0] ?? '')) {
         return { publication: did as string, reply: more[0] };
@@ -83,7 +86,7 @@ export function pathOf(route: Route): string {
     }
 
     if ('publication' in route) {
-        const at = route.reply ? `/r/${route.reply}` : '';
+        const at = route.reply ? `/r/${route.reply}` : route.boosts ? '/boosts' : '';
 
         return `${root}p/${route.publication}${at}`;
     }

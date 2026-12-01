@@ -161,6 +161,11 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .post .boosted { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 0.6rem; color: var(--soft); font-size: 0.85rem; }
 .post .boosted .avatar { width: 1.4rem; height: 1.4rem; }
 .post .boosted time { margin-left: auto; }
+/* A plain boost in a list of boosts is its line alone. */
+.boost-list .post.boost .boosted { margin: 0; }
+/* The publication a list of boosts is of, shown as a card. */
+.boost-list > .embed.card { margin-bottom: 0.75rem; }
+.boost-list > .embed.card header { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; color: var(--soft); font-size: 0.85rem; }
 .post .original .note { font-size: 0.85rem; margin: 0.5rem 0 0; }
 .post .original { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem; }
 .post .original header { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; color: var(--soft); font-size: 0.85rem; }
@@ -176,6 +181,9 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
     background: transparent; color: var(--ink); font-size: 0.9rem; overflow-wrap: anywhere;
 }
 .respond button.tag:hover:not(:disabled) { border-color: var(--accent); }
+/* The boost count, which links to the list of boosts. */
+.respond a.tag { text-decoration: none; }
+.respond a.tag:hover, .respond a.tag:focus-visible { border-color: var(--accent); }
 .respond .tag.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 label.inline { display: inline-block; margin: 0 0.25rem; }
 /* The version filter, at the head of the responses under a post. */
