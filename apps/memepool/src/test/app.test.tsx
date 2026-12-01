@@ -2389,6 +2389,15 @@ describe('a reply opened in its thread', () => {
         expect(scrolled).toHaveBeenCalledTimes(2);
         expect((screen.getByLabelText('Reply') as HTMLTextAreaElement).value).toBe('A draft.');
         expect(api.thread).toHaveBeenCalledTimes(1);
+
+        // Coming back to a reply that was focused before scrolls to it again.
+        window.history.pushState(null, '', `/p/${ROOT}`);
+        fireEvent(window, new PopStateEvent('popstate'));
+        await waitFor(() => expect(document.querySelector('.marked')).toBeNull());
+        window.history.pushState(null, '', `/p/${ROOT}/r/${DIRECT}`);
+        fireEvent(window, new PopStateEvent('popstate'));
+        await waitFor(() => expect(markedText()).toBe('Bob answers the post.'));
+        expect(scrolled).toHaveBeenCalledTimes(3);
     });
 
     it('says that earlier context is missing where the address names a thread whose root is a reply', async () => {

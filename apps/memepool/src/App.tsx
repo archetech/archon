@@ -2977,10 +2977,17 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     };
     // The same for each reply of the reader's own that the thread shows.
     const [answers, setAnswers] = useState<Record<string, NonNullable<Publication['memeplex']>>>({});
-    // Each marked reply is scrolled into view the first time it is rendered, and not again.
+    // Each marked reply is scrolled into view the first time it is rendered, and
+    // not again while it stays marked. When it stops being marked or leaves the
+    // page, the record is cleared, so coming back to it scrolls to it again.
     const scrolledTo = useRef<string | undefined>(undefined);
     const toMarked = useCallback((element: HTMLDivElement | null) => {
-        if (element && marked && scrolledTo.current !== marked) {
+        if (!element) {
+            scrolledTo.current = undefined;
+
+            return;
+        }
+        if (marked && scrolledTo.current !== marked) {
             scrolledTo.current = marked;
             element.scrollIntoView({ block: 'center' });
         }
