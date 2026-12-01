@@ -2441,6 +2441,8 @@ function Respond({ api, me, grants, target, version, past = false }: {
                         const label = `${each.tag} ${count}`;
                         const reaction = REACTIONS.find(known => known.tag === each.tag);
                         const what = reaction?.what ?? `Your tag ${each.tag}`;
+                        // Highlighted wherever the user is one of the badge's authors.
+                        const theirs = each.authors.includes(me.did) ? 'tag mine' : 'tag';
                         const remove = reaction?.undo ?? `Remove tag ${each.tag}`;
                         const add = reaction?.offer ?? `Add tag ${each.tag}`;
 
@@ -2460,12 +2462,14 @@ function Respond({ api, me, grants, target, version, past = false }: {
                                 </button>
                             );
                         }
-                        // Someone else's tag is added by clicking its badge.
+                        // Any other tag is added by clicking its badge. That includes one the
+                        // user applied through another client, which only that client can
+                        // remove: its badge is highlighted, and this service can add its own.
                         if (acting && may(me, 'memeplex:tag')) {
                             return (
                                 <button
                                     key={each.tag}
-                                    className="tag"
+                                    className={theirs}
                                     disabled={busy}
                                     title={each.authors.join(', ')}
                                     aria-label={`${add}, ${count}`}
@@ -2477,7 +2481,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                             );
                         }
 
-                        return <span key={each.tag} className={each.authors.includes(me.did) ? 'tag mine' : 'tag'} title={each.authors.join(', ')}>{label}</span>;
+                        return <span key={each.tag} className={theirs} title={each.authors.join(', ')}>{label}</span>;
                     })}
                 </p>
             )}

@@ -1186,7 +1186,8 @@ describe('responding to a post', () => {
             await responded(elsewhere);
 
             expect(await screen.findByRole('button', { name: 'Boost' })).toBeTruthy();
-            expect(screen.getByRole('button', { name: named('Like') })).toBeTruthy();
+            // What the user applied elsewhere is highlighted, though it is not removed here.
+            expect(screen.getByRole('button', { name: named('Like') }).className).toBe('tag mine');
             expect(screen.getByRole('button', { name: named('Thumb up') })).toBeTruthy();
             for (const name of ['Undo boost', 'Undo thumb up', 'Unlike']) {
                 expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
