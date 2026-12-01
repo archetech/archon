@@ -5433,6 +5433,21 @@ describe('the earlier versions of a post', () => {
         expect(window.location.pathname).toBe('/p/did:cid:1/boosts');
     });
 
+    it('open a list of boosts under the earlier version that is shown, with that version\'s boosts', async () => {
+        const { user } = await opened();
+
+        await user.selectOptions(screen.getByLabelText('Version'), 'v1');
+        expect(await screen.findByText('As it was first.')).toBeTruthy();
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+        await screen.findByRole('heading', { name: 'Boosts' });
+        const card = document.querySelector('.boost-list .embed.card') as HTMLElement;
+        expect(within(card).getByText('As it was first.')).toBeTruthy();
+        expect(within(card).queryByText('As it is.')).toBeNull();
+        expect(screen.getByText('Only boosts of the version you were viewing.')).toBeTruthy();
+        await waitFor(() => expect(document.querySelectorAll('.boost-list > article')).toHaveLength(1));
+    });
+
     it('removes with a badge only the tag that badge counts, and keeps a button for the same tag on another version', async () => {
         const { state, user } = await opened();
 
@@ -6074,6 +6089,10 @@ describe('the list of boosts', () => {
 
         made.state.responses = { boosts, tags: [] };
         made.state.known['did:cid:1'] = root;
+        // A quote is read again on its own, with its labels.
+        for (const each of boosts.filter(one => one.memeplex?.text)) {
+            made.state.known[each.did!] = each;
+        }
         people(made.state);
         render(<App api={made.api} />);
         const user = userEvent.setup();
@@ -6150,6 +6169,45 @@ describe('the list of boosts', () => {
         expect(screen.queryByText('Worth reading.')).toBeNull();
         await user.click(screen.getByRole('button', { name: 'Show' }));
         expect(screen.getByText('Worth reading.')).toBeTruthy();
+    });
+
+    it('collapses a quote that a labeller in effect labelled spam, and Show reveals it', async () => {
+        const meta = document.createElement('meta');
+
+        meta.name = 'memepool:labellers';
+        meta.content = CAROL;
+        document.head.appendChild(meta);
+        try {
+            localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+            const made = services({ me: granted, timeline: [root] });
+            const spam = quote('did:cid:q1', BOB, 'Buy now.', '2026-11-24T12:00:00Z');
+
+            made.state.responses = { boosts: [spam], tags: [] };
+            made.state.known['did:cid:q1'] = spam;
+            made.state.labels['did:cid:q1'] = [{ tag: 'spam', author: CAROL }];
+            render(<App api={made.api} />);
+            const user = userEvent.setup();
+
+            await user.click(await toOpen());
+            await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+            const line = await waitFor(() => {
+                const found = document.querySelector<HTMLElement>('.boost-list .collapsed');
+
+                if (!found) {
+                    throw new Error('no quote is collapsed');
+                }
+
+                return found;
+            });
+            expect(line.textContent).toMatch(/^Post labelled spam by /);
+            expect(screen.queryByText('Buy now.')).toBeNull();
+            await user.click(within(line).getByRole('button', { name: 'Show' }));
+            expect(screen.getByText('Buy now.')).toBeTruthy();
+        }
+        finally {
+            meta.remove();
+        }
     });
 
     it('includes the user\'s own pending boost, as the count does', async () => {

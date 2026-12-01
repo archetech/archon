@@ -2931,8 +2931,9 @@ function Edit({ api, publication, blocked = false, onDone }: {
 function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
     onPublished: (waiting: Waiting) => void; onDismiss: (did: string) => void; onBack: () => void;
-    // Opens the list of the post's boosts, of one version where only that version's responses are shown.
-    onBoosts?: (version?: string) => void;
+    // Opens the list of the post's boosts, of one version where only that version's responses
+    // are shown, under the post as the thread shows it.
+    onBoosts?: (version: string | undefined, shown: Publication) => void;
     // Told that the reader withdrew the post, which is then no longer there to show.
     onWithdrawn: () => void;
     // Told each time the thread has been read, with the replies it shows: what its
@@ -3164,7 +3165,19 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     so that what is saved was written against what the reader saw. */}
                 {editing && !gone && <Edit key={versionKey(root)} api={api} publication={root} blocked={waits !== null} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
             </div>
-            {!gone && <Respond api={api} me={me} grants={grants} target={root} version={only ? (looking ?? latest) : undefined} past={Boolean(looking)} onBoosts={onBoosts} />}
+            {!gone && (
+                <Respond
+                    api={api}
+                    me={me}
+                    grants={grants}
+                    target={root}
+                    version={only ? (looking ?? latest) : undefined}
+                    past={Boolean(looking)}
+                    onBoosts={onBoosts && (version => onBoosts(version, looking && then && then !== 'no-revision'
+                        ? asGone(then)
+                        : asGone(waits ? { ...root, memeplex: waits } : root)))}
+                />
+            )}
             {!looking && error && <p role="alert" className="error">{error}</p>}
             {replies === null && !error && <p className="muted">Loading replies…</p>}
             {(only && (looking ?? latest) ? answering((looking ?? latest) as string) : replies ?? []).map(each => (
@@ -3197,13 +3210,43 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     );
 }
 
+// A quote in a list of boosts. The indexer's list of boosts carries no labels, so
+// the quote is read again with the labels of the labellers in effect, and is
+// shown only once it is, so that one labelled spam or nsfw is collapsed.
+function LabelledQuote({ publication, onOpen }: { publication: Publication; onOpen?: (publication: Publication) => void }) {
+    const read = useContext(Publications);
+    const [labelled, setLabelled] = useState<Publication | null | undefined>(undefined);
+
+    useEffect(() => {
+        let current = true;
+
+        (read ? read.now(publication.did!) : Promise.resolve(publication)).then(
+            found => { if (current) setLabelled(found?.memeplex ? found : null); },
+            () => { if (current) setLabelled(null); },
+        );
+
+        return () => { current = false; };
+    }, [read, publication]);
+
+    if (labelled === undefined) {
+        return <p className="muted">Reading the quote.</p>;
+    }
+    if (labelled === null) {
+        return <p className="muted">The quote <span className="mono" title={publication.did}>{short(publication.did!)}</span> cannot be shown.</p>;
+    }
+
+    return <Post publication={labelled} onOpen={onOpen} />;
+}
+
 // The boosts of one publication, newest first, under a card of the publication.
 // The list is the one the count under the post counts: the indexer's boosts
 // with the reader's pending ones, and only those of `version` where the count
 // was of one version. A plain boost shows who boosted it and when. A quote has
 // text of its own, and a click on it opens it.
-function BoostList({ api, me, target, version, onBack }: {
+function BoostList({ api, me, target, shown, version, onBack }: {
     api: Api; me: Me; target: Publication; version?: string; onBack: () => void;
+    // The publication as the thread showed it when the list was opened from it.
+    shown?: Publication;
 }) {
     const open = useContext(Opens);
     const pending = useContext(Pendings);
@@ -3232,7 +3275,7 @@ function BoostList({ api, me, target, version, onBack }: {
         <section className="boost-list">
             <button className="quiet" onClick={onBack}>Back</button>
             <h2>Boosts</h2>
-            <div className="embed card"><Quoted publication={target} /></div>
+            <div className="embed card"><Quoted publication={shown ?? target} /></div>
             {version && <p className="muted note">Only boosts of the version you were viewing.</p>}
             {error && <p role="alert" className="error">{error}</p>}
             {!responses && !error && <p className="muted">Loading…</p>}
@@ -3252,7 +3295,7 @@ function BoostList({ api, me, target, version, onBack }: {
                     )
                     : (
                         <Collapsed key={each.did} author={object.author} what={whatIs(object)}>
-                            <Post publication={each} onOpen={open} />
+                            <LabelledQuote publication={each} onOpen={open} />
                         </Collapsed>
                     );
             })}
@@ -3949,7 +3992,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const [open, setOpen] = useState<Publication | null>(null);
     // The publication whose boosts are listed in place of its thread, and the
     // version they are of where the count it was opened from was of one version.
-    const [boostsOf, setBoostsOf] = useState<{ of: string; version?: string } | null>(null);
+    const [boostsOf, setBoostsOf] = useState<{ of: string; version?: string; shown?: Publication } | null>(null);
     const listingBoosts = boostsOf !== null && boostsOf.of === open?.did ? boostsOf : null;
     // Opens a publication with its thread, not its list of boosts.
     const show = useCallback((publication: Publication) => {
@@ -4808,7 +4851,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 {guide ? <WalletGuide /> : nowhere ? null : open ? (
                     <>
                         {listingBoosts && (
-                            <BoostList api={api} me={me} target={open} version={listingBoosts.version} onBack={() => setBoostsOf(null)} />
+                            <BoostList api={api} me={me} target={open} shown={listingBoosts.shown} version={listingBoosts.version} onBack={() => setBoostsOf(null)} />
                         )}
                         {/* The thread is hidden, not unmounted, while the list of boosts is shown,
                             so that what the user was writing in it is kept. */}
@@ -4833,7 +4876,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     shown.current.loadTimeline();
                                 }}
                                 onRead={read}
-                                onBoosts={version => setBoostsOf({ of: open.did!, ...(version ? { version } : {}) })}
+                                onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
                             />
                         </div>
                     </>
