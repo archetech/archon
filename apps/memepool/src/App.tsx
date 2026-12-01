@@ -2424,6 +2424,10 @@ function Respond({ api, me, grants, target, version, past = false }: {
     const acting = Boolean(me.grant) && !past;
     // The tags that have a badge. A badge is the control for its tag.
     const shown = new Set(responses?.tags.map(each => each.tag));
+    // The user's tags that no badge counts, because they are on another
+    // version than the one shown. They keep a button of their own.
+    const badged = new Set(responses?.tags.flatMap(own));
+    const unbadged = (value: string) => tagged(value).filter(did => !badged.has(did));
 
     return (
         <div className="respond">
@@ -2431,7 +2435,8 @@ function Respond({ api, me, grants, target, version, past = false }: {
                 <p className="muted reactions">
                     <span>{responses.boosts.length} {responses.boosts.length === 1 ? 'boost' : 'boosts'}</span>
                     {responses.tags.map(each => {
-                        const mine = tagged(each.tag);
+                        // Only what is counted in this badge: the view may be of one version.
+                        const mine = own(each);
                         const count = each.authors.length;
                         const label = `${each.tag} ${count}`;
                         const reaction = REACTIONS.find(known => known.tag === each.tag);
@@ -2472,7 +2477,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                             );
                         }
 
-                        return <span key={each.tag} className="tag" title={each.authors.join(', ')}>{label}</span>;
+                        return <span key={each.tag} className={each.authors.includes(me.did) ? 'tag mine' : 'tag'} title={each.authors.join(', ')}>{label}</span>;
                     })}
                 </p>
             )}
@@ -2515,27 +2520,27 @@ function Respond({ api, me, grants, target, version, past = false }: {
                         </>
                     )}
                     {/* The user can always remove their own reaction or tag, whatever their grant allows now.
-                        One with no badge above (it is on another version than the one counted) is removed here. */}
-                    {REACTIONS.filter(reaction => tagged(reaction.tag).length > 0 && !shown.has(reaction.tag)).map(reaction => (
+                        One that no badge counts (it is on another version than the one shown) is removed here. */}
+                    {REACTIONS.filter(reaction => unbadged(reaction.tag).length > 0).map(reaction => (
                         <button
                             key={reaction.tag}
                             className="quiet"
                             disabled={busy}
-                            title={said(tagged(reaction.tag))}
+                            title={said(unbadged(reaction.tag))}
                             aria-label={reaction.undo}
                             aria-pressed="true"
-                            onClick={() => undo(tagged(reaction.tag), reaction.what, reaction.tag)}
+                            onClick={() => undo(unbadged(reaction.tag), reaction.what, reaction.tag)}
                         >
                             {reaction.tag} ✓
                         </button>
                     ))}
-                    {myTags.filter(value => !shown.has(value)).map(value => (
+                    {myTags.filter(value => unbadged(value).length > 0).map(value => (
                         <button
                             key={value}
                             className="quiet"
                             disabled={busy}
-                            title={said(tagged(value))}
-                            onClick={() => undo(tagged(value), `Your tag ${value}`, value)}
+                            title={said(unbadged(value))}
+                            onClick={() => undo(unbadged(value), `Your tag ${value}`, value)}
                         >
                             Remove tag {value}
                         </button>

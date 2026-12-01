@@ -971,7 +971,7 @@ describe('responding to a post', () => {
 
     it('shows badges that cannot be pressed to a user with no grant', async () => {
         const made = services({ me: { did: ALICE }, timeline: [root] });
-        made.state.responses = { boosts: [], tags: [{ tag: 'cryptography', authors: [BOB] }] };
+        made.state.responses = { boosts: [], tags: [{ tag: 'cryptography', authors: [BOB] }, { tag: 'mine', authors: [ALICE] }] };
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         render(<App api={made.api} />);
 
@@ -981,6 +981,8 @@ describe('responding to a post', () => {
 
         expect(badge.tagName).toBe('SPAN');
         expect(badge.className).toBe('tag');
+        // The user's own tag stays highlighted where it cannot be pressed.
+        expect(screen.getByText('mine 1').className).toBe('tag mine');
         expect(screen.queryByRole('button', { name: /cryptography/ })).toBeNull();
     });
 
@@ -5021,6 +5023,28 @@ describe('the earlier versions of a post', () => {
         await user.click(only);
         expect(await screen.findByText(/^2 boosts$/)).toBeTruthy();
         expect(seen('To the first.')).toHaveLength(1);
+    });
+
+    it('removes with a badge only the tag that badge counts, and keeps a button for the same tag on another version', async () => {
+        const { state, user } = await opened();
+
+        state.responses = {
+            boosts: [],
+            tags: [{
+                tag: 'draft', authors: [ALICE, BOB], applied: [
+                    { did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'v1' },
+                    { did: 'did:cid:t9', author: BOB, grant: 'did:cid:other', version: 'v3' },
+                ],
+            }],
+        };
+        await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
+        await user.click(screen.getByLabelText('Only responses to this version'));
+
+        // The badge counts Bob's tag alone, so it adds one and removes nothing of the user's.
+        const badge = await screen.findByRole('button', { name: 'Add tag draft, 1' });
+
+        expect(badge.className).toBe('tag');
+        expect(screen.getByRole('button', { name: 'Remove tag draft' })).toBeTruthy();
     });
 
     it('leave what the reader made of an earlier one theirs to take back, though only the latest\'s are counted', async () => {
