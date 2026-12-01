@@ -125,6 +125,11 @@ const under = (publication: Publication, grant: string): Publication => ({ ...pu
 const EDIT_WAITS = 'Waiting to be anchored. Until it is, others see this as it was.';
 const editWaits = (root: ParentNode = document) => root.querySelector(`time[title="${EDIT_WAITS}"]`);
 
+// A badge's button is named for what pressing it does, then its count.
+const named = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(, \\d+)?$`);
+// The boost count and each badge, as text.
+const counted = () => [...document.querySelector('.respond > .reactions')!.children].map(each => each.textContent).join(' · ');
+
 describe('signing in', () => {
     it('shows the challenge as a code and a link, and signs in when the user confirms who answered', async () => {
         const { api, state } = services();
@@ -851,7 +856,7 @@ describe('reading and publishing', () => {
         await waitFor(() => expect(vi.mocked(api.me).mock.calls.length).toBe(asked + 1));
         await waitFor(() => expect([...shown.querySelectorAll('li')].map(each => each.textContent)).toStrictEqual(['Post, boost, and write articles and papers']));
         expect(within(shown).queryByRole('status', { hidden: true })).toBeNull();
-        expect(screen.queryByRole('button', { name: 'Thumb up' })).toBeNull();
+        expect(screen.queryByRole('button', { name: named('Thumb up') })).toBeNull();
     });
 
     it('asks for the grants anew when one comes to within a week of its end', async () => {
@@ -934,6 +939,53 @@ describe('responding to a post', () => {
         expect(made.api.responses).toHaveBeenCalledWith('did:cid:1');
     });
 
+    it('shows each tag as a badge that adds the tag when pressed, and removes it when pressed again', async () => {
+        const made = services({ me: granted, timeline: [root] });
+        made.state.responses = { boosts: [], tags: [{ tag: 'cryptography', authors: [BOB] }, { tag: '👍', authors: [BOB] }] };
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+
+        const badge = await screen.findByRole('button', { name: 'Add tag cryptography, 1' });
+
+        expect(badge.textContent).toBe('cryptography 1');
+        expect(badge.getAttribute('aria-pressed')).toBe('false');
+        expect(badge.title).toBe(BOB);
+        // A reaction someone else made is offered by its badge, and not a second time below.
+        expect(screen.getAllByRole('button', { name: named('Thumb up') })).toHaveLength(1);
+
+        await user.click(badge);
+        await waitFor(() => expect(made.api.publish).toHaveBeenCalledWith(expect.objectContaining({ kind: 'tag', tag: 'cryptography' })));
+
+        const mine = await screen.findByRole('button', { name: 'Remove tag cryptography, 2' });
+
+        expect(mine.getAttribute('aria-pressed')).toBe('true');
+        expect(mine.className).toContain('mine');
+        await waitFor(() => expect((mine as HTMLButtonElement).disabled).toBe(false));
+        await user.click(mine);
+        await waitFor(() => expect(made.api.withdraw).toHaveBeenCalled());
+        expect(await screen.findByRole('button', { name: 'Add tag cryptography, 1' })).toBeTruthy();
+    });
+
+    it('shows badges that cannot be pressed to a user with no grant', async () => {
+        const made = services({ me: { did: ALICE }, timeline: [root] });
+        made.state.responses = { boosts: [], tags: [{ tag: 'cryptography', authors: [BOB] }, { tag: 'mine', authors: [ALICE] }] };
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        render(<App api={made.api} />);
+
+        await userEvent.setup().click(await toOpen());
+
+        const badge = await screen.findByText('cryptography 1');
+
+        expect(badge.tagName).toBe('SPAN');
+        expect(badge.className).toBe('tag');
+        // The user's own tag stays highlighted where it cannot be pressed.
+        expect(screen.getByText('mine 1').className).toBe('tag mine');
+        expect(screen.queryByRole('button', { name: /cryptography/ })).toBeNull();
+    });
+
     // What the reader made of a post is theirs to take back: each is an object they withdraw.
     describe('taking a response back', () => {
         const mine = (did: string, more: Record<string, unknown> = {}) => under({ ...post(did, ALICE, ''), memeplex: { kind: 'post', author: ALICE, ...about, ...more } }, 'did:cid:grant');
@@ -1009,18 +1061,18 @@ describe('responding to a post', () => {
         it('keeps a like made after one was taken off waiting, until the indexer shows the one made', async () => {
             const { api, state, user } = await responded();
 
-            await user.click(await screen.findByRole('button', { name: 'Unlike' }));
-            await user.click(await screen.findByRole('button', { name: 'Like' }));
-            await waitFor(() => expect(screen.getByRole('button', { name: 'Unlike' }).title).toBe('Waiting to be anchored'));
+            await user.click(await screen.findByRole('button', { name: named('Unlike') }));
+            await user.click(await screen.findByRole('button', { name: named('Like') }));
+            await waitFor(() => expect(screen.getByRole('button', { name: named('Unlike') }).title).toBe('Waiting to be anchored'));
 
             // The indexer still shows the one taken off, which is not the one made.
             await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
             await waitFor(() => expect(api.responses).toHaveBeenCalledTimes(2));
-            expect(screen.getByRole('button', { name: 'Unlike' }).title).toBe('Waiting to be anchored');
+            expect(screen.getByRole('button', { name: named('Unlike') }).title).toBe('Waiting to be anchored');
 
             state.responses = { ...made(), tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:new1', author: ALICE, grant: 'did:cid:grant' }] }] };
             await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
-            await waitFor(() => expect(screen.getByRole('button', { name: 'Unlike' }).title).toBe(''));
+            await waitFor(() => expect(screen.getByRole('button', { name: named('Unlike') }).title).not.toBe('Waiting to be anchored'));
         });
 
         it('offers no undoing in the timeline of a boost undone under its post, nor under the post of one undone in the timeline', async () => {
@@ -1074,14 +1126,14 @@ describe('responding to a post', () => {
 
             await user.click(await toOpen());
             // No new like, thumb or tag, and the ones made are still theirs to take off.
-            expect(await screen.findByRole('button', { name: 'Unlike' })).toBeTruthy();
+            expect(await screen.findByRole('button', { name: named('Unlike') })).toBeTruthy();
             for (const name of ['Like', 'Thumb up', 'Thumb down']) {
                 expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
             }
             expect(screen.queryByLabelText('Tag')).toBeNull();
-            expect(screen.getByRole('button', { name: 'Remove tag cryptography' })).toBeTruthy();
+            expect(screen.getByRole('button', { name: named('Remove tag cryptography') })).toBeTruthy();
 
-            await user.click(screen.getByRole('button', { name: 'Undo thumb up' }));
+            await user.click(screen.getByRole('button', { name: named('Undo thumb up') }));
             await waitFor(() => expect(narrowed.api.withdraw).toHaveBeenCalledWith('did:cid:u1'));
         });
 
@@ -1091,36 +1143,36 @@ describe('responding to a post', () => {
             both.tags = [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:grant' }, { did: 'did:cid:l2', author: ALICE, grant: 'did:cid:another' }] }];
             const { state, user } = await responded(both);
 
-            await user.click(await screen.findByRole('button', { name: 'Unlike' }));
+            await user.click(await screen.findByRole('button', { name: named('Unlike') }));
             // The other client's like is still the reader's, and still counted.
-            expect(await screen.findByRole('button', { name: 'Like' })).toBeTruthy();
+            expect(await screen.findByRole('button', { name: named('Like') })).toBeTruthy();
             expect(screen.getByText(/❤️ 1/)).toBeTruthy();
 
             state.responses = { ...both, tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l2', author: ALICE, grant: 'did:cid:another' }] }] };
             state.known['did:cid:l1'] = { ...post('did:cid:l1', ALICE, ''), state: 'withdrawn' };
             await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
             await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.responding.${ALICE}`)!)).toStrictEqual([]));
-            expect(screen.getByRole('button', { name: 'Like' })).toBeTruthy();
+            expect(screen.getByRole('button', { name: named('Like') })).toBeTruthy();
         });
 
         it('removes the reader\'s thumb, like and tag, and no one else\'s', async () => {
             const { api, user } = await responded();
 
-            await user.click(await screen.findByRole('button', { name: 'Undo thumb up' }));
+            await user.click(await screen.findByRole('button', { name: named('Undo thumb up') }));
             await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:u1'));
-            await user.click(screen.getByRole('button', { name: 'Unlike' }));
+            await user.click(screen.getByRole('button', { name: named('Unlike') }));
             await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:l1'));
-            await user.click(screen.getByRole('button', { name: 'Remove tag cryptography' }));
+            await user.click(screen.getByRole('button', { name: named('Remove tag cryptography') }));
             await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:t1'));
 
             expect(vi.mocked(api.withdraw).mock.calls.map(call => call[0])).toStrictEqual(['did:cid:u1', 'did:cid:l1', 'did:cid:t1']);
             // A tag only another put on it is not the reader's to take off.
-            expect(screen.queryByRole('button', { name: 'Remove tag theirs' })).toBeNull();
+            expect(screen.queryByRole('button', { name: named('Remove tag theirs') })).toBeNull();
             // Each is gone from what is counted at once, and another's tag stays.
-            expect(document.querySelector('.respond > p.muted')!.textContent).toBe('2 boosts · cryptography 1 · theirs 1');
-            expect(screen.queryByRole('button', { name: 'Unlike' })).toBeNull();
-            expect(screen.queryByRole('button', { name: 'Undo thumb up' })).toBeNull();
-            expect(screen.queryByRole('button', { name: 'Remove tag cryptography' })).toBeNull();
+            expect(counted()).toBe('2 boosts · cryptography 1 · theirs 1');
+            expect(screen.queryByRole('button', { name: named('Unlike') })).toBeNull();
+            expect(screen.queryByRole('button', { name: named('Undo thumb up') })).toBeNull();
+            expect(screen.queryByRole('button', { name: named('Remove tag cryptography') })).toBeNull();
         });
 
         it('offers no undoing of what the reader made through another client', async () => {
@@ -1134,8 +1186,9 @@ describe('responding to a post', () => {
             await responded(elsewhere);
 
             expect(await screen.findByRole('button', { name: 'Boost' })).toBeTruthy();
-            expect(screen.getByRole('button', { name: 'Like' })).toBeTruthy();
-            expect(screen.getByRole('button', { name: 'Thumb up' })).toBeTruthy();
+            // What the user applied elsewhere is highlighted, though it is not removed here.
+            expect(screen.getByRole('button', { name: named('Like') }).className).toBe('tag mine');
+            expect(screen.getByRole('button', { name: named('Thumb up') })).toBeTruthy();
             for (const name of ['Undo boost', 'Undo thumb up', 'Unlike']) {
                 expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
             }
@@ -1158,8 +1211,8 @@ describe('responding to a post', () => {
             older.tags = [{ tag: '❤️', authors: [ALICE] }, { tag: 'cryptography', authors: [ALICE] }];
             await responded(older);
 
-            expect(await screen.findByRole('button', { name: 'Like' })).toBeTruthy();
-            expect(screen.queryByRole('button', { name: 'Unlike' })).toBeNull();
+            expect(await screen.findByRole('button', { name: named('Like') })).toBeTruthy();
+            expect(screen.queryByRole('button', { name: named('Unlike') })).toBeNull();
             expect(screen.queryByRole('button', { name: /Remove tag/ })).toBeNull();
         });
     });
@@ -1168,7 +1221,7 @@ describe('responding to a post', () => {
         const { state, user } = await opened();
 
         await user.click(screen.getByRole('button', { name: 'Boost' }));
-        await user.click(screen.getByRole('button', { name: 'Like' }));
+        await user.click(screen.getByRole('button', { name: named('Like') }));
         await user.type(screen.getByLabelText('Tag'), '  Zero  Knowledge ');
         await user.click(screen.getByRole('button', { name: 'Add tag' }));
 
@@ -1178,17 +1231,17 @@ describe('responding to a post', () => {
             { kind: 'tag', ...about, tag: 'zero-knowledge' },
         ]);
         expect((await screen.findByRole('button', { name: 'Undo boost' })).title).toBe('Waiting to be anchored');
-        expect(screen.getByRole('button', { name: 'Remove tag zero-knowledge' }).title).toBe('Waiting to be anchored');
+        expect(screen.getByRole('button', { name: named('Remove tag zero-knowledge') }).title).toBe('Waiting to be anchored');
         expect((screen.getByLabelText('Tag') as HTMLInputElement).value).toBe('');
     });
 
     it('puts a thumb up and a thumb down on the version shown as tags, and makes no rating', async () => {
         const { state, user } = await opened();
 
-        await user.click(screen.getByRole('button', { name: 'Thumb up' }));
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Undo thumb up' }).hasAttribute('disabled')).toBe(false));
-        await user.click(screen.getByRole('button', { name: 'Thumb down' }));
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Undo thumb down' }).hasAttribute('disabled')).toBe(false));
+        await user.click(screen.getByRole('button', { name: named('Thumb up') }));
+        await waitFor(() => expect(screen.getByRole('button', { name: named('Undo thumb up') }).hasAttribute('disabled')).toBe(false));
+        await user.click(screen.getByRole('button', { name: named('Thumb down') }));
+        await waitFor(() => expect(screen.getByRole('button', { name: named('Undo thumb down') }).hasAttribute('disabled')).toBe(false));
 
         expect(state.published).toStrictEqual([
             { kind: 'tag', ...about, tag: '👍' },
@@ -1220,7 +1273,7 @@ describe('responding to a post', () => {
         } as unknown as Responses;
         await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
 
-        await waitFor(() => expect(document.querySelector('.respond > p.muted')!.textContent).toBe('1 boost'));
+        await waitFor(() => expect(counted()).toBe('1 boost'));
         expect(document.body.textContent).not.toMatch(/rat(ed|ing)/i);
     });
 
@@ -1234,9 +1287,9 @@ describe('responding to a post', () => {
         } as unknown as Responses;
         await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
 
-        expect(await screen.findByRole('button', { name: 'Undo thumb up' })).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Undo thumb down' })).toBeTruthy();
-        expect(screen.getAllByRole('button', { name: /^Remove tag/ }).map(each => each.textContent)).toStrictEqual(['Remove tag zk']);
+        expect(await screen.findByRole('button', { name: named('Undo thumb up') })).toBeTruthy();
+        expect(screen.getByRole('button', { name: named('Undo thumb down') })).toBeTruthy();
+        expect(screen.getAllByRole('button', { name: /^Remove tag/ }).map(each => each.getAttribute('aria-label'))).toStrictEqual(['Remove tag zk, 1']);
     });
 
     it('keeps a tag the service refused, for the reader to try again', async () => {
@@ -1269,19 +1322,19 @@ describe('responding to a post', () => {
         const { state, user } = await opened();
 
         await user.click(screen.getByRole('button', { name: 'Boost' }));
-        await user.click(screen.getByRole('button', { name: 'Like' }));
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Unlike' }).title).toBe('Waiting to be anchored'));
+        await user.click(screen.getByRole('button', { name: named('Like') }));
+        await waitFor(() => expect(screen.getByRole('button', { name: named('Unlike') }).title).toBe('Waiting to be anchored'));
 
         state.responses = { boosts: [{ ...under(post('did:cid:new1', ALICE, ''), 'did:cid:grant'), memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', ...about } }], tags: [] };
         await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
 
         await waitFor(() => expect(screen.getByRole('button', { name: 'Undo boost' }).title).toMatch(/^Anchored /));
-        expect(screen.getByRole('button', { name: 'Unlike' }).title).toBe('Waiting to be anchored');
+        expect(screen.getByRole('button', { name: named('Unlike') }).title).toBe('Waiting to be anchored');
 
         // An indexer whose view of the tags names no objects shows the like among its authors, and offers no undoing of it.
         state.responses = { ...state.responses, tags: [{ tag: '❤️', authors: [ALICE] }] };
         await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
-        await waitFor(() => expect(screen.queryByRole('button', { name: 'Unlike' })).toBeNull());
+        await waitFor(() => expect(screen.queryByRole('button', { name: named('Unlike') })).toBeNull());
         expect(screen.getByText(/❤️ 1/)).toBeTruthy();
     });
 
@@ -1310,8 +1363,8 @@ describe('responding to a post', () => {
     // that it is not anchored yet is a tooltip.
     describe('what the reader does, at once', () => {
         const KEY = `memepool.responding.${ALICE}`;
-        const summary = () => document.querySelector('.respond > p.muted')!.textContent;
-        const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+        const summary = () => counted();
+        const button = (name: string) => screen.getByRole('button', { name: named(name) }) as HTMLButtonElement;
         const quiet = () => expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
         // Holds the next request to publish until the test answers it.
         const holding = (api: Api, state: ReturnType<typeof services>['state']) => {
@@ -1409,7 +1462,7 @@ describe('responding to a post', () => {
             ]));
             const { api, user } = await opened();
 
-            expect((await screen.findByRole('button', { name: 'Remove tag zk' })).title).toBe('Waiting to be anchored');
+            expect((await screen.findByRole('button', { name: named('Remove tag zk') })).title).toBe('Waiting to be anchored');
             await waitFor(() => expect(api.state).toHaveBeenCalledWith('did:cid:t5'));
             expect(api.state).not.toHaveBeenCalledWith('did:cid:r1');
             expect(document.body.textContent).not.toMatch(/rat(ed|ing)/i);
@@ -1424,11 +1477,11 @@ describe('responding to a post', () => {
 
             await user.type(screen.getByLabelText('Tag'), 'zk');
             await user.click(button('Add tag'));
-            expect((await screen.findByRole('button', { name: 'Remove tag zk' })).title).toBe('Waiting to be anchored');
+            expect((await screen.findByRole('button', { name: named('Remove tag zk') })).title).toBe('Waiting to be anchored');
             expect(summary()).toContain('zk 1');
 
             await user.click(button('Thumb up'));
-            expect((await screen.findByRole('button', { name: 'Undo thumb up' })).title).toBe('Waiting to be anchored');
+            expect((await screen.findByRole('button', { name: named('Undo thumb up') })).title).toBe('Waiting to be anchored');
             expect(summary()).toContain('👍 1');
 
             await user.click(button('Boost'));
@@ -1445,7 +1498,7 @@ describe('responding to a post', () => {
             let release!: () => void;
 
             vi.mocked(api.withdraw).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(); }));
-            await user.click(await screen.findByRole('button', { name: 'Unlike' }));
+            await user.click(await screen.findByRole('button', { name: named('Unlike') }));
             expect(button('Like')).toBeTruthy();
             expect(summary()).not.toContain('❤️');
 
@@ -1469,14 +1522,14 @@ describe('responding to a post', () => {
 
             render(<App api={api} />);
             await user.click(await toOpen());
-            expect((await screen.findByRole('button', { name: 'Unlike' })).title).toBe('Waiting to be anchored');
+            expect((await screen.findByRole('button', { name: named('Unlike') })).title).toBe('Waiting to be anchored');
             expect(summary()).toContain('❤️ 1');
 
             state.responses = { ...state.responses, tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:new1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }] };
             await user.click(button('Refresh counts'));
             await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
             // The views of tags name no publication, so nothing says when it was anchored.
-            expect(button('Unlike').title).toBe('');
+            expect(button('Unlike').title).not.toBe('Waiting to be anchored');
             expect(summary()).toContain('❤️ 1');
         });
 
@@ -1492,7 +1545,7 @@ describe('responding to a post', () => {
 
             render(<App api={api} />);
             await user.click(await toOpen());
-            expect((await screen.findByRole('button', { name: 'Undo thumb up' })).title).toBe('Waiting to be anchored');
+            expect((await screen.findByRole('button', { name: named('Undo thumb up') })).title).toBe('Waiting to be anchored');
             expect(button('Remove tag zk').title).toBe('Waiting to be anchored');
             expect(summary()).toBe('0 boosts · 👍 1 · zk 1');
             quiet();
@@ -1521,7 +1574,7 @@ describe('responding to a post', () => {
                 ],
             });
 
-            await user.click(await screen.findByRole('button', { name: 'Undo thumb up' }));
+            await user.click(await screen.findByRole('button', { name: named('Undo thumb up') }));
             await waitFor(() => expect(button('Thumb up').disabled).toBe(false));
             await user.click(button('Remove tag zk'));
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:t1'));
@@ -1529,9 +1582,9 @@ describe('responding to a post', () => {
 
             render(<App api={api} />);
             await user.click(await toOpen());
-            expect(await screen.findByRole('button', { name: 'Thumb up' })).toBeTruthy();
-            expect(screen.queryByRole('button', { name: 'Undo thumb up' })).toBeNull();
-            expect(screen.queryByRole('button', { name: 'Remove tag zk' })).toBeNull();
+            expect(await screen.findByRole('button', { name: named('Thumb up') })).toBeTruthy();
+            expect(screen.queryByRole('button', { name: named('Undo thumb up') })).toBeNull();
+            expect(screen.queryByRole('button', { name: named('Remove tag zk') })).toBeNull();
             expect(summary()).toBe('0 boosts');
         });
 
@@ -1567,9 +1620,9 @@ describe('responding to a post', () => {
 
             await user.type(screen.getByLabelText('Tag'), 'zk');
             await user.click(button('Add tag'));
-            await user.click(await screen.findByRole('button', { name: 'Remove tag zk' }));
+            await user.click(await screen.findByRole('button', { name: named('Remove tag zk') }));
             await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:new2'));
-            expect(screen.queryByRole('button', { name: 'Remove tag zk' })).toBeNull();
+            expect(screen.queryByRole('button', { name: named('Remove tag zk') })).toBeNull();
             expect(summary()).not.toContain('zk');
 
             await user.click(button('Thumb up'));
@@ -1597,13 +1650,13 @@ describe('responding to a post', () => {
             state.responses = { ...state.responses, tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:new1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }] };
             await user.click(button('Refresh counts'));
             await waitFor(() => expect(api.responses).toHaveBeenCalledTimes(2));
-            expect(screen.queryByRole('button', { name: 'Unlike' })).toBeNull();
+            expect(screen.queryByRole('button', { name: named('Unlike') })).toBeNull();
             expect(summary()).not.toContain('❤️');
             view.unmount();
 
             render(<App api={api} />);
             await user.click(await toOpen());
-            await screen.findByRole('button', { name: 'Like' });
+            await screen.findByRole('button', { name: named('Like') });
             expect(summary()).not.toContain('❤️');
 
             // Once the indexer shows it withdrawn, nothing of it is kept.
@@ -1634,7 +1687,7 @@ describe('responding to a post', () => {
             await user.click(button('Like'));
             expect((await screen.findByRole('alert')).textContent).toBe('the node did not accept the operation');
             expect(button('Like').disabled).toBe(false);
-            expect(screen.queryByRole('button', { name: 'Unlike' })).toBeNull();
+            expect(screen.queryByRole('button', { name: named('Unlike') })).toBeNull();
             expect(summary()).not.toContain('❤️');
         });
 
@@ -1648,7 +1701,7 @@ describe('responding to a post', () => {
             state.responses = { ...state.responses, tags: [{ tag: 'coauthor', authors: [ALICE], applied: [{ did: 'did:cid:new1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }] };
             await user.click(button('Refresh counts'));
             await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]));
-            expect(button('Remove tag coauthor').title).toBe('');
+            expect(button('Remove tag coauthor').title).not.toBe('Waiting to be anchored');
         });
 
         it('shows a response again, and says it was not taken back, when its withdrawal is anchored and not attributed', async () => {
@@ -1657,13 +1710,13 @@ describe('responding to a post', () => {
                 tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' }] }],
             });
 
-            await user.click(await screen.findByRole('button', { name: 'Unlike' }));
+            await user.click(await screen.findByRole('button', { name: named('Unlike') }));
             await waitFor(() => expect(button('Like').disabled).toBe(false));
 
             state.known['did:cid:l1'] = { ...post('did:cid:l1', ALICE, ''), versions: [...post('did:cid:l1', ALICE, '').versions, { opid: 'op-delete', type: 'delete', outcome: 'unattributed' }] };
             await user.click(button('Refresh counts'));
             expect((await screen.findByRole('alert')).textContent).toContain('Your like was not taken back');
-            expect(await screen.findByRole('button', { name: 'Unlike' })).toBeTruthy();
+            expect(await screen.findByRole('button', { name: named('Unlike') })).toBeTruthy();
             expect(summary()).toContain('❤️ 1');
             expect(JSON.parse(localStorage.getItem(KEY)!)).toStrictEqual([]);
         });
@@ -1678,14 +1731,14 @@ describe('responding to a post', () => {
                 fireEvent(window, new StorageEvent('storage', { key: KEY, newValue: JSON.stringify(entries) }));
             };
 
-            await screen.findByRole('button', { name: 'Unlike' });
+            await screen.findByRole('button', { name: named('Unlike') });
             // The other page takes the like back, and then tags the post.
             another([{ target: 'did:cid:1', did: 'did:cid:l1', withdrawn: true }]);
-            expect(await screen.findByRole('button', { name: 'Like' })).toBeTruthy();
+            expect(await screen.findByRole('button', { name: named('Like') })).toBeTruthy();
             expect(summary()).not.toContain('❤️');
 
             another([{ target: 'did:cid:1', did: 'did:cid:l1', withdrawn: true }, { target: 'did:cid:1', did: 'did:cid:t5', version: 'op-did:cid:1', what: 'Your tag zk', tag: 'zk' }]);
-            expect((await screen.findByRole('button', { name: 'Remove tag zk' })).title).toBe('Waiting to be anchored');
+            expect((await screen.findByRole('button', { name: named('Remove tag zk') })).title).toBe('Waiting to be anchored');
         });
     });
 
@@ -1715,11 +1768,11 @@ describe('a grant that allows some kinds', () => {
         await screen.findByText(/^0 boosts$/);
 
         expect(screen.getByLabelText('Reply')).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Like' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: named('Like') })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Add tag' })).toBeTruthy();
         expect(screen.queryByRole('button', { name: 'Boost' })).toBeNull();
-        expect(screen.getByRole('button', { name: 'Thumb up' })).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Thumb down' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: named('Thumb up') })).toBeTruthy();
+        expect(screen.getByRole('button', { name: named('Thumb down') })).toBeTruthy();
     });
 
     it('offers everything when the grant names no actions', async () => {
@@ -3311,7 +3364,7 @@ describe('what the reader withdrew', () => {
         // A post that is withdrawn is shown as the indexer will show it, with nothing to answer or change.
         const respondsNot = () => {
             expect(screen.queryByRole('button', { name: 'Boost' })).toBeNull();
-            expect(screen.queryByRole('button', { name: 'Like' })).toBeNull();
+            expect(screen.queryByRole('button', { name: named('Like') })).toBeNull();
             expect(screen.queryByLabelText('Reply')).toBeNull();
             expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
         };
@@ -4525,7 +4578,7 @@ describe('a paper', () => {
 
         await user.click(await toOpen());
         await user.click(await screen.findByRole('button', { name: 'Confirm this revision' }));
-        await user.click(await screen.findByRole('button', { name: 'Remove tag coauthor' }));
+        await user.click(await screen.findByRole('button', { name: named('Remove tag coauthor') }));
         await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:new1'));
         expect(await screen.findByRole('button', { name: 'Confirm this revision' })).toBeTruthy();
 
@@ -4549,7 +4602,7 @@ describe('a paper', () => {
         const user = userEvent.setup();
 
         await user.click(await toOpen());
-        await user.click(await screen.findByRole('button', { name: 'Remove tag coauthor' }));
+        await user.click(await screen.findByRole('button', { name: named('Remove tag coauthor') }));
         expect(await screen.findByRole('button', { name: 'Confirm this revision' })).toBeTruthy();
     });
 
@@ -4563,7 +4616,7 @@ describe('a paper', () => {
         const hers = () => within(document.querySelector('.authors') as HTMLElement).getByTitle(ALICE).closest('li')!;
 
         await user.click(await toOpen());
-        await user.click(await screen.findByRole('button', { name: 'Remove tag coauthor' }));
+        await user.click(await screen.findByRole('button', { name: named('Remove tag coauthor') }));
         await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:c1'));
         view.unmount();
 
@@ -4963,7 +5016,7 @@ describe('the earlier versions of a post', () => {
         expect(screen.getByText(/final 1/)).toBeTruthy();
         // A tag of an earlier version is not counted, and is still the reader's to take off.
         expect(screen.queryByText(/draft 1/)).toBeNull();
-        expect(screen.getByRole('button', { name: 'Remove tag draft' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: named('Remove tag draft') })).toBeTruthy();
         // It is still the latest: the reader may answer it and make of it what they will.
         expect(labelled('Reply')).toHaveLength(1);
         expect(screen.getByRole('button', { name: 'Boost' })).toBeTruthy();
@@ -4971,6 +5024,28 @@ describe('the earlier versions of a post', () => {
         await user.click(only);
         expect(await screen.findByText(/^2 boosts$/)).toBeTruthy();
         expect(seen('To the first.')).toHaveLength(1);
+    });
+
+    it('removes with a badge only the tag that badge counts, and keeps a button for the same tag on another version', async () => {
+        const { state, user } = await opened();
+
+        state.responses = {
+            boosts: [],
+            tags: [{
+                tag: 'draft', authors: [ALICE, BOB], applied: [
+                    { did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'v1' },
+                    { did: 'did:cid:t9', author: BOB, grant: 'did:cid:other', version: 'v3' },
+                ],
+            }],
+        };
+        await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
+        await user.click(screen.getByLabelText('Only responses to this version'));
+
+        // The badge counts Bob's tag alone, so it adds one and removes nothing of the user's.
+        const badge = await screen.findByRole('button', { name: 'Add tag draft, 1' });
+
+        expect(badge.className).toBe('tag');
+        expect(screen.getByRole('button', { name: 'Remove tag draft' })).toBeTruthy();
     });
 
     it('leave what the reader made of an earlier one theirs to take back, though only the latest\'s are counted', async () => {
@@ -4993,9 +5068,9 @@ describe('the earlier versions of a post', () => {
         expect(await screen.findByText(/^0 boosts$/)).toBeTruthy();
         expect(screen.queryByText(/👍 1/)).toBeNull();
         // It is still theirs to take back.
-        expect(screen.getByRole('button', { name: 'Undo thumb up' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: named('Undo thumb up') })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Undo boost' })).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Remove tag draft' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: named('Remove tag draft') })).toBeTruthy();
         expect(screen.queryByRole('button', { name: 'Boost' })).toBeNull();
     });
 
@@ -5077,9 +5152,9 @@ describe('the earlier versions of a post', () => {
         const { state, user } = await opened();
 
         // A thumb up on the latest, which waits to be anchored.
-        await user.click(await screen.findByRole('button', { name: 'Thumb up' }));
+        await user.click(await screen.findByRole('button', { name: named('Thumb up') }));
         await waitFor(() => expect(state.published).toHaveLength(1));
-        await waitFor(() => expect(screen.getByRole('button', { name: 'Undo thumb up' }).title).toBe('Waiting to be anchored'));
+        await waitFor(() => expect(screen.getByRole('button', { name: named('Undo thumb up') }).title).toBe('Waiting to be anchored'));
 
         await user.selectOptions(screen.getByLabelText('Version'), 'v1');
         await screen.findByText('As it was first.');
@@ -5087,8 +5162,8 @@ describe('the earlier versions of a post', () => {
         await screen.findByText('As it is.');
 
         // It is still the reader's thumb up, and is not offered again.
-        expect(screen.getByRole('button', { name: 'Undo thumb up' }).title).toBe('Waiting to be anchored');
-        expect(screen.queryByRole('button', { name: 'Thumb up' })).toBeNull();
+        expect(screen.getByRole('button', { name: named('Undo thumb up') }).title).toBe('Waiting to be anchored');
+        expect(screen.queryByRole('button', { name: named('Thumb up') })).toBeNull();
         expect(state.published).toHaveLength(1);
     });
 

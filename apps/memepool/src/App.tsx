@@ -2420,19 +2420,74 @@ function Respond({ api, me, grants, target, version, past = false }: {
         });
     };
 
+    // Whether the user can add or remove responses here.
+    const acting = Boolean(me.grant) && !past;
+    // The tags that have a badge. A badge is the control for its tag.
+    const shown = new Set(responses?.tags.map(each => each.tag));
+    // The user's tags that no badge counts, because they are on another
+    // version than the one shown. They keep a button of their own.
+    const badged = new Set(responses?.tags.flatMap(own));
+    const unbadged = (value: string) => tagged(value).filter(did => !badged.has(did));
+
     return (
         <div className="respond">
             {responses && (
-                <p className="muted">
-                    {responses.boosts.length} {responses.boosts.length === 1 ? 'boost' : 'boosts'}
-                    {responses.tags.map(each => (
-                        <span key={each.tag} className="tag" title={each.authors.join(', ')}> · {each.tag} {each.authors.length}</span>
-                    ))}
+                <p className="muted reactions">
+                    <span>{responses.boosts.length} {responses.boosts.length === 1 ? 'boost' : 'boosts'}</span>
+                    {responses.tags.map(each => {
+                        // Only what is counted in this badge: the view may be of one version.
+                        const mine = own(each);
+                        const count = each.authors.length;
+                        const label = `${each.tag} ${count}`;
+                        const reaction = REACTIONS.find(known => known.tag === each.tag);
+                        const what = reaction?.what ?? `Your tag ${each.tag}`;
+                        // Highlighted wherever the user is one of the badge's authors.
+                        const theirs = each.authors.includes(me.did) ? 'tag mine' : 'tag';
+                        const remove = reaction?.undo ?? `Remove tag ${each.tag}`;
+                        const add = reaction?.offer ?? `Add tag ${each.tag}`;
+
+                        // The user's own tag is removed by clicking its badge.
+                        if (acting && mine.length > 0) {
+                            return (
+                                <button
+                                    key={each.tag}
+                                    className="tag mine"
+                                    disabled={busy}
+                                    title={said(mine) || each.authors.join(', ')}
+                                    aria-label={`${remove}, ${count}`}
+                                    aria-pressed="true"
+                                    onClick={() => undo(mine, what, each.tag)}
+                                >
+                                    {label}
+                                </button>
+                            );
+                        }
+                        // Any other tag is added by clicking its badge. That includes one the
+                        // user applied through another client, which only that client can
+                        // remove: its badge is highlighted, and this service can add its own.
+                        if (acting && may(me, 'memeplex:tag')) {
+                            return (
+                                <button
+                                    key={each.tag}
+                                    className={theirs}
+                                    disabled={busy}
+                                    title={each.authors.join(', ')}
+                                    aria-label={`${add}, ${count}`}
+                                    aria-pressed="false"
+                                    onClick={() => tag(each.tag, what)}
+                                >
+                                    {label}
+                                </button>
+                            );
+                        }
+
+                        return <span key={each.tag} className={theirs} title={each.authors.join(', ')}>{label}</span>;
+                    })}
                 </p>
             )}
             {error && <p role="alert" className="error">{error}</p>}
             {unpublished.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
-            {me.grant && !past && (
+            {acting && (
                 <>
                     {boosts.length > 0
                         ? (
@@ -2448,7 +2503,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                         : may(me, 'memeplex:post') && <button className="quiet" disabled={busy} onClick={boost}>Boost</button>}
                     {may(me, 'memeplex:tag') && (
                         <>
-                            {REACTIONS.filter(reaction => tagged(reaction.tag).length === 0).map(reaction => (
+                            {REACTIONS.filter(reaction => tagged(reaction.tag).length === 0 && !shown.has(reaction.tag)).map(reaction => (
                                 <button key={reaction.tag} className="quiet" disabled={busy} onClick={() => tag(reaction.tag, reaction.what)} aria-label={reaction.offer}>{reaction.tag}</button>
                             ))}
                             <label className="inline">
@@ -2468,27 +2523,28 @@ function Respond({ api, me, grants, target, version, past = false }: {
                             </button>
                         </>
                     )}
-                    {/* A reaction or a tag the reader put on this is theirs to take off, whatever their grant allows since. */}
-                    {REACTIONS.filter(reaction => tagged(reaction.tag).length > 0).map(reaction => (
+                    {/* The user can always remove their own reaction or tag, whatever their grant allows now.
+                        One that no badge counts (it is on another version than the one shown) is removed here. */}
+                    {REACTIONS.filter(reaction => unbadged(reaction.tag).length > 0).map(reaction => (
                         <button
                             key={reaction.tag}
                             className="quiet"
                             disabled={busy}
-                            title={said(tagged(reaction.tag))}
+                            title={said(unbadged(reaction.tag))}
                             aria-label={reaction.undo}
                             aria-pressed="true"
-                            onClick={() => undo(tagged(reaction.tag), reaction.what, reaction.tag)}
+                            onClick={() => undo(unbadged(reaction.tag), reaction.what, reaction.tag)}
                         >
                             {reaction.tag} ✓
                         </button>
                     ))}
-                    {myTags.map(value => (
+                    {myTags.filter(value => unbadged(value).length > 0).map(value => (
                         <button
                             key={value}
                             className="quiet"
                             disabled={busy}
-                            title={said(tagged(value))}
-                            onClick={() => undo(tagged(value), `Your tag ${value}`, value)}
+                            title={said(unbadged(value))}
+                            onClick={() => undo(unbadged(value), `Your tag ${value}`, value)}
                         >
                             Remove tag {value}
                         </button>
