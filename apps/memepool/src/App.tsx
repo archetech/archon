@@ -192,6 +192,44 @@ function Identity({ did }: { did: string }) {
 
 export const short = (did: string) => (did.length > 24 ? `${did.slice(0, 14)}…${did.slice(-6)}` : did);
 
+// The most authors a badge's tooltip names.
+const NAMED = 10;
+
+// A tag or reaction with its count. Its tooltip says who applied it: each
+// author's name with their shortened DID, since a name is only a claim. The
+// names are fetched when the badge is first pointed at or focused, and the
+// tooltip lists shortened DIDs until then. `waits` replaces the tooltip while
+// the user's own tag is pending. With `onPress` the badge is a button.
+function Badge({ authors, waits, className, label, pressed, disabled, onPress, children }: {
+    authors: string[]; waits?: string; className: string; label?: string; pressed?: boolean; disabled?: boolean;
+    onPress?: () => void; children: ReactNode;
+}) {
+    const ask = useContext(People);
+    const [names, setNames] = useState<Record<string, string>>({});
+    const asked = useRef(false);
+    const shown = authors.slice(0, NAMED);
+    const who = shown.map(did => (names[did] ? `${names[did]} (${short(did)})` : short(did))).join(', ')
+        + (authors.length > shown.length ? ` and ${authors.length - shown.length} more` : '');
+    const load = () => {
+        if (asked.current || !ask) {
+            return;
+        }
+        asked.current = true;
+        for (const did of shown) {
+            ask(did).then(({ name }) => { if (name) setNames(now => ({ ...now, [did]: name })); }, () => undefined);
+        }
+    };
+    const title = waits || who;
+
+    return onPress
+        ? (
+            <button className={className} disabled={disabled} title={title} aria-label={label} aria-pressed={pressed} onClick={onPress} onMouseEnter={load} onFocus={load}>
+                {children}
+            </button>
+        )
+        : <span className={className} title={title} onMouseEnter={load}>{children}</span>;
+}
+
 function readFollows(): string[] {
     try {
         const stored = JSON.parse(localStorage.getItem(FOLLOWS) ?? '[]');
@@ -2618,17 +2656,18 @@ function Respond({ api, me, grants, target, version, past = false }: {
                         // The user's own tag is removed by clicking its badge.
                         if (acting && mine.length > 0) {
                             return (
-                                <button
+                                <Badge
                                     key={each.tag}
+                                    authors={each.authors}
+                                    waits={said(mine)}
                                     className="tag mine"
                                     disabled={busy}
-                                    title={said(mine) || each.authors.join(', ')}
-                                    aria-label={`${remove}, ${count}`}
-                                    aria-pressed="true"
-                                    onClick={() => undo(mine, what, each.tag)}
+                                    label={`${remove}, ${count}`}
+                                    pressed
+                                    onPress={() => undo(mine, what, each.tag)}
                                 >
                                     {label}
-                                </button>
+                                </Badge>
                             );
                         }
                         // Any other tag is added by clicking its badge. That includes one the
@@ -2636,21 +2675,21 @@ function Respond({ api, me, grants, target, version, past = false }: {
                         // remove: its badge is highlighted, and this service can add its own.
                         if (acting && may(me, 'memeplex:tag')) {
                             return (
-                                <button
+                                <Badge
                                     key={each.tag}
+                                    authors={each.authors}
                                     className={theirs}
                                     disabled={busy}
-                                    title={each.authors.join(', ')}
-                                    aria-label={`${add}, ${count}`}
-                                    aria-pressed="false"
-                                    onClick={() => tag(each.tag, what)}
+                                    label={`${add}, ${count}`}
+                                    pressed={false}
+                                    onPress={() => tag(each.tag, what)}
                                 >
                                     {label}
-                                </button>
+                                </Badge>
                             );
                         }
 
-                        return <span key={each.tag} className={theirs} title={each.authors.join(', ')}>{label}</span>;
+                        return <Badge key={each.tag} authors={each.authors} className={theirs}>{label}</Badge>;
                     })}
                 </p>
             )}
