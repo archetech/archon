@@ -123,4 +123,4 @@ export function normalizePath(path: string): string {
 }
 
 const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|p\/:did|a\/:did(?:\/(?:articles|papers|replies))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|objects(?:\/:did(?:\/state)?)?|images|files|(?:avatars|identities|images)\/:did))$/;
-const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;
+const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|activity|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;

@@ -368,6 +368,17 @@ export class IndexerClient {
         return await this.get(`/timeline?${query}`) as { total: number; publications: Publication[] };
     }
 
+    // What others did to an author's objects, newest first: responses to them and
+    // papers that list the author as a coauthor. `kinds` limits the kinds returned.
+    async activity(author: string, page: { limit?: number; offset?: number; kinds?: string[] } = {}): Promise<{ total: number; publications: Publication[] }> {
+        const query = new URLSearchParams([['author', author], ...(page.kinds ?? []).map(kind => ['kind', kind])]);
+
+        if (page.limit !== undefined) query.set('limit', String(page.limit));
+        if (page.offset !== undefined) query.set('offset', String(page.offset));
+
+        return await this.get(`/activity?${query}`) as { total: number; publications: Publication[] };
+    }
+
     // The replies under an object, each with its depth.
     async thread(did: string): Promise<{ publication: Publication; depth: number }[]> {
         return await this.get(`/threads/${encodeURIComponent(did)}`) as { publication: Publication; depth: number }[];

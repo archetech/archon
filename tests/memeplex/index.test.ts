@@ -98,6 +98,15 @@ beforeAll(async () => {
     dids.carolTag = await record(await respond(carol, carolGrant, web, post, { kind: 'tag', tag: 'archon' }, 302));
     dids.carolHeart = await record(await respond(carol, carolGrant, web, post, { kind: 'tag', tag: '❤️' }, 303));
     dids.removedTag = await record(await (await respond(carol, carolGrant, web, post, { kind: 'tag', tag: 'spam' }, 304)).delete(web, 306));
+
+    // Carol's paper lists Alice as a coauthor, and an edit replaces her with Bob.
+    const carolPaper = { ...by(carol, carolGrant), kind: 'paper', title: 'Another paper', summary: 'Its abstract.', content };
+    dids.carolPaper = await record(await (await History.create(web, { memeplex: { ...carolPaper, authors: [carol.did, alice.did] } }, 270))
+        .update(web, { didDocumentData: { memeplex: { ...carolPaper, authors: [carol.did, bob.did] } } }, 370));
+    dids.carolSelfReply = await record(await respond(carol, carolGrant, web, dids.carolPaper, { kind: 'reply', text: 'A note on my paper.' }, 380));
+    dids.quote = await record(await respond(carol, carolGrant, web, edited, { kind: 'post', text: 'Quoting this.' }, 390));
+    // Carol's name under Bob's grant: not attributed.
+    dids.forgedReply = await record(await respond(carol, bobGrant, bot, post, { kind: 'reply', text: 'Not hers.' }, 395));
 }, 240_000);
 
 describe('an object as it was at a version', () => {
@@ -244,6 +253,8 @@ describe('views', () => {
     it('is not misfiled by a caller changing a publication it was given', () => {
         const index = filled();
 
+        // A copy of the history, so that the change below does not reach the evidence later tests read.
+        index.put(post, structuredClone(latest(post)));
         index.publication(post)!.memeplex!.author = bob.did;
         index.put(post, []);
 
@@ -290,6 +301,78 @@ describe('views', () => {
     });
 });
 
+describe('activity', () => {
+    const activity = (index: MemeplexIndex, author: Signer, kinds?: string[]) => index.activity(author.did, kinds).map(each => each.did!);
+    const createdAt = (did: string) => Date.parse((filled().publication(did)!.versions[0] as { position: { time: string } }).position.time);
+
+    it('lists replies, boosts, quote posts, tags and ratings by others on the author\'s objects, newest first', () => {
+        const listed = activity(filled(), alice);
+
+        expect([...listed].sort()).toStrictEqual([
+            boost, reply, dids.quote,
+            dids.bobRating, dids.carolEarly, dids.carolLate, dids.confirm,
+            dids.bobTag, dids.bobTagAgain, dids.carolTag, dids.carolHeart,
+        ].sort());
+        const times = listed.map(createdAt);
+        expect(times).toStrictEqual([...times].sort((a, b) => b - a));
+    });
+
+    it('leaves out the author\'s own responses, withdrawn responses, responses to others and unattributed objects', () => {
+        const index = filled();
+        const listed = [...activity(index, alice), ...activity(index, carol)];
+
+        expect(listed).not.toContain(dids.carolSelfReply);
+        expect(listed).not.toContain(gone);
+        expect(listed).not.toContain(dids.removedTag);
+        expect(activity(index, alice)).not.toContain(nested);
+        expect(index.publication(dids.forgedReply)).toBeUndefined();
+        expect(listed).not.toContain(dids.forgedReply);
+        // Bob's reply to Carol's withdrawn reply is still a response to Carol.
+        expect(activity(index, carol)).toStrictEqual([underGone]);
+    });
+
+    it('lists papers by others that list the author as a coauthor, but not the author\'s own', () => {
+        const index = filled();
+
+        expect(activity(index, bob)).toStrictEqual([nested, dids.carolPaper, paper]);
+        expect(activity(index, alice)).not.toContain(paper);
+        expect(activity(index, alice)).not.toContain(dids.carolPaper);
+        expect(activity(index, carol)).not.toContain(dids.carolPaper);
+    });
+
+    it('follows the coauthors of a paper\'s current version', () => {
+        const index = filled();
+        const [first, second] = evidence.get(dids.carolPaper)!;
+
+        index.put(dids.carolPaper, first);
+        expect(activity(index, alice)).toContain(dids.carolPaper);
+        expect(activity(index, bob)).not.toContain(dids.carolPaper);
+
+        index.put(dids.carolPaper, second);
+        expect(activity(index, alice)).not.toContain(dids.carolPaper);
+        expect(activity(index, bob)).toContain(dids.carolPaper);
+    });
+
+    it('filters by kind', () => {
+        const index = filled();
+
+        expect(activity(index, alice, ['reply'])).toStrictEqual([reply]);
+        expect([...activity(index, alice, ['post'])].sort()).toStrictEqual([boost, dids.quote].sort());
+        expect([...activity(index, alice, ['rating'])].sort()).toStrictEqual([dids.bobRating, dids.carolEarly, dids.carolLate].sort());
+        expect(activity(index, bob, ['paper'])).toStrictEqual([dids.carolPaper, paper]);
+        expect(activity(index, alice, [])).toStrictEqual([]);
+    });
+
+    it('gives the same answer when responses and papers arrive before what they depend on', () => {
+        const index = new MemeplexIndex();
+
+        for (const did of [...evidence.keys()].reverse()) index.put(did, latest(did));
+        for (const author of [alice, bob, carol]) {
+            expect(index.activity(author.did)).toStrictEqual(filled().activity(author.did));
+        }
+    });
+});
+
 describe('a rebuilt index', () => {
     // A small generator, so that a failing order can be run again.
     const shuffled = <T>(items: T[], seed: number) => {
@@ -312,6 +395,7 @@ describe('a rebuilt index', () => {
         tags: [...index.tags(post)],
         coauthors: index.coauthors(paper),
         boosts: index.boosts(post),
+        activity: [alice, bob, carol].map(author => index.activity(author.did)),
     });
 
     it('matches one kept up to date, in whatever order the histories arrived and grew', () => {
