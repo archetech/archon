@@ -7705,6 +7705,16 @@ describe('new posts on the timeline', () => {
         expect(storedSeen()!.seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:a2', 'did:cid:b1', 'did:cid:b3', 'did:cid:c2']);
     });
 
+    it('does not count a new post by a muted author', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        localStorage.setItem(`memepool.muted.${ALICE}`, JSON.stringify([BOB]));
+        const { api } = setup([at('did:cid:b3', BOB, 4), at('did:cid:c2', CAROL, 2), at('did:cid:b1', BOB, 1)]);
+        render(<App api={api} />);
+
+        expect(await heading()).toBe('Timeline (1 new)');
+        expect(marked()).toStrictEqual([['Post c2.', 'New']]);
+    });
+
     it('shows no count or markers after a refresh, after coming back from a post, or after a reload', async () => {
         storeSeen([['did:cid:b1', minute(1)]]);
         const { api, state } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);

@@ -4156,6 +4156,10 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     // a muted author, though the reader follows them.
     const listed = timeline?.filter(each => !withdrawals.dids.has(each.did ?? '') && !undoing.has(each.did ?? '')
         && !muting.hidden.has(each.memeplex?.author ?? ''));
+    // The count in the Timeline heading covers only the new posts that are
+    // listed, so a muted author's post is not announced above a list without it.
+    const listedFresh = listed?.filter(each => fresh.dids.has(each.did ?? '')).length ?? 0;
+    const freshCount = listedFresh === fresh.dids.size ? fresh.count : listedFresh ? String(listedFresh) : '';
     // The reader's boosts that wait to be anchored, which are kept with their
     // other responses, and are among the reader's posts until the indexer lists them.
     const boosting = pendings.filter(each => each.boost && !each.withdrawn);
@@ -4596,7 +4600,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                         )}
 
                         <section id={author ? 'author-list' : undefined} role={author ? 'tabpanel' : undefined} aria-label={author ? HEADINGS[listing] : undefined}>
-                            <h2>{author ? HEADINGS[listing] : fresh.count ? `Timeline (${fresh.count} new)` : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
+                            <h2>{author ? HEADINGS[listing] : freshCount ? `Timeline (${freshCount} new)` : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
                             {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
                             {timeline === null && <p className="muted">Loading…</p>}
