@@ -60,8 +60,9 @@ A user can mute an author. It is private and takes effect at once.
   - threads: their reply is replaced by one line, "Reply from an author you
     muted", with a "Show" button. Replies under it stay where they are;
   - notifications: their entries are left out, and are not counted as unread;
-  - the timeline: a boost or quote of a muted author's post, made by someone the
-    user follows, shows the quoted post collapsed in the same way.
+  - the timeline: a muted author's own posts are left out, including when the
+    user follows them. A boost or quote of a muted author's post, made by
+    someone the user follows, shows the quoted post collapsed in the same way.
 - Tag and boost counts are not changed. They are totals from the indexer, and a
   muted author's like is not what the user is trying to avoid.
 - Muting an author the user follows is allowed. It hides them without
