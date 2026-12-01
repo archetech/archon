@@ -181,6 +181,24 @@ describe('a started service', () => {
         expect(Buffer.compare(served.body, PIXEL)).toBe(0);
     }, 60_000);
 
+    it('reads its block lists from its node at start, and logs a list it cannot read', async () => {
+        const wallet = await userWallet();
+        const alice = (await wallet.resolveDID('Alice')).didDocument!.id!;
+        await wallet.mergeData('Alice', { name: 'Alice A.' });
+        const list = await wallet.createGroup('blocked', { registry: 'hyperswarm' });
+        const missing = 'did:cid:bagaaieranosuchgroupaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+        const { url } = await start({ blocklists: [list, missing] });
+
+        expect((await request(url).get(`/api/v1/identities/${alice}`)).body).toStrictEqual({ did: alice, name: 'Alice A.' });
+        expect(logged).toContain(`Memepool: block list ${list}: 0 members`);
+        expect(logged).toContainEqual(expect.stringMatching(new RegExp(`^Memepool: block list ${missing} cannot be read`)));
+
+        await wallet.addGroupMember(list, alice);
+        const { url: restarted } = await start({ blocklists: [list] });
+
+        expect((await request(restarted).get(`/api/v1/identities/${alice}`)).status).toBe(404);
+    }, 60_000);
+
     it('serves no avatar whose image names content by something that is not a CID', async () => {
         const wallet = await userWallet();
         const alice = (await wallet.resolveDID('Alice')).didDocument!.id!;

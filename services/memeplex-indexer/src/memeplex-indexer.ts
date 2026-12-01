@@ -3,7 +3,7 @@ import promClient from 'prom-client';
 
 import GatekeeperClient from '@didcid/clients/gatekeeper';
 import { installProcessGuards } from '@didcid/common/process-guards';
-import { MemeplexIndex } from '@didcid/memeplex';
+import { Blocklists, MemeplexIndex } from '@didcid/memeplex';
 import config from './config.js';
 import { createIndexerApp } from './api.js';
 import type { IndexerStatus } from './api.js';
@@ -62,7 +62,12 @@ async function main(startupComplete: () => void): Promise<void> {
         resolveVersions: dids => gatekeeper.resolveVersions(dids),
         listChanges: options => gatekeeper.listChanges(options),
     };
-    const sync = new Sync({ gatekeeper: feed, index });
+    const blocklists = new Blocklists({
+        lists: config.blocklists,
+        read: async did => (await gatekeeper.resolveDID(did)).didDocumentData,
+        log: message => console.log(message),
+    });
+    const sync = new Sync({ gatekeeper: feed, index, blocklists });
 
     // One poll at a time. A poll that finds one running is dropped: another
     // follows shortly, and takes in whatever that one did not.

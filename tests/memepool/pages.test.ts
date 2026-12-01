@@ -46,7 +46,7 @@ const previews: Previews = {
 
 const isDid = (did: string) => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200}$/.test(did);
 
-function app(options: { publicURL?: string; previews?: Previews; walletURL?: string; featured?: string[] } ={ publicURL: 'https://node.example/memepool', previews }) {
+function app(options: { publicURL?: string; previews?: Previews; walletURL?: string; featured?: string[]; blocked?: (did: string) => boolean } ={ publicURL: 'https://node.example/memepool', previews }) {
     const made = express();
 
     made.use(pageRoutes({ pagesDir: dir, site: 'Memepool', isDid, ...options }));
@@ -274,6 +274,19 @@ describe('the page at the address of an author', () => {
         names = {};
 
         expect(tag((await request(app()).get(`/a/${ALICE}`)).text, 'og:title')).toBe('An author on Memepool');
+    });
+
+    it('gives a listed author\'s page and the pages under it no name and no avatar', async () => {
+        const listing = app({ publicURL: 'https://node.example/memepool', previews, blocked: did => did === ALICE });
+
+        for (const path of [`/a/${ALICE}`, `/a/${ALICE}/articles`, `/a/${ALICE}/papers`, `/a/${ALICE}/replies`]) {
+            const page = (await request(listing).get(path)).text;
+
+            expect([path, tag(page, 'og:title'), tag(page, 'og:description')])
+                .toStrictEqual([path, 'An author on Memepool', 'What this author has published on Memepool.']);
+            expect([path, tag(page, 'og:image')]).toStrictEqual([path, undefined]);
+            expect(page).not.toContain('Alice A.');
+        }
     });
 });
 

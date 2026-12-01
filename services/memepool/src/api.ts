@@ -110,6 +110,10 @@ export interface MemepoolOptions {
     // What the page at the address of a publication or an author says of it,
     // for whatever shows a link to it. Without it such a page says nothing.
     previews?: Previews;
+    // Whether a DID is on one of the site's block lists. The service does not
+    // publish for a listed author, and does not serve a listed identity's
+    // name or avatar or a listed image. Without it nothing is blocked.
+    blocked?: (did: string) => boolean;
     // Milliseconds a challenge may wait for its answer, and a session lasts.
     challengeLifetime?: number;
     sessionLifetime?: number;
@@ -283,6 +287,7 @@ type Signed = Request & { user: string };
 
 export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     const { client, keymaster, name, version, content, images, addresses } = options;
+    const blocked = options.blocked ?? (() => false);
     const seen = new Set<string>();
     const registriesNow = async (): Promise<string[]> => {
         try {
@@ -575,6 +580,16 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             return;
         }
         (req as Signed).user = user;
+        next();
+    });
+
+    // A listed author can read what they have published, and nothing they send
+    // is published or stored, so the site pays to anchor nothing of theirs.
+    router.use((req: Request, res: Response, next: NextFunction) => {
+        if (req.method !== 'GET' && blocked((req as Signed).user)) {
+            res.status(403).json({ error: 'this site does not publish for you' });
+            return;
+        }
         next();
     });
 
@@ -918,7 +933,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     router.get('/identities/:did', async (req, res) => {
         const did = String(req.params.did);
 
-        if (!isDid(did)) {
+        if (!isDid(did) || blocked(did)) {
             res.status(404).json({ error: 'no such identity' });
             return;
         }
@@ -964,7 +979,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
         // Only a DID is resolved: a name would have the wallet look it up, and
         // an address would have it ask the address's domain.
-        if (!images || !isDid(String(req.params.did))) {
+        if (!images || !isDid(String(req.params.did)) || blocked(String(req.params.did))) {
             none();
             return;
         }
@@ -972,7 +987,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         try {
             const identity = await keymaster.resolveDID(String(req.params.did));
             const named = (identity.didDocumentData as { avatar?: unknown } | undefined)?.avatar;
-            const image = identity.didDocumentMetadata?.deactivated || typeof named !== 'string'
+            // The image is listed by its own DID, as any image is.
+            const image = identity.didDocumentMetadata?.deactivated || typeof named !== 'string' || blocked(named.trim())
                 ? null
                 : await imageOf(named.trim(), { types: AVATAR_TYPES, limit: AVATAR_LIMIT });
 
@@ -1182,7 +1198,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         const versionId = typeof req.query.versionId === 'string' ? req.query.versionId : undefined;
 
         try {
-            const image = versionId && isDid(String(req.params.did))
+            const image = versionId && isDid(String(req.params.did)) && !blocked(String(req.params.did))
                 ? await imageOf(String(req.params.did), { types: IMAGE_TYPES, limit: IMAGE_LIMIT, pixels: IMAGE_PIXELS, versionId })
                 : null;
 
@@ -1251,6 +1267,7 @@ export function createMemepoolApp(options: MemepoolOptions): express.Express {
     if (options.pagesDir) {
         app.use(pageRoutes({
             pagesDir: options.pagesDir, site: 'Memepool', publicURL: options.publicURL, walletURL: options.walletURL, featured: options.featured, previews: options.previews, isDid,
+            blocked: options.blocked,
         }));
         // The pages are files a browser may keep; the page that names them is
         // asked for each time, so that a new build is picked up.

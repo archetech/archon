@@ -29,6 +29,9 @@ services:
       # The authors whose posts the landing page shows, as DIDs separated by
       # commas. Unset, it shows none.
       - ARCHON_MEMEPOOL_FEATURED=${ARCHON_MEMEPOOL_FEATURED:-}
+      # Block lists the site applies, as group DIDs separated by commas, the
+      # same setting the indexer reads. Unset, none.
+      - ARCHON_MEMEPLEX_BLOCKLISTS=${ARCHON_MEMEPLEX_BLOCKLISTS:-}
       # The node's Memeplex indexer, which says what a publication is for the
       # page at its address. Unset, it is the indexer's container where the
       # `memeplex` profile is in COMPOSE_PROFILES, and none otherwise: such a

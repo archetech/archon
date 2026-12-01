@@ -1,3 +1,4 @@
+import { blocklistSetting } from '@didcid/memeplex';
 import { isDid } from './api.js';
 
 function positiveInt(name: string, value: string | undefined, fallback: number): number {
@@ -74,6 +75,9 @@ const config = {
     // The authors whose posts the landing page shows: the site's front page,
     // which is its operator's to choose. Empty, it shows none.
     featured: authors('ARCHON_MEMEPOOL_FEATURED', env.ARCHON_MEMEPOOL_FEATURED),
+    // Group DIDs whose members the service does not publish for or serve:
+    // block lists, as the indexer applies them. Empty means none.
+    blocklists: blocklistSetting(env.ARCHON_MEMEPLEX_BLOCKLISTS),
     // The node's Memeplex indexer, which says what a publication is for the
     // page at its address. Empty, such a page says nothing of itself.
     // Under Compose it is the indexer's container where the node runs one,

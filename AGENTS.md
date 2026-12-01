@@ -411,6 +411,14 @@ These rules apply to coding agents working in this repository.
 - An author's avatar is the image asset that the identity's document names as `avatar` (Herald reads the same field), served by the service at `/avatars/:did`. These bytes are chosen by an untrusted party, so the service serves only raster image types, never SVG, and reads no more than `AVATAR_LIMIT` whatever size the asset claims. The pages draw a placeholder figure when it returns 404.
 - An identity's `name` and `address` are also in its document (`/identities/:did`). The name is a claim: show it as text, always with the DID next to it. The address is passed on only when its domain confirms that it belongs to that DID (`addressOwner` in the service), because anyone can write someone else's address into their own document. `addressOwner` uses the public-HTTPS transport, with a deadline that ends the request and a cap on how much of the response it reads (`Keymaster.checkAddress` has neither), and accepts only ASCII addresses, since a confirmed address must read as what it is.
 
+### Moderation: block lists
+
+- A block list is an Archon group whose members are author DIDs and object DIDs. A site applies lists by their group DIDs in `ARCHON_MEMEPLEX_BLOCKLISTS`, which both the indexer and the Memepool service read. There is no new object kind or schema for it.
+- Reading a group into a set of DIDs lives in `@didcid/memeplex` (`Blocklists`, `groupMembers`). It fetches nothing itself: each service passes a function that resolves the group through its Gatekeeper. Neither service uses a Keymaster for this.
+- An object is blocked when its DID or its author's DID is on a list. `MemeplexIndex` applies this when a view is built, never when it indexes, so the index keeps every version, a list change needs no rebuild, and `snapshot()` still includes blocked publications. A blocked reply in a thread is a withdrawn placeholder with only its DID, which the pages already show as "Withdrawn".
+- The indexer reads each list at a rebuild and again when the group's DID is in the changes it polls, and retries a list it could not read at every poll. The Memepool service reads the lists at start and every minute. A list that cannot be read blocks nothing and is logged once per new error.
+- Memepool answers 403 to every non-GET request from a listed author, and 404 from `/identities/:did`, `/avatars/:did` (also when the named avatar image is listed) and `/images/:did` for a listed DID. An image is listed by its own DID, since it is an asset of the service that stored it.
+
 ### The pages
 
 - Memepool's pages (`apps/memepool`) hold no key and use none of the repository's packages. They call the Memepool service and the indexer on their own origin, because the session is a cookie.

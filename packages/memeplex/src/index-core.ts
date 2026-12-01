@@ -60,6 +60,20 @@ export class MemeplexIndex {
     private byAuthor = new Map<string, Set<string>>();
     private byTarget = new Map<string, Set<string>>();
     private byCoauthor = new Map<string, Set<string>>();
+    // The DIDs a site's block lists name: authors and objects. Views leave out
+    // what is blocked; the histories and publications held are unaffected.
+    private blockedDids = new Set<string>();
+
+    // Sets the blocked DIDs. An object is blocked when its own DID or its
+    // author's DID is in the set. Views are filtered as they are built, so a
+    // change to the set takes effect at once and needs no rebuild.
+    setBlocked(dids: Iterable<string>): void {
+        this.blockedDids = new Set(dids);
+    }
+
+    private blocked(publication: Publication): boolean {
+        return this.blockedDids.has(publication.did!) || this.blockedDids.has(publication.memeplex?.author);
+    }
 
     // Records the versions of a DID, replacing any held for it. With no versions
     // the DID is removed. Versions of DIDs that are neither objects nor
@@ -156,8 +170,10 @@ export class MemeplexIndex {
         this.filed.set(did, filed);
     }
 
-    private under(index: Map<string, Set<string>>, key: string): Publication[] {
-        return [...index.get(key) ?? []].flatMap(did => this.publications.get(did) ?? []);
+    // The publications filed under a key, without the blocked ones unless asked.
+    private under(index: Map<string, Set<string>>, key: string, withBlocked = false): Publication[] {
+        return [...index.get(key) ?? []].flatMap(did => this.publications.get(did) ?? [])
+            .filter(each => withBlocked || !this.blocked(each));
     }
 
     // Whether the index holds a history for a DID, and every DID it holds one
@@ -176,9 +192,11 @@ export class MemeplexIndex {
     }
 
     // The publication of an object, published or withdrawn. An object with no
-    // attributed version has none.
+    // attributed version has none, and neither has a blocked one.
     publication(did: string): Publication | undefined {
-        return this.publications.get(did);
+        const publication = this.publications.get(did);
+
+        return publication && !this.blocked(publication) ? publication : undefined;
     }
 
     // An object as it was at one of its versions, which is what a response to
@@ -192,7 +210,7 @@ export class MemeplexIndex {
     // attributed, or is the object's deletion, since neither is something the
     // author published.
     revision(did: string, versionId: string): Publication | 'no-revision' | undefined {
-        const publication = this.publications.get(did);
+        const publication = this.publication(did);
 
         if (!publication) {
             return undefined;
@@ -233,7 +251,8 @@ export class MemeplexIndex {
     // posts, tags and ratings), and their published papers that list the author
     // as a coauthor. `kinds` limits the result to those kinds.
     activity(author: string, kinds: readonly string[] = ACTIVITY_KINDS): Publication[] {
-        const responses = this.under(this.byAuthor, author).flatMap(object => this.under(this.byTarget, object.did!));
+        // Responses to a blocked object of the author's are not blocked themselves.
+        const responses = this.under(this.byAuthor, author, true).flatMap(object => this.under(this.byTarget, object.did!));
         const papers = this.under(this.byCoauthor, author);
 
         return [...new Set([...responses, ...papers])]
@@ -244,13 +263,15 @@ export class MemeplexIndex {
     // The replies to an object and the replies to those, each directly after the
     // one it answers and the replies to one object oldest first. A withdrawn
     // reply stays as a tombstone so that the replies under it keep their place.
+    // A blocked reply does too, as a withdrawn placeholder that keeps only its
+    // DID: no content, no author and no versions.
     //
     // The list is flat and built without recursion: anyone can publish a chain of
     // replies as long as they like, and a thread must not fail for its depth. A
     // reply names its target in its creation, which its own DID is the hash of, so
     // no reply can be above itself.
     thread(target: string): Reply[] {
-        const repliesTo = (did: string, depth: number): Reply[] => this.under(this.byTarget, did)
+        const repliesTo = (did: string, depth: number): Reply[] => this.under(this.byTarget, did, true)
             .filter(each => kindOf(each) === 'reply')
             .sort(newestFirst)
             .map(publication => ({ publication, depth }));
@@ -262,7 +283,9 @@ export class MemeplexIndex {
         while (waiting.length > 0) {
             const reply = waiting.pop()!;
 
-            thread.push(reply);
+            thread.push(this.blocked(reply.publication)
+                ? { publication: { did: reply.publication.did, state: 'withdrawn', versions: [] }, depth: reply.depth }
+                : reply);
             for (const below of repliesTo(reply.publication.did!, reply.depth + 1)) {
                 waiting.push(below);
             }
@@ -313,12 +336,13 @@ export class MemeplexIndex {
 
     // How each coauthor a paper lists stands towards the revision it shows.
     coauthors(paper: string): Coauthor[] {
-        const publication = this.publications.get(paper);
+        const publication = this.publication(paper);
 
         return publication ? coauthors(publication, this.under(this.byTarget, paper)) : [];
     }
 
-    // Every publication held, by DID: what two indexes are compared by.
+    // Every publication held, by DID: what two indexes are compared by. It is
+    // what is stored, so it includes blocked publications.
     snapshot(): Publication[] {
         return [...this.publications.values()].sort((a, b) => (a.did! < b.did! ? -1 : 1));
     }
