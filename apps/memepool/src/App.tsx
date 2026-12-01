@@ -365,6 +365,9 @@ function Copy({ text, label, unable = 'Could not copy. Select the link and copy 
     );
 }
 
+// Whether a click is a plain left click, which the pages follow themselves; any other opens a new tab or window.
+const plainClick = (event: MouseEvent<HTMLElement>) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+
 // Whether a click was on a publication itself: not on something in it that
 // does something of its own, and not the end of selecting some of its text.
 const onItself = (event: MouseEvent<HTMLElement>) =>
@@ -4217,7 +4220,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                     const link = (event.target as Element).closest?.('a.when, a.own');
                     const path = link?.getAttribute('href');
 
-                    if (path && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                    if (path && plainClick(event)) {
                         event.preventDefault();
                         window.history.pushState(null, '', path);
                         arrive();
@@ -4227,7 +4230,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                 <header className="top">
                     <h1>Memepool</h1>
                     {!visitor && (
-                        <a className="own" href={pathOf({ notifications: true })} onClick={() => setNotified(count => count + 1)}>
+                        <a className="own" href={pathOf({ notifications: true })} onClick={event => { if (plainClick(event)) { setNotified(count => count + 1); } }}>
                             Notifications{unread && ` (${unread})`}
                         </a>
                     )}

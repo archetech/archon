@@ -7254,6 +7254,27 @@ describe('notifications', () => {
         expect(notices()[1].classList.contains('unread')).toBe(false);
     });
 
+    it('does not refetch the list for a modified click on the header link, and does for a plain click', async () => {
+        const { api } = setup(Array.from({ length: 51 }, (_, index) => reply(`did:cid:r${index}`, BOB, 100 - index)));
+        atNotifications();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(notices()).toHaveLength(50));
+        await user.click(screen.getByRole('button', { name: 'Older' }));
+        await waitFor(() => expect(notices()).toHaveLength(51));
+        const calls = vi.mocked(api.activity).mock.calls.length;
+
+        fireEvent.click(await headerLink(), { ctrlKey: true });
+        await act(async () => { await Promise.resolve(); });
+        expect(vi.mocked(api.activity).mock.calls.length).toBe(calls);
+        expect(notices()).toHaveLength(51);
+
+        await user.click(await headerLink());
+        await waitFor(() => expect(vi.mocked(api.activity).mock.calls.length).toBe(calls + 1));
+        await waitFor(() => expect(notices()).toHaveLength(50));
+    });
+
     it('keeps the 500 newest seen entries, sets the cutoff from those dropped, and counts entries at or before it as seen', async () => {
         localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: Array.from({ length: 500 }, (_, index) => [`did:cid:s${index}`, minute(index)]) }));
         const adding = setup([reply('did:cid:n2', BOB, 602), reply('did:cid:n1', BOB, 601), reply('did:cid:n0', BOB, 600)]);
