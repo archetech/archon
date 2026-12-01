@@ -6188,6 +6188,19 @@ describe('the list of boosts', () => {
         expect(screen.queryByText('As it was.')).toBeNull();
     });
 
+    it('leaves a quote the user withdrew out of the count and the list, though the indexer still lists it', async () => {
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify(['did:cid:q1']));
+        const { user } = await opened([
+            quote('did:cid:q1', ALICE, 'Withdrawn by me.', '2026-11-24T12:00:00Z'),
+            quote('did:cid:q2', CAROL, 'Still here.', '2026-11-23T12:00:00Z'),
+        ]);
+
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+        expect(await screen.findByText('Still here.')).toBeTruthy();
+        expect(screen.queryByText('Withdrawn by me.')).toBeNull();
+    });
+
     it('collapses a quote by a muted author, and Show reveals it', async () => {
         localStorage.setItem(`memepool.muted.${ALICE}`, JSON.stringify([CAROL]));
         const { user } = await opened([quote('did:cid:q1', CAROL, 'Worth reading.', '2026-11-24T12:00:00Z')]);

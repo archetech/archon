@@ -2635,6 +2635,9 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
 
     // Whether the user can add or remove responses here.
     const acting = Boolean(me.grant) && !past;
+    // The boosts counted. A quote the user withdrew is left out from then on,
+    // though the indexer lists it until the withdrawal is anchored.
+    const counted = (responses?.boosts ?? []).filter(each => !withdrawn.dids.has(each.did ?? '')).length;
     // The tags that have a badge. A badge is the control for its tag.
     const shown = new Set(responses?.tags.map(each => each.tag));
     // The user's tags that no badge counts, because they are on another
@@ -2647,7 +2650,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
             {responses && (
                 <p className="muted reactions">
                     {/* The count links to the list of boosts it counts. A plain click opens the list in the page. */}
-                    {responses.boosts.length > 0 && target.did
+                    {counted > 0 && target.did
                         ? (
                             <a
                                 className="tag boosts"
@@ -2659,7 +2662,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
                                     }
                                 }}
                             >
-                                {responses.boosts.length} {responses.boosts.length === 1 ? 'boost' : 'boosts'}
+                                {counted} {counted === 1 ? 'boost' : 'boosts'}
                             </a>
                         )
                         : <span>0 boosts</span>}
@@ -3268,6 +3271,7 @@ function BoostList({ api, me, target, shown, version, onBack }: {
 }) {
     const open = useContext(Opens);
     const pending = useContext(Pendings);
+    const withdrawn = useContext(Withdrawn);
     const [read, setRead] = useState<Responses | null>(null);
     const [error, setError] = useState('');
     const here = pending.all.filter(each => each.target === target.did);
@@ -3275,7 +3279,10 @@ function BoostList({ api, me, target, shown, version, onBack }: {
     const responses = all && version ? responsesAt(all, version) : all;
     // A pending boost has no anchoring time yet, so it is the newest.
     const time = (each: Publication) => each.versions[0]?.position?.time ?? '\uffff';
-    const boosts = responses ? [...responses.boosts].sort((a, b) => time(b).localeCompare(time(a))) : [];
+    // A quote the user withdrew is left out, as it is from the count.
+    const boosts = responses
+        ? responses.boosts.filter(each => !withdrawn.dids.has(each.did ?? '')).sort((a, b) => time(b).localeCompare(time(a)))
+        : [];
     const waits = new Set(here.filter(each => each.boost && !each.withdrawn).map(each => each.did));
 
     useEffect(() => {
