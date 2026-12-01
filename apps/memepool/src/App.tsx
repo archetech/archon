@@ -3004,6 +3004,412 @@ function WalletGuide() {
     );
 }
 
+// Notifications: what other people did to the user's publications, from the
+// indexer's activity endpoint.
+//
+// Seen state is kept in this browser under SEEN + the user's DID, as
+// `{ seen: [did, time][], cutoff?: string }`. `time` is the block time of the
+// entry's creation, which the indexer orders activity by. The newest
+// SEEN_LIMIT entries are kept; when older ones are dropped, `cutoff` is the
+// newest time among them, and anything at or before it counts as seen.
+const SEEN = 'memepool.seen.';
+const SEEN_LIMIT = 500;
+// The indexer's default page size for activity.
+const ACTIVITY_PAGE = 50;
+// How often the unread count is refetched while the tab is visible.
+const ACTIVITY_POLL_MS = 2 * 60 * 1000;
+
+interface Seen {
+    seen: [string, string][];
+    cutoff?: string;
+}
+
+const createdAt = (publication: Publication) => publication.versions[0]?.position?.time ?? '';
+const timeOf = (time: string) => {
+    const parsed = Date.parse(time);
+
+    return Number.isNaN(parsed) ? -Infinity : parsed;
+};
+
+// Anything malformed is treated as nothing seen.
+function seenIn(stored: string | null): Seen {
+    try {
+        const read = JSON.parse(stored ?? 'null');
+
+        if (!read || typeof read !== 'object' || !Array.isArray(read.seen)) {
+            return { seen: [] };
+        }
+
+        const seen = (read.seen as unknown[]).filter((each): each is [string, string] =>
+            Array.isArray(each) && each.length === 2 && typeof each[0] === 'string' && typeof each[1] === 'string');
+
+        return typeof read.cutoff === 'string' ? { seen, cutoff: read.cutoff } : { seen };
+    }
+    catch {
+        return { seen: [] };
+    }
+}
+
+function readSeen(reader: string): Seen {
+    try {
+        return seenIn(localStorage.getItem(SEEN + reader));
+    }
+    catch {
+        return { seen: [] };
+    }
+}
+
+// Adds entries to the seen state, keeping the newest SEEN_LIMIT.
+function addSeen(current: Seen, entries: Publication[]): Seen {
+    const known = new Set(current.seen.map(([did]) => did));
+    const seen: [string, string][] = [...current.seen];
+
+    for (const each of entries) {
+        if (each.did && !known.has(each.did)) {
+            known.add(each.did);
+            seen.push([each.did, createdAt(each)]);
+        }
+    }
+    if (seen.length === current.seen.length) {
+        return current;
+    }
+    if (seen.length <= SEEN_LIMIT) {
+        return { ...current, seen };
+    }
+
+    const newestFirst = seen.sort((a, b) => timeOf(b[1]) - timeOf(a[1]));
+    const dropped = newestFirst.slice(SEEN_LIMIT);
+    const newestDropped = dropped.reduce((newest, [, time]) => (timeOf(time) > timeOf(newest) ? time : newest), dropped[0][1]);
+    const cutoff = current.cutoff && timeOf(current.cutoff) >= timeOf(newestDropped) ? current.cutoff : newestDropped;
+
+    return { seen: newestFirst.slice(0, SEEN_LIMIT), cutoff };
+}
+
+// Whether an entry has been seen, given the set of seen DIDs and the cutoff.
+const isSeen = (dids: ReadonlySet<string>, cutoff: string | undefined, entry: Publication) =>
+    dids.has(entry.did ?? '') || (cutoff !== undefined && createdAt(entry) !== '' && timeOf(createdAt(entry)) <= timeOf(cutoff));
+
+type Happened = 'reviewed' | 'replied' | 'quoted' | 'boosted' | 'confirmed' | 'liked' | 'thumbs-up' | 'thumbs-down' | 'tagged' | 'listed';
+
+// One line on the notifications page: a single entry, or several grouped
+// reactions to one publication. `members` is newest first.
+interface Notice {
+    key: string;
+    happened: Happened;
+    // The user's publication the entry is about. A coauthor listing has none: it is about the paper itself.
+    target?: string;
+    tag?: string;
+    members: Publication[];
+}
+
+const GROUPED: ReadonlySet<Happened> = new Set(['boosted', 'liked', 'thumbs-up', 'thumbs-down', 'tagged']);
+
+// What an activity entry is, from its memeplex fields. Undefined for anything these pages do not show.
+function happenedOf(entry: Publication): { happened: Happened; target?: string; tag?: string } | undefined {
+    const object = entry.memeplex;
+    const target = typeof object?.target === 'string' ? object.target : undefined;
+
+    if (!object) {
+        return undefined;
+    }
+    if (object.kind === 'paper') {
+        return { happened: 'listed' };
+    }
+    if (!target) {
+        return undefined;
+    }
+    if (object.kind === 'reply') {
+        return { happened: typeof object.verdict === 'string' && object.verdict.trim() ? 'reviewed' : 'replied', target };
+    }
+    if (object.kind === 'post') {
+        return { happened: boosted(object) ? 'boosted' : 'quoted', target };
+    }
+    if (object.kind === 'tag' && typeof object.tag === 'string') {
+        const tag = object.tag;
+
+        if (tag === 'coauthor') {
+            return { happened: 'confirmed', target };
+        }
+        if (tag === LIKE) {
+            return { happened: 'liked', target };
+        }
+        if (tag === '👍' || tag === '👎') {
+            return { happened: tag === '👍' ? 'thumbs-up' : 'thumbs-down', target };
+        }
+
+        return { happened: 'tagged', target, tag };
+    }
+
+    return undefined;
+}
+
+// Groups reactions and boosts by target, what happened and tag. A group sits
+// at the position of its newest member; entries are given newest first.
+function noticesOf(entries: Publication[]): Notice[] {
+    const notices: Notice[] = [];
+    const groups = new Map<string, Notice>();
+
+    for (const entry of entries) {
+        const what = happenedOf(entry);
+
+        if (!what || !entry.did) {
+            continue;
+        }
+        if (!GROUPED.has(what.happened)) {
+            notices.push({ key: entry.did, ...what, members: [entry] });
+            continue;
+        }
+
+        const key = `${what.happened} ${what.target} ${what.tag ?? ''}`;
+        const group = groups.get(key);
+
+        if (group) {
+            group.members.push(entry);
+        }
+        else {
+            const notice = { key, ...what, members: [entry] };
+
+            groups.set(key, notice);
+            notices.push(notice);
+        }
+    }
+
+    return notices;
+}
+
+// The unread count for the header: grouped items on the first page with at
+// least one unseen entry, or "50+" when the page is full and nothing on it has been seen.
+function unreadCount(firstPage: Publication[], seen: Seen): string {
+    const dids = new Set(seen.seen.map(([did]) => did));
+    const unseen = (entry: Publication) => !isSeen(dids, seen.cutoff, entry);
+
+    if (firstPage.length >= ACTIVITY_PAGE && firstPage.every(unseen)) {
+        return `${ACTIVITY_PAGE}+`;
+    }
+
+    const count = noticesOf(firstPage).filter(notice => notice.members.some(unseen)).length;
+
+    return count > 0 ? String(count) : '';
+}
+
+const SNIPPET = 80;
+
+// A publication named in plain text: its title, or the start of its text.
+const snippetOf = (publication: Publication | undefined): string | undefined => {
+    const object = publication?.state === 'published' ? publication.memeplex : undefined;
+    const title = typeof object?.title === 'string' ? object.title.trim() : '';
+    const words = (title || (typeof object?.text === 'string' ? object.text : '')).replace(/\s+/g, ' ').trim();
+
+    if (!words) {
+        return undefined;
+    }
+
+    return [...words].length > SNIPPET ? `${[...words].slice(0, SNIPPET).join('').trimEnd()}…` : words;
+};
+
+// The user's publication a notice is about, as the indexer has it, and the
+// name it is shown by: its title or the start of its text, taken from an edit
+// of the user's that waits to be anchored where there is one.
+interface Target {
+    publication?: Publication;
+    name?: string;
+}
+
+function TargetName({ read }: { read: Promise<Target> }) {
+    const [found, setFound] = useState<{ read: Promise<Target>; name?: string } | undefined>(undefined);
+
+    useEffect(() => {
+        let current = true;
+
+        read.then(
+            target => { if (current) setFound({ read, name: target.name }); },
+            () => { if (current) setFound({ read }); },
+        );
+
+        return () => { current = false; };
+    }, [read]);
+
+    const name = found?.read === read ? found.name : undefined;
+
+    return name ? <q className="target">{name}</q> : <span className="target">your post</span>;
+}
+
+// Who did it: one identity, two joined by "and", or the newest and how many others.
+function Who({ members }: { members: Publication[] }) {
+    const authors = [...new Set(members.map(each => each.memeplex!.author))];
+
+    return (
+        <>
+            <Identity did={authors[0]} />
+            {authors.length === 2 && <> and <Identity did={authors[1]} /></>}
+            {authors.length > 2 && <> and {authors.length - 1} others</>}
+        </>
+    );
+}
+
+function NoticeItem({ notice, unread, targetOf }: {
+    notice: Notice; unread: boolean; targetOf: (did: string) => Promise<Target>;
+}) {
+    const onOpen = useContext(Opens);
+    const gone = useContext(Goings);
+    const withdrawn = useContext(Withdrawn);
+    const [unopened, setUnopened] = useState(false);
+    const newest = notice.members[0];
+    const object = newest.memeplex!;
+    // Replies, reviews, quotes and coauthor listings open the entry itself;
+    // reactions, boosts and coauthor confirmations open the user's publication.
+    const opensEntry = ['reviewed', 'replied', 'quoted', 'listed'].includes(notice.happened);
+    const opensDid = opensEntry || !notice.target ? newest.did! : notice.target;
+    const target = notice.target ? <TargetName read={targetOf(notice.target)} /> : null;
+
+    const open = async () => {
+        setUnopened(false);
+        if (opensEntry) {
+            onOpen?.(newest);
+            return;
+        }
+
+        const from = gone();
+        const found = (await targetOf(opensDid)).publication;
+
+        if (gone() !== from) {
+            return;
+        }
+        // A post the user has withdrawn is not opened, though the indexer shows it until the withdrawal is anchored.
+        if (found?.state === 'published' && found.memeplex && !withdrawn.dids.has(opensDid)) {
+            onOpen?.(found);
+        }
+        else {
+            setUnopened(true);
+        }
+    };
+
+    const sentence = {
+        reviewed: <>reviewed {target}</>,
+        replied: <>replied to {target}</>,
+        quoted: <>quoted {target}</>,
+        boosted: <>boosted {target}</>,
+        confirmed: <>confirmed they are a coauthor of {target}</>,
+        liked: <>liked {target}</>,
+        'thumbs-up': <>gave {target} a thumbs up</>,
+        'thumbs-down': <>gave {target} a thumbs down</>,
+        tagged: <>tagged {target} <span className="tag">{notice.tag}</span></>,
+        listed: <>listed you as a coauthor of <q className="target">{snippetOf(newest) ?? 'a paper'}</q></>,
+    }[notice.happened];
+    const hasText = ['reviewed', 'replied', 'quoted'].includes(notice.happened);
+
+    return (
+        <article
+            className={['post', 'notice', 'opens', ...(unread ? ['unread'] : [])].join(' ')}
+            onClick={event => { if (onItself(event)) { open(); } }}
+        >
+            <header>
+                <p className="happened">
+                    {unread && <span className="new">New</span>}
+                    <Who members={notice.members} />
+                    <span>{sentence}</span>
+                </p>
+                <a className="when" href={pathOf({ publication: opensDid })} title="Link to this"><time title={anchoredWhen(newest)}>{when(newest)}</time></a>
+            </header>
+            {hasText && <div className="excerpt"><Body object={object} embeds={false} /></div>}
+            {unopened && <p role="alert" className="error">This can't be opened. It may have been withdrawn.</p>}
+        </article>
+    );
+}
+
+// The notifications page. Each load of the first page or of an older page
+// marks what it shows as seen (`onShown`); entries that were unseen before
+// that keep an "unread" marker until the user leaves the page.
+function Notifications({ api, me, seen, onShown, onBack }: {
+    api: Api; me: Me; seen: Seen; onShown: (entries: Publication[], first: boolean) => void; onBack: () => void;
+}) {
+    const read = useContext(Publications);
+    const [entries, setEntries] = useState<Publication[] | null>(null);
+    const [fetched, setFetched] = useState(0);
+    const [total, setTotal] = useState(0);
+    const [unread, setUnread] = useState<ReadonlySet<string>>(new Set());
+    const [error, setError] = useState('');
+    const latestSeen = useRef(seen);
+    const loads = useRef(0);
+    // Reads of the user's publications, one per DID for as long as this list is loaded.
+    const targets = useRef(new Map<string, Promise<Target>>());
+
+    latestSeen.current = seen;
+
+    const targetOf = useCallback((did: string) => {
+        let found = targets.current.get(did);
+
+        if (!found) {
+            found = (async () => {
+                const publication = await read?.now(did).catch(() => undefined);
+
+                if (publication?.state !== 'published' || !publication.memeplex) {
+                    return { publication };
+                }
+
+                const edit = awaited(publication, await api.unanchored(did).catch(() => undefined));
+
+                return { publication, name: snippetOf({ ...publication, memeplex: edit ?? publication.memeplex }) };
+            })();
+            targets.current.set(did, found);
+        }
+
+        return found;
+    }, [api, read]);
+
+    const load = useCallback(async (older?: { shown: Publication[]; from: number }) => {
+        const mine = loads.current += 1;
+
+        try {
+            const page = await api.activity(me.did, older?.from ?? 0);
+
+            if (mine !== loads.current) {
+                return;
+            }
+
+            const { seen: stored, cutoff } = latestSeen.current;
+            const dids = new Set(stored.map(([did]) => did));
+            const known = new Set(older?.shown.map(each => each.did));
+
+            setUnread(had => new Set([...had, ...page.publications.filter(each => !isSeen(dids, cutoff, each)).map(each => each.did!)]));
+            setEntries([...older?.shown ?? [], ...page.publications.filter(each => !known.has(each.did))]);
+            setFetched((older?.from ?? 0) + page.publications.length);
+            setTotal(page.total);
+            setError('');
+            onShown(page.publications, !older);
+        }
+        catch (failure) {
+            if (mine === loads.current) {
+                setError(message(failure));
+            }
+        }
+    }, [api, me.did, onShown]);
+
+    useEffect(() => {
+        load();
+
+        return () => { loads.current += 1; };
+    }, [load]);
+
+    const notices = useMemo(() => noticesOf(entries ?? []), [entries]);
+
+    return (
+        <section>
+            <p><button className="quiet" onClick={onBack}>Back to your timeline</button></p>
+            <h2>Notifications</h2>
+            {error && <p role="alert" className="error">{error}</p>}
+            {entries === null && !error && <p className="muted">Loading…</p>}
+            {entries !== null && notices.length === 0 && <p className="muted">No notifications yet.</p>}
+            {notices.map(notice => (
+                <NoticeItem key={notice.key} notice={notice} unread={notice.members.some(each => unread.has(each.did!))} targetOf={targetOf} />
+            ))}
+            {entries && fetched < total && (
+                <button className="quiet" onClick={() => load({ shown: entries, from: fetched })}>Older</button>
+            )}
+        </section>
+    );
+}
+
 // Someone who has not signed in, who reads what an address names and does
 // nothing else: they are nobody, with no grant.
 const VISITOR: Me = { did: '' };
@@ -3032,6 +3438,15 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
 
         return route !== null && 'wallet' in route;
     });
+    // Whether the notifications page is shown in place of the timeline, and a
+    // counter bumped when the header link is followed, so that following it
+    // while the page is shown refetches the list.
+    const [notifying, setNotifying] = useState(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && 'notifications' in route;
+    });
+    const [notified, setNotified] = useState(0);
     const [follows, setFollows] = useState<string[]>(readFollows);
     const [timeline, setTimeline] = useState<Publication[] | null>(null);
     // How many publications the indexer has given, which is where its next page
@@ -3123,7 +3538,9 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     // What is shown has an address, which is kept as the reader goes from one
     // thing to another, so that the address bar always holds a link to what is
     // on the page and the browser's back button goes to what was shown before.
-    const address = pathOf(guide ? { wallet: true } : open?.did ? { publication: open.did } : author ? { author, list: listing } : null);
+    const address = pathOf(guide
+        ? { wallet: true }
+        : open?.did ? { publication: open.did } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -3182,6 +3599,72 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
 
     holding.current = { taken, tookBack: pendings.filter(each => each.withdrawn).map(each => each.did) };
 
+    // Which notifications the user has seen, and the first page of activity
+    // the header's unread count is computed from.
+    const [seen, setSeen] = useState(() => readSeen(me.did));
+    const [firstPage, setFirstPage] = useState<Publication[]>([]);
+    // Counts first-page reads, so that a slower, older one does not replace a newer one.
+    const activityReads = useRef(0);
+    const markSeen = useCallback((entries: Publication[]) => {
+        try {
+            const next = addSeen(seenIn(localStorage.getItem(SEEN + me.did)), entries);
+
+            localStorage.setItem(SEEN + me.did, JSON.stringify(next));
+            setSeen(next);
+        }
+        catch {
+            // Without storage, seen state lasts for this page.
+            setSeen(current => addSeen(current, entries));
+        }
+    }, [me.did]);
+    const shownNotifications = useCallback((entries: Publication[], first: boolean) => {
+        if (first) {
+            activityReads.current += 1;
+            setFirstPage(entries);
+        }
+        markSeen(entries);
+    }, [markSeen]);
+
+    // The unread count is fetched on load, when the user returns to the tab,
+    // and every two minutes while the tab is visible.
+    useEffect(() => {
+        if (visitor) {
+            return undefined;
+        }
+
+        const fetchFirstPage = async () => {
+            const mine = activityReads.current += 1;
+
+            try {
+                const page = await api.activity(me.did);
+
+                if (mine === activityReads.current) {
+                    setFirstPage(page.publications);
+                }
+            }
+            catch {
+                // The count stays as it was until a later fetch succeeds.
+            }
+        };
+        const back = () => {
+            if (document.visibilityState === 'visible') {
+                fetchFirstPage();
+            }
+        };
+        const timer = setInterval(back, ACTIVITY_POLL_MS);
+
+        fetchFirstPage();
+        document.addEventListener('visibilitychange', back);
+
+        return () => {
+            activityReads.current += 1;
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', back);
+        };
+    }, [api, me.did, visitor]);
+
+    const unread = useMemo(() => unreadCount(firstPage, seen), [firstPage, seen]);
+
     // Before anything else can happen: were it left for later, the reader
     // going back in between would have the address of what was shown put
     // over the one they went back to.
@@ -3236,11 +3719,19 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
             setGuide(true);
             return;
         }
+        if (route && 'notifications' in route) {
+            setArriving(false);
+            setGuide(false);
+            setOpen(null);
+            setNotifying(true);
+            return;
+        }
         // The page on getting a wallet is put away with what is shown in its
         // place, and not before: a publication is shown once it is read.
         if (!route || !('publication' in route)) {
             setArriving(false);
             setGuide(false);
+            setNotifying(false);
             list(route ? route.author : null, route ? route.list ?? 'posts' : 'posts');
             return;
         }
@@ -3307,10 +3798,11 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     // shown is another's list, so it is put away until the new one is read.
     const visit = (did: string | null) => {
         setGuide(false);
+        setNotifying(false);
         // The list shown is already this one's: an open post is closed on it,
         // and it is read anew as it is when a post is closed any other way.
         if (did === author) {
-            if (open) {
+            if (open || notifying) {
                 setOpen(null);
                 loadTimeline();
             }
@@ -3491,6 +3983,9 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
 
                 settle(holding.current.tookBack.filter(did => !still.has(did)));
                 setPendings(stored);
+            }
+            if (event.key === SEEN + me.did) {
+                setSeen(readSeen(me.did));
             }
             if (event.key === WITHDRAWN + me.did) {
                 const stored = new Set(readWithdrawn(me.did));
@@ -3708,6 +4203,11 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
             >
                 <header className="top">
                     <h1>Memepool</h1>
+                    {!visitor && (
+                        <a className="own" href={pathOf({ notifications: true })} onClick={() => setNotified(count => count + 1)}>
+                            Notifications{unread && ` (${unread})`}
+                        </a>
+                    )}
                     {!visitor && <Identity did={me.did} />}
                     {!visitor && <button className="quiet" onClick={signOut}>Sign out</button>}
                     {visitor && !nowhere && !signing && <button className="quiet" onClick={() => setSigning(true)}>Sign in</button>}
@@ -3758,6 +4258,8 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                         }}
                         onRead={read}
                     />
+                ) : notifying ? (
+                    <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} onBack={() => visit(null)} />
                 ) : (
                     <>
                         {author && (

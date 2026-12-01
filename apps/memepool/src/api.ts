@@ -78,6 +78,10 @@ export interface Api {
     // `titled` is of the posts among them: those that have a title, which are
     // articles, or those that have none.
     timeline(authors: string[], offset?: number, kinds?: string[], titled?: boolean): Promise<{ total: number; publications: Publication[]; read?: number }>;
+    // One page of what other people did to an author's publications, newest
+    // first: replies, quote posts, boosts, tags, and papers that list the
+    // author as a coauthor. Ratings are not asked for.
+    activity(author: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
     thread(did: string): Promise<Reply[]>;
     // How each coauthor a paper lists stands towards the revision shown.
     coauthors(did: string): Promise<Coauthor[]>;
@@ -242,6 +246,15 @@ export function createApi(bases: { memepool: string; memeplex: string; node?: st
             return kinds || titled !== undefined
                 ? { ...page, publications: page.publications.filter(wanted), read: page.publications.length }
                 : page;
+        },
+        async activity(author, offset = 0) {
+            const query = new URLSearchParams([['author', author], ...['reply', 'post', 'tag', 'paper'].map(kind => ['kind', kind])]);
+
+            if (offset > 0) {
+                query.set('offset', String(offset));
+            }
+
+            return json(await call(bases.memeplex, `/activity?${query}`));
         },
         thread: async did => json(await call(bases.memeplex, `/threads/${encodeURIComponent(did)}`)),
         async coauthors(did) {

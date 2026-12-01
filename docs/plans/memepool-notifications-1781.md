@@ -94,12 +94,14 @@ prompted to sign in.
 
 The header shows an unread count next to a link to the notifications page.
 
-Seen state is stored in `localStorage` per user DID, as a set of entry DIDs.
-Each time the user opens the notifications page, the entries on the first page
-are added to the set. An entry on the first page that isn't in the set is
-unread. The count is capped at one page. If the first page is full (50
-entries) and all of them are unread, it shows "50+". Otherwise it shows the
-exact number.
+Seen state is stored in `localStorage` under `memepool.seen.<user DID>`, as
+`{ seen: [did, time][], cutoff?: string }`: the DIDs of entries the user has
+been shown, each with the block time the entry is ordered by. Each time the
+notifications page shows entries (the first page, or an older page), they are
+added to the set. The count is the number of items on the first page, after
+grouping, that contain at least one unseen entry. The count is capped at one
+page. If the first page is full (50 entries) and all of them are unread, it
+shows "50+". Otherwise it shows the exact number.
 
 - **Why a set and not a "last seen" timestamp.** Entries are ordered by block
   time, and chains anchor at different speeds. A reply anchored on Bitcoin can
@@ -108,8 +110,9 @@ exact number.
 - **Why the set is added to, not replaced.** If a new entry pushes a seen entry
   off the first page and is later withdrawn, the old entry comes back. If the
   set had been replaced, it would count as unread again.
-- **Size limit.** The set keeps the 500 newest entries. When it evicts entries,
-  it records the block time of the newest one evicted, and anything at or before
+- **Size limit.** The set keeps the 500 entries with the newest block times.
+  When it evicts entries, it records the block time of the newest one evicted
+  as `cutoff` (keeping an existing later cutoff), and anything at or before
   that time counts as seen. The cutoff only applies after an eviction. Before
   that, an entry is seen only if it is in the set, so a late-arriving entry with
   an early block time still counts as unread.
@@ -137,6 +140,7 @@ One pull request each:
    Done.
 2. The notifications page and unread count (decisions 2 to 4): the pages, plus
    the new address in the service and in Drawbridge's `MEMEPOOL_ROUTES`.
+   Done.
 3. The timeline unread count (decision 5).
 
 Steps 2 and 3 are checked in a real browser, like other layout changes to the

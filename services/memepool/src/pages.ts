@@ -151,6 +151,7 @@ interface Described {
 const LANDING = 'Posts, articles and papers, each published under its author\'s own identity and anchored on a public blockchain.';
 // What the page on getting a wallet says of itself.
 const WALLET = 'The kinds of Archon wallet and where to get each.';
+const NOTIFICATIONS = 'Replies, reactions and coauthor requests on what you published.';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -289,6 +290,9 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, pre
     });
     router.get('/wallet', async (req, res) => {
         await page(res, './', headOf({ title: 'Get an Archon wallet', line: WALLET, kind: 'website' }, site, root && `${root}${req.path}`, root));
+    });
+    router.get('/notifications', async (req, res) => {
+        await page(res, './', headOf({ title: 'Notifications', line: NOTIFICATIONS, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known)));

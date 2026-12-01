@@ -52,6 +52,8 @@ describe('metrics route labels', () => {
         ['/memepool/a/did:cid:bagaaiera/papers', '/memepool/a/:did/papers'],
         ['/memepool/wallet', '/memepool/wallet'],
         ['/memepool/wallet/more', '/memepool/:other'],
+        ['/memepool/notifications', '/memepool/notifications'],
+        ['/memepool/notifications/more', '/memepool/:other'],
         ['/memepool/p/anything-a-caller-sends', '/memepool/p/:did'],
         ['/memepool/p/did:cid:bagaaiera/more', '/memepool/:other'],
         ['/memepool/a/did:cid:bagaaiera/posts', '/memepool/:other'],
