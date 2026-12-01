@@ -97,8 +97,10 @@ counted, and the count says "50+" where the whole page is new.
 
 The record is added to and not replaced, or an entry already seen would count as
 new again: pushed off the first page by a later one, it comes back when the
-later one is withdrawn. It holds the 500 newest it was given, and an entry older
-than the oldest it holds counts as seen.
+later one is withdrawn. It holds the 500 newest it was given. Only where it has
+dropped some does age stand in for them: an entry no newer than the newest it
+dropped counts as seen. Until then an entry counts as seen only if it is held,
+so one that arrives late with an early time is still new.
 
 A single time of last looking would be simpler and would miss entries. The order
 is by the time of the block, chains anchor at different delays, and so an entry
