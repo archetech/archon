@@ -50,6 +50,9 @@ export interface PageOptions {
     featured?: string[];
     previews?: Previews;
     isDid: (did: string) => boolean;
+    // Whether a DID is on one of the site's block lists. A listed author's
+    // page head gives no name and no avatar.
+    blocked?: (did: string) => boolean;
     // Milliseconds a page waits to know what to say of itself. What it says
     // is for whatever shows a link; a person who opens one is not kept from
     // the page by it.
@@ -198,14 +201,16 @@ async function publicationAt(did: string, site: string, previews: Previews): Pro
     };
 }
 
-async function authorAt(did: string, site: string, previews: Previews): Promise<Described> {
-    const name = wordsOf(await previews.name?.(did).catch(() => undefined) ?? '');
+async function authorAt(did: string, site: string, previews: Previews, blocked: boolean): Promise<Described> {
+    // A listed author's page is written as for an author whose name cannot be read.
+    const name = blocked ? '' : wordsOf(await previews.name?.(did).catch(() => undefined) ?? '');
 
     return {
         title: `${name ? short(name, 60) : 'An author'} on ${site}`,
         line: `What ${name ? short(name, 60) : 'this author'} has published on ${site}.`,
         kind: 'profile',
-        image: `/api/v1/avatars/${encodeURIComponent(did)}`,
+        // The service answers 404 for a listed author's avatar.
+        ...(blocked ? {} : { image: `/api/v1/avatars/${encodeURIComponent(did)}` }),
     };
 }
 
@@ -231,7 +236,7 @@ export function headOf(described: Described, site: string, address?: string, roo
     ].join('\n    ');
 }
 
-export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, previews, isDid, wait = 4000 }: PageOptions): express.Router {
+export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, previews, isDid, blocked = () => false, wait = 4000 }: PageOptions): express.Router {
     // A path with a slash after it is another address, from which the page's
     // files would be looked for a directory further down.
     const router = express.Router({ strict: true });
@@ -295,9 +300,9 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, pre
         await page(res, './', headOf({ title: 'Notifications', line: NOTIFICATIONS, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
-    router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known)));
+    router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known, blocked(did))));
     // An author's articles, papers and replies are each listed at an address of their own.
-    router.get(['/a/:did/articles', '/a/:did/papers', '/a/:did/replies'], serve('../../', (did, known) => authorAt(did, site, known)));
+    router.get(['/a/:did/articles', '/a/:did/papers', '/a/:did/replies'], serve('../../', (did, known) => authorAt(did, site, known, blocked(did))));
 
     return router;
 }

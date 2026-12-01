@@ -1,5 +1,5 @@
 import { MemeplexIndex } from '@didcid/memeplex';
-import type { ResolvedVersion } from '@didcid/memeplex';
+import type { Reply, ResolvedVersion } from '@didcid/memeplex';
 import { History } from './attribution-vectors.ts';
 import { agent, cid, exported } from './grant-vectors.ts';
 import type { Signer } from './grant-vectors.ts';
@@ -373,6 +373,98 @@ describe('activity', () => {
     });
 });
 
+describe('block lists', () => {
+    const blocking = (dids: string[]) => {
+        const index = filled();
+
+        index.setBlocked(dids);
+        return index;
+    };
+
+    it('leaves a blocked author\'s objects out of every view', () => {
+        const index = blocking([bob.did]);
+        const bobs = [reply, underGone, boost, dids.bobRating, dids.confirm, dids.bobTag, dids.bobTagAgain];
+
+        for (const did of bobs) {
+            expect(index.publication(did)).toBeUndefined();
+            expect(index.revision(did, filled().publication(did)!.versions[0].opid!)).toBeUndefined();
+        }
+        expect(index.timeline([alice.did, bob.did]).map(each => each.did)).toStrictEqual([late, edited, post, paper]);
+        expect(index.timeline([bob.did])).toStrictEqual([]);
+        expect([...index.activity(alice.did).map(each => each.did!)].sort())
+            .toStrictEqual([dids.quote, dids.carolEarly, dids.carolLate, dids.carolTag, dids.carolHeart].sort());
+        expect(index.activity(bob.did)).toStrictEqual(filled().activity(bob.did));
+        expect(index.boosts(post)).toStrictEqual([]);
+        // Bob's rating does not count, and Carol's later one is the only one left.
+        expect(index.ratings(paper)).toStrictEqual({ ratings: [filled().publication(dids.carolLate)], mean: 0 });
+        expect([...index.tags(post)]).toStrictEqual([['archon', [carol.did]], ['❤️', [carol.did]]]);
+        expect(index.applied(post).map(each => each.memeplex!.author)).not.toContain(bob.did);
+        // Bob's confirmation is a blocked tag, so he is only listed.
+        expect(index.coauthors(paper)).toStrictEqual([{ did: bob.did, status: 'listed' }]);
+    });
+
+    it('leaves a blocked object out of every view, and nothing else by its author', () => {
+        const index = blocking([post, dids.carolHeart, paper]);
+
+        expect(index.publication(post)).toBeUndefined();
+        expect(index.revision(post, filled().publication(post)!.versions[0].opid!)).toBeUndefined();
+        expect(index.timeline([alice.did]).map(each => each.did)).toStrictEqual([late, edited]);
+        expect([...index.tags(post)]).toStrictEqual([['archon', [bob.did, carol.did].sort()]]);
+        expect(index.applied(post).map(each => each.did)).not.toContain(dids.carolHeart);
+        expect(index.activity(alice.did).map(each => each.did)).not.toContain(dids.carolHeart);
+        expect(index.coauthors(paper)).toStrictEqual([]);
+        expect(index.activity(bob.did).map(each => each.did)).toStrictEqual([nested, dids.carolPaper]);
+        // A blocked object has no thread. Other responses to it are not blocked themselves.
+        expect(index.thread(post)).toStrictEqual([]);
+        expect(index.boosts(post)).toStrictEqual(filled().boosts(post));
+    });
+
+    it('leaves a blocked reply out of a thread with every reply under it, and gives a blocked object no thread', () => {
+        // The full thread without the replies `gone` selects and everything nested under them.
+        const without = (gone: (reply: Reply) => boolean) => {
+            let under: number | undefined;
+
+            return filled().thread(post).filter(each => {
+                if (under !== undefined && each.depth > under) {
+                    return false;
+                }
+                under = gone(each) ? each.depth : undefined;
+
+                return under === undefined;
+            });
+        };
+        const byBob = without(each => each.publication.memeplex?.author === bob.did);
+
+        expect(byBob.length).toBeLessThan(filled().thread(post).length - 1);
+        expect(blocking([bob.did]).thread(post)).toStrictEqual(byBob);
+        expect(blocking([reply]).thread(post)).toStrictEqual(without(each => each.publication.did === reply));
+        expect(blocking([reply]).thread(post).some(each => each.publication.did === nested)).toBe(false);
+        expect(blocking([post]).thread(post)).toStrictEqual([]);
+
+        // A listed object has no thread even when the index holds no history for it.
+        const emptied = blocking([post]);
+
+        emptied.put(post, []);
+        expect(emptied.thread(post)).toStrictEqual([]);
+    });
+
+    it('restores what it blocked when the DID is taken off the list', () => {
+        const index = blocking([bob.did, post]);
+        const unblocked = filled();
+
+        index.setBlocked([]);
+        expect(index.timeline([alice.did, bob.did])).toStrictEqual(unblocked.timeline([alice.did, bob.did]));
+        expect(index.thread(post)).toStrictEqual(unblocked.thread(post));
+        expect(index.publication(post)).toStrictEqual(unblocked.publication(post));
+        expect(index.coauthors(paper)).toStrictEqual(unblocked.coauthors(paper));
+        expect(index.activity(alice.did)).toStrictEqual(unblocked.activity(alice.did));
+    });
+
+    it('keeps every publication it holds', () => {
+        expect(blocking([bob.did, post]).snapshot()).toStrictEqual(filled().snapshot());
+    });
+});
+
 describe('a rebuilt index', () => {
     // A small generator, so that a failing order can be run again.
     const shuffled = <T>(items: T[], seed: number) => {
@@ -396,6 +488,7 @@ describe('a rebuilt index', () => {
         coauthors: index.coauthors(paper),
         boosts: index.boosts(post),
         activity: [alice, bob, carol].map(author => index.activity(author.did)),
+        publications: index.snapshot().map(each => index.publication(each.did!) ?? null),
     });
 
     it('matches one kept up to date, in whatever order the histories arrived and grew', () => {
@@ -416,6 +509,32 @@ describe('a rebuilt index', () => {
             }
 
             expect({ seed, views: views(index) }).toStrictEqual({ seed, views: fresh });
+        }
+    });
+
+    it('matches one kept up to date with the same block list, whenever the list was applied', () => {
+        const blocked = [bob.did, post, dids.carolHeart];
+        const fresh = filled();
+
+        fresh.setBlocked(blocked);
+        for (let seed = 1; seed <= 10; seed++) {
+            const arrivals = shuffled([...evidence].flatMap(([did, prefixes]) => prefixes.map((_, length) => ({ did, length }))), seed);
+            const reached = new Map<string, number>();
+            const index = new MemeplexIndex();
+
+            // The list is applied partway through, after an earlier list.
+            index.setBlocked([carol.did]);
+            arrivals.forEach(({ did }, at) => {
+                const length = reached.get(did) ?? 0;
+
+                if (at === seed * 3) {
+                    index.setBlocked(blocked);
+                }
+                reached.set(did, length + 1);
+                index.put(did, evidence.get(did)![length]);
+            });
+
+            expect({ seed, views: views(index) }).toStrictEqual({ seed, views: views(fresh) });
         }
     });
 

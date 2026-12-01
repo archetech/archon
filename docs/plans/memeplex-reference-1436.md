@@ -881,8 +881,8 @@ There is no central moderator. Viewers choose which judgments to apply:
 - **Labels are tags.** A community labels an object ("spam", "misleading",
   "nsfw") by publishing a `tag` object from its own DID. A client applies the tags
   from the labellers its reader trusts and ignores the rest, so moderation needs no
-  separate mechanism. Block lists of DIDs remain credentials issued by those
-  communities (as in #937).
+  separate mechanism. A block list is an Archon group of DIDs that a site applies
+  by its DID (see `memepool-moderation.md`).
 - **Reviews** are replies, so a review's own reputation is visible: who wrote it, who
   replied, whether it was retracted.
 - **Unattributed versions** are hidden or marked separately; an earlier attributed

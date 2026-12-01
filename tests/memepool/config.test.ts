@@ -43,6 +43,7 @@ describe('the Memepool service\'s settings', () => {
             publicURL: '',
             walletURL: '',
             featured: [],
+            blocklists: [],
             indexerURL: '',
             pagesDir: 'public',
             dataDir: 'data',
@@ -64,6 +65,7 @@ describe('the Memepool service\'s settings', () => {
             ARCHON_MEMEPOOL_PUBLIC_URL: 'https://node.example/memepool',
             ARCHON_MEMEPOOL_WALLET_URL: 'https://wallet.example',
             ARCHON_MEMEPOOL_FEATURED: 'did:cid:alice',
+            ARCHON_MEMEPLEX_BLOCKLISTS: 'did:cid:list',
             ARCHON_MEMEPLEX_INDEXER_URL: 'http://indexer:4233',
             ARCHON_MEMEPOOL_PAGES_DIR: '',
             ARCHON_MEMEPOOL_DATA_DIR: '/var/memepool',
@@ -81,6 +83,7 @@ describe('the Memepool service\'s settings', () => {
             publicURL: 'https://node.example/memepool',
             walletURL: 'https://wallet.example',
             featured: ['did:cid:alice'],
+            blocklists: ['did:cid:list'],
             indexerURL: 'http://indexer:4233',
             // Set and empty: the service serves no pages.
             pagesDir: '',
@@ -144,6 +147,13 @@ describe('the Memepool service\'s settings', () => {
         await expect(memepool({ [name]: value })).rejects.toThrow(message);
     });
 
+    it('reads the block lists as group DIDs separated by commas, and refuses an entry that is not a DID', async () => {
+        expect((await memepool({ ARCHON_MEMEPLEX_BLOCKLISTS: ' did:cid:one, ,did:cid:two,did:cid:one' })).blocklists).toStrictEqual(['did:cid:one', 'did:cid:two']);
+        expect((await memepool({ ARCHON_MEMEPLEX_BLOCKLISTS: '' })).blocklists).toStrictEqual([]);
+        await expect(memepool({ ARCHON_MEMEPLEX_BLOCKLISTS: 'did:cid:one,spam' })).rejects
+            .toThrow('ARCHON_MEMEPLEX_BLOCKLISTS must list group DIDs separated by commas, and "spam" is not one');
+    });
+
     it('trusts no proxy when told so with a zero', async () => {
         expect((await memepool({ ARCHON_MEMEPOOL_TRUSTED_PROXIES: '0' })).trustedProxies).toBe(0);
     });
@@ -154,7 +164,7 @@ describe('the Memeplex indexer\'s settings', () => {
 
     it('has a default for each', async () => {
         expect(await indexer()).toStrictEqual({
-            gatekeeperURL: 'http://localhost:4224', port: 4233, bindAddress: '0.0.0.0', pollInterval: 5, gatekeeperTimeout: 120,
+            gatekeeperURL: 'http://localhost:4224', port: 4233, bindAddress: '0.0.0.0', pollInterval: 5, gatekeeperTimeout: 120, blocklists: [],
         });
     });
 
@@ -165,8 +175,10 @@ describe('the Memeplex indexer\'s settings', () => {
             ARCHON_BIND_ADDRESS: '127.0.0.1',
             ARCHON_MEMEPLEX_INDEXER_POLL_INTERVAL: '1',
             ARCHON_MEMEPLEX_INDEXER_GATEKEEPER_TIMEOUT: '10',
+            ARCHON_MEMEPLEX_BLOCKLISTS: 'did:cid:one,did:cid:two',
         })).toStrictEqual({
             gatekeeperURL: 'http://gatekeeper:4224', port: 9000, bindAddress: '127.0.0.1', pollInterval: 1, gatekeeperTimeout: 10,
+            blocklists: ['did:cid:one', 'did:cid:two'],
         });
     });
 

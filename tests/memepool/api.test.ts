@@ -133,6 +133,8 @@ const addresses = {
         return owner;
     },
 };
+// The DIDs on the site's block lists.
+let blockedDids = new Set<string>();
 const objectOf = async (did: string) => ((await gatekeeper.resolveDID(did)).didDocumentData as { memeplex: Record<string, any> }).memeplex;
 
 beforeEach(async () => {
@@ -141,6 +143,7 @@ beforeEach(async () => {
     owners = {};
     lookups = [];
     signals = [];
+    blockedDids = new Set();
     block = 0;
     clock = Date.UTC(2026, 10, 2);
     gatekeeper = new Gatekeeper({
@@ -154,6 +157,7 @@ beforeEach(async () => {
     app = createMemepoolApp({
         client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
         sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, images, addresses, files,
+        blocked: did => blockedDids.has(did),
     });
 });
 
@@ -1706,5 +1710,65 @@ describe('an author\'s name and address', () => {
         reader = await signIn(bob);
         expect(await identityOf(aliceDid)).toStrictEqual({ did: aliceDid, name: 'Alice' });
         expect(lookups).toStrictEqual([]);
+    }, 120_000);
+});
+
+describe('block lists', () => {
+    const picture = () => sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 0, g: 0, b: 255 } } }).png().toBuffer();
+    const setAvatar = async (keymaster: Keymaster, did: string, avatar: string) => {
+        const doc = await keymaster.resolveDID(did);
+
+        await keymaster.updateDID(did, { ...doc, didDocumentData: { ...doc.didDocumentData as object, avatar, name: 'Alice A.' } });
+    };
+
+    it('refuses with 403 everything a listed author asks it to publish or store, and still answers their reads', async () => {
+        const { agent } = await granted(alice);
+        const published = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Before the list.' })).body.did;
+
+        blockedDids.add(aliceDid);
+
+        const refused = [
+            await agent.post('/api/v1/objects').send({ kind: 'post', text: 'After the list.' }),
+            await agent.put(`/api/v1/objects/${published}`).send({ kind: 'post', text: 'Edited.' }),
+            await agent.delete(`/api/v1/objects/${published}`),
+            await agent.post('/api/v1/images').set('Content-Type', 'application/octet-stream').send(await picture()),
+            await agent.post('/api/v1/files').query({ kind: 'pdf' }).set('Content-Type', 'application/octet-stream').send(Buffer.from('%PDF-1.7 a paper')),
+        ];
+
+        expect(refused.map(each => [each.status, each.body.error])).toStrictEqual(Array(5).fill([403, 'this site does not publish for you']));
+        expect((await agent.get('/api/v1/me')).body.did).toBe(aliceDid);
+
+        blockedDids.delete(aliceDid);
+        expect((await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Off the list.' })).status).toBe(200);
+    }, 120_000);
+
+    it('answers 404 for a listed identity\'s name and avatar', async () => {
+        await setAvatar(alice, aliceDid, await alice.createImage(await picture(), { registry: 'hyperswarm' }));
+        const avatar = () => request(app).get(`/api/v1/avatars/${encodeURIComponent(aliceDid)}`);
+        const identity = () => request(app).get(`/api/v1/identities/${encodeURIComponent(aliceDid)}`);
+
+        expect((await avatar()).status).toBe(200);
+        expect((await identity()).body).toStrictEqual({ did: aliceDid, name: 'Alice A.' });
+
+        blockedDids.add(aliceDid);
+        expect((await avatar()).status).toBe(404);
+        expect((await identity()).status).toBe(404);
+    }, 120_000);
+
+    it('answers 404 for a listed image, embedded or named as an avatar', async () => {
+        const image = await alice.createImage(await picture(), { registry: 'hyperswarm' });
+        const versionId = (await gatekeeper.resolveDID(image)).didDocumentMetadata!.versionId!;
+        const embedded = () => request(app).get(`/api/v1/images/${encodeURIComponent(image)}`).query({ versionId });
+        const avatar = () => request(app).get(`/api/v1/avatars/${encodeURIComponent(aliceDid)}`);
+
+        await setAvatar(alice, aliceDid, image);
+        expect((await embedded()).status).toBe(200);
+        expect((await avatar()).status).toBe(200);
+
+        // The image is listed and the identity is not.
+        blockedDids.add(image);
+        expect((await embedded()).status).toBe(404);
+        expect((await avatar()).status).toBe(404);
+        expect((await request(app).get(`/api/v1/identities/${encodeURIComponent(aliceDid)}`)).status).toBe(200);
     }, 120_000);
 });

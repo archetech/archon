@@ -235,6 +235,29 @@ of a kind the user's grants do not allow, which would be created and never
 attributed. With several grants in force, a new object goes under the earliest
 whose scope allows its kind.
 
+## Block lists
+
+A site names the block lists it applies in `ARCHON_MEMEPLEX_BLOCKLISTS`, the
+setting the [indexer](../memeplex-indexer/README.md#5-block-lists) reads. A block
+list is an Archon group whose members are author DIDs and object DIDs. The
+service reads the lists from the Gatekeeper when it starts and again every
+minute; a list that cannot be read blocks nothing until it can, and is logged.
+
+For a DID on any list, the service:
+
+- answers 403 to every request from a listed author that publishes or stores
+  something (`POST`, `PUT` and `DELETE` on `/objects`, `POST /images` and
+  `POST /files`), so the site does not pay to anchor their objects;
+- answers 404 from `GET /identities/:did`, `GET /avatars/:did` and
+  `GET /images/:did`. An image is an asset of the service that stored it, not of
+  the post's author, so an image is blocked by listing the image's own DID.
+  `GET /avatars/:did` also answers 404 when the image the identity names is listed;
+- writes the head of an author's page (`a/<DID>` and the pages under it) without
+  the author's name or avatar.
+
+A blocked publication's page gets no link preview, since the preview comes from
+the indexer, which applies the same lists.
+
 ## Running it
 
 Add `memepool` to `COMPOSE_PROFILES`, and `memeplex` for the indexer its readers
@@ -247,6 +270,7 @@ on the host's loopback address unless `ARCHON_MEMEPOOL_HOST_BIND` says otherwise
 | `ARCHON_MEMEPOOL_PUBLIC_URL` | none | Where users reach the service, such as `https://node.example/memepool`. With it, a challenge names the service's callback and a wallet sends its answer straight back. Without it, a user copies the answer from the wallet to the page |
 | `ARCHON_MEMEPOOL_WALLET_URL` | none | The web wallet the site sends its users to, such as `https://wallet.example`. The service names it in the head of every page it serves, and the pages list it among the kinds of wallet on their page on getting one (`wallet`, beside the pages' own address) and offer a challenge and a grant request at it as `?challenge=` and `?grant=`. An `http` or `https` address: the service does not start with another. Without it, the pages name no wallet |
 | `ARCHON_MEMEPOOL_FEATURED` | none | The authors whose posts the landing page shows, as DIDs separated by commas, such as `did:cid:…,did:cid:…`: the site's front page, which is its operator's choice. The service names them in the head of every page it serves, and the pages show those authors' posts, articles and papers to a visitor at the landing address, read from the indexer as any timeline is. At most 1000, which is what the indexer's timeline takes: the service does not start with more, with an entry that is no DID, or with one DID twice. Without it, the landing page shows no publications |
+| `ARCHON_MEMEPLEX_BLOCKLISTS` | none | Block lists the site applies, as group DIDs separated by commas. See [Block lists](#block-lists). The indexer reads the same setting |
 | `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set |
 | `ARCHON_MEMEPOOL_PAGES_DIR` | `public` | The built [pages](../../../apps/memepool/README.md), which the service serves beside its API. The image carries them. Empty serves none |
 | `ARCHON_MEMEPOOL_NAME` | `memepool` | The name of the service's identity, and the name it gives in a grant request |

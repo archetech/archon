@@ -1,4 +1,4 @@
-import type { MemeplexIndex, ResolvedVersion } from '@didcid/memeplex';
+import type { Blocklists, MemeplexIndex, ResolvedVersion } from '@didcid/memeplex';
 
 // Keeping an index in step with a Gatekeeper: docs/plans/memeplex-1436.md, "A
 // graph anyone can reconstruct".
@@ -32,6 +32,12 @@ export interface SyncOptions {
     pageSize?: number;
     /** DIDs whose versions are asked for in one request. */
     exportSize?: number;
+    /**
+     * The block lists the site applies. Each is read at a rebuild and again when
+     * its DID is in the changes; a list that could not be read is retried at
+     * every poll. The index is given the DIDs they block.
+     */
+    blocklists?: Blocklists;
 }
 
 export interface SyncResult {
@@ -90,8 +96,18 @@ export class Sync {
         const dids = new Set([...await gatekeeper.getDIDs(), ...index.dids()]);
         const histories = await this.refresh([...dids]);
 
+        await this.readBlocklists(this.options.blocklists?.lists ?? []);
         this.position = { epoch, sequence };
         return { rebuilt: true, histories };
+    }
+
+    /** Reads the block lists named, with any that could not be read before, and applies them to the index. */
+    private async readBlocklists(dids: Iterable<string>): Promise<void> {
+        const { blocklists, index } = this.options;
+
+        if (blocklists && await blocklists.read([...blocklists.unread, ...dids])) {
+            index.setBlocked(blocklists.blocked());
+        }
     }
 
     /**
@@ -114,7 +130,12 @@ export class Sync {
                 return this.rebuild();
             }
 
-            histories += await this.refresh(page.changes.map(change => change.did));
+            const dids = page.changes.map(change => change.did);
+
+            histories += await this.refresh(dids);
+            // A list that fails to read stays unread and is retried, so the
+            // page can be left behind either way.
+            await this.readBlocklists(dids);
 
             // Only once its DIDs are in the index is a page behind us. Had the
             // read of them failed, the next poll asks for the same changes again.

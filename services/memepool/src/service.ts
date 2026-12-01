@@ -7,7 +7,7 @@ import { WalletNotFoundError } from '@didcid/common/errors';
 import { fetchPublicHttps } from '@didcid/common/net';
 import Keymaster from '@didcid/keymaster';
 import WalletJson from '@didcid/keymaster/wallet/json';
-import { PERMITTED_REGISTRIES } from '@didcid/memeplex';
+import { Blocklists, PERMITTED_REGISTRIES } from '@didcid/memeplex';
 import { IndexerClient, MemeplexClient } from '@didcid/memeplex/client';
 import { createMemepoolApp, EMBEDDED, imageFile } from './api.js';
 
@@ -19,6 +19,8 @@ export interface MemepoolSettings {
     publicURL: string;
     walletURL?: string;
     featured?: string[];
+    // Group DIDs whose members the service does not publish for or serve.
+    blocklists?: string[];
     indexerURL?: string;
     pagesDir: string;
     dataDir: string;
@@ -101,6 +103,9 @@ export async function addressOwner(address: string, signal: AbortSignal, fetcher
 // Milliseconds the indexer is given to say what a publication is.
 const INDEXER_WAIT = 3000;
 
+// Milliseconds between reads of the block lists.
+export const BLOCKLIST_REFRESH = 60_000;
+
 export async function startMemepool(
     settings: MemepoolSettings,
     version: { version: string; commit: string },
@@ -173,6 +178,16 @@ export async function startMemepool(
         throw new Error(`Memepool's identity ${settings.name} is registered on local, so nothing it publishes can be on a grant's registry. Give the service a wallet whose identity is on another registry.`);
     }
 
+    // The block lists are read before the service listens, and again every
+    // minute. A list that cannot be read blocks nothing until it can.
+    const blocklists = new Blocklists({
+        lists: settings.blocklists ?? [],
+        read: async list => (await gatekeeper.resolveDID(list)).didDocumentData,
+        log: message => log.log(`Memepool: ${message}`),
+    });
+
+    await blocklists.read();
+
     // The page at an address is not kept waiting on what it says of itself:
     // an indexer that does not answer leaves the page as it is.
     const indexer = settings.indexerURL
@@ -209,6 +224,7 @@ export async function startMemepool(
                 return typeof name === 'string' ? name : undefined;
             },
         },
+        blocked: did => blocklists.has(did),
         version,
         challengesPerMinute: settings.challengesPerMinute,
         sessionLifetime: settings.sessionHours * 60 * 60_000,
@@ -223,6 +239,22 @@ export async function startMemepool(
     });
 
     log.log(`Memepool listening on ${settings.bindAddress}:${settings.port}`);
+
+    if (blocklists.lists.length > 0) {
+        // One read at a time: a slow read that finished after a later one
+        // would put back the members it read earlier.
+        let reading = false;
+        const refresh = setInterval(() => {
+            if (reading) {
+                return;
+            }
+            reading = true;
+            void blocklists.read().finally(() => { reading = false; });
+        }, BLOCKLIST_REFRESH);
+
+        refresh.unref();
+        server.once('close', () => clearInterval(refresh));
+    }
 
     return { server, did };
 }

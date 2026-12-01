@@ -5,7 +5,7 @@ import CipherNode from '@didcid/cipher/node';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
-import { MemeplexIndex } from '@didcid/memeplex';
+import { Blocklists, MemeplexIndex } from '@didcid/memeplex';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import type { FeedGatekeeper } from '../../services/memeplex-indexer/src/sync.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
@@ -314,6 +314,143 @@ describe('Sync', () => {
         expect(fresh.snapshot()).toStrictEqual(running.snapshot());
         expect(fresh.thread(first)).toStrictEqual(running.thread(first));
         expect(running.snapshot()).toHaveLength(2);
+    }, 60_000);
+});
+
+describe('block lists', () => {
+    let logged: string[];
+    let failing: boolean;
+    let reads: string[];
+
+    const listing = (lists: string[]) => new Blocklists({
+        lists,
+        read: async did => {
+            reads.push(did);
+            if (failing) {
+                throw new Error('the Gatekeeper is restarting');
+            }
+            return (await gatekeeper.resolveDID(did)).didDocumentData;
+        },
+        log: message => { logged.push(message); },
+    });
+
+    beforeEach(() => {
+        logged = [];
+        failing = false;
+        reads = [];
+    });
+
+    it('reads its lists when it fills the index, and leaves out what they block', async () => {
+        const first = await post('First.');
+        const second = await post('Second.');
+        await anchor(200);
+        const list = await user.createGroup('blocked', { registry: 'hyperswarm' });
+        await user.addGroupMember(list, second);
+
+        const index = new MemeplexIndex();
+
+        await syncing(index, feed(), { blocklists: listing([list]) }).poll();
+
+        expect(index.timeline([userDid]).map(each => each.did)).toStrictEqual([first]);
+        expect(index.publication(second)).toBeUndefined();
+        expect(logged).toStrictEqual([`block list ${list}: 1 members`]);
+    }, 60_000);
+
+    it('picks up a change to a list at the next poll, and restores what is taken off it', async () => {
+        const first = await post('First.');
+        await anchor(200);
+        const list = await user.createGroup('blocked', { registry: 'hyperswarm' });
+        const index = new MemeplexIndex();
+        const sync = syncing(index, feed(), { blocklists: listing([list]) });
+
+        await sync.poll();
+        expect(index.publication(first)).toMatchObject({ state: 'published' });
+
+        // Listing the author blocks everything of theirs.
+        await user.addGroupMember(list, userDid);
+        reads.length = 0;
+        expect((await sync.poll()).rebuilt).toBe(false);
+        expect(reads).toStrictEqual([list]);
+        expect(index.publication(first)).toBeUndefined();
+        expect(index.timeline([userDid])).toStrictEqual([]);
+
+        // A poll in which the list has not changed does not read it.
+        reads.length = 0;
+        await sync.poll();
+        expect(reads).toStrictEqual([]);
+
+        await user.removeGroupMember(list, userDid);
+        await sync.poll();
+        expect(index.publication(first)).toMatchObject({ state: 'published' });
+    }, 60_000);
+
+    it('blocks nothing with a list it cannot read, and retries the read at every poll until it succeeds', async () => {
+        const first = await post('First.');
+        await anchor(200);
+        const list = await user.createGroup('blocked', { registry: 'hyperswarm' });
+        await user.addGroupMember(list, first);
+        const index = new MemeplexIndex();
+        const sync = syncing(index, feed(), { blocklists: listing([list]) });
+
+        failing = true;
+        await sync.poll();
+        expect(sync.complete).toBe(true);
+        expect(index.publication(first)).toMatchObject({ state: 'published' });
+
+        // Retried at each poll, though the list has not changed, and logged once.
+        reads.length = 0;
+        await sync.poll();
+        await sync.poll();
+        expect(reads).toStrictEqual([list, list]);
+        expect(logged).toStrictEqual([`block list ${list} cannot be read: Error: the Gatekeeper is restarting`]);
+
+        failing = false;
+        await sync.poll();
+        expect(index.publication(first)).toBeUndefined();
+        expect(logged.at(-1)).toBe(`block list ${list}: 1 members`);
+
+        reads.length = 0;
+        await sync.poll();
+        expect(reads).toStrictEqual([]);
+    }, 60_000);
+
+    it('blocks nothing with a DID that is not a group, and logs it', async () => {
+        const first = await post('First.');
+        await anchor(200);
+        const index = new MemeplexIndex();
+
+        await syncing(index, feed(), { blocklists: listing([first]) }).poll();
+
+        expect(index.publication(first)).toMatchObject({ state: 'published' });
+        expect(logged).toStrictEqual([`block list ${first} cannot be read: it is not a group`]);
+    }, 60_000);
+
+    it('reads a group in the form older Keymasters wrote', async () => {
+        const first = await post('First.');
+        await anchor(200);
+        const list = await user.createAsset({ group: { name: 'blocked', members: [first] } }, { registry: 'hyperswarm' });
+        const index = new MemeplexIndex();
+
+        await syncing(index, feed(), { blocklists: listing([list]) }).poll();
+
+        expect(index.publication(first)).toBeUndefined();
+    }, 60_000);
+
+    it('answers 404 for a blocked publication over HTTP', async () => {
+        const first = await post('First.');
+        await anchor(200);
+        const list = await user.createGroup('blocked', { registry: 'hyperswarm' });
+        await user.addGroupMember(list, first);
+        const index = new MemeplexIndex();
+
+        await syncing(index, feed(), { blocklists: listing([list]) }).poll();
+
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version: { version: '1', commit: 'x' } });
+        const version = (await gatekeeper.resolveDID(first)).didDocumentMetadata!.versionId!;
+
+        expect((await request(app).get(`/api/v1/publications/${first}`)).status).toBe(404);
+        expect((await request(app).get(`/api/v1/publications/${first}`).query({ versionId: version })).status).toBe(404);
+        expect((await request(app).get('/api/v1/timeline').query({ author: userDid })).body).toStrictEqual({ total: 0, publications: [] });
     }, 60_000);
 });
 

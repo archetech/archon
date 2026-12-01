@@ -21,6 +21,9 @@ services:
       - ARCHON_MEMEPLEX_INDEXER_POLL_INTERVAL=${ARCHON_MEMEPLEX_INDEXER_POLL_INTERVAL:-5}
       # Seconds a request to the Gatekeeper may take.
       - ARCHON_MEMEPLEX_INDEXER_GATEKEEPER_TIMEOUT=${ARCHON_MEMEPLEX_INDEXER_GATEKEEPER_TIMEOUT:-120}
+      # Block lists the site applies, as group DIDs separated by commas.
+      # Unset, none.
+      - ARCHON_MEMEPLEX_BLOCKLISTS=${ARCHON_MEMEPLEX_BLOCKLISTS:-}
     user: "${ARCHON_UID}:${ARCHON_GID}"
     ports:
       - "${ARCHON_MEMEPLEX_INDEXER_HOST_BIND:-127.0.0.1}:${ARCHON_MEMEPLEX_INDEXER_PORT:-4233}:4233"

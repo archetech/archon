@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { blocklistSetting } from '@didcid/memeplex';
 
 dotenv.config();
 
@@ -22,6 +23,8 @@ const config = {
     // Seconds a request to the Gatekeeper may take. One that never answers
     // would otherwise hold its pass, and every pass after it, for good.
     gatekeeperTimeout: positiveInt('ARCHON_MEMEPLEX_INDEXER_GATEKEEPER_TIMEOUT', env.ARCHON_MEMEPLEX_INDEXER_GATEKEEPER_TIMEOUT, 120),
+    // Group DIDs whose members the views leave out. Empty means no block lists.
+    blocklists: blocklistSetting(env.ARCHON_MEMEPLEX_BLOCKLISTS),
 };
 
 export default config;
