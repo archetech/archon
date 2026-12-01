@@ -95,13 +95,16 @@ An operator can stop their site from showing or publishing for listed DIDs.
   for the same lists.
 - **The indexer reads each list from the Gatekeeper,** and reads it again when
   the group's DID appears in the changes feed it already follows. A list that
-  cannot be resolved blocks nothing, and the indexer logs it.
+  cannot be resolved blocks nothing, and the indexer logs it and tries again at
+  each poll until the read succeeds.
 - **The Memepool service reads the same setting.** It:
   - returns 403 when a listed author tries to publish, so the site does not pay
     to anchor their objects;
   - returns 404 from `/images/:did`, `/avatars/:did` and `/identities/:did` for a
     listed DID. An image is an asset of the service that stored it, not of the
     post's author, so an operator blocks an image by listing the image's DID.
+    `/avatars/:did` serves the image an identity's document names, so it checks
+    that image's DID as well as the identity's.
 - Link previews come from the indexer, so a blocked publication gets none.
 
 What this does not do, by design:
@@ -131,7 +134,9 @@ open post.
   or remove labellers for themselves; their list is stored in `localStorage`
   under `memepool.labellers.<user DID>`.
 - **Where labels come from.** The indexer's list views (`/timeline`,
-  `/threads/:did`, `/activity`) accept `labellers=<DIDs>`. For each publication
+  `/threads/:did`, `/activity`) and `/publications/:did`, with or without a
+  `versionId`, accept `labellers=<DIDs>`. The pages pass it on every one of
+  these reads, so a post opened by its link is labelled like one in a list. For each publication
   they return, they add the word tags those DIDs applied to the version shown,
   as `labels: [{ tag, author }]`. Without the parameter, responses are
   unchanged.
@@ -168,10 +173,12 @@ is a labeller that some site or user trusts, so it can wait until one exists.
   view, that a blocked reply leaves a placeholder with the replies under it in
   place, that removing a DID from the list restores its content,
   and that a rebuilt index matches a running one with lists applied. Service
-  tests for the 403 and the 404s. A sync test that a change to the group is
+  tests for the 403 and the 404s, including a listed image named as an avatar.
+  A sync test that a failed read of a list is retried. A sync test that a change to the group is
   picked up.
 - Labels: index tests that only the named labellers' word tags are returned, on
-  the right version, and that the response is unchanged without the parameter.
+  the right version, for list views and for a single publication, and that the
+  response is unchanged without the parameter.
   Page tests for collapsing and for the user's own labeller list.
 
 ## Not in this plan
