@@ -113,8 +113,8 @@ The page names a view by its DID, and the Memepool service does the rest. The
 service offers the indexer's reads (timeline, thread, activity, one
 publication) with a `view=<DID>` parameter:
 
-1. It resolves the view to its lists: a private view from the vault it is kept
-   in, a published view from the view object and its content on the node.
+1. It resolves the view to its lists: a private view from its vault, a
+   published view from the view object and its content on the node.
 2. It asks the indexer, on the internal connection it already has, with those
    lists attached.
 3. It returns the indexer's answer.
@@ -135,33 +135,36 @@ they do today.
 The existing mute list stays as it is: per user, and applied by the pages on
 top of whichever view is in use. Muting someone who bothers you should not
 depend on the view, and it must still work while reading through someone
-else's view, which cannot be edited. It moves into the user's vault with their
-views (decision 5), so that it follows them between devices.
+else's view, which cannot be edited. It moves into the user's list vault
+(decision 5), so that it follows them between browsers.
 
 A view's `hides` list is separate. It is part of the view's curation and is
 shared or published with it.
 
-### 5. Private views live in a vault
+### 5. Private views live in vaults
 
-A user's views are kept in an Archon vault that the Memepool service creates
-and owns, with the user as a member.
+Each private view is an Archon vault of its own, created and owned by the
+Memepool service, with the user as a member. The vault's DID is the view's DID.
 
-- The vault is on the service's own registry (`ARCHON_MEMEPOOL_REGISTRY`), like
-  the images it stores. It is not a Memeplex object and is not anchored on a
-  mainnet, so a change is fast and costs nothing.
-- Each view is one item in the vault, and has a DID of its own to be named by.
-  One more item holds the user's mute list and which view is current.
-- The service reads and writes the vault for a signed-in user. Its contents are
-  encrypted, so only the service and the vault's members can read them. The
-  user can read the vault from their wallet.
+- A user also has one more vault, their **list**: the DIDs of their own views,
+  the views shared with them, the published views they subscribe to, their mute
+  list, and which view is current.
+- Vaults are created on `hyperswarm`, as embedded images are, whatever registry
+  the service's own identity is on. They are not Memeplex objects and are not
+  anchored on a mainnet, so a change is fast and costs nothing.
+- The service reads and writes these vaults for a signed-in user. Their
+  contents are encrypted, so only the service and a vault's members can read
+  them. The user can read their vaults from their wallet.
 - The page names a view by its DID with every read. The only time the service
   has to look anything up is when a user signs in from a browser that does not
-  know their views yet, to list them. For that it keeps a name for each user's
-  vault in its own wallet, which already holds the key that owns the vault.
-  Nothing about a user's views is public.
-- Because the vault is on the node, the user's views are the same in every
-  browser they sign in from. This fixes #1728 for follows, muted authors and
-  labellers.
+  know their views yet. For that it keeps a name for each user's list vault in
+  its own wallet, which already holds the key that owns the vault. Nothing
+  about a user's views is public.
+- Because the vaults are on the node, the user's views are the same in every
+  browser they sign in from on that site. This fixes #1728 for follows, muted
+  authors and labellers on one site. A different Memepool site has its own
+  service and its own vaults, so private views do not carry over to it; a
+  published view does.
 - On first use, the lists in the browser's `localStorage` become the user's
   first view, "Home", and their mute list. `localStorage` is not used for them
   after that.
@@ -173,15 +176,19 @@ follows.
 ### 6. Sharing a private view with chosen people
 
 The owner of a view can share it with other users by their DIDs. The service
-puts a copy of that one view in a second vault, with those users as members,
-and keeps the copy up to date when the view changes.
+adds them as members of that view's vault, and adds the view's DID to each
+one's list.
 
-- A user who is a member sees the view in their switcher, read-only, and can
-  copy it. The service resolves it for them because they are a member.
-- Removing a member stops further updates reaching them. It cannot take back
-  what they have already read.
-- A shared view is a separate vault so that a member can read that view and
-  nothing else of the owner's.
+- A member sees the view in their switcher, read-only, and can copy it. The
+  service resolves it for them because they are a member. They can also read
+  it from their wallet.
+- A member can read that view and nothing else of the owner's, because each
+  view is its own vault.
+- Removing a member does not change a vault's key, so a removed member who kept
+  the key could still decrypt later changes. When a member is removed, the
+  service therefore makes a new vault for the view with the remaining members,
+  stops updating the old one, and replaces the DID in the owner's and the
+  remaining members' lists. Removal cannot take back what was already read.
 
 ### 7. Published views
 
@@ -260,8 +267,8 @@ with its labellers and hiding labels.
    and `a/<DID>/views` in the pages; Drawbridge's route labels.
 5. **A site's default view.**
 
-Step 1 shows whether switching views is useful, and fixes #1728, before
-anything is published.
+Step 1 shows whether switching views is useful, and fixes #1728 for one
+site, before anything is published.
 
 ## Tests
 
@@ -275,8 +282,9 @@ anything is published.
   collapsing labels); create, rename, copy and delete; the personal mute list
   applying in every view; a second browser seeing the same views; the service
   refusing to resolve one user's private view for another.
-- Sharing: a member sees the view and its later changes; a removed member gets
-  no further changes; a member cannot read the owner's other views.
+- Sharing: a member sees the view and its later changes; a member cannot read
+  the owner's other views; after a member is removed, later changes cannot be
+  decrypted with the key that member had.
 - Extension kinds: an object of an extension kind is valid; it is attributed
   only under a grant that lists its schema DID URL; an unknown extension kind
   is not attributed as a core kind.
