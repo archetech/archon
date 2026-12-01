@@ -7595,6 +7595,65 @@ describe('new posts on the timeline', () => {
         expect(marked()).toStrictEqual([['Post b2.', 'New']]);
     });
 
+    it('marks a page fetched under the notifications page when the user goes back to the timeline with the browser', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        window.history.replaceState(null, '', '/notifications');
+        const { api } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        render(<App api={api} />);
+
+        await screen.findByRole('heading', { name: 'Notifications' });
+        await waitFor(() => expect(api.timeline).toHaveBeenCalledTimes(1));
+        await act(async () => { await Promise.resolve(); });
+        expect(storedSeen()).toStrictEqual({ seen: [['did:cid:b1', minute(1)]] });
+
+        window.history.pushState(null, '', '/');
+        fireEvent(window, new PopStateEvent('popstate'));
+
+        expect(await heading()).toBe('Timeline (1 new)');
+        expect(marked()).toStrictEqual([['Post b2.', 'New']]);
+        expect(api.timeline).toHaveBeenCalledTimes(1);
+        expect(storedSeen()!.seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:b1', 'did:cid:b2']);
+        cleanup();
+
+        render(<App api={api} />);
+        expect(await heading()).toBe('Timeline');
+        expect(marked()).toStrictEqual([]);
+    });
+
+    it('clears the markers when the user goes to the notifications page and back with the browser', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        const { api, state } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await heading()).toBe('Timeline (1 new)');
+        await user.click(await screen.findByRole('link', { name: /^Notifications/ }));
+        await screen.findByRole('heading', { name: 'Notifications' });
+        state.timeline = [at('did:cid:c3', CAROL, 3), ...state.timeline];
+
+        window.history.pushState(null, '', '/');
+        fireEvent(window, new PopStateEvent('popstate'));
+
+        expect(await heading()).toBe('Timeline');
+        expect(marked()).toStrictEqual([]);
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(marked()).toStrictEqual([['Post c3.', 'New']]));
+        expect(await heading()).toBe('Timeline (1 new)');
+    });
+
+    it('marks the timeline correctly when the pages open at a post and the user goes back', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        window.history.replaceState(null, '', '/p/did:cid:b1');
+        const { api, state } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        state.known['did:cid:b1'] = state.timeline[1];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Back' }));
+        expect(await heading()).toBe('Timeline (1 new)');
+        expect(marked()).toStrictEqual([['Post b2.', 'New']]);
+    });
+
     it('keeps the notifications count and the timeline count apart', async () => {
         storeSeen([['did:cid:b1', minute(1)]]);
         const { api, state } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);

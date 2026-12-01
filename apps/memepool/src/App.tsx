@@ -3562,18 +3562,19 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     const [error, setError] = useState('');
     // The posts on the home timeline that are marked new, and their count.
     const [fresh, setFresh] = useState<Fresh>(NOTHING_NEW);
-    // Whether the user's home timeline is on screen. A page read while
-    // something else is shown over it is not marked seen.
-    const onTimeline = !visitor && !author && !guide && !open && !notifying && !arriving;
-    const timelineShown = useRef(onTimeline);
-
-    timelineShown.current = onTimeline;
+    // The home timeline's last first page, until it has been shown and
+    // compared with the seen state.
+    const unmarked = useRef<{ posts: Publication[]; full: boolean } | null>(null);
 
     // Reads the timeline from its start, or the page after what has been given.
     // A read that another has followed, or that the reader's follows have
     // changed under, is dropped: its answer is to a question no longer asked.
     const loadTimeline = useCallback(async (older?: { shown: Publication[]; from: number }) => {
         const mine = reads.current += 1;
+
+        if (!older) {
+            unmarked.current = null;
+        }
 
         // A visitor has no timeline: they follow nobody the service knows of.
         // Where the address names nothing they are shown the site's featured
@@ -3605,17 +3606,15 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
             if (!older) {
                 setRefreshes(count => count + 1);
             }
-            if (!author && !visitor && timelineShown.current) {
-                if (older) {
-                    try {
-                        keepSeen(SEEN_TIMELINE + me.did, page.publications);
-                    }
-                    catch {
-                        // Without storage, nothing on the timeline is marked new.
-                    }
+            if (!author && !visitor && !older) {
+                unmarked.current = { posts: page.publications, full: (page.read ?? page.publications.length) >= TIMELINE_PAGE };
+            }
+            else if (!author && !visitor) {
+                try {
+                    keepSeen(SEEN_TIMELINE + me.did, page.publications);
                 }
-                else {
-                    setFresh(seeTimeline(me.did, page.publications, (page.read ?? page.publications.length) >= TIMELINE_PAGE));
+                catch {
+                    // Without storage, nothing on the timeline is marked new.
                 }
             }
             setFetched((older?.from ?? 0) + (page.read ?? page.publications.length));
@@ -3646,12 +3645,21 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
         return () => { reads.current += 1; };
     }, [loadTimeline]);
 
-    // The "New" markers last until the user leaves the timeline.
-    useEffect(() => {
+    // A first page is marked when the home timeline is first on screen with
+    // it, which may be after it was read under another view. The "New"
+    // markers last until the user leaves the timeline. A layout effect, so
+    // that the page is never painted without its markers.
+    const onTimeline = !visitor && !author && !guide && !open && !notifying && !arriving;
+
+    useLayoutEffect(() => {
         if (!onTimeline) {
             setFresh(NOTHING_NEW);
         }
-    }, [onTimeline]);
+        else if (unmarked.current) {
+            setFresh(seeTimeline(me.did, unmarked.current.posts, unmarked.current.full));
+            unmarked.current = null;
+        }
+    }, [onTimeline, refreshes, me.did]);
 
     // What is shown has an address, which is kept as the reader goes from one
     // thing to another, so that the address bar always holds a link to what is
@@ -3815,9 +3823,6 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
             const now = shown.current;
 
             if (to !== now.author || listed !== now.listing) {
-                // A read of the list being replaced is dropped, so that it is
-                // neither shown nor marked seen.
-                reads.current += 1;
                 setTimeline(null);
                 setFetched(0);
                 setTotal(0);

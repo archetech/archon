@@ -139,8 +139,9 @@ user's own posts don't count, and posts waiting to be anchored are not in the
 indexer's page, so they don't either. If the first page is full (50) and every
 post on it by someone else is unseen, it shows "50+ new". After the count is
 worked out, every post on the page is added to the set; posts loaded with
-"Older" are added too. A page read while another page is shown over the
-timeline (a post, the notifications page) is not added. On the first visit in
+"Older" are added too. A page fetched while another page is shown over the
+timeline (a post, the notifications page) is counted and added when the user
+comes back to the timeline. On the first visit in
 a browser, when no set is stored yet, nothing is marked new and the set is
 just filled. Author pages and the visitor's featured list have no count.
 
