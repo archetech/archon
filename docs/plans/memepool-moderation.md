@@ -105,7 +105,10 @@ An operator can stop their site from showing or publishing for listed DIDs.
     post's author, so an operator blocks an image by listing the image's DID.
     `/avatars/:did` serves the image an identity's document names, so it checks
     that image's DID as well as the identity's.
-- Link previews come from the indexer, so a blocked publication gets none.
+- A publication's link preview comes from the indexer, so a blocked publication
+  gets none. An author page's preview does not: the service reads the author's
+  name itself. For a listed author it writes the page head without the name, as
+  it does for an author it cannot resolve.
 
 What this does not do, by design:
 
@@ -173,7 +176,8 @@ is a labeller that some site or user trusts, so it can wait until one exists.
   view, that a blocked reply leaves a placeholder with the replies under it in
   place, that removing a DID from the list restores its content,
   and that a rebuilt index matches a running one with lists applied. Service
-  tests for the 403 and the 404s, including a listed image named as an avatar.
+  tests for the 403 and the 404s, including a listed image named as an avatar,
+  and for the head of a listed author's page and its sub-pages.
   A sync test that a failed read of a list is retried. A sync test that a change to the group is
   picked up.
 - Labels: index tests that only the named labellers' word tags are returned, on
