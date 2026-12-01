@@ -4875,8 +4875,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
                 {guide ? <WalletGuide /> : nowhere ? null : open ? (
                     <>
+                        {/* Keyed by the publication, so that one post's boosts are never shown under another. */}
                         {listingBoosts && (
-                            <BoostList api={api} me={me} target={open} shown={listingBoosts.shown} version={listingBoosts.version} onBack={() => setBoostsOf(null)} />
+                            <BoostList key={open.did} api={api} me={me} target={open} shown={listingBoosts.shown} version={listingBoosts.version} onBack={() => setBoostsOf(null)} />
                         )}
                         {/* The thread is hidden, not unmounted, while the list of boosts is shown,
                             so that what the user was writing in it is kept. */}
