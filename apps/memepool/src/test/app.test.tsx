@@ -2390,7 +2390,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
         await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:2'));
-        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source']);
+        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Mute']);
     });
 
     it('opens a reply from the thread it is in, and what a reply answers from the card above it', async () => {
@@ -2410,6 +2410,157 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await waitFor(() => expect(api.thread).toHaveBeenCalledWith(REPLY));
         await waitFor(() => expect(window.location.pathname).toBe(`/p/${REPLY}`));
+    });
+});
+
+describe('muting an author', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    const MUTED_KEY = `memepool.muted.${ALICE}`;
+    const both = () => [post('did:cid:1', ALICE, 'From Alice.'), post('did:cid:2', BOB, 'From Bob.')];
+    const authorButton = (text: string) => within(screen.getByText(text).closest('article')!).getByRole('button', { name: /did:cid/ });
+    const stored = () => JSON.parse(localStorage.getItem(MUTED_KEY) ?? 'null');
+
+    it('hides a followed author\'s posts from the timeline at once when they are muted on their page, and after a reload', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: both() });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('From Bob.');
+        await user.click(authorButton('From Bob.'));
+        await user.click(await screen.findByRole('button', { name: 'Mute' }));
+
+        expect(stored()).toStrictEqual([BOB]);
+        // The author's own page still shows their posts, with the way to unmute them.
+        expect(screen.getByRole('button', { name: 'Unmute' })).toBeTruthy();
+        expect(screen.getByText('From Bob.')).toBeTruthy();
+        // Muting does not unfollow.
+        expect(screen.getByRole('button', { name: 'Unfollow' })).toBeTruthy();
+
+        await user.click(screen.getByRole('button', { name: 'Back to your timeline' }));
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(screen.queryByText('From Bob.')).toBeNull();
+        cleanup();
+
+        render(<App api={api} />);
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(screen.queryByText('From Bob.')).toBeNull();
+    });
+
+    it('lists the muted authors on the user\'s own page, where each can be unmuted at once', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        localStorage.setItem(MUTED_KEY, JSON.stringify([BOB, 42, CAROL]));
+        const { api } = services({ me: granted, timeline: both() });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('From Alice.');
+        expect(screen.queryByText('From Bob.')).toBeNull();
+        // There is no list of muted authors on the timeline.
+        expect(screen.queryByRole('heading', { name: 'Muted' })).toBeNull();
+        await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
+
+        const list = (await screen.findByRole('heading', { name: 'Muted' })).closest('section') as HTMLElement;
+        expect(within(list).getAllByRole('button', { name: 'Unmute' })).toHaveLength(2);
+        await user.click(within(list).getAllByRole('button', { name: 'Unmute' })[0]);
+        expect(stored()).toStrictEqual([CAROL]);
+        expect(within(list).getAllByRole('button', { name: 'Unmute' })).toHaveLength(1);
+
+        await user.click(screen.getByRole('button', { name: 'Back to your timeline' }));
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+    });
+
+    it('offers Mute and Unmute in the menu of an open post, and not for the user\'s own post', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: both() });
+        state.known['did:cid:1'] = both()[0];
+        state.known['did:cid:2'] = both()[1];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('From Bob.')).closest('article')!);
+        await choose(user, 'Mute');
+        expect(stored()).toStrictEqual([BOB]);
+        expect(await offered(user)).toContain('Unmute');
+        await choose(user, 'Unmute');
+        expect(stored()).toStrictEqual([]);
+
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+        await user.click((await screen.findByText('From Alice.')).closest('article')!);
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:1'));
+        const names = await offered(user);
+        expect(names).not.toContain('Mute');
+        expect(names).not.toContain('Unmute');
+    });
+
+    it('offers a visitor no way to mute', async () => {
+        const { api, state } = services({ timeline: both() });
+        state.known['did:cid:2'] = both()[1];
+        window.history.replaceState(null, '', '/p/did:cid:2');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('From Bob.');
+        const names = await offered(user);
+        expect(names).not.toContain('Mute');
+        cleanup();
+
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        await screen.findByText('From Bob.');
+        expect(screen.queryByRole('button', { name: 'Mute' })).toBeNull();
+    });
+
+    it('collapses a muted author\'s reply in a thread to one line that Show reveals, and keeps the replies under it in place', async () => {
+        localStorage.setItem(MUTED_KEY, JSON.stringify([BOB]));
+        const root = post('did:cid:1', ALICE, 'What Alice asked.');
+        const reply = (did: string, author: string, text: string, target: string): Publication => ({
+            ...post(did, author, text), memeplex: { kind: 'reply', author, text, target, targetVersion: `op-${target}` },
+        });
+        const { api, state } = services({ me: granted, timeline: [root] });
+        state.known['did:cid:1'] = root;
+        vi.mocked(api.thread).mockResolvedValue([
+            { publication: reply('did:cid:r1', BOB, 'What Bob answered.', 'did:cid:1'), depth: 1 },
+            { publication: reply('did:cid:r2', CAROL, 'What Carol said to Bob.', 'did:cid:r1'), depth: 2 },
+        ]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        expect(await screen.findByText('What Carol said to Bob.')).toBeTruthy();
+        expect(screen.getByText('Reply from an author you muted')).toBeTruthy();
+        expect(screen.queryByText('What Bob answered.')).toBeNull();
+        // The collapsed reply keeps its place above the reply to it.
+        const line = screen.getByText('Reply from an author you muted');
+        expect(line.compareDocumentPosition(screen.getByText('What Carol said to Bob.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        await user.click(screen.getByRole('button', { name: 'Show' }));
+        expect(screen.getByText('What Bob answered.')).toBeTruthy();
+        expect(screen.queryByText('Reply from an author you muted')).toBeNull();
+    });
+
+    it('collapses a boost and a quote of a muted author\'s post by a followed author, with Show', async () => {
+        const QUOTE = 'did:cid:bagaaieraquotequotequotequotequotequotequotequotequotequote';
+        const carols = { ...post(QUOTE, CAROL, 'What Carol wrote.'), versions: [{ opid: 'bafyquote', type: 'create' as const, outcome: 'attributed' as const }] };
+        const boost = post('did:cid:b', BOB, '', { memeplex: { kind: 'post', author: BOB, target: QUOTE, targetVersion: 'bafyquote' } });
+        const quote = post('did:cid:q', BOB, `Bob on Carol:\n\n![it](${QUOTE}?versionId=bafyquote)`);
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        localStorage.setItem(MUTED_KEY, JSON.stringify([CAROL]));
+        const { api, state } = services({ me: granted, timeline: [boost, quote] });
+        state.known[QUOTE] = carols;
+        state.revisions[`${QUOTE} bafyquote`] = carols;
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Bob on Carol:')).toBeTruthy();
+        await waitFor(() => expect(screen.getAllByText('Post from an author you muted')).toHaveLength(2));
+        expect(screen.queryByText('What Carol wrote.')).toBeNull();
+        // Bob's boost and quote stay listed: only Carol's post is collapsed.
+        expect(document.querySelectorAll('article.post')).toHaveLength(2);
+
+        await user.click(screen.getAllByRole('button', { name: 'Show' })[0]);
+        expect(screen.getAllByText('What Carol wrote.')).toHaveLength(1);
+        expect(screen.getAllByText('Post from an author you muted')).toHaveLength(1);
     });
 });
 
@@ -7275,6 +7426,19 @@ describe('notifications', () => {
         await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (49)'));
     });
 
+    it('leaves a muted author\'s entries out of the page and out of the unread count', async () => {
+        localStorage.setItem(`memepool.muted.${ALICE}`, JSON.stringify([BOB]));
+        const { api } = setup([reply('did:cid:r1', BOB, 4), like('did:cid:l1', BOB, 3), like('did:cid:l2', CAROL, 2), reply('did:cid:r2', CAROL, 1)]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        // Carol's like and reply; Bob's reply and his like in the group are left out.
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (2)'));
+        await user.click(await headerLink());
+        await waitFor(() => expect(notices()).toHaveLength(2));
+        expect(notices().flatMap(who)).toStrictEqual(['Carol', 'Carol']);
+    });
+
     it('marks entries seen when the page is opened, keeps their markers while it is open, and keeps them seen after a reload', async () => {
         const activity = [reply('did:cid:r1', BOB, 3), like('did:cid:l1', BOB, 2), like('did:cid:l2', CAROL, 1)];
         const { api } = setup(activity);
@@ -7539,6 +7703,16 @@ describe('new posts on the timeline', () => {
         expect(marked()).toStrictEqual([['Post b3.', 'New'], ['Post c2.', 'New']]);
         expect(await screen.findByText('Still waiting.')).toBeTruthy();
         expect(storedSeen()!.seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:a2', 'did:cid:b1', 'did:cid:b3', 'did:cid:c2']);
+    });
+
+    it('does not count a new post by a muted author', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        localStorage.setItem(`memepool.muted.${ALICE}`, JSON.stringify([BOB]));
+        const { api } = setup([at('did:cid:b3', BOB, 4), at('did:cid:c2', CAROL, 2), at('did:cid:b1', BOB, 1)]);
+        render(<App api={api} />);
+
+        expect(await heading()).toBe('Timeline (1 new)');
+        expect(marked()).toStrictEqual([['Post c2.', 'New']]);
     });
 
     it('shows no count or markers after a refresh, after coming back from a post, or after a reload', async () => {

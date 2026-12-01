@@ -191,6 +191,55 @@ function readFollows(): string[] {
     }
 }
 
+// The authors a user muted, stored per user as a JSON list of DIDs. Nothing is
+// published and the service is not told.
+const MUTED = 'memepool.muted.';
+
+// Malformed or unreadable storage is read as nobody muted.
+function readMuted(reader: string): string[] {
+    if (!reader) {
+        return [];
+    }
+    try {
+        const stored = JSON.parse(localStorage.getItem(MUTED + reader) ?? '[]');
+
+        return Array.isArray(stored) ? stored.filter((each): each is string => typeof each === 'string') : [];
+    }
+    catch {
+        return [];
+    }
+}
+
+// `muted` is the user's whole muted list. `hidden` is the authors whose content
+// is collapsed or left out on the page shown: all of them, except the author
+// whose own page is shown. `mute` is undefined for a visitor, who mutes nobody.
+interface Muting {
+    me: string;
+    muted: ReadonlySet<string>;
+    hidden: ReadonlySet<string>;
+    mute?: (did: string, on: boolean) => void;
+}
+
+const Muted = createContext<Muting>({ me: '', muted: new Set(), hidden: new Set() });
+
+// Content by a muted author, collapsed to one line with a Show button. Show
+// lasts as long as this component is mounted.
+function Collapsed({ author, what, children }: { author?: string; what: string; children: ReactNode }) {
+    const { hidden } = useContext(Muted);
+    const [showing, setShowing] = useState(false);
+
+    if (showing || !author || !hidden.has(author)) {
+        return <>{children}</>;
+    }
+
+    return (
+        <p className="muted note collapsed">
+            <span>{what} from an author you muted</span>{' '}
+            <button className="quiet" onClick={() => setShowing(true)}>Show</button>
+        </p>
+    );
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const when = (publication: Publication) => {
@@ -785,12 +834,12 @@ const IMAGE_BYTES = 10_000_000;
 
 // What a reader's pages are given to go by: the way to an author's posts, the
 // way to open a publication, how an embed is shown, and what of the reader's
-// responses waits.
-function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, children }: {
+// responses waits, and who the reader muted.
+function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, muting, children }: {
     visit: (did: string) => void; open: (publication: Publication) => void; gone: () => number; embedding: Embedding;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
-    upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; children: ReactNode;
+    upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; muting: Muting; children: ReactNode;
 }) {
     return (
         <Visits.Provider value={visit}>
@@ -798,7 +847,9 @@ function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, c
                 <Uploads.Provider value={upload}>
                     <Goings.Provider value={gone}>
                         <Withdrawn.Provider value={withdrawals}>
-                            <Pendings.Provider value={responding}><Embeds.Provider value={embedding}>{children}</Embeds.Provider></Pendings.Provider>
+                            <Pendings.Provider value={responding}>
+                                <Embeds.Provider value={embedding}><Muted.Provider value={muting}>{children}</Muted.Provider></Embeds.Provider>
+                            </Pendings.Provider>
                         </Withdrawn.Provider>
                     </Goings.Provider>
                 </Uploads.Provider>
@@ -848,29 +899,31 @@ function Quoted({ publication }: { publication: Publication }) {
     // A click on the card is the card's: it opens what the card shows where
     // that can be opened, and never what the card is in.
     return (
-        <div
-            className={opens ? 'quoted opens' : 'quoted'}
-            onClick={event => {
-                if (onItself(event)) {
-                    event.stopPropagation();
-                    if (opens && !opening) {
-                        open();
+        <Collapsed author={object.author} what="Post">
+            <div
+                className={opens ? 'quoted opens' : 'quoted'}
+                onClick={event => {
+                    if (onItself(event)) {
+                        event.stopPropagation();
+                        if (opens && !opening) {
+                            open();
+                        }
                     }
-                }
-            }}
-        >
-            <header>
-                <Identity did={object.author} />
-                {/* The time is the link to what is shown, which the keyboard and a new tab open it by. */}
-                {opens
-                    ? <a className="when" href={pathOf({ publication: publication.did! })} title="Link to this"><time title={anchoredWhen(publication)}>{when(publication)}</time></a>
-                    : <time title={anchoredWhen(publication)}>{when(publication)}</time>}
-            </header>
-            <Titled object={object} />
-            <Body object={object} embeds={false} />
-            {withdrawn && <p className="muted note">Its author has since withdrawn this.</p>}
-            {unopened && <p role="alert" className="error">It cannot be opened as it is. Refresh, and try once more.</p>}
-        </div>
+                }}
+            >
+                <header>
+                    <Identity did={object.author} />
+                    {/* The time is the link to what is shown, which the keyboard and a new tab open it by. */}
+                    {opens
+                        ? <a className="when" href={pathOf({ publication: publication.did! })} title="Link to this"><time title={anchoredWhen(publication)}>{when(publication)}</time></a>
+                        : <time title={anchoredWhen(publication)}>{when(publication)}</time>}
+                </header>
+                <Titled object={object} />
+                <Body object={object} embeds={false} />
+                {withdrawn && <p className="muted note">Its author has since withdrawn this.</p>}
+                {unopened && <p role="alert" className="error">It cannot be opened as it is. Refresh, and try once more.</p>}
+            </div>
+        </Collapsed>
     );
 }
 
@@ -996,15 +1049,17 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
                 </p>
             )}
             {shown && (
-                <div className="original">
-                    <header>
-                        <Identity did={shown.memeplex!.author} />
-                        <a className="when" href={pathOf({ publication: address })} title="Link to this"><time title={anchoredWhen(shown)}>{when(shown)}</time></a>
-                    </header>
-                    <Titled object={shown.memeplex!} />
-                    <Body object={shown.memeplex!} />
-                    {withdrawn && <p className="muted note">Its author has since withdrawn this post.</p>}
-                </div>
+                <Collapsed author={shown.memeplex!.author} what="Post">
+                    <div className="original">
+                        <header>
+                            <Identity did={shown.memeplex!.author} />
+                            <a className="when" href={pathOf({ publication: address })} title="Link to this"><time title={anchoredWhen(shown)}>{when(shown)}</time></a>
+                        </header>
+                        <Titled object={shown.memeplex!} />
+                        <Body object={shown.memeplex!} />
+                        {withdrawn && <p className="muted note">Its author has since withdrawn this post.</p>}
+                    </div>
+                </Collapsed>
             )}
             {unopened && <p role="alert" className="error">The post cannot be opened as it is. Refresh, and try once more.</p>}
             {onWithdraw && <footer><button className="quiet" onClick={onWithdraw}>Undo boost</button></footer>}
@@ -1104,6 +1159,7 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     const object = publication.memeplex;
     // Whether the post's text is shown as its author wrote it, where it has one.
     const [source, setSource] = useState(false);
+    const muting = useContext(Muted);
 
     if (publication.state === 'withdrawn' || !object) {
         return <article className="post muted">Withdrawn</article>;
@@ -1131,6 +1187,9 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
             : []),
         { label: 'Copy DID', act: copying(publication.did, `Could not copy. The DID is ${publication.did}`) },
         ...(written ? [{ label: source ? 'Hide source' : 'View source', act: () => setSource(!source) }] : []),
+        ...(muting.mute && object.author !== muting.me
+            ? [{ label: muting.muted.has(object.author) ? 'Unmute' : 'Mute', act: () => muting.mute!(object.author, !muting.muted.has(object.author)) }]
+            : []),
     ] : null;
 
     return (
@@ -2947,13 +3006,15 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                             <button className="quiet" onClick={() => see(each.publication.memeplex?.targetVersion === latest ? null : String(each.publication.memeplex?.targetVersion))}>See that version</button>
                         </p>
                     )}
-                    <Post
-                        publication={taken.dids.has(each.publication.did ?? '')
-                            ? { ...each.publication, state: 'withdrawn' }
-                            : answers[each.publication.did ?? ''] ? { ...each.publication, memeplex: answers[each.publication.did ?? ''] } : each.publication}
-                        waiting={Boolean(answers[each.publication.did ?? ''])}
-                        onOpen={open && each.publication.did ? () => open(each.publication) : undefined}
-                    />
+                    <Collapsed author={each.publication.memeplex?.author} what="Reply">
+                        <Post
+                            publication={taken.dids.has(each.publication.did ?? '')
+                                ? { ...each.publication, state: 'withdrawn' }
+                                : answers[each.publication.did ?? ''] ? { ...each.publication, memeplex: answers[each.publication.did ?? ''] } : each.publication}
+                            waiting={Boolean(answers[each.publication.did ?? ''])}
+                            onOpen={open && each.publication.did ? () => open(each.publication) : undefined}
+                        />
+                    </Collapsed>
                 </div>
             ))}
             <div hidden={Boolean(looking)}>
@@ -3470,6 +3531,7 @@ function Notifications({ api, me, seen, onShown, onBack }: {
     api: Api; me: Me; seen: Seen; onShown: (entries: Publication[], first: boolean) => void; onBack: () => void;
 }) {
     const read = useContext(Publications);
+    const { muted } = useContext(Muted);
     const [entries, setEntries] = useState<Publication[] | null>(null);
     const [fetched, setFetched] = useState(0);
     const [total, setTotal] = useState(0);
@@ -3537,7 +3599,7 @@ function Notifications({ api, me, seen, onShown, onBack }: {
         return () => { loads.current += 1; };
     }, [load]);
 
-    const notices = useMemo(() => noticesOf(entries ?? []), [entries]);
+    const notices = useMemo(() => noticesOf((entries ?? []).filter(each => !muted.has(each.memeplex?.author ?? ''))), [entries, muted]);
 
     return (
         <section>
@@ -3594,6 +3656,22 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     });
     const [notified, setNotified] = useState(0);
     const [follows, setFollows] = useState<string[]>(readFollows);
+    const [muted, setMuted] = useState<string[]>(() => readMuted(me.did));
+    // Each change is applied to what is stored, which another page may have changed.
+    const mute = useCallback((did: string, on: boolean) => {
+        const changing = (all: string[]) => (on ? (all.includes(did) ? all : [...all, did]) : all.filter(each => each !== did));
+
+        try {
+            const next = changing(readMuted(me.did));
+
+            localStorage.setItem(MUTED + me.did, JSON.stringify(next));
+            setMuted(next);
+        }
+        catch {
+            // Without storage, the change lasts until the page is left.
+            setMuted(current => changing(current));
+        }
+    }, [me.did]);
     const [timeline, setTimeline] = useState<Publication[] | null>(null);
     // How many publications the indexer has given, which is where its next page
     // starts, and how many it has in all. Neither is the number shown: a
@@ -3842,7 +3920,11 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
         };
     }, [api, me.did, visitor]);
 
-    const unread = useMemo(() => unreadCount(firstPage, seen), [firstPage, seen]);
+    // A muted author's activity is not counted.
+    const unread = useMemo(
+        () => unreadCount(firstPage.filter(each => !muted.includes(each.memeplex?.author ?? '')), seen),
+        [firstPage, seen, muted],
+    );
 
     // Before anything else can happen: were it left for later, the reader
     // going back in between would have the address of what was shown put
@@ -4061,9 +4143,23 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     const pending = author
         ? (author !== me.did ? [] : waiting.filter(each => belongs(each) === listing))
         : waiting.filter(each => !each.target);
+    // A muted author's content is hidden everywhere except on that author's
+    // own page, which the reader went to on purpose.
+    const muting = useMemo<Muting>(() => ({
+        me: me.did,
+        muted: new Set(muted),
+        hidden: new Set(author && !open && !notifying ? muted.filter(did => did !== author) : muted),
+        mute: visitor ? undefined : mute,
+    }), [me.did, muted, author, open, notifying, visitor, mute]);
     // What the list shows of what the indexer gave: none of what the reader has
-    // withdrawn, which the indexer shows until that is anchored.
-    const listed = timeline?.filter(each => !withdrawals.dids.has(each.did ?? '') && !undoing.has(each.did ?? ''));
+    // withdrawn, which the indexer shows until that is anchored, and no post by
+    // a muted author, though the reader follows them.
+    const listed = timeline?.filter(each => !withdrawals.dids.has(each.did ?? '') && !undoing.has(each.did ?? '')
+        && !muting.hidden.has(each.memeplex?.author ?? ''));
+    // The count in the Timeline heading covers only the new posts that are
+    // listed, so a muted author's post is not announced above a list without it.
+    const listedFresh = listed?.filter(each => fresh.dids.has(each.did ?? '')).length ?? 0;
+    const freshCount = listedFresh === fresh.dids.size ? fresh.count : listedFresh ? String(listedFresh) : '';
     // The reader's boosts that wait to be anchored, which are kept with their
     // other responses, and are among the reader's posts until the indexer lists them.
     const boosting = pendings.filter(each => each.boost && !each.withdrawn);
@@ -4167,6 +4263,9 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
             }
             if (event.key === SEEN + me.did) {
                 setSeen(readSeen(me.did));
+            }
+            if (event.key === MUTED + me.did) {
+                setMuted(readMuted(me.did));
             }
             if (event.key === WITHDRAWN + me.did) {
                 const stored = new Set(readWithdrawn(me.did));
@@ -4367,7 +4466,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     const nowhere = visitor && !open && (!author || notifying) && !guide;
 
     return (
-        <Ways visit={visit} open={setOpen} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined}>
+        <Ways visit={visit} open={setOpen} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} muting={muting}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -4451,6 +4550,9 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                                     {!visitor && author !== me.did && (follows.includes(author)
                                         ? <button className="quiet" onClick={() => unfollow(author)}>Unfollow</button>
                                         : <button className="quiet" onClick={() => follow(author)}>Follow</button>)}
+                                    {!visitor && author !== me.did && (
+                                        <button className="quiet" onClick={() => mute(author, !muted.includes(author))}>{muted.includes(author) ? 'Unmute' : 'Mute'}</button>
+                                    )}
                                     <Copy text={linkTo({ author, list: listing })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ author, list: listing })}`} />
                                     <Copy text={author} label="Copy DID" unable={`Could not copy. The DID is ${author}`} />
                                 </p>
@@ -4498,7 +4600,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                         )}
 
                         <section id={author ? 'author-list' : undefined} role={author ? 'tabpanel' : undefined} aria-label={author ? HEADINGS[listing] : undefined}>
-                            <h2>{author ? HEADINGS[listing] : fresh.count ? `Timeline (${fresh.count} new)` : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
+                            <h2>{author ? HEADINGS[listing] : freshCount ? `Timeline (${freshCount} new)` : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
                             {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
                             {timeline === null && <p className="muted">Loading…</p>}
@@ -4529,6 +4631,19 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                                 <button className="quiet" onClick={() => loadTimeline({ shown: timeline, from: fetched })}>Older</button>
                             )}
                         </section>
+
+                        {!visitor && author === me.did && muted.length > 0 && (
+                            <section className="card">
+                                <h2>Muted</h2>
+                                <p className="muted">Kept in this browser and published nowhere.</p>
+                                {muted.map(did => (
+                                    <p key={did}>
+                                        <Identity did={did} />{' '}
+                                        <button className="quiet" onClick={() => mute(did, false)}>Unmute</button>
+                                    </p>
+                                ))}
+                            </section>
+                        )}
 
                         {!author && <section className="card">
                             <h2>Following</h2>
