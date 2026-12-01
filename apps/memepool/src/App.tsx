@@ -3127,9 +3127,6 @@ function happenedOf(entry: Publication): { happened: Happened; target?: string; 
     if (object.kind === 'tag' && typeof object.tag === 'string') {
         const tag = object.tag;
 
-        if (tag === 'coauthor') {
-            return { happened: 'confirmed', target };
-        }
         if (tag === LIKE) {
             return { happened: 'liked', target };
         }
@@ -3155,7 +3152,9 @@ function noticesOf(entries: Publication[]): Notice[] {
         if (!what || !entry.did) {
             continue;
         }
-        if (!GROUPED.has(what.happened)) {
+        // A coauthor tag is shown on its own, since it may turn out to be a
+        // confirmation once its target is read (see NoticeItem).
+        if (!GROUPED.has(what.happened) || what.tag === 'coauthor') {
             notices.push({ key: entry.did, ...what, members: [entry] });
             continue;
         }
@@ -3261,6 +3260,26 @@ function NoticeItem({ notice, unread, targetOf }: {
     const opensEntry = ['reviewed', 'replied', 'quoted', 'listed'].includes(notice.happened);
     const opensDid = opensEntry || !notice.target ? newest.did! : notice.target;
     const target = notice.target ? <TargetName read={targetOf(notice.target)} /> : null;
+    // A coauthor tag is a confirmation only on the user's paper that lists
+    // the tagger in its authors. Until the paper is read it is an ordinary tag.
+    const [confirmed, setConfirmed] = useState(false);
+
+    useEffect(() => {
+        let current = true;
+
+        if (notice.tag === 'coauthor' && notice.target) {
+            targetOf(notice.target).then(({ publication }) => {
+                const paper = publication?.state === 'published' ? publication.memeplex : undefined;
+                const listed = paper?.kind === 'paper' && Array.isArray(paper.authors) && paper.authors.includes(newest.memeplex!.author);
+
+                if (current) {
+                    setConfirmed(listed);
+                }
+            });
+        }
+
+        return () => { current = false; };
+    }, [notice.tag, notice.target, targetOf, newest]);
 
     const open = async () => {
         setUnopened(false);
@@ -3295,7 +3314,7 @@ function NoticeItem({ notice, unread, targetOf }: {
         'thumbs-down': <>gave {target} a thumbs down</>,
         tagged: <>tagged {target} <span className="tag">{notice.tag}</span></>,
         listed: <>listed you as a coauthor of <q className="target">{snippetOf(newest) ?? 'a paper'}</q></>,
-    }[notice.happened];
+    }[confirmed ? 'confirmed' : notice.happened];
     const hasText = ['reviewed', 'replied', 'quoted'].includes(notice.happened);
 
     return (
@@ -3309,7 +3328,9 @@ function NoticeItem({ notice, unread, targetOf }: {
                     <Who members={notice.members} />
                     <span>{sentence}</span>
                 </p>
-                <a className="when" href={pathOf({ publication: opensDid })} title="Link to this"><time title={anchoredWhen(newest)}>{when(newest)}</time></a>
+                {!opensEntry && withdrawn.dids.has(opensDid)
+                    ? <time title={anchoredWhen(newest)}>{when(newest)}</time>
+                    : <a className="when" href={pathOf({ publication: opensDid })} title="Link to this"><time title={anchoredWhen(newest)}>{when(newest)}</time></a>}
             </header>
             {hasText && <div className="excerpt"><Body object={object} embeds={false} /></div>}
             {unopened && <p role="alert" className="error">This can't be opened. It may have been withdrawn.</p>}
@@ -3722,7 +3743,9 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
         if (route && 'notifications' in route) {
             setArriving(false);
             setGuide(false);
-            setOpen(null);
+            // Clears any author page, so the timeline underneath is the user's
+            // own, or the featured authors for a visitor.
+            list(null, 'posts');
             setNotifying(true);
             return;
         }
@@ -4183,7 +4206,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     // A visitor whose address names nothing has nothing to read, and signs in.
     // The sign-in is at one place in the page wherever the visitor goes, so
     // that one under way is not put away by going somewhere else.
-    const nowhere = visitor && !open && !author && !guide;
+    const nowhere = visitor && !open && (!author || notifying) && !guide;
 
     return (
         <Ways visit={visit} open={setOpen} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined}>

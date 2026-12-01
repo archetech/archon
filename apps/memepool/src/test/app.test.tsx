@@ -6818,7 +6818,7 @@ describe('notifications', () => {
         made.state.activity = activity;
         made.state.known[MINE] = post(MINE, ALICE, TEXT);
         made.state.known[OTHER] = post(OTHER, ALICE, 'Another post.');
-        made.state.known[PAPER] = { ...post(PAPER, ALICE, ''), memeplex: { kind: 'paper', author: ALICE, title: 'On grouping', summary: 'About grouping.' } };
+        made.state.known[PAPER] = { ...post(PAPER, ALICE, ''), memeplex: { kind: 'paper', author: ALICE, title: 'On grouping', summary: 'About grouping.', authors: [ALICE, CAROL] } };
         made.state.people = { [BOB]: { name: 'Bob' }, [CAROL]: { name: 'Carol' }, [DAN]: { name: 'Dan' } };
 
         return made;
@@ -7013,6 +7013,81 @@ describe('notifications', () => {
         expect((await screen.findByRole('alert')).textContent).toBe('This can\'t be opened. It may have been withdrawn.');
         expect(window.location.pathname).toBe('/notifications');
     });
+
+    it('shows a coauthor tag as a confirmation only on the user\'s paper that lists the tagger', async () => {
+        const { api } = setup([
+            entry('did:cid:c3', CAROL, { kind: 'tag', target: PAPER, tag: 'coauthor' }, 3),
+            entry('did:cid:c2', DAN, { kind: 'tag', target: PAPER, tag: 'coauthor' }, 2),
+            entry('did:cid:c1', BOB, { kind: 'tag', target: MINE, tag: 'coauthor' }, 1),
+        ]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices().map(said)).toStrictEqual([
+            'confirmed they are a coauthor of On grouping',
+            'tagged On grouping coauthor',
+            `tagged ${SHORT} coauthor`,
+        ]));
+    });
+
+    it('shows a coauthor tag as an ordinary tag while the paper it is on is being read', async () => {
+        const { api } = setup([entry('did:cid:c1', CAROL, { kind: 'tag', target: PAPER, tag: 'coauthor' }, 1)]);
+        vi.mocked(api.publication).mockImplementation(() => new Promise(() => undefined));
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices().map(said)).toStrictEqual(['tagged your post coauthor']));
+    });
+
+    it('shows the time of a reaction as plain text when the user has withdrawn the post', async () => {
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify([MINE]));
+        const { api } = setup([like('did:cid:like', BOB, 1)]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices()).toHaveLength(1));
+        expect(notices()[0].querySelector('a.when')).toBeNull();
+        expect(notices()[0].querySelector('time')!.textContent).toBe(new Date(minute(1)).toLocaleString());
+    });
+
+    it('never shows or fetches notifications for a visitor who goes back to the address after signing out', async () => {
+        const featured = document.createElement('meta');
+
+        featured.name = 'memepool:featured';
+        featured.content = DAN;
+        document.head.append(featured);
+        try {
+            await visitorGoesBack();
+        }
+        finally {
+            featured.remove();
+        }
+    });
+
+    const visitorGoesBack = async () => {
+        const { api, state } = setup([reply('did:cid:reply', BOB, 1)]);
+        state.timeline = [post('did:cid:frombob', BOB, 'From Bob.'), post('did:cid:fromdan', DAN, 'From Dan.')];
+        atNotifications();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(notices()).toHaveLength(1));
+        await user.click(notices()[0].querySelector('.identity.visit')!);
+        await waitFor(() => expect(window.location.pathname).toBe(`/a/${BOB}`));
+        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        await screen.findByRole('button', { name: 'Sign in' });
+
+        window.history.pushState(null, '', '/notifications');
+        fireEvent(window, new PopStateEvent('popstate'));
+
+        expect(await screen.findByRole('button', { name: 'Sign in with your wallet' })).toBeTruthy();
+        expect(screen.queryByRole('heading', { name: 'Notifications' })).toBeNull();
+        expect(screen.queryByRole('link', { name: /^Notifications/ })).toBeNull();
+        expect(vi.mocked(api.activity).mock.calls.every(([author]) => author === ALICE)).toBe(true);
+        // The landing view lists the site's featured authors, not the author page that was open.
+        expect(await screen.findByText('From Dan.')).toBeTruthy();
+        expect(screen.queryByText('From Bob.')).toBeNull();
+    };
 
     it('loads older entries and groups them with what is already shown', async () => {
         const first = [
