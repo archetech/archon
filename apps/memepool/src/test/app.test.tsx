@@ -172,6 +172,7 @@ describe('signing in', () => {
     it('shows the challenge as a code and a link, and signs in when the user confirms who answered', async () => {
         const { api, state } = services();
         const login = vi.mocked(api.login);
+        state.people[ALICE] = { name: 'Alice A.' };
         render(<App api={api} pollMs={10} />);
         const user = userEvent.setup();
 
@@ -183,6 +184,10 @@ describe('signing in', () => {
         // A wallet answers, and the page says who before it goes on.
         login.mockResolvedValue({ answered: ALICE });
         expect(await screen.findByText(ALICE)).toBeTruthy();
+        // It is shown as an identity is, with its name, and not as a link away from the sign-in.
+        const shown = (await screen.findByText('Alice A.')).closest('.identity')!;
+        expect(shown.tagName).toBe('SPAN');
+        expect(shown.querySelector('.avatar')).toBeTruthy();
         expect(screen.getByText(/Anyone can answer a sign-in challenge/)).toBeTruthy();
         expect(screen.queryByRole('heading', { name: /Timeline/ })).toBeNull();
 

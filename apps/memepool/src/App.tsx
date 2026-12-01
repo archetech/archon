@@ -476,6 +476,9 @@ function SignIn({ api, onSignedIn, onStarted, pollMs }: {
             {asked && answered && (
                 <>
                     <p>A wallet answered as:</p>
+                    {/* Shown as an identity is elsewhere, but not as a link: following it would leave the sign-in. */}
+                    <p><Visits.Provider value={undefined}><Identity did={answered} /></Visits.Provider></p>
+                    {/* The name and address are claims, so the whole DID is shown for the user to check. */}
                     <p className="mono">{answered}</p>
                     <p>Anyone can answer a sign-in challenge. Continue only if this is your identity.</p>
                     <button onClick={() => finish({ confirm: answered })}>This is me</button>{' '}
