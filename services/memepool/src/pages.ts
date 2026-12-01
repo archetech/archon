@@ -275,11 +275,12 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
         res.type('html').send(html);
     };
 
-    const serve = (up: string, describe: (did: string, known: Previews) => Promise<Described | undefined>) => async (req: Request, res: Response) => {
+    // `also` names another parameter of the path that must have the shape of a DID too.
+    const serve = (up: string, describe: (did: string, known: Previews) => Promise<Described | undefined>, also?: string) => async (req: Request, res: Response) => {
         const did = String(req.params.did);
         let described: Described | undefined;
 
-        if (previews && isDid(did)) {
+        if (previews && isDid(did) && (!also || isDid(String(req.params[also])))) {
             // What cannot be read, or is not read in time, is a page that
             // says nothing of itself.
             const read = describe(did, previews).catch(() => undefined);
@@ -306,6 +307,8 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
         await page(res, './', headOf({ title: 'Notifications', line: NOTIFICATIONS, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
+    // The thread of a publication opened at one of its replies. The link is about the reply, so the head describes the reply.
+    router.get('/p/:root/r/:did', serve('../../../', (did, known) => publicationAt(did, site, known), 'root'));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known, blocked(did))));
     // An author's articles, papers and replies are each listed at an address of their own.
     router.get(['/a/:did/articles', '/a/:did/papers', '/a/:did/replies'], serve('../../', (did, known) => authorAt(did, site, known, blocked(did))));
