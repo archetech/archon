@@ -3330,6 +3330,23 @@ function BoostList({ api, me, target, shown, version, onBack }: {
         ? responses.boosts.filter(each => !withdrawn.dids.has(each.did ?? '')).sort((a, b) => time(b).localeCompare(time(a)))
         : [];
     const waits = new Set(here.filter(each => each.boost && !each.withdrawn).map(each => each.did));
+    // Opened by its address, the list has no thread to say what it showed. The
+    // user's own publication is then shown as their pending edit leaves it.
+    const [edit, setEdit] = useState<NonNullable<Publication['memeplex']> | undefined>(undefined);
+    const own = !shown && target.memeplex?.author === me.did;
+
+    useEffect(() => {
+        let current = true;
+
+        if (own) {
+            api.unanchored(target.did!).then(
+                last => { if (current) setEdit(awaited(target, last) ?? undefined); },
+                () => undefined,
+            );
+        }
+
+        return () => { current = false; };
+    }, [api, own, target]);
 
     useEffect(() => {
         let current = true;
@@ -3346,7 +3363,7 @@ function BoostList({ api, me, target, shown, version, onBack }: {
         <section className="boost-list">
             <button className="quiet" onClick={onBack}>Back</button>
             <h2>Boosts</h2>
-            <div className="embed card"><Quoted publication={shown ?? target} /></div>
+            <div className="embed card"><Quoted publication={shown ?? (own && edit ? { ...target, memeplex: edit } : target)} /></div>
             {version && <p className="muted note">Only boosts of the version you were viewing.</p>}
             {error && <p role="alert" className="error">{error}</p>}
             {!responses && !error && <p className="muted">Loading…</p>}

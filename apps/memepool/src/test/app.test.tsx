@@ -6460,6 +6460,23 @@ describe('the list of boosts', () => {
         expect(screen.queryByText('Withdrawn by me.')).toBeNull();
     });
 
+    it('shows the user\'s own post as their pending edit leaves it when the list is opened by its address', async () => {
+        const mine = post('did:cid:1', ALICE, 'As it was.');
+        const made = services({ me: granted, timeline: [mine] });
+
+        made.state.responses = { boosts: [boost('did:cid:b1', BOB, '2026-11-23T12:00:00Z')], tags: [] };
+        made.state.known['did:cid:1'] = mine;
+        made.state.unanchored['did:cid:1'] = { versionId: 'bafyedited', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        at('p/did:cid:1/boosts');
+        render(<App api={made.api} />);
+
+        await screen.findByRole('heading', { name: 'Boosts' });
+        // The card of the list itself: the thread is in the page too, out of sight.
+        const list = within(document.querySelector<HTMLElement>('.boost-list')!);
+        expect(await list.findByText('As I left it.')).toBeTruthy();
+        expect(list.queryByText('As it was.')).toBeNull();
+    });
+
     it('collapses a quote by a muted author, and Show reveals it', async () => {
         localStorage.setItem(`memepool.muted.${ALICE}`, JSON.stringify([CAROL]));
         const { user } = await opened([quote('did:cid:q1', CAROL, 'Worth reading.', '2026-11-24T12:00:00Z')]);
