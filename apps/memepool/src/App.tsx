@@ -2420,19 +2420,65 @@ function Respond({ api, me, grants, target, version, past = false }: {
         });
     };
 
+    // Whether the user can add or remove responses here.
+    const acting = Boolean(me.grant) && !past;
+    // The tags that have a badge. A badge is the control for its tag.
+    const shown = new Set(responses?.tags.map(each => each.tag));
+
     return (
         <div className="respond">
             {responses && (
-                <p className="muted">
-                    {responses.boosts.length} {responses.boosts.length === 1 ? 'boost' : 'boosts'}
-                    {responses.tags.map(each => (
-                        <span key={each.tag} className="tag" title={each.authors.join(', ')}> · {each.tag} {each.authors.length}</span>
-                    ))}
+                <p className="muted reactions">
+                    <span>{responses.boosts.length} {responses.boosts.length === 1 ? 'boost' : 'boosts'}</span>
+                    {responses.tags.map(each => {
+                        const mine = tagged(each.tag);
+                        const count = each.authors.length;
+                        const label = `${each.tag} ${count}`;
+                        const reaction = REACTIONS.find(known => known.tag === each.tag);
+                        const what = reaction?.what ?? `Your tag ${each.tag}`;
+                        const remove = reaction?.undo ?? `Remove tag ${each.tag}`;
+                        const add = reaction?.offer ?? `Add tag ${each.tag}`;
+
+                        // The user's own tag is removed by clicking its badge.
+                        if (acting && mine.length > 0) {
+                            return (
+                                <button
+                                    key={each.tag}
+                                    className="tag mine"
+                                    disabled={busy}
+                                    title={said(mine) || each.authors.join(', ')}
+                                    aria-label={`${remove}, ${count}`}
+                                    aria-pressed="true"
+                                    onClick={() => undo(mine, what, each.tag)}
+                                >
+                                    {label}
+                                </button>
+                            );
+                        }
+                        // Someone else's tag is added by clicking its badge.
+                        if (acting && may(me, 'memeplex:tag')) {
+                            return (
+                                <button
+                                    key={each.tag}
+                                    className="tag"
+                                    disabled={busy}
+                                    title={each.authors.join(', ')}
+                                    aria-label={`${add}, ${count}`}
+                                    aria-pressed="false"
+                                    onClick={() => tag(each.tag, what)}
+                                >
+                                    {label}
+                                </button>
+                            );
+                        }
+
+                        return <span key={each.tag} className="tag" title={each.authors.join(', ')}>{label}</span>;
+                    })}
                 </p>
             )}
             {error && <p role="alert" className="error">{error}</p>}
             {unpublished.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
-            {me.grant && !past && (
+            {acting && (
                 <>
                     {boosts.length > 0
                         ? (
@@ -2448,7 +2494,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                         : may(me, 'memeplex:post') && <button className="quiet" disabled={busy} onClick={boost}>Boost</button>}
                     {may(me, 'memeplex:tag') && (
                         <>
-                            {REACTIONS.filter(reaction => tagged(reaction.tag).length === 0).map(reaction => (
+                            {REACTIONS.filter(reaction => tagged(reaction.tag).length === 0 && !shown.has(reaction.tag)).map(reaction => (
                                 <button key={reaction.tag} className="quiet" disabled={busy} onClick={() => tag(reaction.tag, reaction.what)} aria-label={reaction.offer}>{reaction.tag}</button>
                             ))}
                             <label className="inline">
@@ -2468,8 +2514,9 @@ function Respond({ api, me, grants, target, version, past = false }: {
                             </button>
                         </>
                     )}
-                    {/* A reaction or a tag the reader put on this is theirs to take off, whatever their grant allows since. */}
-                    {REACTIONS.filter(reaction => tagged(reaction.tag).length > 0).map(reaction => (
+                    {/* The user can always remove their own reaction or tag, whatever their grant allows now.
+                        One with no badge above (it is on another version than the one counted) is removed here. */}
+                    {REACTIONS.filter(reaction => tagged(reaction.tag).length > 0 && !shown.has(reaction.tag)).map(reaction => (
                         <button
                             key={reaction.tag}
                             className="quiet"
@@ -2482,7 +2529,7 @@ function Respond({ api, me, grants, target, version, past = false }: {
                             {reaction.tag} ✓
                         </button>
                     ))}
-                    {myTags.map(value => (
+                    {myTags.filter(value => !shown.has(value)).map(value => (
                         <button
                             key={value}
                             className="quiet"
