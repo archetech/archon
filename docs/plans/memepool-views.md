@@ -184,11 +184,8 @@ one's list.
   it from their wallet.
 - A member can read that view and nothing else of the owner's, because each
   view is its own vault.
-- Removing a member does not change a vault's key, so a removed member who kept
-  the key could still decrypt later changes. When a member is removed, the
-  service therefore makes a new vault for the view with the remaining members,
-  stops updating the old one, and replaces the DID in the owner's and the
-  remaining members' lists. Removal cannot take back what was already read.
+- The owner can remove a member, which is an ordinary removal of a vault
+  member. It cannot take back what the member already read.
 
 ### 7. Published views
 
@@ -283,8 +280,8 @@ site, before anything is published.
   applying in every view; a second browser seeing the same views; the service
   refusing to resolve one user's private view for another.
 - Sharing: a member sees the view and its later changes; a member cannot read
-  the owner's other views; after a member is removed, later changes cannot be
-  decrypted with the key that member had.
+  the owner's other views; the service does not resolve the view for a removed
+  member.
 - Extension kinds: an object of an extension kind is valid; it is attributed
   only under a grant that lists its schema DID URL; an unknown extension kind
   is not attributed as a core kind.
