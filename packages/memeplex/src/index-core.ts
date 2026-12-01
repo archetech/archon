@@ -45,16 +45,21 @@ function newestFirst(a: Publication, b: Publication): number {
 // The kinds of object a timeline holds.
 export const TIMELINE_KINDS = ['post', 'paper', 'reply'] as const;
 
+// The kinds of object an author's activity holds.
+export const ACTIVITY_KINDS = ['post', 'paper', 'reply', 'rating', 'tag'] as const;
+
 export class MemeplexIndex {
     private histories = new Map<string, ResolvedVersion[]>();
     private publications = new Map<string, Publication>();
     // Where each object is filed, kept apart from the publications handed out so
     // that nothing a caller does to one can leave the index filed wrongly.
-    private filed = new Map<string, { grant?: string; author?: string; target?: string }>();
-    // The objects naming each grant, each author and each target.
+    private filed = new Map<string, { grant?: string; author?: string; target?: string; coauthors?: string[] }>();
+    // The objects naming each grant, each author and each target, and the
+    // papers listing each coauthor.
     private byGrant = new Map<string, Set<string>>();
     private byAuthor = new Map<string, Set<string>>();
     private byTarget = new Map<string, Set<string>>();
+    private byCoauthor = new Map<string, Set<string>>();
 
     // Records the versions of a DID, replacing any held for it. With no versions
     // the DID is removed. Versions of DIDs that are neither objects nor
@@ -108,6 +113,9 @@ export class MemeplexIndex {
         this.unlink(this.byGrant, before?.grant, did);
         this.unlink(this.byAuthor, before?.author, did);
         this.unlink(this.byTarget, before?.target, did);
+        for (const coauthor of before?.coauthors ?? []) {
+            this.unlink(this.byCoauthor, coauthor, did);
+        }
         this.filed.delete(did);
         this.publications.delete(did);
 
@@ -115,7 +123,7 @@ export class MemeplexIndex {
             return;
         }
 
-        const filed: { grant?: string; author?: string; target?: string } = {};
+        const filed: { grant?: string; author?: string; target?: string; coauthors?: string[] } = {};
 
         if (typeof claimed?.grant === 'string') {
             filed.grant = claimed.grant;
@@ -134,6 +142,14 @@ export class MemeplexIndex {
             if (typeof target === 'string') {
                 filed.target = target;
                 this.link(this.byTarget, target, did);
+            }
+            // A paper's listed coauthors, without its own author, as `coauthors()` in views.ts reads them.
+            const authors = publication.memeplex!.authors;
+            if (kindOf(publication) === 'paper' && Array.isArray(authors)) {
+                filed.coauthors = [...new Set(authors.filter((each: unknown) => typeof each === 'string' && each !== author))] as string[];
+                for (const coauthor of filed.coauthors) {
+                    this.link(this.byCoauthor, coauthor, did);
+                }
             }
         }
 
@@ -209,6 +225,19 @@ export class MemeplexIndex {
             .flatMap(author => this.under(this.byAuthor, author))
             .filter(each => each.state === 'published' && wanted.includes(kindOf(each) as typeof wanted[number])
                 && (titled === undefined || kindOf(each) !== 'post' || article(each) === titled))
+            .sort(newestFirst);
+    }
+
+    // What others have done to an author's objects, newest first: their published
+    // responses to any object attributed to the author (replies, boosts, quote
+    // posts, tags and ratings), and their published papers that list the author
+    // as a coauthor. `kinds` limits the result to those kinds.
+    activity(author: string, kinds: readonly string[] = ACTIVITY_KINDS): Publication[] {
+        const responses = this.under(this.byAuthor, author).flatMap(object => this.under(this.byTarget, object.did!));
+        const papers = this.under(this.byCoauthor, author);
+
+        return [...new Set([...responses, ...papers])]
+            .filter(each => each.state === 'published' && each.memeplex!.author !== author && kinds.includes(kindOf(each)!))
             .sort(newestFirst);
     }
 

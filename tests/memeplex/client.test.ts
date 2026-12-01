@@ -193,6 +193,8 @@ it('carries a user from a grant link to a thread a reader sees', async () => {
     expect(timeline.total).toBe(2);
     expect(timeline.publications.map(each => each.did)).toStrictEqual([reply, post]);
     expect((await indexer.timeline([userDid], { limit: 1, offset: 1 })).publications.map(each => each.did)).toStrictEqual([post]);
+    // The user's own reply is not activity on their post.
+    expect(await indexer.activity(userDid)).toEqual({ total: 0, publications: [] });
 
     await client.edit(post, grant, { kind: 'post', text: 'Every post is a DID, and so is every reply.' });
     await anchor();
@@ -330,6 +332,22 @@ it('tells a missing publication from an indexer that is failing or is not one', 
     await expect(absent.ready()).rejects.toThrow('the indexer answered 404');
     await expect(absent.timeline(['did:cid:any'])).rejects.toThrow('the indexer answered 404');
     await expect(absent.thread('did:cid:any')).rejects.toThrow('the indexer answered 404');
+    await expect(absent.activity('did:cid:any')).rejects.toThrow('the indexer answered 404');
+});
+
+it('asks for activity with the author, kinds, limit and offset given', async () => {
+    const asked: string[] = [];
+    const recording = new IndexerClient('http://indexer.invalid/', async url => {
+        asked.push(String(url));
+        return new Response('{"total":0,"publications":[]}');
+    });
+
+    expect(await recording.activity('did:cid:a', { kinds: ['reply', 'tag'], limit: 10, offset: 20 })).toEqual({ total: 0, publications: [] });
+    await recording.activity('did:cid:b');
+    expect(asked).toStrictEqual([
+        'http://indexer.invalid/api/v1/activity?author=did%3Acid%3Aa&kind=reply&kind=tag&limit=10&offset=20',
+        'http://indexer.invalid/api/v1/activity?author=did%3Acid%3Ab',
+    ]);
 });
 
 it('refuses an edit that would change what an object is', async () => {

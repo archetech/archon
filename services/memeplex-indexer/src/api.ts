@@ -1,5 +1,5 @@
 import express from 'express';
-import { TIMELINE_KINDS } from '@didcid/memeplex';
+import { ACTIVITY_KINDS, TIMELINE_KINDS } from '@didcid/memeplex';
 import type { MemeplexIndex } from '@didcid/memeplex';
 
 // The indexer's views over HTTP. Every answer is read from the index as it
@@ -108,6 +108,25 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
         const timeline = index.timeline(authors, kinds, titled);
 
         res.json({ total: timeline.length, publications: timeline.slice(offset, offset + limit) });
+    });
+
+    // What others did to one author's objects: responses to them and papers that
+    // list the author as a coauthor.
+    router.get('/activity', (req, res) => {
+        const authors = strings(req.query.author);
+        const limit = count(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT);
+        const offset = count(req.query.offset, 0, Number.MAX_SAFE_INTEGER);
+        const kinds = req.query.kind === undefined ? ACTIVITY_KINDS : strings(req.query.kind);
+
+        if (!authors || authors.length !== 1 || !limit || offset === undefined
+            || !kinds || kinds.length === 0 || kinds.some(kind => !(ACTIVITY_KINDS as readonly string[]).includes(kind))) {
+            res.status(400).json({ error: `expected one author parameter, limit 1 to ${MAX_LIMIT}, offset, and any kind parameters among ${ACTIVITY_KINDS.join(', ')}` });
+            return;
+        }
+
+        const activity = index.activity(authors[0], kinds);
+
+        res.json({ total: activity.length, publications: activity.slice(offset, offset + limit) });
     });
 
     router.get('/threads/:did', (req, res) => {

@@ -1,6 +1,6 @@
 # Memepool: notifications (#1781)
 
-Status: proposed.
+Status: in progress.
 
 Memepool has no notifications. A user only finds out that someone replied to
 them, boosted or liked their post, or listed them as a coauthor by opening the
@@ -134,6 +134,7 @@ One pull request each:
 
 1. The endpoint (decision 1): `MemeplexIndex`, the indexer route and its README,
    `IndexerClient`, and Drawbridge's route allowlist. No user-visible change.
+   Done.
 2. The notifications page and unread count (decisions 2 to 4): the pages, plus
    the new address in the service and in Drawbridge's `MEMEPOOL_ROUTES`.
 3. The timeline unread count (decision 5).

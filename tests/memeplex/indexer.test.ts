@@ -426,6 +426,46 @@ describe('the HTTP views', () => {
         expect((await request(app).get('/api/v1/timeline').query(query)).status).toBe(400);
     }, 60_000);
 
+    it('serves what others did to an author\'s objects, in pages and by kind', async () => {
+        const { app, first } = await serving();
+        const bob = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: 'bob' });
+        await bob.loadOrCreateWallet();
+        const bobDid = await bob.createId('bob', { registry: 'hyperswarm' });
+        const bobGrant = await bob.createAsset({ memeplexGrant: { v: 1, client: clientDid } }, { registry: REGISTRY });
+        await anchor(400);
+
+        const targetVersion = (await request(app).get(`/api/v1/publications/${first}`)).body.versions[0].opid;
+        const respond = (more: Record<string, unknown>) =>
+            client.createAsset({ memeplex: { v: 1, author: bobDid, grant: bobGrant, target: first, targetVersion, ...more } }, { registry: REGISTRY });
+        const reply = await respond({ kind: 'reply', text: 'From Bob.' });
+        await anchor(500);
+        const tag = await respond({ kind: 'tag', tag: 'archon' });
+        await anchor(600);
+
+        const index = new MemeplexIndex();
+        await syncing(index).rebuild();
+        const served = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+        const activity = (query: Record<string, unknown>) => request(served).get('/api/v1/activity').query({ author: userDid, ...query });
+
+        expect((await activity({})).body).toMatchObject({ total: 2, publications: [{ did: tag }, { did: reply }] });
+        expect((await activity({ limit: 1, offset: 1 })).body).toMatchObject({ total: 2, publications: [{ did: reply }] });
+        expect((await activity({ kind: 'reply' })).body).toMatchObject({ total: 1, publications: [{ did: reply }] });
+        expect((await activity({ kind: ['tag', 'rating'] })).body).toMatchObject({ total: 1, publications: [{ did: tag }] });
+        expect((await request(served).get('/api/v1/activity').query({ author: bobDid })).body).toStrictEqual({ total: 0, publications: [] });
+    }, 60_000);
+
+    it.each([
+        ['no author', {}],
+        ['two authors', { author: ['did:cid:a', 'did:cid:b'] }],
+        ['an unknown kind', { author: 'did:cid:a', kind: ['reply', 'grant'] }],
+        ['a limit of zero', { author: 'did:cid:a', limit: 0 }],
+    ])('refuses an activity request with %s', async (_name, query) => {
+        const index = new MemeplexIndex();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+
+        expect((await request(app).get('/api/v1/activity').query(query)).status).toBe(400);
+    });
+
     it('serves the responses to an object', async () => {
         const { app, first, reply, rating } = await serving();
 
