@@ -85,7 +85,9 @@ An operator can stop their site from showing or publishing for listed DIDs.
 - **The indexer leaves blocked content out of every view.** An object is blocked
   if its DID is listed or its author is listed. A blocked object is left out:
   - it is not in a timeline, activity list, boost list or coauthor view;
-  - its author's tags and ratings are not counted;
+  - a blocked tag or rating is not counted. Tags and ratings are objects, so
+    listing an author leaves out all of theirs, and listing one post leaves out
+    only that post;
   - `/publications/:did` returns 404 for it;
   - in a thread, a blocked reply is replaced by a placeholder with no content
     and no author, the way a withdrawn reply is today, so that replies under it
