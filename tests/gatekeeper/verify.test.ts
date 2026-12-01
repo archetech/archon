@@ -32,6 +32,40 @@ beforeEach(async () => {
     await gatekeeper.resetDb();  // Reset database for each test to ensure isolation
 });
 
+describe('verified resolution', () => {
+    // Counts the reads of a DID's events during one verified resolution.
+    const readsFor = async (updates: number) => {
+        const keypair = cipher.generateRandomJwk();
+        const did = await gatekeeper.createDID(await helper.createAgentOp(keypair));
+
+        for (let i = 0; i < updates; i++) {
+            const doc = await gatekeeper.resolveDID(did);
+            doc.didDocumentData = { n: i };
+            expect(await gatekeeper.updateDID(await helper.createUpdateOp(keypair, did, doc))).toBe(true);
+        }
+
+        const spy = jest.spyOn(db, 'getEvents');
+
+        try {
+            const doc = await gatekeeper.resolveDID(did, { verify: true });
+
+            expect(doc.didDocumentMetadata!.versionSequence).toBe(String(updates + 1));
+
+            return spy.mock.calls.filter(([read]) => read === did).length;
+        }
+        finally {
+            spy.mockRestore();
+        }
+    };
+
+    it('reads an agent\'s events the same number of times however many versions it has', async () => {
+        const few = await readsFor(2);
+        const many = await readsFor(12);
+
+        expect(many).toBe(few);
+    });
+});
+
 describe('verifyDb', () => {
 
     it('should verify all DIDs in db', async () => {
