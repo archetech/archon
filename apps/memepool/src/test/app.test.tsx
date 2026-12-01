@@ -2643,6 +2643,15 @@ describe('labels from trusted labellers', () => {
 
         await user.click(within(line).getByRole('button', { name: 'Show' }));
         expect(screen.getByText('Buy now.')).toBeTruthy();
+
+        // An edit is another version, which is collapsed again.
+        state.timeline = [
+            post('did:cid:1', BOB, 'Buy more.', { versions: [{ opid: 'op-edited', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-21T13:00:00Z' } }] }),
+            post('did:cid:2', BOB, 'A claim.'),
+        ];
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await collapsedLine(/^Post labelled spam by .*Show$/);
+        expect(screen.queryByText('Buy more.')).toBeNull();
     });
 
     it('collapses a labelled reply in a thread and a labelled post opened by its link', async () => {
@@ -7318,6 +7327,16 @@ describe('notifications', () => {
         entry('did:cid:listed', BOB, { kind: 'paper', title: 'Joint work', summary: 'Together.', authors: [BOB, ALICE] }, 1),
         entry('did:cid:lost', CAROL, { kind: 'reply', target: 'did:cid:gone', text: 'Hello?' }, 0),
     ];
+
+    it('does not quote a paper labelled spam in a coauthor notification', async () => {
+        const listed = { ...entry('did:cid:listed', BOB, { kind: 'paper', title: 'Joint work', summary: 'Together.', authors: [BOB, ALICE] }, 1), labels: [{ tag: 'spam', author: CAROL }] };
+        const { api } = setup([listed]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await screen.findByRole('heading', { name: 'Notifications' });
+        await waitFor(() => expect(notices().map(said)).toStrictEqual(['listed you as a coauthor of a paper']));
+    });
 
     it('shows each kind of activity with who did it and which publication it is about', async () => {
         const { api } = setup(rows());

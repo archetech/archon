@@ -311,10 +311,13 @@ function Labels({ publication }: { publication: Publication }) {
 
 // Content collapsed to one line with a Show button: content by a muted author
 // (`author`), or a publication (`publication`) that a labeller in effect has
-// labelled spam or nsfw. Show lasts as long as this component is mounted.
+// labelled spam or nsfw. Show lasts as long as this component is mounted and
+// shows the same version: an edited publication is collapsed again.
 function Collapsed({ author, publication, what, children }: { author?: string; publication?: Publication; what: string; children: ReactNode }) {
     const { me, hidden } = useContext(Muted);
-    const [showing, setShowing] = useState(false);
+    const shown = `${publication?.did ?? ''} ${publication?.versions[publication.current ?? 0]?.opid ?? ''}`;
+    const [revealed, setRevealed] = useState<string | null>(null);
+    const showing = revealed === shown;
     const muted = author !== undefined && hidden.has(author);
     const labels = collapsingLabels(publication, me);
 
@@ -325,7 +328,7 @@ function Collapsed({ author, publication, what, children }: { author?: string; p
     return (
         <p className="muted note collapsed">
             {muted ? <span>{what} from an author you muted</span> : <span>{what} labelled <LabelList labels={labels} /></span>}{' '}
-            <button className="quiet" onClick={() => setShowing(true)}>Show</button>
+            <button className="quiet" onClick={() => setRevealed(shown)}>Show</button>
         </p>
     );
 }
@@ -3545,6 +3548,7 @@ function NoticeItem({ notice, unread, targetOf }: {
     const onOpen = useContext(Opens);
     const gone = useContext(Goings);
     const withdrawn = useContext(Withdrawn);
+    const { me: reader } = useContext(Muted);
     const [unopened, setUnopened] = useState(false);
     const newest = notice.members[0];
     const object = newest.memeplex!;
@@ -3606,7 +3610,8 @@ function NoticeItem({ notice, unread, targetOf }: {
         'thumbs-up': <>gave {target} a thumbs up</>,
         'thumbs-down': <>gave {target} a thumbs down</>,
         tagged: <>tagged {target} <span className="tag">{notice.tag}</span></>,
-        listed: <>listed you as a coauthor of <q className="target">{snippetOf(newest) ?? 'a paper'}</q></>,
+        // A paper labelled spam or nsfw is not quoted.
+        listed: <>listed you as a coauthor of <q className="target">{(collapsingLabels(newest, reader).length === 0 && snippetOf(newest)) || 'a paper'}</q></>,
     }[confirmed ? 'confirmed' : notice.happened];
     const hasText = ['reviewed', 'replied', 'quoted'].includes(notice.happened);
 
