@@ -3607,7 +3607,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                 setRefreshes(count => count + 1);
             }
             if (!author && !visitor && !older) {
-                unmarked.current = { posts: page.publications, full: (page.read ?? page.publications.length) >= TIMELINE_PAGE };
+                unmarked.current = { posts: page.publications, full: page.publications.length >= TIMELINE_PAGE };
             }
             else if (!author && !visitor) {
                 try {

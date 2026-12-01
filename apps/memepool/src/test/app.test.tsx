@@ -7515,6 +7515,15 @@ describe('new posts on the timeline', () => {
         expect(await heading()).toBe('Timeline (3 new)');
     });
 
+    it('decides whether the page is full from the posts on it, not from what the indexer returned before filtering', async () => {
+        storeSeen([['did:cid:elsewhere', minute(0)]]);
+        const { api } = setup([]);
+        vi.mocked(api.timeline).mockResolvedValue({ total: 50, publications: [at('did:cid:b1', BOB, 1)], read: 50 });
+        render(<App api={api} />);
+
+        expect(await heading()).toBe('Timeline (1 new)');
+    });
+
     it('adds posts loaded with Older to the seen set without changing the count', async () => {
         storeSeen([['did:cid:elsewhere', minute(0)]]);
         const { api } = setup(Array.from({ length: 52 }, (_, index) => at(`did:cid:b${index}`, BOB, 100 - index)));
