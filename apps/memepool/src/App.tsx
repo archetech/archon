@@ -890,9 +890,9 @@ const boosted = (object: NonNullable<Publication['memeplex']>): { did: string; v
 //
 // `waiting` is a boost of the reader's that its chain has not anchored, which
 // says so in the tooltip on the line saying who boosted it.
-function Boost({ publication, target, onOpen, onWithdraw, waiting }: {
+function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
     publication: Publication; target: { did: string; version?: string }; onOpen?: (publication: Publication) => void; onWithdraw?: () => void;
-    waiting?: boolean;
+    waiting?: boolean; unread?: boolean;
 }) {
     const read = useContext(Publications);
     const reads = useContext(Reads);
@@ -978,8 +978,12 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting }: {
     const opens = Boolean(onOpen && shown && !withdrawn);
 
     return (
-        <article className={opens ? 'post boost opens' : 'post boost'} onClick={event => { if (opens && !opening && onItself(event)) { open(); } }}>
+        <article
+            className={['post', 'boost', ...(opens ? ['opens'] : []), ...(unread ? ['unread'] : [])].join(' ')}
+            onClick={event => { if (opens && !opening && onItself(event)) { open(); } }}
+        >
             <p className="boosted" title={waiting ? WAITS : undefined}>
+                {unread && <span className="new">New</span>}
                 <Identity did={author} />
                 <span>boosted</span>
                 <time title={anchoredWhen(publication)}>{when(publication)}</time>
@@ -1081,7 +1085,7 @@ function Answered({ did, version }: { did: string; version?: string }) {
 
 // `answers` says whether a reply is shown with what it answers: it is where a
 // reply is read apart from its thread, and not in the thread itself.
-function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, waiting, reader, past }: {
+function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, waiting, reader, past, unread }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
     // How a boost of the reader's own is undone, where it is listed.
     undo?: () => void; full?: Api; answers?: boolean;
@@ -1094,6 +1098,8 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     // Whether what is shown is an edit of the reader's own that its chain has
     // not anchored, which nobody else is shown yet.
     waiting?: boolean;
+    // Whether the post is marked new on the timeline.
+    unread?: boolean;
 }) {
     const object = publication.memeplex;
     // Whether the post's text is shown as its author wrote it, where it has one.
@@ -1106,7 +1112,7 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     const target = boosted(object);
 
     if (target) {
-        return <Boost publication={publication} target={target} onOpen={onOpen} onWithdraw={undo} />;
+        return <Boost publication={publication} target={target} onOpen={onOpen} onWithdraw={undo} unread={unread} />;
     }
 
     // What else there is to do with a post is offered where it is open: to
@@ -1129,10 +1135,11 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
 
     return (
         <article
-            className={['post', ...(onOpen ? ['opens'] : [])].join(' ')}
+            className={['post', ...(onOpen ? ['opens'] : []), ...(unread ? ['unread'] : [])].join(' ')}
             onClick={event => { if (onOpen && onItself(event)) { onOpen(publication); } }}
         >
             <header>
+                {unread && <span className="new">New</span>}
                 <Identity did={object.author} />
                 {!waiting && publication.versions.slice(0, (publication.current ?? 0) + 1).filter(each => each.outcome === 'attributed' && each.type !== 'delete').length > 1
                     && <span className="muted">edited</span>}
@@ -3062,6 +3069,19 @@ function readSeen(reader: string): Seen {
     }
 }
 
+// Adds entries to the seen state stored under `key`. Returns the state as it
+// was before (null when nothing was stored) and as it is now. Throws when
+// storage cannot be used.
+function keepSeen(key: string, entries: Publication[]): { before: Seen | null; next: Seen } {
+    const stored = localStorage.getItem(key);
+    const before = stored === null ? null : seenIn(stored);
+    const next = addSeen(before ?? { seen: [] }, entries);
+
+    localStorage.setItem(key, JSON.stringify(next));
+
+    return { before, next };
+}
+
 // Adds entries to the seen state, keeping the newest SEEN_LIMIT.
 function addSeen(current: Seen, entries: Publication[]): Seen {
     const known = new Set(current.seen.map(([did]) => did));
@@ -3192,6 +3212,52 @@ function unreadCount(firstPage: Publication[], seen: Seen): string {
     const count = noticesOf(firstPage).filter(notice => notice.members.some(unseen)).length;
 
     return count > 0 ? String(count) : '';
+}
+
+// The home timeline has its own seen state, under SEEN_TIMELINE + the user's
+// DID, with the same shape and limit as the notifications state. `time` is
+// the block time the timeline is ordered by.
+const SEEN_TIMELINE = 'memepool.seen-timeline.';
+// The indexer's default page size for the timeline.
+const TIMELINE_PAGE = 50;
+
+// The posts on the timeline's first page that the user had not seen, and the
+// count shown in the Timeline heading.
+interface Fresh {
+    count: string;
+    dids: ReadonlySet<string>;
+}
+
+const NOTHING_NEW: Fresh = { count: '', dids: new Set() };
+
+// Adds the timeline's first page to its seen state and returns the posts by
+// others on it that were not seen before. `full` says whether the indexer gave
+// a full page. Nothing is new when no seen state was stored yet (the first
+// visit in this browser) or when storage cannot be used.
+function seeTimeline(reader: string, posts: Publication[], full: boolean): Fresh {
+    try {
+        const { before } = keepSeen(SEEN_TIMELINE + reader, posts);
+
+        if (!before) {
+            return NOTHING_NEW;
+        }
+
+        const dids = new Set(before.seen.map(([did]) => did));
+        const others = posts.filter(each => each.memeplex?.author !== reader);
+        const unseen = others.filter(each => !isSeen(dids, before.cutoff, each));
+
+        if (unseen.length === 0) {
+            return NOTHING_NEW;
+        }
+
+        return {
+            count: full && unseen.length === others.length ? `${TIMELINE_PAGE}+` : String(unseen.length),
+            dids: new Set(unseen.map(each => each.did!)),
+        };
+    }
+    catch {
+        return NOTHING_NEW;
+    }
 }
 
 const SNIPPET = 80;
@@ -3494,12 +3560,21 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     const [refreshes, setRefreshes] = useState(0);
     const [following, setFollowing] = useState('');
     const [error, setError] = useState('');
+    // The posts on the home timeline that are marked new, and their count.
+    const [fresh, setFresh] = useState<Fresh>(NOTHING_NEW);
+    // The home timeline's last first page, until it has been shown and
+    // compared with the seen state.
+    const unmarked = useRef<{ posts: Publication[]; full: boolean } | null>(null);
 
     // Reads the timeline from its start, or the page after what has been given.
     // A read that another has followed, or that the reader's follows have
     // changed under, is dropped: its answer is to a question no longer asked.
     const loadTimeline = useCallback(async (older?: { shown: Publication[]; from: number }) => {
         const mine = reads.current += 1;
+
+        if (!older) {
+            unmarked.current = null;
+        }
 
         // A visitor has no timeline: they follow nobody the service knows of.
         // Where the address names nothing they are shown the site's featured
@@ -3531,6 +3606,17 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
             if (!older) {
                 setRefreshes(count => count + 1);
             }
+            if (!author && !visitor && !older) {
+                unmarked.current = { posts: page.publications, full: page.publications.length >= TIMELINE_PAGE };
+            }
+            else if (!author && !visitor) {
+                try {
+                    keepSeen(SEEN_TIMELINE + me.did, page.publications);
+                }
+                catch {
+                    // Without storage, nothing on the timeline is marked new.
+                }
+            }
             setFetched((older?.from ?? 0) + (page.read ?? page.publications.length));
             setTotal(page.total);
             // Once the indexer shows an object, it is a publication.
@@ -3558,6 +3644,22 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
 
         return () => { reads.current += 1; };
     }, [loadTimeline]);
+
+    // A first page is marked when the home timeline is first on screen with
+    // it, which may be after it was read under another view. The "New"
+    // markers last until the user leaves the timeline. A layout effect, so
+    // that the page is never painted without its markers.
+    const onTimeline = !visitor && !author && !guide && !open && !notifying && !arriving;
+
+    useLayoutEffect(() => {
+        if (!onTimeline) {
+            setFresh(NOTHING_NEW);
+        }
+        else if (unmarked.current) {
+            setFresh(seeTimeline(me.did, unmarked.current.posts, unmarked.current.full));
+            unmarked.current = null;
+        }
+    }, [onTimeline, refreshes, me.did]);
 
     // What is shown has an address, which is kept as the reader goes from one
     // thing to another, so that the address bar always holds a link to what is
@@ -3631,10 +3733,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     const activityReads = useRef(0);
     const markSeen = useCallback((entries: Publication[]) => {
         try {
-            const next = addSeen(seenIn(localStorage.getItem(SEEN + me.did)), entries);
-
-            localStorage.setItem(SEEN + me.did, JSON.stringify(next));
-            setSeen(next);
+            setSeen(keepSeen(SEEN + me.did, entries).next);
         }
         catch {
             // Without storage, seen state lasts for this page.
@@ -4343,7 +4442,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                         )}
 
                         <section id={author ? 'author-list' : undefined} role={author ? 'tabpanel' : undefined} aria-label={author ? HEADINGS[listing] : undefined}>
-                            <h2>{author ? HEADINGS[listing] : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
+                            <h2>{author ? HEADINGS[listing] : fresh.count ? `Timeline (${fresh.count} new)` : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
                             {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
                             {timeline === null && <p className="muted">Loading…</p>}
@@ -4362,6 +4461,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                                     key={each.did}
                                     publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
                                     waiting={Boolean(each.did && edits[each.did])}
+                                    unread={!author && fresh.dids.has(each.did ?? '')}
                                     answers
                                     onOpen={opened => setOpen(opened.did === each.did ? each : opened)}
                                     undo={changeable(each) && each.memeplex && boosted(each.memeplex)

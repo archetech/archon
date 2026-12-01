@@ -1,6 +1,6 @@
 # Memepool: notifications (#1781)
 
-Status: in progress.
+Status: implemented.
 
 Memepool has no notifications. A user only finds out that someone replied to
 them, boosted or liked their post, or listed them as a coauthor by opening the
@@ -129,7 +129,21 @@ fast chain that takes about a minute. On Bitcoin it takes ten minutes or more.
 ### 5. Unread count on the timeline
 
 The Timeline heading shows how many posts on its first page the user hasn't
-seen. It uses the same mechanism as the notifications count, with its own set.
+seen, for example "Timeline (3 new)", and those posts are marked "New". It
+uses the same seen-set mechanism as the notifications count, with its own set
+under `memepool.seen-timeline.<user DID>`.
+
+The count is worked out when the user's own timeline is loaded or refreshed,
+from the first page that is fetched anyway; there is no background fetch. The
+user's own posts don't count, and posts waiting to be anchored are not in the
+indexer's page, so they don't either. If the first page is full (50) and every
+post on it by someone else is unseen, it shows "50+ new". After the count is
+worked out, every post on the page is added to the set; posts loaded with
+"Older" are added too. A page fetched while another page is shown over the
+timeline (a post, the notifications page) is counted and added when the user
+comes back to the timeline. On the first visit in
+a browser, when no set is stored yet, nothing is marked new and the set is
+just filled. Author pages and the visitor's featured list have no count.
 
 ## Order of work
 
@@ -142,6 +156,7 @@ One pull request each:
    the new address in the service and in Drawbridge's `MEMEPOOL_ROUTES`.
    Done.
 3. The timeline unread count (decision 5).
+   Done.
 
 Steps 2 and 3 are checked in a real browser, like other layout changes to the
 pages.
