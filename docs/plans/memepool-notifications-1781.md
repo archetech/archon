@@ -2,149 +2,154 @@
 
 Status: proposed.
 
-Nothing in Memepool reaches a reader. They learn that someone replied to them,
-boosted or liked what they published, or listed them as a coauthor only by
-opening the page it happened on. This plan says what a reader is told, where it
-comes from and in what order to build it.
+Memepool has no notifications. A user only finds out that someone replied to
+them, boosted or liked their post, or listed them as a coauthor by opening the
+page where it happened. This plan covers what users get notified about, where
+the data comes from, and the order to build it in.
 
-## What is there now
+## Current state
 
-- The indexer (`services/memeplex-indexer`) answers for one object at a time:
-  its thread, its boosts, its tags, and for a paper how its coauthors stand. It
-  answers for authors with `GET /timeline`, which is what they published. It has
-  no view of what others made of an author's publications taken together, and
-  none of the papers that list an author.
-- It files every object it holds by its author and by its target
-  (`MemeplexIndex` in `packages/memeplex/src/index-core.ts`), and every view is
-  derived from the versions it holds, so an index filled in any order, or built
-  again from nothing, answers the same.
-- Drawbridge offers the indexer at `/memeplex`, for reads under `/api/v1`, and
-  names its routes in `MEMEPLEX_ROUTES` (`metrics-path.ts`).
-- The pages (`apps/memepool`) keep what is the reader's own in the browser: the
-  authors they follow, and what of theirs waits to be anchored. They read again
-  when the reader returns to the tab.
-- The pages show no ratings and make none; a thumb is a tag.
+- The indexer (`services/memeplex-indexer`) answers questions about one object
+  at a time: its thread, boosts and tags, and for a paper, the status of its
+  coauthors. `GET /timeline` returns what a set of authors published. There is
+  no endpoint for "everything other people did to this author's posts", and none
+  for "papers that list this author as a coauthor".
+- The index (`MemeplexIndex` in `packages/memeplex/src/index-core.ts`) keys
+  every object by author and by target. Every view is derived from the stored
+  versions, so the result doesn't depend on the order objects arrive in, and a
+  rebuilt index matches a running one.
+- Drawbridge proxies the indexer at `/memeplex`, read-only, under `/api/v1`. Its
+  metrics labels come from an allowlist of routes, `MEMEPLEX_ROUTES` in
+  `metrics-path.ts`.
+- The pages (`apps/memepool`) keep per-user state in `localStorage`: follows and
+  pending actions. They refetch when the user returns to the tab.
+- The pages don't create or display ratings. A thumbs up or down is a tag.
 
 ## Constraints
 
-- Memepool publishes, and keeps no record of users. What a reader has and has
-  not seen is the reader's, kept in their browser.
-- A view asked with an author's DID tells the node that serves it who is asked
-  after, as a timeline does.
-- Sending anything outside the pages needs an address and a subscription kept
-  somewhere, which the service does not keep.
-- What is shown is strangers' text, and is rendered as a post's is, through
-  `Markdown.tsx`.
-- A response is of a version, and one that was withdrawn is no longer one.
-- The indexer's views hold what is attributed, which is what is anchored. A
-  response that still waits is in none of them.
+- The Memepool service only publishes. It stores nothing about users, so
+  read/unread state has to live in the browser.
+- A query by author DID tells the indexer's node who is being asked about. The
+  timeline already has this property.
+- Email or push would need the service to store an address and a subscription.
+  It doesn't.
+- Notification text is written by strangers. It has to go through `Markdown.tsx`,
+  like post text.
+- A response targets a specific version of an object. A withdrawn response no
+  longer counts.
+- The indexer only lists attributed objects, which means anchored ones. Pending
+  responses don't show up in any view.
 
 ## Decisions
 
-### 1. The indexer says what was made of an author's publications
+### 1. New indexer endpoint: `GET /activity?author=<DID>`
 
-A new view, `GET /activity?author=<DID>`, with `limit`, `offset` and `kind` as
-`/timeline` has them. It answers with publications, as the other views do,
-newest first by the time of the block that anchored each one's creation:
+It takes `limit`, `offset` and `kind`, like `/timeline`. It returns
+publications, like the other views, newest first by the block time of each
+object's creation:
 
-- every published object, by someone other than the author, whose target is an
-  object attributed to the author: replies, among them reviews; posts that name
-  it, which are boosts and quote posts; tags, among them likes, thumbs and a
-  coauthor's confirmation; ratings;
-- every published paper by someone else that lists the author among its
-  `authors`.
+- every published object by someone else whose target is one of the author's
+  attributed objects. That covers replies (including reviews), boosts and quote
+  posts (posts with a target), tags (likes, thumbs, coauthor confirmations) and
+  ratings;
+- every published paper by someone else that lists the author in `authors`.
 
-What it is that happened is read from the publication itself: its kind, its
-target and the version of it, its tag. Nothing is added to say so.
+The response has no "type" field. A client can tell what happened from the
+publication itself: its kind, target, target version and tag.
 
-An object that was withdrawn is left out. An edit makes no entry of its own: the
-order is by creation.
+Withdrawn objects are excluded. Edits don't create new entries; ordering is by
+creation time.
 
-It is built from what the index already files, by author and by target, with one
-thing added: the coauthors each paper lists, filed as an object's author and
-target are, when the object is derived. So it stays a function of the versions
-held, and the test that a rebuilt index matches a running one covers it.
+Implementation: the existing author and target indexes cover everything except
+coauthor listings. Add one index, from each listed coauthor to the papers that
+list them, maintained in `derive()` the same way as the other two. The view
+stays a pure function of the stored versions, so the existing "rebuilt index
+equals running index" test covers it.
 
-`IndexerClient` in `@didcid/memeplex/client` gets a method for it, and Drawbridge
-names the route in `MEMEPLEX_ROUTES`. Its path carries no DID.
+Also add a method to `IndexerClient` (`@didcid/memeplex/client`) and add the
+route to Drawbridge's `MEMEPLEX_ROUTES`. The path has no DID in it, so it needs
+no label normalization.
 
-### 2. The pages list it
+### 2. Notifications page
 
-A list of the reader's own, at an address of its own, `notifications`, which the
-service answers with the page as it does `wallet`. It is for a signed-in reader;
-a visitor there is asked to sign in.
+A new page at `notifications` under the pages' root, served by the Memepool
+service the same way as `wallet`. It is for signed-in users; a visitor is
+prompted to sign in.
 
-- **A reply, a review, a quote post and being listed as a coauthor are each an
-  entry**: who, what they wrote where they wrote something, of which of the
-  reader's publications, and when. An entry opens what it is about: the thread,
-  the post, the paper, where a listed coauthor confirms.
-- **Reactions are grouped.** The likes, thumbs, other tags and plain boosts of
-  one of the reader's publications are one entry for each: "Alice and three
-  others liked …". They are grouped among the entries the page has read, and the
-  group stands where its newest stands.
-- **A coauthor's confirmation of the reader's paper is an entry**, though it is
-  a tag: it is an answer to something the reader asked for.
-- The pages ask for no ratings, since they show none.
+- **Shown individually:** replies, reviews, quote posts, and being listed as a
+  coauthor. Each entry shows who did it, their text if there is any, which of
+  the user's publications it's about, and when. Clicking it opens the relevant
+  thread, post or paper. A listed coauthor confirms on the paper's page.
+- **Grouped:** likes, thumbs, other tags and plain boosts. One entry per
+  publication per reaction, for example "Alice and 3 others liked …". Grouping
+  is done client-side over the entries loaded so far, and a group is positioned
+  at its newest member.
+- **Coauthor confirmations** of the user's paper are shown individually even
+  though they are tags, because the user asked for them.
+- The pages don't request ratings, since they don't display them.
 
-### 3. What is new is counted
+### 3. Unread count
 
-The header says how many entries are new, beside a link to the list.
+The header shows an unread count next to a link to the notifications page.
 
-What the reader has seen is kept in the browser under their DID: the entries
-they have been shown on the list's first page, added to each time they open it.
-New is what is on the first page now and is not among them. So at most a page is
-counted, and the count says "50+" where the whole page is new.
+Seen state is stored in `localStorage` per user DID, as a set of entry DIDs.
+Each time the user opens the notifications page, the entries on the first page
+are added to the set. An entry on the first page that isn't in the set is
+unread. The count is capped at one page: if every entry on the first page is
+unread, it shows "50+".
 
-The record is added to and not replaced, or an entry already seen would count as
-new again: pushed off the first page by a later one, it comes back when the
-later one is withdrawn. It holds the 500 newest it was given. Only where it has
-dropped some does age stand in for them: an entry no newer than the newest it
-dropped counts as seen. Until then an entry counts as seen only if it is held,
-so one that arrives late with an early time is still new.
+- **Why a set and not a "last seen" timestamp.** Entries are ordered by block
+  time, and chains anchor at different speeds. A reply anchored on Bitcoin can
+  show up with an earlier block time than a Solana reply the user has already
+  seen. A timestamp would mark it as read.
+- **Why the set is added to, not replaced.** If a new entry pushes a seen entry
+  off the first page and is later withdrawn, the old entry comes back. If the
+  set had been replaced, it would count as unread again.
+- **Size limit.** The set keeps the 500 newest entries. When it evicts entries,
+  it records the block time of the newest one evicted, and anything at or before
+  that time counts as seen. The cutoff only applies after an eviction. Before
+  that, an entry is seen only if it is in the set, so a late-arriving entry with
+  an early block time still counts as unread.
 
-A single time of last looking would be simpler and would miss entries. The order
-is by the time of the block, chains anchor at different delays, and so an entry
-anchored on a slow chain can arrive with an earlier time than one the reader has
-already seen.
+The count is fetched on page load, when the user returns to the tab, and every
+two minutes while the tab is visible.
 
-The count is read when the pages load, when the reader returns to the tab, and
-every two minutes while the tab is in view.
+### 4. Notifications appear after anchoring
 
-### 4. An entry appears once it is anchored
+A response isn't listed until it is anchored. The indexer doesn't list
+unanchored objects, and an unanchored response might never be published. On a
+fast chain that takes about a minute. On Bitcoin it takes ten minutes or more.
 
-Not before: a response that is not anchored may never be published, and the
-indexer does not list it. On a fast chain that is about a minute after it was
-made; on Bitcoin, ten or more.
+### 5. Unread count on the timeline
 
-### 5. New posts by the authors a reader follows are counted the same way
-
-The timeline's heading says how many of its first page the reader has not been
-shown, by the same record kept in the browser.
+The Timeline heading shows how many posts on its first page the user hasn't
+seen. It uses the same mechanism as the notifications count, with its own set.
 
 ## Order of work
 
-Each is one pull request.
+One pull request each:
 
-1. The view (decision 1): `MemeplexIndex`, the indexer's route and its README,
-   `IndexerClient`, Drawbridge's route name. Nothing a reader sees.
-2. The list and the count (decisions 2 to 4): the pages, the address in the
-   service and in Drawbridge's `MEMEPOOL_ROUTES`.
-3. The count on the timeline (decision 5).
+1. The endpoint (decision 1): `MemeplexIndex`, the indexer route and its README,
+   `IndexerClient`, and Drawbridge's route allowlist. No user-visible change.
+2. The notifications page and unread count (decisions 2 to 4): the pages, plus
+   the new address in the service and in Drawbridge's `MEMEPOOL_ROUTES`.
+3. The timeline unread count (decision 5).
 
-How the list and the count look is checked in a browser at steps 2 and 3, as the
-pages' other layout is.
+Steps 2 and 3 are checked in a real browser, like other layout changes to the
+pages.
 
-## Not in this plan
+## Out of scope
 
-- **Email, push, or anything sent outside the pages.** It needs an address and a
-  subscription kept by the service.
-- **What a reader has seen, shared between their browsers.** It is kept in one,
-  as their follows are (#1728).
-- **A post that embeds the reader's.** A quote post names what it quotes as its
-  target and is listed. An embed is an address in a post's text, which the
-  indexer does not read; listing embeds means reading the text of every post.
-- **Muting or blocking.** That is the roadmap's moderation, which is not built.
-  Until it is, the list shows whatever is attributed. What limits that is that a
-  response costs its sender a fee on the chain their grant is on.
-- **A count in the tab's title, or reading while the tab is hidden.**
-- **Ratings.** The view gives them to a client that asks; these pages do not.
+- **Email and push notifications.** They need the service to store an address
+  and a subscription.
+- **Syncing seen state across browsers.** It is per browser, like follows
+  (#1728).
+- **Embeds.** A quote post has the quoted post as its target, so it is covered.
+  An embed is only a link in a post's text, and the indexer doesn't parse post
+  text. Supporting embeds would mean parsing every post.
+- **Muting and blocking.** That is the moderation milestone on the roadmap,
+  which isn't built yet. Until then the page shows every attributed response.
+  The only limit on spam is that each response costs its sender a chain fee.
+- **Unread count in the tab title, and polling while the tab is hidden.**
+- **Ratings.** The endpoint returns them to a client that asks. These pages
+  don't.
