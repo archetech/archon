@@ -3099,6 +3099,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             return kept;
         });
     };
+    // The replies listed: all of them, or those of the version shown where the filter is on.
+    const listed = only && (looking ?? latest) ? answering((looking ?? latest) as string) : replies ?? [];
     const versions = (revisions.length > 1 || looking) && (
         <label className="inline versions">
             Version
@@ -3145,7 +3147,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             {versions}
             {/* A thread opened at a reply starts at a reply only where the walk up its conversation could go no further. */}
             {marked && root.memeplex?.kind === 'reply' && <p className="muted note">The start of this conversation could not be read, so the thread begins at the earliest reply that could.</p>}
-            {marked && replies !== null && !replies.some(each => each.publication.did === marked) && (
+            {marked && replies !== null && !listed.some(each => each.publication.did === marked) && (
                 <p className="muted note">The reply you opened is not shown in this thread.</p>
             )}
             {looking && <p className="muted note">An earlier version of this.</p>}
@@ -3192,7 +3194,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             {!gone && <Respond api={api} me={me} grants={grants} target={root} version={only ? (looking ?? latest) : undefined} past={Boolean(looking)} />}
             {!looking && error && <p role="alert" className="error">{error}</p>}
             {replies === null && !error && <p className="muted">Loading replies…</p>}
-            {(only && (looking ?? latest) ? answering((looking ?? latest) as string) : replies ?? []).map(each => (
+            {listed.map(each => (
                 <div
                     key={each.publication.did}
                     style={{ marginLeft: `${Math.min(each.depth, 6)}rem` }}
