@@ -260,3 +260,6 @@ svg.qr { background: #fff; padding: 0.5rem; border-radius: 0.375rem; }
 /* On a timeline post, the label sits at the left with the author beside it. */
 .post header > .new { align-self: center; }
 .post header > .new + .identity { margin-right: auto; }
+/* Labels from trusted labellers, and the line that collapses a labelled post. */
+.labels .tag, .collapsed .tag { font-weight: 600; overflow-wrap: anywhere; }
+.labels .avatar, .collapsed .avatar { width: 1.2rem; height: 1.2rem; }

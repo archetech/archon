@@ -46,7 +46,7 @@ const previews: Previews = {
 
 const isDid = (did: string) => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200}$/.test(did);
 
-function app(options: { publicURL?: string; previews?: Previews; walletURL?: string; featured?: string[]; blocked?: (did: string) => boolean } ={ publicURL: 'https://node.example/memepool', previews }) {
+function app(options: { publicURL?: string; previews?: Previews; walletURL?: string; featured?: string[]; labellers?: string[]; blocked?: (did: string) => boolean } ={ publicURL: 'https://node.example/memepool', previews }) {
     const made = express();
 
     made.use(pageRoutes({ pagesDir: dir, site: 'Memepool', isDid, ...options }));
@@ -442,6 +442,29 @@ describe('the authors a site features', () => {
 
             for (const path of ['/', `/p/${ARTICLE}`, `/a/${ALICE}`]) {
                 expect([path, (await request(page).get(path)).text.includes('memepool:featured')]).toStrictEqual([path, false]);
+            }
+        }
+    });
+});
+
+describe('the labellers a site names', () => {
+    it('are in the head of every page, written as no markup', async () => {
+        const named = app({ publicURL: 'https://node.example/memepool', previews, labellers: [ALICE, 'did:cid:"bob"<'] });
+
+        for (const path of ['/', `/p/${ARTICLE}`, '/p/did:cid:nothing', `/a/${ALICE}`, '/wallet']) {
+            const page = (await request(named).get(path)).text;
+
+            expect([path, tag(page, 'memepool:labellers')]).toStrictEqual([path, `${ALICE},did:cid:&quot;bob&quot;&lt;`]);
+            expect([path, page.split('memepool:labellers').length]).toStrictEqual([path, 2]);
+        }
+    });
+
+    it('are not in any page where the site names none', async () => {
+        for (const labellers of [undefined, []]) {
+            const page = app({ publicURL: 'https://node.example/memepool', previews, labellers });
+
+            for (const path of ['/', `/p/${ARTICLE}`, `/a/${ALICE}`]) {
+                expect([path, (await request(page).get(path)).text.includes('memepool:labellers')]).toStrictEqual([path, false]);
             }
         }
     });

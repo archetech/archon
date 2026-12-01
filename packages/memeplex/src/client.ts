@@ -1,5 +1,6 @@
 import { attribute } from './attribution.js';
 import type { Publication } from './attribution.js';
+import type { Label } from './index-core.js';
 import { actionFor, readGrant } from './grant.js';
 import type { Grant, ResolvedVersion } from './grant.js';
 import { grantLink } from './grant-link.js';
@@ -323,6 +324,13 @@ export function usable(found: FoundGrant[], now: Date = new Date()): UsableGrant
     return live.length === 1 ? live[0] : undefined;
 }
 
+// A publication as an indexer returns it when asked with `labellers`.
+export type Labelled = Publication & { labels?: Label[] };
+
+// The `labellers` query parameter, when there are any.
+const labelling = (labellers: string[] = []): string[][] => (labellers.length > 0 ? [['labellers', labellers.join(',')]] : []);
+const querying = (pairs: string[][]) => (pairs.length > 0 ? `?${new URLSearchParams(pairs)}` : '');
+
 // A reader of a Memeplex indexer's views (`docs/services/memeplex-indexer`).
 // `url` is the indexer's own address or the node's `/memeplex`.
 export class IndexerClient {
@@ -354,33 +362,35 @@ export class IndexerClient {
     }
 
     // An object's publication, or undefined when it has no attributed version.
-    async publication(did: string): Promise<Publication | undefined> {
-        return await this.get(`/publications/${encodeURIComponent(did)}`, true) as Publication | undefined;
+    // With `labellers`, it carries the word tags those DIDs applied to it
+    // (`labels`), as does every publication the other views return.
+    async publication(did: string, options: { labellers?: string[] } = {}): Promise<Labelled | undefined> {
+        return await this.get(`/publications/${encodeURIComponent(did)}${querying(labelling(options.labellers))}`, true) as Labelled | undefined;
     }
 
     // The posts, papers and replies of some authors, newest first.
-    async timeline(authors: string[], page: { limit?: number; offset?: number } = {}): Promise<{ total: number; publications: Publication[] }> {
-        const query = new URLSearchParams(authors.map(author => ['author', author]));
+    async timeline(authors: string[], page: { limit?: number; offset?: number; labellers?: string[] } = {}): Promise<{ total: number; publications: Labelled[] }> {
+        const query = new URLSearchParams([...authors.map(author => ['author', author]), ...labelling(page.labellers)]);
 
         if (page.limit !== undefined) query.set('limit', String(page.limit));
         if (page.offset !== undefined) query.set('offset', String(page.offset));
 
-        return await this.get(`/timeline?${query}`) as { total: number; publications: Publication[] };
+        return await this.get(`/timeline?${query}`) as { total: number; publications: Labelled[] };
     }
 
     // What others did to an author's objects, newest first: responses to them and
     // papers that list the author as a coauthor. `kinds` limits the kinds returned.
-    async activity(author: string, page: { limit?: number; offset?: number; kinds?: string[] } = {}): Promise<{ total: number; publications: Publication[] }> {
-        const query = new URLSearchParams([['author', author], ...(page.kinds ?? []).map(kind => ['kind', kind])]);
+    async activity(author: string, page: { limit?: number; offset?: number; kinds?: string[]; labellers?: string[] } = {}): Promise<{ total: number; publications: Labelled[] }> {
+        const query = new URLSearchParams([['author', author], ...(page.kinds ?? []).map(kind => ['kind', kind]), ...labelling(page.labellers)]);
 
         if (page.limit !== undefined) query.set('limit', String(page.limit));
         if (page.offset !== undefined) query.set('offset', String(page.offset));
 
-        return await this.get(`/activity?${query}`) as { total: number; publications: Publication[] };
+        return await this.get(`/activity?${query}`) as { total: number; publications: Labelled[] };
     }
 
     // The replies under an object, each with its depth.
-    async thread(did: string): Promise<{ publication: Publication; depth: number }[]> {
-        return await this.get(`/threads/${encodeURIComponent(did)}`) as { publication: Publication; depth: number }[];
+    async thread(did: string, options: { labellers?: string[] } = {}): Promise<{ publication: Labelled; depth: number }[]> {
+        return await this.get(`/threads/${encodeURIComponent(did)}${querying(labelling(options.labellers))}`) as { publication: Labelled; depth: number }[];
     }
 }

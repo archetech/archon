@@ -8,6 +8,14 @@ export interface Publication {
     versions: { opid?: string; type: string; outcome: string; position?: { block: number; time: string } }[];
     current?: number;
     memeplex?: { kind: string; author: string; text?: string; title?: string; target?: string; [field: string]: unknown };
+    // The word tags the labellers in effect applied to the version shown, when
+    // the indexer was asked with labellers.
+    labels?: Label[];
+}
+
+export interface Label {
+    tag: string;
+    author: string;
 }
 
 export interface Reply {
@@ -114,6 +122,10 @@ export interface Api {
     // What an identity says of itself: the name it gives itself, which is a
     // claim, and the address its domain confirms is its own.
     identity(did: string): Promise<Person>;
+    // The same services, with every read of publications from the indexer
+    // (timeline, activity, thread, publication and revision) asking for the
+    // labels these DIDs applied. With none, nothing is asked for.
+    labelledBy(labellers: string[]): Api;
 }
 
 // A coauthor a paper lists, and whether they have said so themselves: of the
@@ -139,7 +151,16 @@ export interface Person {
 // The most bytes of a body the pages read, which the node is asked to hold to.
 export const BODY_LIMIT = 1_000_000;
 
-export function createApi(bases: { memepool: string; memeplex: string; node?: string }, fetcher: typeof fetch = (...args) => fetch(...args)): Api {
+export function createApi(bases: { memepool: string; memeplex: string; node?: string }, fetcher: typeof fetch = (...args) => fetch(...args), labellers: string[] = []): Api {
+    // The `labellers` query parameter, added to an indexer read's query.
+    const labelling = (query: URLSearchParams) => {
+        if (labellers.length > 0) {
+            query.set('labellers', labellers.join(','));
+        }
+
+        return query;
+    };
+    const querying = (query: URLSearchParams) => (String(query) ? `?${query}` : '');
     const call = (base: string, path: string, init?: RequestInit): Promise<Response> =>
         fetcher(`${base}/api/v1${path}`, {
             credentials: 'same-origin',
@@ -234,7 +255,7 @@ export function createApi(bases: { memepool: string; memeplex: string; node?: st
                 query.set('offset', String(offset));
             }
 
-            const page = await json(await call(bases.memeplex, `/timeline?${query}`)) as { total: number; publications: Publication[] };
+            const page = await json(await call(bases.memeplex, `/timeline?${labelling(query)}`)) as { total: number; publications: Publication[] };
 
             // An indexer that does not know the question gives every kind, and
             // posts with a title or none alike. What it gave is still what the
@@ -254,9 +275,9 @@ export function createApi(bases: { memepool: string; memeplex: string; node?: st
                 query.set('offset', String(offset));
             }
 
-            return json(await call(bases.memeplex, `/activity?${query}`));
+            return json(await call(bases.memeplex, `/activity?${labelling(query)}`));
         },
-        thread: async did => json(await call(bases.memeplex, `/threads/${encodeURIComponent(did)}`)),
+        thread: async did => json(await call(bases.memeplex, `/threads/${encodeURIComponent(did)}${querying(labelling(new URLSearchParams()))}`)),
         async coauthors(did) {
             return json(await call(bases.memeplex, `/coauthors/${encodeURIComponent(did)}`));
         },
@@ -268,12 +289,12 @@ export function createApi(bases: { memepool: string; memeplex: string; node?: st
             return { boosts, tags };
         },
         async publication(did) {
-            const response = await call(bases.memeplex, `/publications/${encodeURIComponent(did)}`);
+            const response = await call(bases.memeplex, `/publications/${encodeURIComponent(did)}${querying(labelling(new URLSearchParams()))}`);
 
             return response.status === 404 ? undefined : json(response);
         },
         async revision(did, versionId) {
-            const response = await call(bases.memeplex, `/publications/${encodeURIComponent(did)}?versionId=${encodeURIComponent(versionId)}`);
+            const response = await call(bases.memeplex, `/publications/${encodeURIComponent(did)}?${labelling(new URLSearchParams({ versionId }))}`);
 
             if (response.status === 404) {
                 const reason = await response.json().then(body => (body as { reason?: unknown } | null)?.reason, () => undefined);
@@ -333,5 +354,6 @@ export function createApi(bases: { memepool: string; memeplex: string; node?: st
 
             return { name: typeof name === 'string' ? name : undefined, address: typeof address === 'string' ? address : undefined };
         },
+        labelledBy: list => createApi(bases, fetcher, list),
     };
 }

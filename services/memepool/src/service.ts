@@ -19,6 +19,7 @@ export interface MemepoolSettings {
     publicURL: string;
     walletURL?: string;
     featured?: string[];
+    labellers?: string[];
     // Group DIDs whose members the service does not publish for or serve.
     blocklists?: string[];
     indexerURL?: string;
@@ -200,6 +201,7 @@ export async function startMemepool(
         publicURL: settings.publicURL || undefined,
         walletURL: settings.walletURL || undefined,
         featured: settings.featured,
+        labellers: settings.labellers,
         pagesDir: settings.pagesDir && existsSync(settings.pagesDir) ? settings.pagesDir : undefined,
         registries: () => gatekeeper.listRegistries(),
         // The node's IPFS pins what is added to it.

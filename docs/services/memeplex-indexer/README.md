@@ -58,6 +58,8 @@ All routes are `GET` and return JSON. A publication is the result of attribution
 
 An object with no attributed version appears in no view: a claim is not a publication.
 
+`/api/v1/publications/:did` (with or without `versionId`), `/api/v1/timeline`, `/api/v1/activity` and `/api/v1/threads/:did` also take `labellers=<did>,<did>,…`: up to 1000 DIDs in one parameter, separated by commas. A value that is empty, holds something that is not a DID, holds more than 1000, or is given twice answers 400. See [Labels](#6-labels).
+
 ## 4. Metrics
 
 - `service_version_info{version, commit}`
@@ -83,3 +85,13 @@ The filter is applied when a view is built. The index still holds every version,
 The indexer reads each list from the Gatekeeper at start, and again whenever the group's DID appears in the changes it polls. A list that cannot be read, or whose DID is not a group, blocks nothing; the indexer logs it and tries again at every poll. A list that fails to read after an earlier successful read keeps the members of that read. Members that are themselves groups are not expanded.
 
 Blocking does not remove anything from the node: the Gatekeeper still resolves a blocked DID and IPFS still serves its content.
+
+## 6. Labels
+
+A label is a word tag applied by a DID the reader trusts. With `labellers`, every publication a view returns (each reply's publication, in a thread) has a `labels` field: `[{ tag, author }]`, the tags those DIDs applied to the version the publication shows (`current`), one entry per tag and author, sorted by tag and then author. Only tags that are published and not withdrawn count, and only words: a tag whose value is a single emoji, or that has an `image` (a custom emoji), is a reaction and is never a label. A publication with no labels has `labels: []`.
+
+Without `labellers`, every response is exactly what it is without this feature: no publication has a `labels` field.
+
+Labels are computed when a view is built, from the versions the index holds, like every other view. A labeller that a block list names is blocked like any author, so its tags are not labels either.
+
+Asking with `labellers` tells the indexer whose labels the reader applies, as asking for a timeline tells it whom the reader follows.

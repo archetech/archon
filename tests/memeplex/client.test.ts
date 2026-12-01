@@ -196,6 +196,17 @@ it('carries a user from a grant link to a thread a reader sees', async () => {
     // The user's own reply is not activity on their post.
     expect(await indexer.activity(userDid)).toEqual({ total: 0, publications: [] });
 
+    // Asked with labellers, each publication carries the word tags they applied.
+    await client.publish(grant, { kind: 'tag', target: post, targetVersion: published.versions[0].opid, tag: 'spam' });
+    await anchor();
+    const labels = [{ tag: 'spam', author: userDid }];
+    expect((await indexer.publication(post, { labellers: [userDid] }))!.labels).toEqual(labels);
+    expect((await indexer.publication(post))!.labels).toBeUndefined();
+    expect((await indexer.timeline([userDid], { labellers: [userDid] })).publications.map(each => each.labels))
+        .toEqual([[], labels]);
+    expect((await indexer.thread(post, { labellers: ['did:cid:someone-else', userDid] }))[0].publication.labels).toEqual([]);
+    expect(await indexer.activity(userDid, { labellers: [userDid] })).toEqual({ total: 0, publications: [] });
+
     await client.edit(post, grant, { kind: 'post', text: 'Every post is a DID, and so is every reply.' });
     await anchor();
     expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 1, memeplex: { text: 'Every post is a DID, and so is every reply.' } });

@@ -258,6 +258,35 @@ For a DID on any list, the service:
 A blocked publication's page gets no link preview, since the preview comes from
 the indexer, which applies the same lists.
 
+## Labels
+
+A label is a word tag ("spam", "nsfw", "misleading") applied by a DID the user
+trusts: a labeller. Any author can be one, with nothing more than a grant to a
+client that publishes tags.
+
+A site names its default labellers in `ARCHON_MEMEPOOL_LABELLERS`, which the
+service writes into the head of every page it serves as `memepool:labellers`.
+The service does nothing else with them. The pages:
+
+- apply the site's labellers plus the ones the user added, minus the site
+  labellers the user removed. The user's changes are kept in the browser, in
+  `localStorage` under `memepool.labellers.<user DID>` as
+  `{ added: [DID…], removed: [DID…] }`, and are not published. A visitor gets
+  the site's list;
+- ask the [indexer](../memeplex-indexer/README.md#6-labels) for the labels of
+  those labellers on every read of publications, and read again when the list
+  changes;
+- collapse a publication labelled `spam` or `nsfw` to one line that names the
+  label and who applied it, with a Show button, wherever it is shown: in a list,
+  in a thread, inside a boost or quote, and when it is opened by its link. A
+  label the user applied, or one on the user's own publication, does not collapse
+  it. Show is not remembered;
+- show every other label next to the publication, with who applied it. It hides
+  nothing;
+- offer "Use their labels" and "Stop using their labels" on another author's
+  page, and list the labellers in effect on the user's own page, each with
+  Remove and a note when it comes from the site.
+
 ## Running it
 
 Add `memepool` to `COMPOSE_PROFILES`, and `memeplex` for the indexer its readers
@@ -270,6 +299,7 @@ on the host's loopback address unless `ARCHON_MEMEPOOL_HOST_BIND` says otherwise
 | `ARCHON_MEMEPOOL_PUBLIC_URL` | none | Where users reach the service, such as `https://node.example/memepool`. With it, a challenge names the service's callback and a wallet sends its answer straight back. Without it, a user copies the answer from the wallet to the page |
 | `ARCHON_MEMEPOOL_WALLET_URL` | none | The web wallet the site sends its users to, such as `https://wallet.example`. The service names it in the head of every page it serves, and the pages list it among the kinds of wallet on their page on getting one (`wallet`, beside the pages' own address) and offer a challenge and a grant request at it as `?challenge=` and `?grant=`. An `http` or `https` address: the service does not start with another. Without it, the pages name no wallet |
 | `ARCHON_MEMEPOOL_FEATURED` | none | The authors whose posts the landing page shows, as DIDs separated by commas, such as `did:cid:…,did:cid:…`: the site's front page, which is its operator's choice. The service names them in the head of every page it serves, and the pages show those authors' posts, articles and papers to a visitor at the landing address, read from the indexer as any timeline is. At most 1000, which is what the indexer's timeline takes: the service does not start with more, with an entry that is no DID, or with one DID twice. Without it, the landing page shows no publications |
+| `ARCHON_MEMEPOOL_LABELLERS` | none | The site's default labellers, as DIDs separated by commas. The service names them in the head of every page it serves, and the pages apply them along with each user's own changes. See [Labels](#labels). At most 1000, which is what the indexer takes: the service does not start with more, with an entry that is no DID, or with one DID twice |
 | `ARCHON_MEMEPLEX_BLOCKLISTS` | none | Block lists the site applies, as group DIDs separated by commas. See [Block lists](#block-lists). The indexer reads the same setting |
 | `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set |
 | `ARCHON_MEMEPOOL_PAGES_DIR` | `public` | The built [pages](../../../apps/memepool/README.md), which the service serves beside its API. The image carries them. Empty serves none |

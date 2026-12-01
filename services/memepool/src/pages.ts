@@ -48,6 +48,9 @@ export interface PageOptions {
     // The authors whose posts the landing page shows. Every page names them
     // in its head, where the pages read them. Without them it shows none.
     featured?: string[];
+    // The site's default labellers. Every page names them in its head, where
+    // the pages read them. Without them the pages apply only the user's own.
+    labellers?: string[];
     previews?: Previews;
     isDid: (did: string) => boolean;
     // Whether a DID is on one of the site's block lists. A listed author's
@@ -236,7 +239,7 @@ export function headOf(described: Described, site: string, address?: string, roo
     ].join('\n    ');
 }
 
-export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, previews, isDid, blocked = () => false, wait = 4000 }: PageOptions): express.Router {
+export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, labellers, previews, isDid, blocked = () => false, wait = 4000 }: PageOptions): express.Router {
     // A path with a slash after it is another address, from which the page's
     // files would be looked for a directory further down.
     const router = express.Router({ strict: true });
@@ -264,6 +267,9 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, pre
         }
         if (featured?.length) {
             html = html.replace(/<\/head>/, () => `    <meta name="memepool:featured" content="${escape(featured.join(','))}" />\n</head>`);
+        }
+        if (labellers?.length) {
+            html = html.replace(/<\/head>/, () => `    <meta name="memepool:labellers" content="${escape(labellers.join(','))}" />\n</head>`);
         }
         res.setHeader('Cache-Control', 'no-cache');
         res.type('html').send(html);

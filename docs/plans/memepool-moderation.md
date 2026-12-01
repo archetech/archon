@@ -1,8 +1,6 @@
 # Memepool: moderation
 
-Status: plan; not implemented.
-
-Steps 1 and 2 are implemented.
+Status: implemented. Steps 1, 2 and 3 are done.
 
 This is milestone 8 of `memeplex-reference-1436.md` ("block lists and labels").
 Memepool has no moderation today. A user cannot hide an author who bothers

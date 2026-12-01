@@ -8,7 +8,7 @@ import type { Signer } from './grant-vectors.ts';
 // reconstruct". Its histories are signed and imported into a Gatekeeper with
 // chain receipts, which then resolves their versions, as in attribution-vectors.ts.
 
-let alice: Signer, bob: Signer, carol: Signer, web: Signer, bot: Signer;
+let alice: Signer, bob: Signer, carol: Signer, dave: Signer, web: Signer, bot: Signer;
 let agents: Signer[];
 let requests = 0;
 
@@ -39,15 +39,15 @@ const grantTo = (user: Signer, client: Signer, more: Record<string, unknown> = {
     memeplexGrant: { v: 1, client: client.did, request: `did:cid:request${requests++}`, ...more },
 }, 100);
 
-let aliceGrant: History, bobGrant: History, carolGrant: History, revokedGrant: History;
+let aliceGrant: History, bobGrant: History, carolGrant: History, daveGrant: History, revokedGrant: History;
 let paper: string, post: string, edited: string, withdrawn: string, boost: string, forged: string, pending: string, late: string;
 let reply: string, nested: string, gone: string, underGone: string;
 let version: string;
 const dids: Record<string, string> = {};
 
 beforeAll(async () => {
-    [alice, bob, carol, web, bot] = await Promise.all([0x51, 0x52, 0x53, 0x54, 0x55].map(agent));
-    agents = [alice, bob, carol, web, bot];
+    [alice, bob, carol, web, bot, dave] = await Promise.all([0x51, 0x52, 0x53, 0x54, 0x55, 0x56].map(agent));
+    agents = [alice, bob, carol, web, bot, dave];
     version = await cid({ version: 1 });
 
     aliceGrant = await grantTo(alice, web);
@@ -107,6 +107,28 @@ beforeAll(async () => {
     dids.quote = await record(await respond(carol, carolGrant, web, edited, { kind: 'post', text: 'Quoting this.' }, 390));
     // Carol's name under Bob's grant: not attributed.
     dids.forgedReply = await record(await respond(carol, bobGrant, bot, post, { kind: 'reply', text: 'Not hers.' }, 395));
+
+    // Dave's edited post and his reply to it, with tags from Alice, Bob and
+    // Carol for the label tests. They are kept apart from the other authors'
+    // objects so that the views above are unchanged.
+    daveGrant = await grantTo(dave, web);
+    await record(daveGrant);
+    dids.daveEdited = await record(await (await History.create(web, { memeplex: { ...by(dave, daveGrant), kind: 'post', text: 'Draft.' } }, 400))
+        .update(web, { didDocumentData: { memeplex: { ...by(dave, daveGrant), kind: 'post', text: 'Final.' } } }, 450));
+    const [draft, final] = latest(dids.daveEdited).map(each => each.didDocumentMetadata!.versionId!);
+    const label = (user: Signer, grant: History, client: Signer, target: string, targetVersion: string, tag: string, block: number) =>
+        History.create(client, { memeplex: { ...by(user, grant), kind: 'tag', target, targetVersion, tag } }, block);
+
+    dids.carolOnDraft = await record(await label(carol, carolGrant, web, dids.daveEdited, draft, 'misleading', 410));
+    dids.bobSpam = await record(await label(bob, bobGrant, bot, dids.daveEdited, final, 'spam', 460));
+    dids.bobSpamAgain = await record(await label(bob, bobGrant, bot, dids.daveEdited, final, 'spam', 461));
+    dids.aliceSpam = await record(await label(alice, aliceGrant, web, dids.daveEdited, final, 'spam', 462));
+    dids.carolNsfw = await record(await label(carol, carolGrant, web, dids.daveEdited, final, 'nsfw', 470));
+    dids.carolFire = await record(await label(carol, carolGrant, web, dids.daveEdited, final, '🔥', 471));
+    dids.carolWithdrawn = await record(await (await label(carol, carolGrant, web, dids.daveEdited, final, 'satire', 472)).delete(web, 490));
+    dids.daveReply = await record(await respond(dave, daveGrant, web, dids.daveEdited, { kind: 'reply', text: 'Adding to this.' }, 500));
+    const replyVersion = latest(dids.daveReply)[0].didDocumentMetadata!.versionId!;
+    dids.bobOffTopic = await record(await label(bob, bobGrant, bot, dids.daveReply, replyVersion, 'off-topic', 510));
 }, 240_000);
 
 describe('an object as it was at a version', () => {
@@ -465,6 +487,74 @@ describe('block lists', () => {
     });
 });
 
+describe('labels', () => {
+    const trusting = (...signers: Signer[]) => new Set(signers.map(each => each.did));
+    const labels = (index: MemeplexIndex, did: string, labellers: Set<string>) => index.labels(index.publication(did)!, labellers);
+
+    it('gives the word tags the named labellers applied to the version shown, once for each author and tag', () => {
+        const index = filled();
+
+        expect(labels(index, dids.daveEdited, trusting(bob, carol))).toStrictEqual([
+            { tag: 'nsfw', author: carol.did },
+            { tag: 'spam', author: bob.did },
+        ]);
+        expect(labels(index, dids.daveEdited, trusting(carol))).toStrictEqual([{ tag: 'nsfw', author: carol.did }]);
+        // Alice's tag counts only when she is named.
+        expect(labels(index, dids.daveEdited, trusting(alice, bob))).toStrictEqual([
+            { tag: 'spam', author: alice.did },
+            { tag: 'spam', author: bob.did },
+        ]);
+        expect(labels(index, dids.daveEdited, trusting(dave))).toStrictEqual([]);
+        expect(labels(index, dids.daveEdited, new Set())).toStrictEqual([]);
+    });
+
+    it('leaves out reactions and withdrawn tags', () => {
+        const all = labels(filled(), dids.daveEdited, trusting(alice, bob, carol)).map(each => each.tag);
+
+        expect(all).not.toContain('🔥');
+        expect(all).not.toContain('satire');
+    });
+
+    it('labels an earlier version with the tags applied to that version', () => {
+        const index = filled();
+        const draft = index.publication(dids.daveEdited)!.versions[0].opid!;
+        const revision = index.revision(dids.daveEdited, draft) as Exclude<ReturnType<typeof index.revision>, string | undefined>;
+
+        expect(index.labelled(revision, trusting(bob, carol)).labels).toStrictEqual([{ tag: 'misleading', author: carol.did }]);
+    });
+
+    it('labels each publication of a timeline, an activity list and a thread', () => {
+        const index = filled();
+        const labellers = trusting(bob, carol);
+
+        expect(index.timeline([dave.did]).map(each => [each.did, index.labelled(each, labellers).labels])).toStrictEqual([
+            [dids.daveReply, [{ tag: 'off-topic', author: bob.did }]],
+            [dids.daveEdited, [{ tag: 'nsfw', author: carol.did }, { tag: 'spam', author: bob.did }]],
+        ]);
+        expect(index.thread(dids.daveEdited).map(each => index.labelled(each.publication, labellers).labels))
+            .toStrictEqual([[{ tag: 'off-topic', author: bob.did }]]);
+        expect(index.activity(dave.did).map(each => index.labelled(each, labellers).labels).every(each => each.length === 0)).toBe(true);
+    });
+
+    it('leaves out the tags of a blocked labeller', () => {
+        const index = filled();
+
+        index.setBlocked([bob.did]);
+        expect(labels(index, dids.daveEdited, trusting(bob, carol))).toStrictEqual([{ tag: 'nsfw', author: carol.did }]);
+        index.setBlocked([dids.carolNsfw]);
+        expect(labels(index, dids.daveEdited, trusting(bob, carol))).toStrictEqual([{ tag: 'spam', author: bob.did }]);
+    });
+
+    it('changes no publication it labels', () => {
+        const index = filled();
+        const before = index.publication(dids.daveEdited);
+
+        index.labelled(before!, trusting(bob));
+        expect(index.publication(dids.daveEdited)).toStrictEqual(filled().publication(dids.daveEdited));
+        expect('labels' in index.publication(dids.daveEdited)!).toBe(false);
+    });
+});
+
 describe('a rebuilt index', () => {
     // A small generator, so that a failing order can be run again.
     const shuffled = <T>(items: T[], seed: number) => {
@@ -489,6 +579,10 @@ describe('a rebuilt index', () => {
         boosts: index.boosts(post),
         activity: [alice, bob, carol].map(author => index.activity(author.did)),
         publications: index.snapshot().map(each => index.publication(each.did!) ?? null),
+        labelled: [
+            ...index.timeline([dave.did]),
+            ...index.thread(dids.daveEdited).map(each => each.publication),
+        ].map(each => index.labelled(each, new Set([bob.did, carol.did]))),
     });
 
     it('matches one kept up to date, in whatever order the histories arrived and grew', () => {
