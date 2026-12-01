@@ -268,9 +268,14 @@ pub(crate) async fn resolve_local_doc_async(
             "didDocumentRegistration": resolved.did_document_registration
         });
 
-        let valid =
-            authorize_operation(state, operation, Some(&current_doc), Some(event))
-                .await?;
+        let valid = crate::authorization::authorize_operation_with_genesis(
+            state,
+            operation,
+            Some(&current_doc),
+            Some(event),
+            anchor_operation.get("registration"),
+        )
+        .await?;
         if !valid {
             return Err(invalid_operation("Invalid operation: proof"));
         }

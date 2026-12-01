@@ -155,7 +155,16 @@ async fn self_controlled_agent(state: &AppState, doc: &Value) -> bool {
     let Some(id) = doc.pointer("/didDocument/id").and_then(Value::as_str) else {
         return false;
     };
-    creation_type(state, id).await.as_deref() == Some("agent")
+    let kind = creation_type(state, id).await;
+    self_controlled_agent_of_kind(doc, kind.as_deref())
+}
+
+// `kind` is the creation type of the document's DID.
+fn self_controlled_agent_of_kind(doc: &Value, kind: Option<&str>) -> bool {
+    let Some(id) = doc.pointer("/didDocument/id").and_then(Value::as_str) else {
+        return false;
+    };
+    kind == Some("agent")
         && doc
             .pointer("/didDocument/controller")
             .map_or(true, |controller| controller.as_str() == Some(id))
@@ -196,6 +205,20 @@ pub(crate) async fn authorize_operation(
     previous: Option<&Value>,
     event: Option<&EventRecord>,
 ) -> Result<bool> {
+    authorize_operation_with_genesis(state, operation, previous, event, None).await
+}
+
+/// `known` is the registration of the DID's creation, when the caller has
+/// already read the DID's events. Without it the events are read here, which a
+/// verified resolution would otherwise repeat for every version.
+#[async_recursion]
+pub(crate) async fn authorize_operation_with_genesis(
+    state: &AppState,
+    operation: &Value,
+    previous: Option<&Value>,
+    event: Option<&EventRecord>,
+    known: Option<&Value>,
+) -> Result<bool> {
     match operation.get("type").and_then(Value::as_str) {
         Some("create") => {
             let kind = operation
@@ -233,7 +256,10 @@ pub(crate) async fn authorize_operation(
                 None => resolve_local_doc_async(state, did, ResolveOptions::default()).await?,
             };
             validate_predecessor(state, operation, &current).await?;
-            let genesis = creation_registration(state, did).await;
+            let genesis = match known {
+                Some(registration) => Some(registration.clone()),
+                None => creation_registration(state, did).await,
+            };
             let kind = genesis
                 .as_ref()
                 .and_then(|value| value.get("type"))
@@ -279,7 +305,14 @@ pub(crate) async fn authorize_operation(
             }
             let authority = match kind {
                 Some("agent") => {
-                    if !self_controlled_agent(state, &current).await
+                    let own_document =
+                        current.pointer("/didDocument/id").and_then(Value::as_str) == Some(did);
+                    let self_controlled = if known.is_some() && own_document {
+                        self_controlled_agent_of_kind(&current, kind)
+                    } else {
+                        self_controlled_agent(state, &current).await
+                    };
+                    if !self_controlled
                         || next
                             .get("controller")
                             .is_some_and(|controller| controller.as_str() != Some(did))

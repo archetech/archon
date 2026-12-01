@@ -683,10 +683,11 @@ export default class Gatekeeper implements GatekeeperInterface {
         return supplied.length > 0 && !supplied.includes(null);
     }
 
-    private async isSelfControlledAgent(doc: DidCidDocument): Promise<boolean> {
+    // `type` is the DID's creation type when the caller already has it.
+    private async isSelfControlledAgent(doc: DidCidDocument, type?: string): Promise<boolean> {
         const id = doc.didDocument?.id;
         const controller = doc.didDocument?.controller;
-        return await this.creationType(id) === 'agent' && !!id &&
+        return (type ?? await this.creationType(id)) === 'agent' && !!id &&
             (controller === undefined || controller === id) && !doc.didDocumentMetadata?.deactivated;
     }
 
@@ -701,7 +702,11 @@ export default class Gatekeeper implements GatekeeperInterface {
         }
     }
 
-    private async authorizeOperation(operation: Operation, previous?: DidCidDocument, event?: GatekeeperEvent): Promise<boolean> {
+    // `known` is the registration of the DID's creation, when the caller has
+    // already read the DID's events. Without it the events are read here, which
+    // a verified resolution would otherwise repeat for every version.
+    private async authorizeOperation(operation: Operation, previous?: DidCidDocument, event?: GatekeeperEvent,
+        known?: Operation['registration']): Promise<boolean> {
         if (operation.type === 'create') {
             return this.authorizeCreateOperation(operation, event);
         }
@@ -709,7 +714,7 @@ export default class Gatekeeper implements GatekeeperInterface {
         if (operation.type === 'update' || operation.type === 'delete') {
             const current = previous ?? await this.resolveDIDAt(operation.did);
             await this.validatePredecessor(operation, current);
-            const genesis = await this.creationRegistration(operation.did);
+            const genesis = known ?? await this.creationRegistration(operation.did);
             const type = genesis?.type;
             if (!this.verifyProofFormat(operation.proof)) throw new InvalidOperationError('proof');
             if (operation.type === 'update' && !this.validUpdateComponents(operation.doc)) return false;
@@ -727,7 +732,8 @@ export default class Gatekeeper implements GatekeeperInterface {
             }
             let authority: DidCidDocument;
             if (type === 'agent') {
-                if (!await this.isSelfControlledAgent(current) ||
+                const ownType = known && current.didDocument?.id === operation.did ? known.type : undefined;
+                if (!await this.isSelfControlledAgent(current, ownType) ||
                     (next.controller !== undefined && next.controller !== operation.did)) return false;
                 authority = current;
             } else if (type === 'asset') {
@@ -1391,6 +1397,9 @@ export default class Gatekeeper implements GatekeeperInterface {
         }
 
         const anchor = events[0];
+        // The creation's registration, as authorization would read it from the
+        // database. A history passed in may not be the stored one.
+        const genesis = history ? undefined : anchor.operation.registration;
         let doc = await this.generateDoc(anchor.operation, did);
         // A retrieval alias names the same operation as its canonical CID, as for previd.
         const targetId = requestedId === undefined ? undefined : await this.canonicalReference(requestedId);
@@ -1524,7 +1533,7 @@ export default class Gatekeeper implements GatekeeperInterface {
             }
 
             if (verify) {
-                const valid = await this.authorizeOperation(operation, doc, event);
+                const valid = await this.authorizeOperation(operation, doc, event, genesis);
 
                 if (!valid) {
                     throw new InvalidOperationError('proof');
