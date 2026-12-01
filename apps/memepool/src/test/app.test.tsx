@@ -6169,6 +6169,25 @@ describe('the list of boosts', () => {
         await waitFor(() => expect(api.thread).toHaveBeenCalledWith('did:cid:q1'));
     });
 
+    it('shows the user\'s own quote as their pending edit leaves it', async () => {
+        const mine = quote('did:cid:q1', ALICE, 'As it was.', '2026-11-24T12:00:00Z');
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const made = services({ me: granted, timeline: [root] });
+
+        made.state.responses = { boosts: [mine], tags: [] };
+        made.state.known['did:cid:1'] = root;
+        made.state.known['did:cid:q1'] = mine;
+        made.state.unanchored['did:cid:q1'] = { versionId: 'bafyedited', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+        expect(await screen.findByText('As I left it.')).toBeTruthy();
+        expect(screen.queryByText('As it was.')).toBeNull();
+    });
+
     it('collapses a quote by a muted author, and Show reveals it', async () => {
         localStorage.setItem(`memepool.muted.${ALICE}`, JSON.stringify([CAROL]));
         const { user } = await opened([quote('did:cid:q1', CAROL, 'Worth reading.', '2026-11-24T12:00:00Z')]);

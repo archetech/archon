@@ -3219,20 +3219,32 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 // A quote in a list of boosts. The indexer's list of boosts carries no labels, so
 // the quote is read again with the labels of the labellers in effect, and is
 // shown only once it is, so that one labelled spam or nsfw is collapsed.
-function LabelledQuote({ publication, onOpen }: { publication: Publication; onOpen?: (publication: Publication) => void }) {
+function LabelledQuote({ api, me, publication, onOpen }: {
+    api: Api; me: Me; publication: Publication; onOpen?: (publication: Publication) => void;
+}) {
     const read = useContext(Publications);
     const [labelled, setLabelled] = useState<Publication | null | undefined>(undefined);
+    // The user's own quote is shown as their pending edit leaves it, as their posts are everywhere.
+    const [edit, setEdit] = useState<NonNullable<Publication['memeplex']> | undefined>(undefined);
 
     useEffect(() => {
         let current = true;
 
         (read ? read.now(publication.did!) : Promise.resolve(publication)).then(
-            found => { if (current) setLabelled(found?.memeplex ? found : null); },
+            async found => {
+                const mine = found?.memeplex && found.memeplex.author === me.did;
+                const pending = mine ? awaited(found, await api.unanchored(found.did!).catch(() => undefined)) : undefined;
+
+                if (current) {
+                    setEdit(pending ?? undefined);
+                    setLabelled(found?.memeplex ? found : null);
+                }
+            },
             () => { if (current) setLabelled(null); },
         );
 
         return () => { current = false; };
-    }, [read, publication]);
+    }, [read, publication, api, me.did]);
 
     if (labelled === undefined) {
         return <p className="muted">Reading the quote.</p>;
@@ -3241,7 +3253,7 @@ function LabelledQuote({ publication, onOpen }: { publication: Publication; onOp
         return <p className="muted">The quote <span className="mono" title={publication.did}>{short(publication.did!)}</span> cannot be shown.</p>;
     }
 
-    return <Post publication={labelled} onOpen={onOpen} />;
+    return <Post publication={edit ? { ...labelled, memeplex: edit } : labelled} waiting={Boolean(edit)} onOpen={onOpen} />;
 }
 
 // The boosts of one publication, newest first, under a card of the publication.
@@ -3301,7 +3313,7 @@ function BoostList({ api, me, target, shown, version, onBack }: {
                     )
                     : (
                         <Collapsed key={each.did} author={object.author} what={whatIs(object)}>
-                            <LabelledQuote publication={each} onOpen={open} />
+                            <LabelledQuote api={api} me={me} publication={each} onOpen={open} />
                         </Collapsed>
                     );
             })}
