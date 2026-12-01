@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import App, { coauthorsIn, responsesAt, tagWord } from '../App';
+import App, { coauthorsIn, responsesAt, short, tagWord } from '../App';
 import { ApiError, createApi } from '../api';
 import type { Api, Coauthor, Label, Me, Publication, Responses } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
@@ -980,6 +980,7 @@ describe('responding to a post', () => {
     it('shows each tag as a badge that adds the tag when pressed, and removes it when pressed again', async () => {
         const made = services({ me: granted, timeline: [root] });
         made.state.responses = { boosts: [], tags: [{ tag: 'cryptography', authors: [BOB] }, { tag: '👍', authors: [BOB] }] };
+        made.state.people[BOB] = { name: 'Bob B.' };
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         render(<App api={made.api} />);
         const user = userEvent.setup();
@@ -990,7 +991,10 @@ describe('responding to a post', () => {
 
         expect(badge.textContent).toBe('cryptography 1');
         expect(badge.getAttribute('aria-pressed')).toBe('false');
-        expect(badge.title).toBe(BOB);
+        // The tooltip names who applied the tag: a shortened DID, and the name once the badge is pointed at.
+        expect(badge.title).toBe(short(BOB));
+        await user.hover(badge);
+        await waitFor(() => expect(badge.title).toBe(`Bob B. (${short(BOB)})`));
         // A reaction someone else made is offered by its badge, and not a second time below.
         expect(screen.getAllByRole('button', { name: named('Thumb up') })).toHaveLength(1);
 
@@ -1022,6 +1026,20 @@ describe('responding to a post', () => {
         // The user's own tag stays highlighted where it cannot be pressed.
         expect(screen.getByText('mine 1').className).toBe('tag mine');
         expect(screen.queryByRole('button', { name: /cryptography/ })).toBeNull();
+    });
+
+    it('names at most ten of a badge\'s authors in its tooltip, and counts the rest', async () => {
+        const authors = Array.from({ length: 12 }, (_, at) => `did:cid:bagaaieraauthor${String(at).padStart(2, '0')}xxxxxxxxxxxxxxxxxxxx`);
+        const made = services({ me: { did: ALICE }, timeline: [root] });
+        made.state.responses = { boosts: [], tags: [{ tag: 'popular', authors }] };
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        render(<App api={made.api} />);
+
+        await userEvent.setup().click(await toOpen());
+
+        const badge = await screen.findByText('popular 12');
+
+        expect(badge.title).toBe(`${authors.slice(0, 10).map(short).join(', ')} and 2 more`);
     });
 
     // What the reader made of a post is theirs to take back: each is an object they withdraw.
