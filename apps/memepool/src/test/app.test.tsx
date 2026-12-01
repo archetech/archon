@@ -8447,7 +8447,8 @@ describe('notifications', () => {
             render(<App api={api} />);
 
             await headerLink();
-            expect(calls()).toBe(1);
+            // The link is shown before the first count has been asked for.
+            await waitFor(() => expect(calls()).toBe(1));
 
             await act(async () => { vi.advanceTimersByTime(2 * 60 * 1000); });
             expect(calls()).toBe(2);
