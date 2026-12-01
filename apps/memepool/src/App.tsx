@@ -206,16 +206,17 @@ function Badge({ authors, waits, className, label, pressed, disabled, onPress, c
 }) {
     const ask = useContext(People);
     const [names, setNames] = useState<Record<string, string>>({});
-    const asked = useRef(false);
+    // The authors already asked about. The list can change while the badge stays mounted.
+    const asked = useRef(new Set<string>());
     const shown = authors.slice(0, NAMED);
     const who = shown.map(did => (names[did] ? `${names[did]} (${short(did)})` : short(did))).join(', ')
         + (authors.length > shown.length ? ` and ${authors.length - shown.length} more` : '');
     const load = () => {
-        if (asked.current || !ask) {
+        if (!ask) {
             return;
         }
-        asked.current = true;
-        for (const did of shown) {
+        for (const did of shown.filter(each => !asked.current.has(each))) {
+            asked.current.add(did);
             ask(did).then(({ name }) => { if (name) setNames(now => ({ ...now, [did]: name })); }, () => undefined);
         }
     };
