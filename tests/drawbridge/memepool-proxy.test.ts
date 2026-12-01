@@ -130,10 +130,10 @@ it('serves the pages at the mount, and their files beside them', async () => {
     expect(file.headers['cache-control']).toBe('public, max-age=31536000, immutable');
 });
 
-// A link to a publication, an author or the page on getting a wallet is a path
-// under the mount, which whatever shows the link asks for.
-it('serves the page at the address of a publication, of an author and of getting a wallet, with its files found from there', async () => {
-    for (const [path, up] of [['/memepool/wallet', './'], ['/memepool/p/did:cid:bagaaierapost', '../'], ['/memepool/a/did:cid:bagaaieraauthor', '../'], ['/memepool/a/did:cid:bagaaieraauthor/replies', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/articles', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/papers', '../../']]) {
+// A link to a publication, an author, the page on getting a wallet or the
+// notifications page is a path under the mount, which whatever shows the link asks for.
+it('serves the page at the address of a publication, of an author, of getting a wallet and of notifications, with its files found from there', async () => {
+    for (const [path, up] of [['/memepool/wallet', './'], ['/memepool/notifications', './'], ['/memepool/p/did:cid:bagaaierapost', '../'], ['/memepool/a/did:cid:bagaaieraauthor', '../'], ['/memepool/a/did:cid:bagaaieraauthor/replies', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/articles', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/papers', '../../']]) {
         const page = await request(drawbridge()).get(path);
 
         expect([path, page.status]).toStrictEqual([path, 200]);

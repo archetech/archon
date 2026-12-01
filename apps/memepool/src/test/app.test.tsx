@@ -74,6 +74,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         states: {} as Record<string, { state: Publication['state']; registry?: string }>,
         // Publications as they were at a version, by DID and version.
         revisions: {} as Record<string, Publication>,
+        // What other people did to the user's publications, newest first.
+        activity: [] as Publication[],
     };
     const api: Api = {
         me: vi.fn(async () => state.me),
@@ -90,6 +92,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
 
             return { total: all.length, publications: all.slice(offset, offset + PAGE) };
         }),
+        activity: vi.fn(async (_author: string, offset = 0) => ({ total: state.activity.length, publications: state.activity.slice(offset, offset + PAGE) })),
         thread: vi.fn(async () => []),
         coauthors: vi.fn(async (did: string) => state.coauthors[did] ?? []),
         responses: vi.fn(async () => state.responses),
@@ -5584,7 +5587,9 @@ describe('the address of what is shown', () => {
         expect(at(`/p/${encodeURIComponent(BOB)}`)).toStrictEqual({ publication: BOB });
         expect(at('/wallet')).toStrictEqual({ wallet: true });
         expect(pathOf({ wallet: true })).toBe('/wallet');
-        for (const path of ['/wallet/', '/wallet/more', '/', '/p/', '/p/not-a-did', `/x/${BOB}`, `/p/${BOB}/replies`, `/a/${BOB}/posts`, `/a/${BOB}/replies/more`, '/p/did:cid:<b>', '/p/%E0%A4%A', '/assets/index.js']) {
+        expect(at('/notifications')).toStrictEqual({ notifications: true });
+        expect(pathOf({ notifications: true })).toBe('/notifications');
+        for (const path of ['/wallet/', '/wallet/more', '/notifications/', '/notifications/more', '/', '/p/', '/p/not-a-did', `/x/${BOB}`, `/p/${BOB}/replies`, `/a/${BOB}/posts`, `/a/${BOB}/replies/more`, '/p/did:cid:<b>', '/p/%E0%A4%A', '/assets/index.js']) {
             expect([path, at(path)]).toStrictEqual([path, null]);
         }
 
@@ -5605,6 +5610,8 @@ describe('the address of what is shown', () => {
             expect(pathOf(null)).toBe('/memepool/');
             expect(pathOf({ wallet: true })).toBe('/memepool/wallet');
             expect(routeOf({ pathname: '/memepool/wallet' })).toStrictEqual({ wallet: true });
+            expect(pathOf({ notifications: true })).toBe('/memepool/notifications');
+            expect(routeOf({ pathname: '/memepool/notifications' })).toStrictEqual({ notifications: true });
             expect(routeOf({ pathname: `/memepool/a/${BOB}/replies` })).toStrictEqual({ author: BOB, list: 'replies' });
             // A path that is not under the pages' own names nothing.
             expect(routeOf({ pathname: `/p/${BOB}` })).toBeNull();
@@ -6759,10 +6766,646 @@ describe('the services\' client', () => {
         expect(asked).toHaveLength(1);
     });
 
+    it('asks the indexer for an author\'s activity without ratings, with an offset for older pages', async () => {
+        const kinds = 'kind=reply&kind=post&kind=tag&kind=paper';
+        const { api, asked } = answering({
+            [`GET /memeplex/api/v1/activity?author=did%3Acid%3Aa&${kinds}`]: { status: 200, body: { total: 60, publications: [] } },
+            [`GET /memeplex/api/v1/activity?author=did%3Acid%3Aa&${kinds}&offset=50`]: { status: 200, body: { total: 60, publications: [] } },
+        });
+
+        expect(await api.activity('did:cid:a')).toStrictEqual({ total: 60, publications: [] });
+        expect(await api.activity('did:cid:a', 50)).toStrictEqual({ total: 60, publications: [] });
+        expect(asked.map(each => each.url)).toStrictEqual([
+            `/memeplex/api/v1/activity?author=did%3Acid%3Aa&${kinds}`,
+            `/memeplex/api/v1/activity?author=did%3Acid%3Aa&${kinds}&offset=50`,
+        ]);
+    });
+
     it('reports a refusal with the service\'s own words, and a publication the indexer has not as absent', async () => {
         const { api } = answering({ 'POST /memepool/api/v1/objects': { status: 403, body: { error: 'no grant to publish under' } } });
 
         await expect(api.publish({ kind: 'post', text: 'x' })).rejects.toMatchObject({ status: 403, message: 'no grant to publish under' });
         expect(await api.publication('did:cid:none')).toBeUndefined();
+    });
+});
+
+describe('notifications', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    const DAN = 'did:cid:bagaaieradandandandandandandandandandandandandandandandan';
+    const MINE = 'did:cid:mine';
+    const PAPER = 'did:cid:paper';
+    const OTHER = 'did:cid:other';
+    const TEXT = 'My first post, which is about something long enough to be cut short somewhere past eighty characters.';
+    const SHORT = `${TEXT.slice(0, 80).trimEnd()}…`;
+    const SEEN_KEY = `memepool.seen.${ALICE}`;
+
+    // A fixed time, n minutes past noon.
+    const minute = (n: number) => new Date(Date.UTC(2026, 10, 21, 12, n)).toISOString();
+    // An activity entry created at minute `at`.
+    const entry = (did: string, author: string, memeplex: Record<string, unknown>, at = 0): Publication => ({
+        state: 'published',
+        did,
+        current: 0,
+        versions: [{ opid: `bafy${did.replace(/\W/g, '')}`, type: 'create', outcome: 'attributed', position: { block: 1, time: minute(at) } }],
+        memeplex: { author, ...memeplex } as NonNullable<Publication['memeplex']>,
+    });
+    const reply = (did: string, author: string, at: number, text = 'Nice.') => entry(did, author, { kind: 'reply', target: MINE, text }, at);
+    const like = (did: string, author: string, at: number, target = MINE) => entry(did, author, { kind: 'tag', target, tag: '❤️' }, at);
+
+    const setup = (activity: Publication[], me: Me = granted) => {
+        const made = services({ me });
+
+        made.state.activity = activity;
+        made.state.known[MINE] = post(MINE, ALICE, TEXT);
+        made.state.known[OTHER] = post(OTHER, ALICE, 'Another post.');
+        made.state.known[PAPER] = { ...post(PAPER, ALICE, ''), memeplex: { kind: 'paper', author: ALICE, title: 'On grouping', summary: 'About grouping.', authors: [ALICE, CAROL] } };
+        made.state.people = { [BOB]: { name: 'Bob' }, [CAROL]: { name: 'Carol' }, [DAN]: { name: 'Dan' } };
+
+        return made;
+    };
+    const notices = () => [...document.querySelectorAll<HTMLElement>('article.notice')];
+    const said = (notice: HTMLElement) => notice.querySelector('.happened > span:last-child')!.textContent;
+    const who = (notice: HTMLElement) => [...notice.querySelectorAll('.happened .called strong')].map(each => each.textContent);
+    const headerLink = () => screen.findByRole('link', { name: /^Notifications/ });
+    // The header link's text once the first activity fetch has been answered.
+    const counted = async (api: Api) => {
+        await waitFor(() => expect(api.activity).toHaveBeenCalled());
+        await act(async () => { await Promise.resolve(); });
+
+        return (await headerLink()).textContent;
+    };
+    const atNotifications = () => window.history.replaceState(null, '', '/notifications');
+    const storedSeen = () => JSON.parse(localStorage.getItem(SEEN_KEY) ?? 'null') as { seen: [string, string][]; cutoff?: string } | null;
+
+    const rows = () => [
+        entry('did:cid:review', BOB, { kind: 'reply', target: MINE, text: 'Solid.', verdict: 'accept' }, 10),
+        entry('did:cid:reply', CAROL, { kind: 'reply', target: MINE, text: 'Nice.' }, 9),
+        entry('did:cid:quote', DAN, { kind: 'post', target: MINE, text: 'Look at this.' }, 8),
+        entry('did:cid:boost', BOB, { kind: 'post', target: MINE }, 7),
+        entry('did:cid:confirm', CAROL, { kind: 'tag', target: PAPER, tag: 'coauthor' }, 6),
+        entry('did:cid:like', DAN, { kind: 'tag', target: MINE, tag: '❤️' }, 5),
+        entry('did:cid:up', BOB, { kind: 'tag', target: MINE, tag: '👍' }, 4),
+        entry('did:cid:down', CAROL, { kind: 'tag', target: MINE, tag: '👎' }, 3),
+        entry('did:cid:physics', DAN, { kind: 'tag', target: MINE, tag: 'physics' }, 2),
+        entry('did:cid:listed', BOB, { kind: 'paper', title: 'Joint work', summary: 'Together.', authors: [BOB, ALICE] }, 1),
+        entry('did:cid:lost', CAROL, { kind: 'reply', target: 'did:cid:gone', text: 'Hello?' }, 0),
+    ];
+
+    it('shows each kind of activity with who did it and which publication it is about', async () => {
+        const { api } = setup(rows());
+        atNotifications();
+        render(<App api={api} />);
+
+        await screen.findByRole('heading', { name: 'Notifications' });
+        await waitFor(() => expect(notices().map(said)).toStrictEqual([
+            `reviewed ${SHORT}`,
+            `replied to ${SHORT}`,
+            `quoted ${SHORT}`,
+            `boosted ${SHORT}`,
+            'confirmed they are a coauthor of On grouping',
+            `liked ${SHORT}`,
+            `gave ${SHORT} a thumbs up`,
+            `gave ${SHORT} a thumbs down`,
+            `tagged ${SHORT} physics`,
+            'listed you as a coauthor of Joint work',
+            'replied to your post',
+        ]));
+        await waitFor(() => expect(notices().map(who)).toStrictEqual([
+            ['Bob'], ['Carol'], ['Dan'], ['Bob'], ['Carol'], ['Dan'], ['Bob'], ['Carol'], ['Dan'], ['Bob'], ['Carol'],
+        ]));
+
+        const all = notices();
+
+        // Replies, reviews and quotes show their text; reactions do not.
+        expect(all.map(each => each.querySelector('.excerpt')?.textContent ?? null)).toStrictEqual([
+            'Solid.', 'Nice.', 'Look at this.', null, null, null, null, null, null, null, 'Hello?',
+        ]);
+        expect(all[0].querySelector('time')!.textContent).toBe(new Date(minute(10)).toLocaleString());
+        // The time links to what a click opens.
+        expect(all.map(each => each.querySelector('a.when')!.getAttribute('href'))).toStrictEqual([
+            '/p/did:cid:review', '/p/did:cid:reply', '/p/did:cid:quote', `/p/${MINE}`, `/p/${PAPER}`,
+            `/p/${MINE}`, `/p/${MINE}`, `/p/${MINE}`, `/p/${MINE}`, '/p/did:cid:listed', '/p/did:cid:lost',
+        ]);
+        // The page asks for the user's publication once, however many entries are about it.
+        expect(vi.mocked(api.publication).mock.calls.filter(([did]) => did === MINE)).toHaveLength(1);
+    });
+
+    it('renders reply text through Markdown and does not turn raw HTML in it into elements', async () => {
+        const { api } = setup([reply('did:cid:reply', BOB, 1, '**bold** <script>window.pwned = 1</script> <b>raw</b>')]);
+        atNotifications();
+        render(<App api={api} />);
+
+        const excerpt = await waitFor(() => {
+            const found = document.querySelector('article.notice .excerpt .markdown');
+
+            if (!found) {
+                throw new Error('no reply text yet');
+            }
+
+            return found;
+        });
+
+        expect(excerpt.querySelector('strong')?.textContent).toBe('bold');
+        expect(excerpt.querySelector('script')).toBeNull();
+        expect(excerpt.querySelector('b')).toBeNull();
+        expect(excerpt.textContent).toContain('<script>window.pwned = 1</script>');
+    });
+
+    it('groups likes on one post at the newest one, and keeps other posts and other reactions apart', async () => {
+        const { api } = setup([
+            like('did:cid:l3', DAN, 5),
+            reply('did:cid:reply', CAROL, 4),
+            like('did:cid:l2', CAROL, 3),
+            like('did:cid:l1', BOB, 2),
+            like('did:cid:l0', BOB, 1, OTHER),
+            entry('did:cid:boost', CAROL, { kind: 'post', target: MINE }, 0),
+        ]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices().map(said)).toStrictEqual([`liked ${SHORT}`, `replied to ${SHORT}`, 'liked Another post.', `boosted ${SHORT}`]));
+        const [likes, , other, boost] = notices();
+
+        expect(who(likes)).toStrictEqual(['Dan']);
+        expect(likes.querySelector('.happened')!.textContent).toContain(' and 2 others');
+        expect(likes.querySelector('time')!.textContent).toBe(new Date(minute(5)).toLocaleString());
+        expect(who(other)).toStrictEqual(['Bob']);
+        expect(who(boost)).toStrictEqual(['Carol']);
+    });
+
+    it('names two people in a group by name', async () => {
+        const { api } = setup([like('did:cid:l2', CAROL, 2), like('did:cid:l1', BOB, 1)]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices().map(who)).toStrictEqual([['Carol', 'Bob']]));
+    });
+
+    it('opens what each kind of entry is about, and Back returns to the list', async () => {
+        const cases: [string, string][] = [
+            ['did:cid:review', '/p/did:cid:review'],
+            ['did:cid:quote', '/p/did:cid:quote'],
+            ['did:cid:boost', `/p/${MINE}`],
+            ['did:cid:confirm', `/p/${PAPER}`],
+            ['did:cid:like', `/p/${MINE}`],
+            ['did:cid:listed', '/p/did:cid:listed'],
+        ];
+        const user = userEvent.setup();
+
+        for (const [did, path] of cases) {
+            const { api } = setup(rows());
+            atNotifications();
+            render(<App api={api} />);
+
+            const notice = await waitFor(() => {
+                const found = notices().find(each => each.querySelector('a.when')!.getAttribute('href') === `/p/${did}` || (path !== `/p/${did}` && each.querySelector('.happened > span:last-child')!.textContent!.startsWith(did === 'did:cid:boost' ? 'boosted' : did === 'did:cid:like' ? 'liked' : 'confirmed')));
+
+                if (!found) {
+                    throw new Error(`no entry for ${did}`);
+                }
+
+                return found;
+            });
+
+            await user.click(notice.querySelector('.happened > span:last-child')!);
+            await waitFor(() => expect(window.location.pathname).toBe(path));
+            await user.click(await screen.findByRole('button', { name: 'Back' }));
+            expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeTruthy();
+            expect(window.location.pathname).toBe('/notifications');
+            cleanup();
+            window.history.replaceState(null, '', '/');
+        }
+    });
+
+    it('says so when the user\'s publication can no longer be opened', async () => {
+        const { api, state } = setup([like('did:cid:like', BOB, 1)]);
+        state.known[MINE] = { ...post(MINE, ALICE, TEXT), state: 'withdrawn' };
+        atNotifications();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(notices()).toHaveLength(1));
+        await user.click(notices()[0].querySelector('.happened > span:last-child')!);
+
+        expect((await screen.findByRole('alert')).textContent).toBe('This can\'t be opened. It may have been withdrawn.');
+        expect(window.location.pathname).toBe('/notifications');
+    });
+
+    it('names the user\'s post by an edit of theirs that is waiting to be anchored, as the timeline shows it', async () => {
+        const { api, state } = setup([like('did:cid:like', BOB, 1)]);
+        state.unanchored[MINE] = { versionId: 'bafyedit', memeplex: { kind: 'post', author: ALICE, text: 'Edited text.' } };
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices().map(said)).toStrictEqual(['liked Edited text.']));
+    });
+
+    it('does not open a post the user has withdrawn while the withdrawal waits to be anchored', async () => {
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify([MINE]));
+        const { api } = setup([like('did:cid:like', BOB, 1)]);
+        atNotifications();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(notices()).toHaveLength(1));
+        await user.click(notices()[0].querySelector('.happened > span:last-child')!);
+
+        expect((await screen.findByRole('alert')).textContent).toBe('This can\'t be opened. It may have been withdrawn.');
+        expect(window.location.pathname).toBe('/notifications');
+    });
+
+    it('shows a coauthor tag as a confirmation only on the user\'s paper that lists the tagger', async () => {
+        const { api } = setup([
+            entry('did:cid:c3', CAROL, { kind: 'tag', target: PAPER, tag: 'coauthor' }, 3),
+            entry('did:cid:c2', DAN, { kind: 'tag', target: PAPER, tag: 'coauthor' }, 2),
+            entry('did:cid:c1', BOB, { kind: 'tag', target: MINE, tag: 'coauthor' }, 1),
+        ]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices().map(said)).toStrictEqual([
+            'confirmed they are a coauthor of On grouping',
+            'tagged On grouping coauthor',
+            `tagged ${SHORT} coauthor`,
+        ]));
+    });
+
+    it('shows a coauthor tag as an ordinary tag while the paper it is on is being read', async () => {
+        const { api } = setup([entry('did:cid:c1', CAROL, { kind: 'tag', target: PAPER, tag: 'coauthor' }, 1)]);
+        vi.mocked(api.publication).mockImplementation(() => new Promise(() => undefined));
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices().map(said)).toStrictEqual(['tagged your post coauthor']));
+    });
+
+    it('shows the time of a reaction as plain text when the user has withdrawn the post', async () => {
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify([MINE]));
+        const { api } = setup([like('did:cid:like', BOB, 1)]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices()).toHaveLength(1));
+        expect(notices()[0].querySelector('a.when')).toBeNull();
+        expect(notices()[0].querySelector('time')!.textContent).toBe(new Date(minute(1)).toLocaleString());
+    });
+
+    it('never shows or fetches notifications for a visitor who goes back to the address after signing out', async () => {
+        const featured = document.createElement('meta');
+
+        featured.name = 'memepool:featured';
+        featured.content = DAN;
+        document.head.append(featured);
+        try {
+            await visitorGoesBack();
+        }
+        finally {
+            featured.remove();
+        }
+    });
+
+    const visitorGoesBack = async () => {
+        const { api, state } = setup([reply('did:cid:reply', BOB, 1)]);
+        state.timeline = [post('did:cid:frombob', BOB, 'From Bob.'), post('did:cid:fromdan', DAN, 'From Dan.')];
+        atNotifications();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(notices()).toHaveLength(1));
+        await user.click(notices()[0].querySelector('.identity.visit')!);
+        await waitFor(() => expect(window.location.pathname).toBe(`/a/${BOB}`));
+        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        await screen.findByRole('button', { name: 'Sign in' });
+
+        window.history.pushState(null, '', '/notifications');
+        fireEvent(window, new PopStateEvent('popstate'));
+
+        expect(await screen.findByRole('button', { name: 'Sign in with your wallet' })).toBeTruthy();
+        expect(screen.queryByRole('heading', { name: 'Notifications' })).toBeNull();
+        expect(screen.queryByRole('link', { name: /^Notifications/ })).toBeNull();
+        expect(vi.mocked(api.activity).mock.calls.every(([author]) => author === ALICE)).toBe(true);
+        // The landing view lists the site's featured authors, not the author page that was open.
+        expect(await screen.findByText('From Dan.')).toBeTruthy();
+        expect(screen.queryByText('From Bob.')).toBeNull();
+    };
+
+    it('loads older entries and groups them with what is already shown', async () => {
+        const first = [
+            ...Array.from({ length: 49 }, (_, index) => reply(`did:cid:r${index}`, BOB, 200 - index)),
+            like('did:cid:l1', BOB, 100),
+        ];
+        const { api } = setup([...first, like('did:cid:l2', CAROL, 50), reply('did:cid:last', DAN, 40)]);
+        atNotifications();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(notices()).toHaveLength(50));
+        await waitFor(() => expect(who(notices()[49])).toStrictEqual(['Bob']));
+
+        await user.click(screen.getByRole('button', { name: 'Older' }));
+
+        await waitFor(() => expect(notices()).toHaveLength(51));
+        await waitFor(() => expect(who(notices()[49])).toStrictEqual(['Bob', 'Carol']));
+        await waitFor(() => expect(who(notices()[50])).toStrictEqual(['Dan']));
+        expect(vi.mocked(api.activity)).toHaveBeenLastCalledWith(ALICE, 50);
+        expect(screen.queryByRole('button', { name: 'Older' })).toBeNull();
+    });
+
+    it('says when there are no notifications', async () => {
+        const { api } = setup([]);
+        atNotifications();
+        render(<App api={api} />);
+
+        expect(await screen.findByText('No notifications yet.')).toBeTruthy();
+    });
+
+    it('shows Loading while the first page is fetched', async () => {
+        const { api } = setup([]);
+        vi.mocked(api.activity).mockImplementation(() => new Promise(() => undefined));
+        atNotifications();
+        render(<App api={api} />);
+
+        const heading = await screen.findByRole('heading', { name: 'Notifications' });
+
+        expect(within(heading.closest('section')!).getByText('Loading…')).toBeTruthy();
+    });
+
+    it('shows an error when the first page fails, and keeps the list when an older page fails', async () => {
+        const failing = setup([]);
+        vi.mocked(failing.api.activity).mockRejectedValue(new ApiError(503, 'the indexer is down'));
+        atNotifications();
+        render(<App api={failing.api} />);
+
+        expect((await screen.findByRole('alert')).textContent).toBe('the indexer is down');
+        expect(screen.queryByText('Loading…')).toBeNull();
+        cleanup();
+
+        const { api } = setup(Array.from({ length: 51 }, (_, index) => reply(`did:cid:r${index}`, BOB, 100 - index)));
+        atNotifications();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(notices()).toHaveLength(50));
+        vi.mocked(api.activity).mockRejectedValueOnce(new ApiError(503, 'the indexer is down'));
+        await user.click(screen.getByRole('button', { name: 'Older' }));
+
+        expect((await screen.findByRole('alert')).textContent).toBe('the indexer is down');
+        expect(notices()).toHaveLength(50);
+    });
+
+    it('shows a visitor the sign-in form at the notifications address, and the list once signed in', async () => {
+        const { api, state } = setup([reply('did:cid:reply', BOB, 1)], undefined);
+        state.me = undefined;
+        atNotifications();
+        render(<App api={api} pollMs={60_000} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Sign in with your wallet' }));
+        expect(screen.queryByRole('heading', { name: 'Notifications' })).toBeNull();
+        expect(screen.queryByRole('link', { name: /^Notifications/ })).toBeNull();
+        expect(api.activity).not.toHaveBeenCalled();
+        expect(window.location.pathname).toBe('/notifications');
+
+        await user.click(await screen.findByText('My wallet gave me a response to paste'));
+        await user.type(screen.getByLabelText('Response'), 'did:cid:response');
+        vi.mocked(api.login).mockImplementation(async () => { state.me = granted; return { did: ALICE }; });
+        await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+        expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeTruthy();
+        await waitFor(() => expect(notices()).toHaveLength(1));
+        expect(window.location.pathname).toBe('/notifications');
+    });
+
+    it('shows no count at zero, the number of unread items, and 50+ only for a full page that is all unread', async () => {
+        const empty = setup([]);
+        render(<App api={empty.api} />);
+        expect(await counted(empty.api)).toBe('Notifications');
+        cleanup();
+
+        const some = setup([reply('did:cid:r1', BOB, 4), like('did:cid:l1', BOB, 3), like('did:cid:l2', CAROL, 2), reply('did:cid:r2', CAROL, 1)]);
+        render(<App api={some.api} />);
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (3)'));
+        expect((await headerLink()).getAttribute('href')).toBe('/notifications');
+        cleanup();
+
+        const page = Array.from({ length: 50 }, (_, index) => reply(`did:cid:r${index}`, BOB, 100 - index));
+        const full = setup(page);
+        render(<App api={full.api} />);
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (50+)'));
+        cleanup();
+
+        localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: [['did:cid:r7', minute(93)]] }));
+        const almost = setup(page);
+        render(<App api={almost.api} />);
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (49)'));
+    });
+
+    it('marks entries seen when the page is opened, keeps their markers while it is open, and keeps them seen after a reload', async () => {
+        const activity = [reply('did:cid:r1', BOB, 3), like('did:cid:l1', BOB, 2), like('did:cid:l2', CAROL, 1)];
+        const { api } = setup(activity);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (2)'));
+        await user.click(await headerLink());
+
+        expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeTruthy();
+        expect(window.location.pathname).toBe('/notifications');
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications'));
+        await waitFor(() => expect(notices()).toHaveLength(2));
+        expect(notices().map(each => [each.classList.contains('unread'), each.querySelector('.new')?.textContent])).toStrictEqual([[true, 'New'], [true, 'New']]);
+        expect(storedSeen()?.seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:l1', 'did:cid:l2', 'did:cid:r1']);
+        cleanup();
+
+        render(<App api={api} />);
+        await waitFor(() => expect(notices()).toHaveLength(2));
+        expect(notices().some(each => each.classList.contains('unread'))).toBe(false);
+        expect((await headerLink()).textContent).toBe('Notifications');
+        cleanup();
+
+        window.history.replaceState(null, '', '/');
+        render(<App api={api} />);
+        expect(await counted(api)).toBe('Notifications');
+    });
+
+    it('marks unseen entries as new when the notifications address is opened directly', async () => {
+        localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: [['did:cid:r1', minute(1)]] }));
+        const { api } = setup([reply('did:cid:r2', CAROL, 2), reply('did:cid:r1', BOB, 1)]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices()).toHaveLength(2));
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications'));
+        expect(notices().map(each => each.classList.contains('unread'))).toStrictEqual([true, false]);
+    });
+
+    it('refetches the list when the header link is followed while the page is open', async () => {
+        const { api, state } = setup([reply('did:cid:r1', BOB, 1)]);
+        atNotifications();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(notices()).toHaveLength(1));
+        state.activity = [reply('did:cid:r2', CAROL, 2), ...state.activity];
+        await user.click(await headerLink());
+
+        await waitFor(() => expect(notices()).toHaveLength(2));
+        expect(notices()[0].classList.contains('unread')).toBe(true);
+        expect(notices()[1].classList.contains('unread')).toBe(false);
+    });
+
+    it('does not refetch the list for a modified click on the header link, and does for a plain click', async () => {
+        const { api } = setup(Array.from({ length: 51 }, (_, index) => reply(`did:cid:r${index}`, BOB, 100 - index)));
+        atNotifications();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(notices()).toHaveLength(50));
+        await user.click(screen.getByRole('button', { name: 'Older' }));
+        await waitFor(() => expect(notices()).toHaveLength(51));
+        const calls = vi.mocked(api.activity).mock.calls.length;
+
+        fireEvent.click(await headerLink(), { ctrlKey: true });
+        await act(async () => { await Promise.resolve(); });
+        expect(vi.mocked(api.activity).mock.calls.length).toBe(calls);
+        expect(notices()).toHaveLength(51);
+
+        await user.click(await headerLink());
+        await waitFor(() => expect(vi.mocked(api.activity).mock.calls.length).toBe(calls + 1));
+        await waitFor(() => expect(notices()).toHaveLength(50));
+    });
+
+    it('keeps the 500 newest seen entries, sets the cutoff from those dropped, and counts entries at or before it as seen', async () => {
+        localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: Array.from({ length: 500 }, (_, index) => [`did:cid:s${index}`, minute(index)]) }));
+        const adding = setup([reply('did:cid:n2', BOB, 602), reply('did:cid:n1', BOB, 601), reply('did:cid:n0', BOB, 600)]);
+        atNotifications();
+        render(<App api={adding.api} />);
+
+        await waitFor(() => expect(storedSeen()?.seen.some(([did]) => did === 'did:cid:n0')).toBe(true));
+        expect(storedSeen()!.seen).toHaveLength(500);
+        const kept = new Set(storedSeen()!.seen.map(([did]) => did));
+
+        expect(['did:cid:n0', 'did:cid:n1', 'did:cid:n2'].every(did => kept.has(did))).toBe(true);
+        expect(['did:cid:s0', 'did:cid:s1', 'did:cid:s2'].some(did => kept.has(did))).toBe(false);
+        expect(kept.has('did:cid:s3')).toBe(true);
+        expect(storedSeen()!.cutoff).toBe(minute(2));
+        cleanup();
+
+        // Not stored, but at or before the cutoff: seen. After it: unread.
+        window.history.replaceState(null, '', '/');
+        const after = setup([reply('did:cid:late', CAROL, 450), reply('did:cid:old', CAROL, 2), reply('did:cid:older', CAROL, 1)]);
+        render(<App api={after.api} />);
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (1)'));
+    });
+
+    it('keeps the later cutoff when a new eviction drops older entries', async () => {
+        localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: Array.from({ length: 500 }, (_, index) => [`did:cid:s${index}`, minute(index + 100)]), cutoff: minute(300) }));
+        const { api } = setup([reply('did:cid:n0', BOB, 50)]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(storedSeen()?.seen.some(([did]) => did === 'did:cid:n0')).toBe(false));
+        expect(storedSeen()!.cutoff).toBe(minute(300));
+        expect(storedSeen()!.seen).toHaveLength(500);
+    });
+
+    it('counts an unseen entry with an early block time as unread before anything has been dropped', async () => {
+        localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: Array.from({ length: 10 }, (_, index) => [`did:cid:s${index}`, minute(100 + index)]) }));
+        const { api } = setup([reply('did:cid:s9', BOB, 109), reply('did:cid:early', BOB, 1)]);
+        render(<App api={api} />);
+
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (1)'));
+    });
+
+    it('does not count a seen entry again when it comes back onto the first page', async () => {
+        const { api, state } = setup([reply('did:cid:a', BOB, 1)]);
+        atNotifications();
+        render(<App api={api} />);
+        await waitFor(() => expect(storedSeen()?.seen).toHaveLength(1));
+        cleanup();
+
+        // A newer entry is seen while the first one is off the first page.
+        state.activity = [reply('did:cid:b', CAROL, 2)];
+        atNotifications();
+        render(<App api={api} />);
+        await waitFor(() => expect(storedSeen()?.seen).toHaveLength(2));
+        cleanup();
+
+        // The newer one is withdrawn, and the first one is back.
+        state.activity = [reply('did:cid:a', BOB, 1)];
+        window.history.replaceState(null, '', '/');
+        render(<App api={api} />);
+        expect(await counted(api)).toBe('Notifications');
+    });
+
+    it('treats malformed seen state as nothing seen', async () => {
+        for (const stored of ['not json', '{"seen":"x"}', '{"seen":[["did:cid:a"],[1,2]],"cutoff":5}']) {
+            localStorage.setItem(SEEN_KEY, stored);
+            const { api } = setup([reply('did:cid:a', BOB, 1)]);
+            render(<App api={api} />);
+
+            await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (1)'));
+            cleanup();
+        }
+    });
+
+    it('clears the count for the session when storage cannot be written', async () => {
+        const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage is full'); });
+
+        try {
+            const { api } = setup([reply('did:cid:a', BOB, 1)]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (1)'));
+            await user.click(await headerLink());
+            await waitFor(() => expect(notices()).toHaveLength(1));
+            await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications'));
+        }
+        finally {
+            write.mockRestore();
+        }
+    });
+
+    it('updates the count when another tab marks entries seen', async () => {
+        const { api } = setup([reply('did:cid:a', BOB, 1)]);
+        render(<App api={api} />);
+
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (1)'));
+        localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: [['did:cid:a', minute(1)]] }));
+        fireEvent(window, new StorageEvent('storage', { key: SEEN_KEY }));
+
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications'));
+    });
+
+    it('refetches the count when the tab becomes visible and every two minutes, but not while hidden', async () => {
+        let visibility: DocumentVisibilityState = 'visible';
+        const visible = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+        try {
+            const { api } = setup([]);
+            const calls = () => vi.mocked(api.activity).mock.calls.length;
+            render(<App api={api} />);
+
+            await headerLink();
+            expect(calls()).toBe(1);
+
+            await act(async () => { vi.advanceTimersByTime(2 * 60 * 1000); });
+            expect(calls()).toBe(2);
+
+            visibility = 'hidden';
+            await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+            await act(async () => { vi.advanceTimersByTime(4 * 60 * 1000); });
+            expect(calls()).toBe(2);
+
+            visibility = 'visible';
+            await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+            expect(calls()).toBe(3);
+        }
+        finally {
+            vi.useRealTimers();
+            visible.mockRestore();
+        }
     });
 });

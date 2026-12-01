@@ -17,6 +17,8 @@ export type Route =
     | { author: string; list?: Listing }
     // The page on getting a wallet.
     | { wallet: true }
+    // The signed-in user's notifications.
+    | { notifications: true }
     | null;
 
 const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
@@ -34,6 +36,9 @@ const named = (parts: (string | undefined)[]): Route => {
 
     if (kind === 'wallet' && parts.length === 1) {
         return { wallet: true };
+    }
+    if (kind === 'notifications' && parts.length === 1) {
+        return { notifications: true };
     }
     if (more.length > 0 || !DID.test(did ?? '')) {
         return null;
@@ -75,6 +80,9 @@ export function pathOf(route: Route): string {
     }
     if ('wallet' in route) {
         return `${root}wallet`;
+    }
+    if ('notifications' in route) {
+        return `${root}notifications`;
     }
 
     // An author's posts are at the author's own address, and each other list under it.

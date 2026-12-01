@@ -359,6 +359,37 @@ describe('the page on getting a wallet', () => {
     });
 });
 
+describe('the notifications page', () => {
+    it('is served with its title and description, and nothing under it is a page', async () => {
+        const answer = await request(app({ publicURL: 'https://node.example/memepool', previews })).get('/notifications');
+
+        expect(answer.status).toBe(200);
+        expect(answer.headers['content-type']).toContain('text/html');
+        expect(answer.text).toContain('<title>Notifications</title>');
+        expect(tag(answer.text, 'og:title')).toBe('Notifications');
+        expect(tag(answer.text, 'description')).toBe('Replies, reactions and coauthor requests on what you published.');
+        expect(tag(answer.text, 'og:description')).toBe('Replies, reactions and coauthor requests on what you published.');
+        expect(tag(answer.text, 'og:url')).toBe('https://node.example/memepool/notifications');
+        expect(answer.text).toContain('src="./assets/index-abc.js"');
+        expect(asked).toStrictEqual([]);
+        expect((await request(app()).get('/notifications/')).status).toBe(404);
+        expect((await request(app()).get('/notifications/more')).status).toBe(404);
+    });
+
+    it('is served under a mount, with its files found from there', async () => {
+        const mounted = express();
+
+        mounted.use('/memepool', pageRoutes({ pagesDir: dir, site: 'Memepool', isDid }));
+
+        const answer = await request(mounted).get('/memepool/notifications');
+
+        expect(answer.status).toBe(200);
+        expect(answer.text).toContain('<title>Notifications</title>');
+        expect(answer.text).toContain('src="./assets/index-abc.js"');
+        expect(answer.text).toContain('href="./assets/index-abc.css"');
+    });
+});
+
 describe('the web wallet a page names', () => {
     const WALLET = 'https://wallet.example/open?from=memepool&say="hi"';
 
