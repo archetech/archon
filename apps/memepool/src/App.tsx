@@ -3108,12 +3108,6 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 ? <button className="quiet" onClick={() => see(null)}>Latest version</button>
                 : <button className="quiet" onClick={load}>Refresh</button>}{' '}
             {versions}
-            {(revisions.length > 1 || looking) && (
-                <label className="inline">
-                    <input type="checkbox" checked={only} onChange={event => setOnly(event.target.checked)} />
-                    Only responses to this version
-                </label>
-            )}
             {looking && <p className="muted note">An earlier version of this.</p>}
             {looking && then === undefined && <p className="muted">Reading that version.</p>}
             {looking && then === null && <p role="alert" className="error">That version could not be read.</p>}
@@ -3144,6 +3138,15 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     so that what is saved was written against what the reader saw. */}
                 {editing && !gone && <Edit key={versionKey(root)} api={api} publication={root} blocked={waits !== null} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
             </div>
+            {/* Below whichever version of the post is shown, at the head of the responses it filters. */}
+            {(revisions.length > 1 || looking) && (
+                <p className="muted only">
+                    <label className="inline">
+                        <input type="checkbox" checked={only} onChange={event => setOnly(event.target.checked)} />
+                        Only responses to this version
+                    </label>
+                </p>
+            )}
             {!gone && <Respond api={api} me={me} grants={grants} target={root} version={only ? (looking ?? latest) : undefined} past={Boolean(looking)} />}
             {!looking && error && <p role="alert" className="error">{error}</p>}
             {replies === null && !error && <p className="muted">Loading replies…</p>}

@@ -5392,6 +5392,11 @@ describe('the earlier versions of a post', () => {
         const { user } = await opened();
         const only = screen.getByLabelText('Only responses to this version') as HTMLInputElement;
 
+        // The filter is below the post and above the responses it filters, not in the toolbar.
+        const after = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(after(document.querySelector('article.post')!, only)).toBe(true);
+        expect(after(only, document.querySelector('.respond')!)).toBe(true);
+
         // An edit puts nothing out of sight: every answer, and all that was made of the post.
         expect(only.checked).toBe(false);
         expect(await screen.findByText(/^2 boosts$/)).toBeTruthy();
