@@ -2362,6 +2362,64 @@ describe('a reply opened in its thread', () => {
         expect(scrolled).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps a reply draft when the focused reply changes within the same thread, and scrolls to each new focused reply once', async () => {
+        const { api } = setup();
+        window.history.replaceState(null, '', `/p/${ROOT}/r/${SECOND}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+        await user.type(await screen.findByLabelText('Reply'), 'A draft.');
+
+        // The root's time link opens the same thread at no reply.
+        await user.click(screen.getByText('Where it starts.').closest('article')!.querySelector('a.when')!);
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}`));
+        await waitFor(() => expect(document.querySelector('.marked')).toBeNull());
+        expect((screen.getByLabelText('Reply') as HTMLTextAreaElement).value).toBe('A draft.');
+
+        // Going to another reply of the same thread marks it and scrolls to it.
+        window.history.pushState(null, '', `/p/${ROOT}/r/${DIRECT}`);
+        fireEvent(window, new PopStateEvent('popstate'));
+        await waitFor(() => expect(markedText()).toBe('Bob answers the post.'));
+        expect(scrolled).toHaveBeenCalledTimes(2);
+        expect((screen.getByLabelText('Reply') as HTMLTextAreaElement).value).toBe('A draft.');
+        expect(api.thread).toHaveBeenCalledTimes(1);
+    });
+
+    it('says that earlier context is missing where the address names a thread whose root is a reply', async () => {
+        const { api } = setup();
+        window.history.replaceState(null, '', `/p/${FIRST}/r/${SECOND}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('The start of this conversation could not be read, so the thread begins at the earliest reply that could.')).toBeTruthy();
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+    });
+
+    it('opens the thread of the later of two clicks when both are still finding their root', async () => {
+        const { api, state } = setup();
+        // Each read of the root waits until the test lets it through, in turn.
+        const held: (() => void)[] = [];
+        vi.mocked(api.publication).mockImplementation(async did => {
+            if (did === ROOT && held.length < 2) {
+                await new Promise<void>(resolve => { held.push(resolve); });
+            }
+            return state.known[did];
+        });
+        atBobsReplies();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Bob answers the post.')).closest('article')!);
+        await user.click(screen.getByText('Bob answers Alice.').closest('article')!);
+        await waitFor(() => expect(held).toHaveLength(2));
+        // The first click's walk finishes first, and the page renders before the second's does.
+        await act(async () => { held[0](); await new Promise(resolve => setTimeout(resolve, 20)); });
+        await act(async () => { held[1](); });
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}/r/${SECOND}`));
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+    });
+
     it('opens a reply clicked inside a thread by itself', async () => {
         const { api } = setup();
         window.history.replaceState(null, '', `/p/${ROOT}/r/${SECOND}`);

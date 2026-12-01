@@ -2925,11 +2925,10 @@ function Edit({ api, publication, blocked = false, onDone }: {
     );
 }
 
-function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, marked, missing }: {
+function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, marked }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
-    // The reply the thread was opened at, which is marked and scrolled to, and
-    // whether the thread's real root could not be read, so that it starts at a reply.
-    marked?: string; missing?: boolean;
+    // The reply the thread was opened at, which is marked and scrolled to.
+    marked?: string;
     onPublished: (waiting: Waiting) => void; onDismiss: (did: string) => void; onBack: () => void;
     // Told that the reader withdrew the post, which is then no longer there to show.
     onWithdrawn: () => void;
@@ -2975,14 +2974,14 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     };
     // The same for each reply of the reader's own that the thread shows.
     const [answers, setAnswers] = useState<Record<string, NonNullable<Publication['memeplex']>>>({});
-    // The marked reply is scrolled into view the first time it is rendered, and not again.
-    const scrolled = useRef(false);
+    // Each marked reply is scrolled into view the first time it is rendered, and not again.
+    const scrolledTo = useRef<string | undefined>(undefined);
     const toMarked = useCallback((element: HTMLDivElement | null) => {
-        if (element && !scrolled.current) {
-            scrolled.current = true;
+        if (element && marked && scrolledTo.current !== marked) {
+            scrolledTo.current = marked;
             element.scrollIntoView({ block: 'center' });
         }
-    }, []);
+    }, [marked]);
 
     const load = useCallback(async () => {
         const asked = reads.current += 1;
@@ -3140,7 +3139,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     Only responses to this version
                 </label>
             )}
-            {missing && <p className="muted note">The start of this conversation could not be read, so the thread begins at the earliest reply that could.</p>}
+            {/* A thread opened at a reply starts at a reply only where the walk up its conversation could go no further. */}
+            {marked && root.memeplex?.kind === 'reply' && <p className="muted note">The start of this conversation could not be read, so the thread begins at the earliest reply that could.</p>}
             {marked && replies !== null && !replies.some(each => each.publication.did === marked) && (
                 <p className="muted note">The reply you opened is not shown in this thread.</p>
             )}
@@ -3912,9 +3912,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Whether the reader is writing an article, which has a form of its own.
     const [writing, setWriting] = useState<false | 'article' | 'paper'>(false);
     const [open, setOpened] = useState<Publication | null>(null);
-    // The reply the open thread was opened at, and whether the thread's real
-    // root could not be read. It applies only while that root is open.
-    const [focus, setFocus] = useState<{ root: string; reply: string; missing?: boolean } | null>(null);
+    // The reply the open thread was opened at. It applies only while that root is open.
+    const [focus, setFocus] = useState<{ root: string; reply: string } | null>(null);
     const marked = focus && open?.did === focus.root ? focus : null;
     // Opens a publication by itself, at no reply.
     const setOpen = useCallback((publication: Publication | null) => {
@@ -4279,10 +4278,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // starts at the nearest one that could. Where not even the reply's own
     // target can be read, the reply is opened alone.
     const openInThread = useCallback(async (reply: Publication) => {
-        const from = arrivals.current;
+        // A walk counts as going somewhere, so that of two clicks the later one wins.
+        const from = arrivals.current += 1;
         const targetOf = (each: Publication) => (typeof each.memeplex?.target === 'string' ? each.memeplex.target : undefined);
         let root: Publication | undefined;
-        let missing = true;
 
         for (let next = targetOf(reply), step = 0; next && step < THREAD_DEPTH; step += 1) {
             const found = await asItIs(reading, next);
@@ -4292,7 +4291,6 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             }
             root = found;
             if (found.memeplex?.kind !== 'reply') {
-                missing = false;
                 break;
             }
             next = targetOf(found);
@@ -4305,7 +4303,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             return;
         }
         setOpened(root);
-        setFocus({ root: root.did, reply: reply.did, missing });
+        setFocus({ root: root.did, reply: reply.did });
     }, [reading, setOpen]);
     const opening = useCallback((publication: Publication, inThread?: boolean) => {
         if (inThread && publication.memeplex?.kind === 'reply') {
@@ -4806,7 +4804,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
                 {guide ? <WalletGuide /> : nowhere ? null : open ? (
                     <Thread
-                        key={`${open.did} ${marked?.reply ?? ''}`}
+                        key={open.did}
                         api={api}
                         me={me}
                         grants={grants}
@@ -4826,7 +4824,6 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         }}
                         onRead={read}
                         marked={marked?.reply}
-                        missing={marked?.missing}
                     />
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} onBack={() => visit(null)} />
