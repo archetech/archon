@@ -82,13 +82,13 @@ An operator can stop their site from showing or publishing for listed DIDs.
   comma-separated list of group DIDs. Because a list is a DID, a site can apply
   a list that someone else maintains, alongside its own.
 - **The indexer leaves blocked content out of every view.** An object is blocked
-  if its DID is listed or its author is listed. A blocked object is treated as
-  if the indexer did not have it:
-  - it is not in a timeline, activity list, thread, boost list or coauthor view;
+  if its DID is listed or its author is listed. A blocked object is left out:
+  - it is not in a timeline, activity list, boost list or coauthor view;
   - its author's tags and ratings are not counted;
   - `/publications/:did` returns 404 for it;
-  - replies to it by other authors remain, and show as replies to something
-    unavailable, as they do today when the parent is missing.
+  - in a thread, a blocked reply is replaced by a placeholder with no content
+    and no author, the way a withdrawn reply is today, so that replies under it
+    by other authors keep their place.
 - **The filter is applied when a view is built, not when an object is indexed.**
   The index still stores every version, so removing a DID from a list restores
   its content without a rebuild, and a rebuilt index still matches a running one
@@ -165,7 +165,8 @@ is a labeller that some site or user trusts, so it can wait until one exists.
 - Mute: page tests for each place content is hidden, for "Show", for the unread
   count, and for the list surviving a reload.
 - Block lists: index tests that a blocked author or object is absent from every
-  view, that replies to it remain, that removing it from the list restores it,
+  view, that a blocked reply leaves a placeholder with the replies under it in
+  place, that removing a DID from the list restores its content,
   and that a rebuilt index matches a running one with lists applied. Service
   tests for the 403 and the 404s. A sync test that a change to the group is
   picked up.
