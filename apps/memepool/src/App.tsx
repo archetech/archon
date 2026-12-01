@@ -2416,8 +2416,10 @@ export function responsesAt(all: Responses, version: string): Responses {
     };
 }
 
-function Respond({ api, me, grants, target, version, past = false }: {
+function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
     api: Api; me: Me; grants: Set<string>; target: Publication;
+    // Opens the list of boosts, of the version whose responses alone are counted where there is one.
+    onBoosts?: (version?: string) => void;
     // A version whose responses alone are counted, where the reader asks for
     // one version's and not all that were made of the object.
     version?: string;
@@ -2641,7 +2643,23 @@ function Respond({ api, me, grants, target, version, past = false }: {
         <div className="respond">
             {responses && (
                 <p className="muted reactions">
-                    <span>{responses.boosts.length} {responses.boosts.length === 1 ? 'boost' : 'boosts'}</span>
+                    {/* The count links to the list of boosts it counts. A plain click opens the list in the page. */}
+                    {responses.boosts.length > 0 && target.did
+                        ? (
+                            <a
+                                className="tag boosts"
+                                href={pathOf({ publication: target.did, boosts: true })}
+                                onClick={event => {
+                                    if (onBoosts && plainClick(event)) {
+                                        event.preventDefault();
+                                        onBoosts(version);
+                                    }
+                                }}
+                            >
+                                {responses.boosts.length} {responses.boosts.length === 1 ? 'boost' : 'boosts'}
+                            </a>
+                        )
+                        : <span>0 boosts</span>}
                     {responses.tags.map(each => {
                         // Only what is counted in this badge: the view may be of one version.
                         const mine = own(each);
@@ -2910,9 +2928,11 @@ function Edit({ api, publication, blocked = false, onDone }: {
     );
 }
 
-function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead }: {
+function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
     onPublished: (waiting: Waiting) => void; onDismiss: (did: string) => void; onBack: () => void;
+    // Opens the list of the post's boosts, of one version where only that version's responses are shown.
+    onBoosts?: (version?: string) => void;
     // Told that the reader withdrew the post, which is then no longer there to show.
     onWithdrawn: () => void;
     // Told each time the thread has been read, with the replies it shows: what its
@@ -3144,7 +3164,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     so that what is saved was written against what the reader saw. */}
                 {editing && !gone && <Edit key={versionKey(root)} api={api} publication={root} blocked={waits !== null} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
             </div>
-            {!gone && <Respond api={api} me={me} grants={grants} target={root} version={only ? (looking ?? latest) : undefined} past={Boolean(looking)} />}
+            {!gone && <Respond api={api} me={me} grants={grants} target={root} version={only ? (looking ?? latest) : undefined} past={Boolean(looking)} onBoosts={onBoosts} />}
             {!looking && error && <p role="alert" className="error">{error}</p>}
             {replies === null && !error && <p className="muted">Loading replies…</p>}
             {(only && (looking ?? latest) ? answering((looking ?? latest) as string) : replies ?? []).map(each => (
@@ -3173,6 +3193,69 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 ))}
                 {may(me, 'memeplex:reply') && !gone && <Composer label="Reply" onPublish={reply} reviewing={root.memeplex?.kind === 'paper'} />}
             </div>
+        </section>
+    );
+}
+
+// The boosts of one publication, newest first, under a card of the publication.
+// The list is the one the count under the post counts: the indexer's boosts
+// with the reader's pending ones, and only those of `version` where the count
+// was of one version. A plain boost shows who boosted it and when. A quote has
+// text of its own, and a click on it opens it.
+function BoostList({ api, me, target, version, onBack }: {
+    api: Api; me: Me; target: Publication; version?: string; onBack: () => void;
+}) {
+    const open = useContext(Opens);
+    const pending = useContext(Pendings);
+    const [read, setRead] = useState<Responses | null>(null);
+    const [error, setError] = useState('');
+    const here = pending.all.filter(each => each.target === target.did);
+    const all = read && withPending(read, here, me);
+    const responses = all && version ? responsesAt(all, version) : all;
+    // A pending boost has no anchoring time yet, so it is the newest.
+    const time = (each: Publication) => each.versions[0]?.position?.time ?? '\uffff';
+    const boosts = responses ? [...responses.boosts].sort((a, b) => time(b).localeCompare(time(a))) : [];
+    const waits = new Set(here.filter(each => each.boost && !each.withdrawn).map(each => each.did));
+
+    useEffect(() => {
+        let current = true;
+
+        api.responses(target.did!).then(
+            answer => { if (current) { setRead(answer); setError(''); } },
+            failure => { if (current) setError(message(failure)); },
+        );
+
+        return () => { current = false; };
+    }, [api, target.did]);
+
+    return (
+        <section className="boost-list">
+            <button className="quiet" onClick={onBack}>Back</button>
+            <h2>Boosts</h2>
+            <div className="embed card"><Quoted publication={target} /></div>
+            {version && <p className="muted note">Only boosts of the version you were viewing.</p>}
+            {error && <p role="alert" className="error">{error}</p>}
+            {!responses && !error && <p className="muted">Loading…</p>}
+            {responses && boosts.length === 0 && <p className="muted">No boosts yet.</p>}
+            {boosts.map(each => {
+                const object = each.memeplex!;
+
+                return boosted(object)
+                    ? (
+                        <article key={each.did} className="post boost">
+                            <p className="boosted" title={waits.has(each.did!) ? WAITS : undefined}>
+                                <Identity did={object.author} />
+                                <span>boosted</span>
+                                <time title={anchoredWhen(each)}>{when(each)}</time>
+                            </p>
+                        </article>
+                    )
+                    : (
+                        <Collapsed key={each.did} author={object.author} what={whatIs(object)}>
+                            <Post publication={each} onOpen={open} />
+                        </Collapsed>
+                    );
+            })}
         </section>
     );
 }
@@ -3864,6 +3947,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Whether the reader is writing an article, which has a form of its own.
     const [writing, setWriting] = useState<false | 'article' | 'paper'>(false);
     const [open, setOpen] = useState<Publication | null>(null);
+    // The publication whose boosts are listed in place of its thread, and the
+    // version they are of where the count it was opened from was of one version.
+    const [boostsOf, setBoostsOf] = useState<{ of: string; version?: string } | null>(null);
+    const listingBoosts = boostsOf !== null && boostsOf.of === open?.did ? boostsOf : null;
+    // Opens a publication with its thread, not its list of boosts.
+    const show = useCallback((publication: Publication) => {
+        setBoostsOf(null);
+        setOpen(publication);
+    }, []);
     // The author whose posts alone are shown, where the reader went to one,
     // and whether it is the author's replies that are shown in their place. A
     // reply is part of a conversation: the reader's timeline has none, and an
@@ -3980,7 +4072,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : {}) } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -4106,6 +4198,14 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         [firstPage, seen, muted],
     );
 
+    // A list of boosts is of the publication it was opened from: once another
+    // publication is open, or none, it is closed.
+    useLayoutEffect(() => {
+        if (boostsOf && boostsOf.of !== open?.did) {
+            setBoostsOf(null);
+        }
+    }, [boostsOf, open?.did]);
+
     // Before anything else can happen: were it left for later, the reader
     // going back in between would have the address of what was shown put
     // over the one they went back to.
@@ -4178,9 +4278,14 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             list(route ? route.author : null, route ? route.list ?? 'posts' : 'posts');
             return;
         }
+        // The list of boosts is opened by its address, and closed by the post's.
+        // Its version is not part of the address, so the list it opens is of every version.
+        const listed = route.boosts ? { of: route.publication } : null;
+
         if (shown.current.open?.did === route.publication) {
             setArriving(false);
             setGuide(false);
+            setBoostsOf(current => (listed && current?.of === listed.of ? current : listed));
             return;
         }
         setArriving(true);
@@ -4202,6 +4307,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         // What its author withdrew is published no longer.
         if (found?.state === 'published' && found.memeplex) {
             setOpen(found);
+            setBoostsOf(listed);
             return;
         }
         // The address stays the one followed, over the reader's timeline, so
@@ -4649,7 +4755,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying) && !guide;
 
     return (
-        <Ways visit={visit} open={setOpen} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} muting={muting} reading={reading}>
+        <Ways visit={visit} open={show} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} muting={muting} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -4700,27 +4806,37 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 {lost && <p role="alert" className="error">{lost}</p>}
 
                 {guide ? <WalletGuide /> : nowhere ? null : open ? (
-                    <Thread
-                        key={open.did}
-                        api={api}
-                        me={me}
-                        grants={grants}
-                        root={open}
-                        mine={changeable(open)}
-                        waiting={waiting}
-                        onPublished={published => setWaiting(current => [...current, published])}
-                        onDismiss={dismiss}
-                        onBack={() => { setOpen(null); loadTimeline(); }}
-                        onWithdrawn={() => {
-                            // The reader may have gone elsewhere while it was withdrawn: only the post withdrawn is put away.
-                            withdrawals.add(open.did!);
-                            if (shown.current.open?.did === open.did) {
-                                setOpen(null);
-                            }
-                            shown.current.loadTimeline();
-                        }}
-                        onRead={read}
-                    />
+                    <>
+                        {listingBoosts && (
+                            <BoostList api={api} me={me} target={open} version={listingBoosts.version} onBack={() => setBoostsOf(null)} />
+                        )}
+                        {/* The thread is hidden, not unmounted, while the list of boosts is shown,
+                            so that what the user was writing in it is kept. */}
+                        <div hidden={Boolean(listingBoosts)}>
+                            <Thread
+                                key={open.did}
+                                api={api}
+                                me={me}
+                                grants={grants}
+                                root={open}
+                                mine={changeable(open)}
+                                waiting={waiting}
+                                onPublished={published => setWaiting(current => [...current, published])}
+                                onDismiss={dismiss}
+                                onBack={() => { setOpen(null); loadTimeline(); }}
+                                onWithdrawn={() => {
+                                    // The reader may have gone elsewhere while it was withdrawn: only the post withdrawn is put away.
+                                    withdrawals.add(open.did!);
+                                    if (shown.current.open?.did === open.did) {
+                                        setOpen(null);
+                                    }
+                                    shown.current.loadTimeline();
+                                }}
+                                onRead={read}
+                                onBoosts={version => setBoostsOf({ of: open.did!, ...(version ? { version } : {}) })}
+                            />
+                        </div>
+                    </>
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} onBack={() => visit(null)} />
                 ) : (

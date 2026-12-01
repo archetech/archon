@@ -13,7 +13,8 @@ export const LISTS = ['posts', 'articles', 'papers', 'replies'] as const;
 export type Listing = typeof LISTS[number];
 
 export type Route =
-    | { publication: string }
+    // A publication, or with `boosts` the list of its boosts.
+    | { publication: string; boosts?: true }
     | { author: string; list?: Listing }
     // The page on getting a wallet.
     | { wallet: true }
@@ -46,6 +47,9 @@ const named = (parts: (string | undefined)[]): Route => {
     if (kind === 'p' && rest === undefined) {
         return { publication: did as string };
     }
+    if (kind === 'p' && rest === 'boosts') {
+        return { publication: did as string, boosts: true };
+    }
     if (kind === 'a' && (rest === undefined || (rest !== 'posts' && (LISTS as readonly string[]).includes(rest)))) {
         return { author: did as string, list: (rest ?? 'posts') as Listing };
     }
@@ -76,7 +80,7 @@ export function pathOf(route: Route): string {
     }
 
     if ('publication' in route) {
-        return `${root}p/${route.publication}`;
+        return `${root}p/${route.publication}${route.boosts ? '/boosts' : ''}`;
     }
     if ('wallet' in route) {
         return `${root}wallet`;
