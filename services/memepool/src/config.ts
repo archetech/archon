@@ -75,6 +75,9 @@ const config = {
     // The authors whose posts the landing page shows: the site's front page,
     // which is its operator's to choose. Empty, it shows none.
     featured: authors('ARCHON_MEMEPOOL_FEATURED', env.ARCHON_MEMEPOOL_FEATURED),
+    // The site's default labellers, whose word tags the pages show as labels
+    // and whose spam and nsfw labels collapse a publication. Empty, none.
+    labellers: authors('ARCHON_MEMEPOOL_LABELLERS', env.ARCHON_MEMEPOOL_LABELLERS),
     // Group DIDs whose members the service does not publish for or serve:
     // block lists, as the indexer applies them. Empty means none.
     blocklists: blocklistSetting(env.ARCHON_MEMEPLEX_BLOCKLISTS),

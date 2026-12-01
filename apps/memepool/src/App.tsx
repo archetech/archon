@@ -3,7 +3,7 @@ import { linkTo, pathOf, routeOf } from './route';
 import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import type { Api, Coauthor, FileRef, Me, Person, Publication, Reply, Responses } from './api';
+import type { Api, Coauthor, FileRef, Label, Me, Person, Publication, Reply, Responses } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
@@ -45,6 +45,18 @@ function featuredNamed(): string[] {
     const named = document.head.querySelector('meta[name="memepool:featured"]')?.getAttribute('content') ?? '';
 
     return named.split(',').filter(each => /^did:\S+$/.test(each)).slice(0, TIMELINE_AUTHORS);
+}
+
+// What the indexer takes as a labeller's DID.
+const LABELLER_DID = /^did:[a-z0-9]+:\S+$/;
+
+// The site's default labellers, as the service names them in the page's head.
+// Only what the indexer takes as a DID is used, each once, and no more of
+// them than it takes.
+function labellersNamed(): string[] {
+    const named = document.head.querySelector('meta[name="memepool:labellers"]')?.getAttribute('content') ?? '';
+
+    return [...new Set(named.split(',').filter(each => LABELLER_DID.test(each)))].slice(0, TIMELINE_AUTHORS);
 }
 
 // The web wallet's address with what a wallet link hands a wallet: a
@@ -222,23 +234,106 @@ interface Muting {
 
 const Muted = createContext<Muting>({ me: '', muted: new Set(), hidden: new Set() });
 
-// Content by a muted author, collapsed to one line with a Show button. Show
-// lasts as long as this component is mounted.
-function Collapsed({ author, what, children }: { author?: string; what: string; children: ReactNode }) {
-    const { hidden } = useContext(Muted);
-    const [showing, setShowing] = useState(false);
+// The user's changes to the site's labellers, stored per user as
+// `{ added: [DID...], removed: [DID...] }`: labellers they added, and site
+// labellers they removed. Nothing is published and the service is not told.
+const LABELLERS = 'memepool.labellers.';
 
-    if (showing || !author || !hidden.has(author)) {
+interface LabellerChoice {
+    added: string[];
+    removed: string[];
+}
+
+const NO_CHOICE: LabellerChoice = { added: [], removed: [] };
+
+// Malformed or unreadable storage is read as no changes, and an entry that is
+// not a DID is ignored.
+function readLabellers(reader: string): LabellerChoice {
+    if (!reader) {
+        return NO_CHOICE;
+    }
+    try {
+        const stored = JSON.parse(localStorage.getItem(LABELLERS + reader) ?? '{}') as Partial<Record<keyof LabellerChoice, unknown>> | null;
+        const dids = (value: unknown) => (Array.isArray(value)
+            ? [...new Set(value.filter((each): each is string => typeof each === 'string' && LABELLER_DID.test(each)))]
+            : []);
+
+        return stored && typeof stored === 'object' ? { added: dids(stored.added), removed: dids(stored.removed) } : NO_CHOICE;
+    }
+    catch {
+        return NO_CHOICE;
+    }
+}
+
+// The labellers in effect: the site's, less those the user removed, then the
+// user's own additions, each once and no more than the indexer takes.
+const labellersIn = (site: string[], choice: LabellerChoice): string[] =>
+    [...new Set([...site.filter(did => !choice.removed.includes(did)), ...choice.added])].slice(0, TIMELINE_AUTHORS);
+
+// The labels that collapse a publication.
+const COLLAPSING = ['spam', 'nsfw'];
+
+// The labels on a publication that collapse it for the user: spam and nsfw
+// labels from someone else, on a publication that is not the user's own.
+const collapsingLabels = (publication: Publication | undefined, me: string): Label[] =>
+    (!publication?.labels || (me !== '' && publication.memeplex?.author === me)
+        ? []
+        : publication.labels.filter(each => COLLAPSING.includes(each.tag) && each.author !== me));
+
+// Labels as a line of text: each tag, and who applied it.
+function LabelList({ labels }: { labels: Label[] }) {
+    const byTag = new Map<string, string[]>();
+
+    for (const each of labels) {
+        byTag.set(each.tag, [...byTag.get(each.tag) ?? [], each.author]);
+    }
+
+    return (
+        <>
+            {[...byTag].map(([tag, authors], at) => (
+                <span key={tag} className="label">
+                    {at > 0 && '; '}
+                    <span className="tag">{tag}</span> by {authors.map((did, index) => (
+                        <span key={did}>{index > 0 && ', '}<Identity did={did} /></span>
+                    ))}
+                </span>
+            ))}
+        </>
+    );
+}
+
+// The labels on a publication, shown next to it. They hide nothing.
+function Labels({ publication }: { publication: Publication }) {
+    return publication.labels?.length
+        ? <p className="muted note labels">Labelled <LabelList labels={publication.labels} /></p>
+        : null;
+}
+
+// Content collapsed to one line with a Show button: content by a muted author
+// (`author`), or a publication (`publication`) that a labeller in effect has
+// labelled spam or nsfw. Show lasts as long as this component is mounted.
+function Collapsed({ author, publication, what, children }: { author?: string; publication?: Publication; what: string; children: ReactNode }) {
+    const { me, hidden } = useContext(Muted);
+    const [showing, setShowing] = useState(false);
+    const muted = author !== undefined && hidden.has(author);
+    const labels = collapsingLabels(publication, me);
+
+    if (showing || (!muted && labels.length === 0)) {
         return <>{children}</>;
     }
 
     return (
         <p className="muted note collapsed">
-            <span>{what} from an author you muted</span>{' '}
+            {muted ? <span>{what} from an author you muted</span> : <span>{what} labelled <LabelList labels={labels} /></span>}{' '}
             <button className="quiet" onClick={() => setShowing(true)}>Show</button>
         </p>
     );
 }
+
+// What a publication is called on the line that collapses it.
+const whatIs = (object: NonNullable<Publication['memeplex']>) => (object.kind === 'reply'
+    ? 'Reply'
+    : object.kind === 'paper' ? 'Paper' : typeof object.title === 'string' && object.title.trim() ? 'Article' : 'Post');
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -834,27 +929,30 @@ const IMAGE_BYTES = 10_000_000;
 
 // What a reader's pages are given to go by: the way to an author's posts, the
 // way to open a publication, how an embed is shown, and what of the reader's
-// responses waits, and who the reader muted.
-function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, muting, children }: {
+// responses waits, who the reader muted, and how publications are read with
+// the labels of the labellers in effect.
+function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, muting, reading, children }: {
     visit: (did: string) => void; open: (publication: Publication) => void; gone: () => number; embedding: Embedding;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
-    upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; muting: Muting; children: ReactNode;
+    upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; muting: Muting; reading: Reading; children: ReactNode;
 }) {
     return (
-        <Visits.Provider value={visit}>
-            <Opens.Provider value={open}>
-                <Uploads.Provider value={upload}>
-                    <Goings.Provider value={gone}>
-                        <Withdrawn.Provider value={withdrawals}>
-                            <Pendings.Provider value={responding}>
-                                <Embeds.Provider value={embedding}><Muted.Provider value={muting}>{children}</Muted.Provider></Embeds.Provider>
-                            </Pendings.Provider>
-                        </Withdrawn.Provider>
-                    </Goings.Provider>
-                </Uploads.Provider>
-            </Opens.Provider>
-        </Visits.Provider>
+        <Publications.Provider value={reading}>
+            <Visits.Provider value={visit}>
+                <Opens.Provider value={open}>
+                    <Uploads.Provider value={upload}>
+                        <Goings.Provider value={gone}>
+                            <Withdrawn.Provider value={withdrawals}>
+                                <Pendings.Provider value={responding}>
+                                    <Embeds.Provider value={embedding}><Muted.Provider value={muting}>{children}</Muted.Provider></Embeds.Provider>
+                                </Pendings.Provider>
+                            </Withdrawn.Provider>
+                        </Goings.Provider>
+                    </Uploads.Provider>
+                </Opens.Provider>
+            </Visits.Provider>
+        </Publications.Provider>
     );
 }
 
@@ -899,7 +997,7 @@ function Quoted({ publication }: { publication: Publication }) {
     // A click on the card is the card's: it opens what the card shows where
     // that can be opened, and never what the card is in.
     return (
-        <Collapsed author={object.author} what="Post">
+        <Collapsed author={object.author} publication={publication} what={whatIs(object)}>
             <div
                 className={opens ? 'quoted opens' : 'quoted'}
                 onClick={event => {
@@ -918,6 +1016,7 @@ function Quoted({ publication }: { publication: Publication }) {
                         ? <a className="when" href={pathOf({ publication: publication.did! })} title="Link to this"><time title={anchoredWhen(publication)}>{when(publication)}</time></a>
                         : <time title={anchoredWhen(publication)}>{when(publication)}</time>}
                 </header>
+                <Labels publication={publication} />
                 <Titled object={object} />
                 <Body object={object} embeds={false} />
                 {withdrawn && <p className="muted note">Its author has since withdrawn this.</p>}
@@ -1049,12 +1148,13 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
                 </p>
             )}
             {shown && (
-                <Collapsed author={shown.memeplex!.author} what="Post">
+                <Collapsed author={shown.memeplex!.author} publication={shown} what={whatIs(shown.memeplex!)}>
                     <div className="original">
                         <header>
                             <Identity did={shown.memeplex!.author} />
                             <a className="when" href={pathOf({ publication: address })} title="Link to this"><time title={anchoredWhen(shown)}>{when(shown)}</time></a>
                         </header>
+                        <Labels publication={shown} />
                         <Titled object={shown.memeplex!} />
                         <Body object={shown.memeplex!} />
                         {withdrawn && <p className="muted note">Its author has since withdrawn this post.</p>}
@@ -1168,7 +1268,11 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     const target = boosted(object);
 
     if (target) {
-        return <Boost publication={publication} target={target} onOpen={onOpen} onWithdraw={undo} unread={unread} />;
+        return (
+            <Collapsed publication={publication} what="Boost">
+                <Boost publication={publication} target={target} onOpen={onOpen} onWithdraw={undo} unread={unread} />
+            </Collapsed>
+        );
     }
 
     // What else there is to do with a post is offered where it is open: to
@@ -1193,33 +1297,36 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     ] : null;
 
     return (
-        <article
-            className={['post', ...(onOpen ? ['opens'] : []), ...(unread ? ['unread'] : [])].join(' ')}
-            onClick={event => { if (onOpen && onItself(event)) { onOpen(publication); } }}
-        >
-            <header>
-                {unread && <span className="new">New</span>}
-                <Identity did={object.author} />
-                {!waiting && publication.versions.slice(0, (publication.current ?? 0) + 1).filter(each => each.outcome === 'attributed' && each.type !== 'delete').length > 1
-                    && <span className="muted">edited</span>}
-                {/* The time is the link to this publication alone, as it is elsewhere. */}
-                {publication.did
-                    ? <a className="when" href={pathOf({ publication: publication.did })} title="Link to this"><time title={at}>{when(publication)}</time></a>
-                    : <time title={at}>{when(publication)}</time>}
-                {more && <Menu items={more} />}
-            </header>
-            {answers && object.kind === 'reply' && typeof object.target === 'string' && (
-                <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} />
-            )}
-            {object.kind === 'reply' && typeof object.verdict === 'string' && object.verdict.trim() && <Verdict verdict={object.verdict.trim()} />}
-            <Titled object={object} />
-            {/* Of one revision: another's standings, and what the reader did about it, are not this one's. */}
-            {object.kind === 'paper' && (
-                <Authors key={`${publication.did} ${shownVersion(publication)}`} publication={publication} api={full} reader={waiting ? undefined : reader} past={past} />
-            )}
-            <Body object={object} full={full} source={source && Boolean(more)} />
-            {object.kind === 'paper' && full && <Downloads object={object} api={full} />}
-        </article>
+        <Collapsed publication={publication} what={whatIs(object)}>
+            <article
+                className={['post', ...(onOpen ? ['opens'] : []), ...(unread ? ['unread'] : [])].join(' ')}
+                onClick={event => { if (onOpen && onItself(event)) { onOpen(publication); } }}
+            >
+                <header>
+                    {unread && <span className="new">New</span>}
+                    <Identity did={object.author} />
+                    {!waiting && publication.versions.slice(0, (publication.current ?? 0) + 1).filter(each => each.outcome === 'attributed' && each.type !== 'delete').length > 1
+                        && <span className="muted">edited</span>}
+                    {/* The time is the link to this publication alone, as it is elsewhere. */}
+                    {publication.did
+                        ? <a className="when" href={pathOf({ publication: publication.did })} title="Link to this"><time title={at}>{when(publication)}</time></a>
+                        : <time title={at}>{when(publication)}</time>}
+                    {more && <Menu items={more} />}
+                </header>
+                <Labels publication={publication} />
+                {answers && object.kind === 'reply' && typeof object.target === 'string' && (
+                    <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} />
+                )}
+                {object.kind === 'reply' && typeof object.verdict === 'string' && object.verdict.trim() && <Verdict verdict={object.verdict.trim()} />}
+                <Titled object={object} />
+                {/* Of one revision: another's standings, and what the reader did about it, are not this one's. */}
+                {object.kind === 'paper' && (
+                    <Authors key={`${publication.did} ${shownVersion(publication)}`} publication={publication} api={full} reader={waiting ? undefined : reader} past={past} />
+                )}
+                <Body object={object} full={full} source={source && Boolean(more)} />
+                {object.kind === 'paper' && full && <Downloads object={object} api={full} />}
+            </article>
+        </Collapsed>
     );
 }
 
@@ -3518,7 +3625,7 @@ function NoticeItem({ notice, unread, targetOf }: {
                     ? <time title={anchoredWhen(newest)}>{when(newest)}</time>
                     : <a className="when" href={pathOf({ publication: opensDid })} title="Link to this"><time title={anchoredWhen(newest)}>{when(newest)}</time></a>}
             </header>
-            {hasText && <div className="excerpt"><Body object={object} embeds={false} /></div>}
+            {hasText && <Collapsed publication={newest} what={whatIs(object)}><div className="excerpt"><Body object={object} embeds={false} /></div></Collapsed>}
             {unopened && <p role="alert" className="error">This can't be opened. It may have been withdrawn.</p>}
         </article>
     );
@@ -3622,14 +3729,42 @@ function Notifications({ api, me, seen, onShown, onBack }: {
 // nothing else: they are nobody, with no grant.
 const VISITOR: Me = { did: '' };
 
-function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }: {
+function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featured, siteLabellers }: {
     api: Api; me: Me; onCheck: () => Promise<boolean>; onSignedOut: () => void;
     // How a visitor signs in, from wherever they are.
     onSignedIn?: (did: string) => void; pollMs?: number;
     // The authors whose posts a visitor is shown where the address names nothing.
     featured: string[];
+    // The site's default labellers.
+    siteLabellers: string[];
 }) {
     const visitor = me === VISITOR;
+    // The user's additions to and removals from the site's labellers. A
+    // visitor has none and gets the site's list.
+    const [labellerChoice, setLabellerChoice] = useState<LabellerChoice>(() => readLabellers(me.did));
+    // Each change is applied to what is stored, which another page may have changed.
+    const trustLabeller = useCallback((did: string, on: boolean) => {
+        const fromSite = siteLabellers.includes(did);
+        const changing = ({ added, removed }: LabellerChoice): LabellerChoice => (on
+            ? { added: fromSite || added.includes(did) ? added : [...added, did], removed: removed.filter(each => each !== did) }
+            : { added: added.filter(each => each !== did), removed: fromSite && !removed.includes(did) ? [...removed, did] : removed });
+
+        try {
+            const next = changing(readLabellers(me.did));
+
+            localStorage.setItem(LABELLERS + me.did, JSON.stringify(next));
+            setLabellerChoice(next);
+        }
+        catch {
+            // Without storage, the change lasts until the page is left.
+            setLabellerChoice(current => changing(current));
+        }
+    }, [me.did, siteLabellers]);
+    const labellers = useMemo(() => labellersIn(siteLabellers, labellerChoice), [siteLabellers, labellerChoice]);
+    // Every read of publications asks for the labels of the labellers in
+    // effect. A change to them makes a new `api`, so what is shown is read again.
+    const api = useMemo(() => (labellers.length > 0 ? base.labelledBy(labellers) : base), [base, labellers]);
+    const reading = useMemo(() => ({ at: api.revision, now: api.publication }), [api]);
     // Whether a visitor has asked to sign in, from something they are reading.
     const [signing, setSigning] = useState(false);
     // A sign-in that has been started is kept wherever the visitor goes.
@@ -4267,6 +4402,9 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
             if (event.key === MUTED + me.did) {
                 setMuted(readMuted(me.did));
             }
+            if (event.key === LABELLERS + me.did) {
+                setLabellerChoice(readLabellers(me.did));
+            }
             if (event.key === WITHDRAWN + me.did) {
                 const stored = new Set(readWithdrawn(me.did));
 
@@ -4466,7 +4604,7 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
     const nowhere = visitor && !open && (!author || notifying) && !guide;
 
     return (
-        <Ways visit={visit} open={setOpen} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} muting={muting}>
+        <Ways visit={visit} open={setOpen} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} muting={muting} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -4552,6 +4690,11 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                                         : <button className="quiet" onClick={() => follow(author)}>Follow</button>)}
                                     {!visitor && author !== me.did && (
                                         <button className="quiet" onClick={() => mute(author, !muted.includes(author))}>{muted.includes(author) ? 'Unmute' : 'Mute'}</button>
+                                    )}
+                                    {!visitor && author !== me.did && (
+                                        <button className="quiet" onClick={() => trustLabeller(author, !labellers.includes(author))}>
+                                            {labellers.includes(author) ? 'Stop using their labels' : 'Use their labels'}
+                                        </button>
                                     )}
                                     <Copy text={linkTo({ author, list: listing })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ author, list: listing })}`} />
                                     <Copy text={author} label="Copy DID" unable={`Could not copy. The DID is ${author}`} />
@@ -4645,6 +4788,23 @@ function Reader({ api, me, onCheck, onSignedOut, onSignedIn, pollMs, featured }:
                             </section>
                         )}
 
+                        {!visitor && author === me.did && labellers.length > 0 && (
+                            <section className="card">
+                                <h2>Labellers</h2>
+                                <p className="muted">
+                                    Their tags are shown as labels, and their spam and nsfw labels collapse a post.
+                                    Your changes are kept in this browser and published nowhere.
+                                </p>
+                                {labellers.map(did => (
+                                    <p key={did}>
+                                        <Identity did={did} />{' '}
+                                        {siteLabellers.includes(did) && <span className="muted">From this site </span>}
+                                        <button className="quiet" onClick={() => trustLabeller(did, false)}>Remove</button>
+                                    </p>
+                                ))}
+                            </section>
+                        )}
+
                         {!author && <section className="card">
                             <h2>Following</h2>
                             <p className="muted">
@@ -4691,6 +4851,8 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
     const [wallet] = useState(walletNamed);
     // The authors the site features, read from the page's head once.
     const [featured] = useState(featuredNamed);
+    // The site's default labellers, read from the page's head once.
+    const [siteLabellers] = useState(labellersNamed);
     const [me, setMe] = useState<Me | null | undefined>(undefined);
     const [error, setError] = useState('');
     // Counts sign-outs, so that an answer about who was signed in before one is
@@ -4750,6 +4912,7 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
                             me={me ?? VISITOR}
                             pollMs={pollMs}
                             featured={featured}
+                            siteLabellers={siteLabellers}
                             onSignedIn={did => { setMe({ did }); loadMe(); }}
                             onCheck={loadMe}
                             onSignedOut={() => {

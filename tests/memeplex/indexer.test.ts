@@ -619,6 +619,61 @@ describe('the HTTP views', () => {
         expect((await request(app).get('/api/v1/threads/did:cid:nothing')).body).toStrictEqual([]);
     }, 60_000);
 
+    it('labels every publication it returns with the word tags of the labellers named', async () => {
+        const { app, first, reply } = await serving();
+        const labellers = `did:cid:someone-else,${userDid}`;
+        const archon = [{ tag: 'archon', author: userDid }];
+        const version = (await request(app).get(`/api/v1/publications/${first}`)).body.versions[0].opid;
+
+        expect((await request(app).get(`/api/v1/publications/${first}`).query({ labellers })).body.labels).toStrictEqual(archon);
+        expect((await request(app).get(`/api/v1/publications/${first}`).query({ labellers, versionId: version })).body.labels).toStrictEqual(archon);
+        expect((await request(app).get('/api/v1/timeline').query({ author: userDid, labellers })).body.publications
+            .map((each: { did: string; labels: unknown }) => [each.did, each.labels])).toStrictEqual([[reply, []], [first, archon]]);
+        expect((await request(app).get(`/api/v1/threads/${first}`).query({ labellers })).body)
+            .toMatchObject([{ depth: 1, publication: { did: reply, labels: [] } }]);
+        expect((await request(app).get('/api/v1/publications/' + first).query({ labellers: 'did:cid:someone-else' })).body.labels).toStrictEqual([]);
+    }, 60_000);
+
+    it('answers exactly as before when no labellers are named', async () => {
+        const { app, first } = await serving();
+        const index = new MemeplexIndex();
+
+        await syncing(index).rebuild();
+        const version = index.publication(first)!.versions[0].opid!;
+
+        for (const [path, query, expected] of [
+            [`/api/v1/publications/${first}`, {}, index.publication(first)],
+            [`/api/v1/publications/${first}`, { versionId: version }, index.revision(first, version)],
+            ['/api/v1/timeline', { author: userDid }, { total: 2, publications: index.timeline([userDid]) }],
+            ['/api/v1/activity', { author: userDid }, { total: 0, publications: [] }],
+            [`/api/v1/threads/${first}`, {}, index.thread(first)],
+        ] as [string, Record<string, string>, unknown][]) {
+            const answer = await request(app).get(path).query(query);
+
+            expect(answer.text).toBe(JSON.stringify(expected));
+        }
+    }, 60_000);
+
+    it.each([
+        ['empty', ''],
+        ['not a DID', 'someone'],
+        ['with an empty entry', 'did:cid:a,,did:cid:b'],
+        ['given twice', ['did:cid:a', 'did:cid:b']],
+        ['too long', Array.from({ length: 1001 }, (_, at) => `did:x:${at}`).join(',')],
+    ])('refuses labellers that are %s', async (_name, labellers) => {
+        const index = new MemeplexIndex();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+
+        for (const [path, query] of [
+            ['/api/v1/publications/did:cid:a', {}],
+            ['/api/v1/timeline', { author: 'did:cid:a' }],
+            ['/api/v1/activity', { author: 'did:cid:a' }],
+            ['/api/v1/threads/did:cid:a', {}],
+        ] as [string, Record<string, string>][]) {
+            expect((await request(app).get(path).query({ ...query, labellers })).status).toBe(400);
+        }
+    });
+
     it('answers no view until the index has read the whole feed', async () => {
         const { app, first } = await serving(false);
 

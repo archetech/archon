@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, responsesAt, tagWord } from '../App';
 import { ApiError, createApi } from '../api';
-import type { Api, Coauthor, Me, Publication, Responses } from '../api';
+import type { Api, Coauthor, Label, Me, Publication, Responses } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 
 const ALICE = 'did:cid:bagaaieraalicealicealicealicealicealicealicealicealicealice';
@@ -76,6 +76,10 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         revisions: {} as Record<string, Publication>,
         // What other people did to the user's publications, newest first.
         activity: [] as Publication[],
+        // The labels on each publication, by DID, from every labeller.
+        labels: {} as Record<string, Label[]>,
+        // The labellers each labelled reader was made for, in order.
+        labellers: [] as string[][],
     };
     const api: Api = {
         me: vi.fn(async () => state.me),
@@ -113,6 +117,40 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         avatar: (did: string) => `/memepool/api/v1/avatars/${encodeURIComponent(did)}`,
         identity: vi.fn(async (did: string) => state.people[did] ?? {}),
         image: (did: string, version: string) => `/memepool/api/v1/images/${encodeURIComponent(did)}?versionId=${version}`,
+        // The indexer gives each publication the labels the named labellers applied.
+        labelledBy: vi.fn((labellers: string[]) => {
+            state.labellers.push(labellers);
+
+            const labelled = (publication: Publication): Publication => ({
+                ...publication,
+                labels: (state.labels[publication.did ?? ''] ?? []).filter(each => labellers.includes(each.author)),
+            });
+
+            return {
+                ...api,
+                timeline: async (...args: Parameters<Api['timeline']>) => {
+                    const page = await api.timeline(...args);
+
+                    return { ...page, publications: page.publications.map(labelled) };
+                },
+                activity: async (...args: Parameters<Api['activity']>) => {
+                    const page = await api.activity(...args);
+
+                    return { ...page, publications: page.publications.map(labelled) };
+                },
+                thread: async (did: string) => (await api.thread(did)).map(reply => ({ ...reply, publication: labelled(reply.publication) })),
+                publication: async (did: string) => {
+                    const found = await api.publication(did);
+
+                    return found && labelled(found);
+                },
+                revision: async (did: string, version: string) => {
+                    const found = await api.revision(did, version);
+
+                    return found && found !== 'no-revision' ? labelled(found) : found;
+                },
+            };
+        }),
     };
 
     return { api, state };
@@ -2561,6 +2599,185 @@ describe('muting an author', () => {
         await user.click(screen.getAllByRole('button', { name: 'Show' })[0]);
         expect(screen.getAllByText('What Carol wrote.')).toHaveLength(1);
         expect(screen.getAllByText('Post from an author you muted')).toHaveLength(1);
+    });
+});
+
+describe('labels from trusted labellers', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    const DAVE = 'did:cid:bagaaieradavedavedavedavedavedavedavedavedavedavedavedave';
+    const KEY = `memepool.labellers.${ALICE}`;
+    const stored = () => JSON.parse(localStorage.getItem(KEY) ?? 'null');
+    // The site names Carol as its labeller.
+    const siteNames = (labellers: string) => {
+        const tag = document.createElement('meta');
+
+        tag.name = 'memepool:labellers';
+        tag.content = labellers;
+        document.head.appendChild(tag);
+    };
+    const lastLabellers = (state: { labellers: string[][] }) => state.labellers[state.labellers.length - 1];
+    const collapsedLine = (text: RegExp) => screen.findByText((_, element) => element?.tagName === 'P' && element.classList.contains('collapsed') && text.test(element.textContent ?? ''));
+
+    afterEach(() => {
+        document.head.querySelectorAll('meta[name="memepool:labellers"]').forEach(tag => tag.remove());
+    });
+
+    it('collapses a post a site labeller labelled spam in the timeline, and shows another label without hiding anything', async () => {
+        siteNames(CAROL);
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'Buy now.'), post('did:cid:2', BOB, 'A claim.')] });
+        state.labels['did:cid:1'] = [{ tag: 'spam', author: CAROL }];
+        state.labels['did:cid:2'] = [{ tag: 'misleading', author: CAROL }, { tag: 'spam', author: DAVE }];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const line = await collapsedLine(/^Post labelled spam by .*Show$/);
+        expect(within(line).getByRole('button', { name: /did:cid/ }).textContent).toContain('did:cid:bagaai');
+        expect(screen.queryByText('Buy now.')).toBeNull();
+        // A label that does not collapse is shown next to the post, with who applied it.
+        expect(screen.getByText('A claim.')).toBeTruthy();
+        const labels = screen.getByText('A claim.').closest('article')!.querySelector('.labels')!;
+        expect(labels.textContent).toMatch(/^Labelled misleading by /);
+        // Dave is not a labeller in effect, so his label is not asked for.
+        expect(lastLabellers(state)).toStrictEqual([CAROL]);
+
+        await user.click(within(line).getByRole('button', { name: 'Show' }));
+        expect(screen.getByText('Buy now.')).toBeTruthy();
+    });
+
+    it('collapses a labelled reply in a thread and a labelled post opened by its link', async () => {
+        siteNames(CAROL);
+        const root = post('did:cid:1', BOB, 'Something nsfw.');
+        const reply: Publication = { ...post('did:cid:r1', BOB, 'Spam reply.'), memeplex: { kind: 'reply', author: BOB, text: 'Spam reply.', target: 'did:cid:1', targetVersion: 'op-did:cid:1' } };
+        const { api, state } = services({ me: granted });
+        state.known['did:cid:1'] = root;
+        state.labels['did:cid:1'] = [{ tag: 'nsfw', author: CAROL }];
+        state.labels['did:cid:r1'] = [{ tag: 'spam', author: CAROL }];
+        vi.mocked(api.thread).mockResolvedValue([{ publication: reply, depth: 1 }]);
+        window.history.replaceState(null, '', '/p/did:cid:1');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await collapsedLine(/^Post labelled nsfw by /);
+        await collapsedLine(/^Reply labelled spam by /);
+        expect(screen.queryByText('Something nsfw.')).toBeNull();
+        expect(screen.queryByText('Spam reply.')).toBeNull();
+
+        await user.click(screen.getAllByRole('button', { name: 'Show' })[0]);
+        expect(screen.getByText('Something nsfw.')).toBeTruthy();
+        expect(screen.queryByText('Spam reply.')).toBeNull();
+    });
+
+    it('collapses a labelled post inside a boost and a quote', async () => {
+        siteNames(CAROL);
+        const QUOTE = 'did:cid:bagaaieraquotequotequotequotequotequotequotequotequotequote';
+        const daves = { ...post(QUOTE, DAVE, 'What Dave wrote.'), versions: [{ opid: 'bafyquote', type: 'create' as const, outcome: 'attributed' as const }] };
+        const boost = post('did:cid:b', BOB, '', { memeplex: { kind: 'post', author: BOB, target: QUOTE, targetVersion: 'bafyquote' } });
+        const quote = post('did:cid:q', BOB, `Bob on Dave:\n\n![it](${QUOTE}?versionId=bafyquote)`);
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [boost, quote] });
+        state.known[QUOTE] = daves;
+        state.revisions[`${QUOTE} bafyquote`] = daves;
+        state.labels[QUOTE] = [{ tag: 'spam', author: CAROL }];
+        render(<App api={api} />);
+
+        expect(await screen.findByText('Bob on Dave:')).toBeTruthy();
+        await waitFor(() => expect(document.querySelectorAll('p.collapsed')).toHaveLength(2));
+        expect(screen.queryByText('What Dave wrote.')).toBeNull();
+        expect([...document.querySelectorAll('p.collapsed')].every(line => /^Post labelled spam by /.test(line.textContent ?? ''))).toBe(true);
+    });
+
+    it('does not collapse a post the user labelled, or the user\'s own post, and shows those labels', async () => {
+        siteNames(CAROL);
+        localStorage.setItem(KEY, JSON.stringify({ added: [ALICE], removed: [] }));
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'Bob\'s post.'), post('did:cid:2', ALICE, 'Alice\'s post.')] });
+        state.labels['did:cid:1'] = [{ tag: 'spam', author: ALICE }];
+        state.labels['did:cid:2'] = [{ tag: 'spam', author: CAROL }];
+        render(<App api={api} />);
+
+        expect(await screen.findByText('Bob\'s post.')).toBeTruthy();
+        expect(screen.getByText('Alice\'s post.')).toBeTruthy();
+        expect(document.querySelector('p.collapsed')).toBeNull();
+        expect(document.querySelectorAll('.labels')).toHaveLength(2);
+        expect(lastLabellers(state)).toStrictEqual([CAROL, ALICE]);
+    });
+
+    it('lets the user add and remove labellers, including the site\'s, and keeps the list after a reload', async () => {
+        siteNames(CAROL);
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'From Bob.'), post('did:cid:2', ALICE, 'From Alice.')] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(lastLabellers(state)).toStrictEqual([CAROL]);
+
+        // On Bob's page, the user starts using his labels, and what is shown is read again with them.
+        await user.click(within(screen.getByText('From Bob.').closest('article')!).getByRole('button', { name: /did:cid/ }));
+        await user.click(await screen.findByRole('button', { name: 'Use their labels' }));
+        expect(stored()).toStrictEqual({ added: [BOB], removed: [] });
+        expect(screen.getByRole('button', { name: 'Stop using their labels' })).toBeTruthy();
+        await waitFor(() => expect(lastLabellers(state)).toStrictEqual([CAROL, BOB]));
+        await user.click(screen.getByRole('button', { name: 'Stop using their labels' }));
+        expect(stored()).toStrictEqual({ added: [], removed: [] });
+        await user.click(screen.getByRole('button', { name: 'Use their labels' }));
+
+        // The user's own page lists the labellers in effect, and which are the site's.
+        await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
+        const section = (await screen.findByRole('heading', { name: 'Labellers' })).closest('section') as HTMLElement;
+        const rows = () => [...section.querySelectorAll('p')].filter(row => row.querySelector('.identity'));
+        expect(rows().map(row => row.textContent?.includes('From this site'))).toStrictEqual([true, false]);
+        await user.click(within(rows()[0]).getByRole('button', { name: 'Remove' }));
+        expect(stored()).toStrictEqual({ added: [BOB], removed: [CAROL] });
+        expect(rows()).toHaveLength(1);
+        await waitFor(() => expect(lastLabellers(state)).toStrictEqual([BOB]));
+        cleanup();
+
+        render(<App api={api} />);
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(lastLabellers(state)).toStrictEqual([BOB]);
+        await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
+        const kept = (await screen.findByRole('heading', { name: 'Labellers' })).closest('section') as HTMLElement;
+        expect(within(kept).getAllByRole('button', { name: 'Remove' })).toHaveLength(1);
+        expect(kept.textContent).not.toContain('From this site');
+    });
+
+    it('reads stored choices it cannot use as no choices', async () => {
+        siteNames(`${CAROL},not-a-did`);
+        localStorage.setItem(KEY, JSON.stringify({ added: [42, 'someone', DAVE], removed: 'all' }));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:2', ALICE, 'From Alice.')] });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(lastLabellers(state)).toStrictEqual([CAROL, DAVE]);
+        cleanup();
+
+        localStorage.setItem(KEY, '{not json');
+        render(<App api={api} />);
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(lastLabellers(state)).toStrictEqual([CAROL]);
+    });
+
+    it('applies the site\'s labellers for a visitor, and offers a visitor no way to change them', async () => {
+        siteNames(CAROL);
+        const { api, state } = services({ timeline: [post('did:cid:1', BOB, 'Buy now.')] });
+        state.labels['did:cid:1'] = [{ tag: 'spam', author: CAROL }];
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+
+        await collapsedLine(/^Post labelled spam by /);
+        expect(lastLabellers(state)).toStrictEqual([CAROL]);
+        expect(screen.queryByRole('button', { name: 'Use their labels' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Stop using their labels' })).toBeNull();
+    });
+
+    it('asks for no labels where no labeller is in effect', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:2', ALICE, 'From Alice.')] });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(state.labellers).toStrictEqual([]);
     });
 });
 
@@ -6844,6 +7061,31 @@ describe('the services\' client', () => {
 
         expect(await api.responses('did:cid:1')).toStrictEqual({ boosts: [], tags: [{ tag: '👍', authors: [ALICE] }] });
         expect(asked.map(each => each.url).sort()).toStrictEqual(['/memeplex/api/v1/boosts/did%3Acid%3A1', '/memeplex/api/v1/tags/did%3Acid%3A1']);
+    });
+
+    it('asks the indexer for the labellers\' labels on every read of publications, and on nothing else', async () => {
+        const { api, asked } = answering({});
+        const labelled = api.labelledBy([ALICE, BOB]);
+        const query = `labellers=${encodeURIComponent([ALICE, BOB].join(','))}`;
+
+        // The indexer answers 404 to everything here: only what is asked matters.
+        await Promise.all([
+            labelled.timeline([ALICE], 0, ['post']), labelled.activity(ALICE), labelled.thread('did:cid:1'),
+            labelled.publication('did:cid:1'), labelled.revision('did:cid:1', 'bafyversion'), labelled.responses('did:cid:1'),
+        ].map(read => read.catch(() => undefined)));
+        const urls = asked.map(each => each.url);
+
+        expect(urls).toContain(`/memeplex/api/v1/timeline?author=${encodeURIComponent(ALICE)}&kind=post&${query}`);
+        expect(urls.find(url => url.startsWith('/memeplex/api/v1/activity'))).toContain(query);
+        expect(urls).toContain(`/memeplex/api/v1/threads/did%3Acid%3A1?${query}`);
+        expect(urls).toContain(`/memeplex/api/v1/publications/did%3Acid%3A1?${query}`);
+        expect(urls).toContain(`/memeplex/api/v1/publications/did%3Acid%3A1?versionId=bafyversion&${query}`);
+        expect(urls.filter(url => /boosts|tags/.test(url)).every(url => !url.includes('labellers'))).toBe(true);
+
+        // Without labellers, no read asks for labels.
+        const plain = answering({});
+        await Promise.all([plain.api.publication('did:cid:1'), plain.api.labelledBy([]).revision('did:cid:1', 'bafyversion')]);
+        expect(plain.asked.map(each => each.url)).toStrictEqual(['/memeplex/api/v1/publications/did%3Acid%3A1', '/memeplex/api/v1/publications/did%3Acid%3A1?versionId=bafyversion']);
     });
 
     it('reads an object\'s last version from the node, anchored or not', async () => {

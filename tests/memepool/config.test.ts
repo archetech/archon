@@ -43,6 +43,7 @@ describe('the Memepool service\'s settings', () => {
             publicURL: '',
             walletURL: '',
             featured: [],
+            labellers: [],
             blocklists: [],
             indexerURL: '',
             pagesDir: 'public',
@@ -65,6 +66,7 @@ describe('the Memepool service\'s settings', () => {
             ARCHON_MEMEPOOL_PUBLIC_URL: 'https://node.example/memepool',
             ARCHON_MEMEPOOL_WALLET_URL: 'https://wallet.example',
             ARCHON_MEMEPOOL_FEATURED: 'did:cid:alice',
+            ARCHON_MEMEPOOL_LABELLERS: 'did:cid:labeller',
             ARCHON_MEMEPLEX_BLOCKLISTS: 'did:cid:list',
             ARCHON_MEMEPLEX_INDEXER_URL: 'http://indexer:4233',
             ARCHON_MEMEPOOL_PAGES_DIR: '',
@@ -83,6 +85,7 @@ describe('the Memepool service\'s settings', () => {
             publicURL: 'https://node.example/memepool',
             walletURL: 'https://wallet.example',
             featured: ['did:cid:alice'],
+            labellers: ['did:cid:labeller'],
             blocklists: ['did:cid:list'],
             indexerURL: 'http://indexer:4233',
             // Set and empty: the service serves no pages.
@@ -126,6 +129,17 @@ describe('the Memepool service\'s settings', () => {
 
         expect((await memepool({ ARCHON_MEMEPOOL_FEATURED: authors(1000) })).featured).toHaveLength(1000);
         await expect(memepool({ ARCHON_MEMEPOOL_FEATURED: authors(1001) })).rejects.toThrow('ARCHON_MEMEPOOL_FEATURED names 1001 authors, and the most it may name is 1000');
+    });
+
+    it('takes the site\'s labellers as DIDs separated by commas, at most as many as the indexer takes', async () => {
+        const dids = (count: number) => Array.from({ length: count }, (_, at) => `did:cid:labeller${at}`).join(',');
+
+        expect((await memepool({ ARCHON_MEMEPOOL_LABELLERS: ' did:cid:one ,did:cid:two' })).labellers).toStrictEqual(['did:cid:one', 'did:cid:two']);
+        expect((await memepool({ ARCHON_MEMEPOOL_LABELLERS: '' })).labellers).toStrictEqual([]);
+        expect((await memepool({ ARCHON_MEMEPOOL_LABELLERS: dids(1000) })).labellers).toHaveLength(1000);
+        await expect(memepool({ ARCHON_MEMEPOOL_LABELLERS: dids(1001) })).rejects.toThrow('ARCHON_MEMEPOOL_LABELLERS names 1001 authors');
+        await expect(memepool({ ARCHON_MEMEPOOL_LABELLERS: 'did:cid:one,spam' })).rejects
+            .toThrow('ARCHON_MEMEPOOL_LABELLERS must list DIDs separated by commas, and "spam" is not one');
     });
 
     it.each([

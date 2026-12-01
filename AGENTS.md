@@ -528,6 +528,18 @@ These rules apply to coding agents working in this repository.
 - Tag and boost counts are indexer totals and are not changed by muting.
 - See `docs/plans/memepool-moderation.md`, step 1.
 
+### Moderation: labels
+
+- A label is an ordinary word tag applied by a DID the user trusts (a labeller). There is no new object kind and no Report button.
+- The indexer's `/timeline`, `/activity`, `/threads/:did` and `/publications/:did` take `labellers=<DID>,<DID>` (at most 1000, validated like timeline authors; a bad value is 400). With it, each publication returned has `labels: [{ tag, author }]`, an empty list when there are none: the word tags those DIDs applied to the version shown, published and not withdrawn. Without it, responses are unchanged. `MemeplexIndex.labels` and `labelled` compute this when the view is built; a blocked labeller's tags are left out like any blocked object.
+- A word tag is any tag that is not a reaction: `isWordTag` in `@didcid/memeplex` treats a single RGI emoji, or a tag with an `image` (a custom emoji), as a reaction.
+- `IndexerClient` takes `labellers` as an option on `publication`, `timeline`, `activity` and `thread`.
+- The site's default labellers are `ARCHON_MEMEPOOL_LABELLERS`, written into every page head as `memepool:labellers`, like `memepool:featured`. The user's own changes are in `localStorage` under `memepool.labellers.<user DID>` as `{ added, removed }`; malformed data is read as no changes. A visitor gets the site's list.
+- In the pages, `Api.labelledBy(labellers)` returns an `Api` whose indexer reads carry `labellers`. `Reader` builds it from the labellers in effect, so a change to the list makes a new `api` and everything shown is read again.
+- `Collapsed` handles both mute and labels: `spam` and `nsfw` collapse a publication to one line naming the label and its labellers, with Show, in lists, threads, boost and quote cards, notification excerpts and an opened post. A label from the user, or on the user's own publication, does not collapse it. `Labels` shows every label next to a publication.
+- "Use their labels" / "Stop using their labels" is on another author's page; the user's own page lists the labellers in effect with Remove. Neither is offered to a visitor.
+- See `docs/plans/memepool-moderation.md`, step 3.
+
 ### The schema files
 
 - The schemas in `share/schema/memeplex/v1` are mirrored in `archetech/schemas`; make every change in both.

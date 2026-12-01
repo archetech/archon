@@ -46,6 +46,23 @@ function count(value: unknown, fallback: number, max: number): number | undefine
     return Number.isSafeInteger(parsed) && parsed <= max ? parsed : undefined;
 }
 
+// The `labellers` parameter: one string of comma-separated DIDs, as many as a
+// timeline takes authors. Null when absent, undefined when malformed.
+function labellersOf(value: unknown): ReadonlySet<string> | undefined | null {
+    if (value === undefined) {
+        return null;
+    }
+    if (typeof value !== 'string') {
+        return undefined;
+    }
+
+    const dids = value.split(',');
+
+    return dids.length <= MAX_AUTHORS && dids.every(did => /^did:[a-z0-9]+:\S+$/.test(did)) ? new Set(dids) : undefined;
+}
+
+const LABELLERS_ERROR = `expected labellers as 1 to ${MAX_AUTHORS} comma-separated DIDs`;
+
 export function createIndexerRouter({ index, status, version }: ApiOptions): express.Router {
     const router = express.Router();
 
@@ -73,7 +90,16 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
 
     // With `versionId`, the object as it was at that version, which is what a
     // response to it cites.
+    // With `labellers`, every publication a view returns carries the word tags
+    // those DIDs applied to the version it shows (`labels`).
     router.get('/publications/:did', (req, res) => {
+        const labellers = labellersOf(req.query.labellers);
+
+        if (labellers === undefined) {
+            res.status(400).json({ error: LABELLERS_ERROR });
+            return;
+        }
+
         const versionId = typeof req.query.versionId === 'string' ? req.query.versionId : undefined;
         const publication = versionId === undefined ? index.publication(req.params.did) : index.revision(req.params.did, versionId);
 
@@ -85,7 +111,7 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
             res.status(404).json({ error: 'no such attributed version in the history', reason: 'no-revision' });
             return;
         }
-        res.json(publication);
+        res.json(labellers ? index.labelled(publication, labellers) : publication);
     });
 
     router.get('/timeline', (req, res) => {
@@ -98,16 +124,22 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
 
         // With `titled`, the posts that have a title, which are articles, or those that have none.
         const titled = req.query.titled === undefined ? undefined : req.query.titled === 'true' ? true : req.query.titled === 'false' ? false : null;
+        const labellers = labellersOf(req.query.labellers);
 
         if (!authors || authors.length === 0 || authors.length > MAX_AUTHORS || !limit || offset === undefined || titled === null
             || !kinds || kinds.length === 0 || kinds.some(kind => !(TIMELINE_KINDS as readonly string[]).includes(kind))) {
             res.status(400).json({ error: `expected 1 to ${MAX_AUTHORS} author parameters, limit 1 to ${MAX_LIMIT}, offset, any kind parameters among ${TIMELINE_KINDS.join(', ')}, and titled as true or false` });
             return;
         }
+        if (labellers === undefined) {
+            res.status(400).json({ error: LABELLERS_ERROR });
+            return;
+        }
 
         const timeline = index.timeline(authors, kinds, titled);
+        const page = timeline.slice(offset, offset + limit);
 
-        res.json({ total: timeline.length, publications: timeline.slice(offset, offset + limit) });
+        res.json({ total: timeline.length, publications: labellers ? page.map(each => index.labelled(each, labellers)) : page });
     });
 
     // What others did to one author's objects: responses to them and papers that
@@ -117,20 +149,35 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
         const limit = count(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT);
         const offset = count(req.query.offset, 0, Number.MAX_SAFE_INTEGER);
         const kinds = req.query.kind === undefined ? ACTIVITY_KINDS : strings(req.query.kind);
+        const labellers = labellersOf(req.query.labellers);
 
         if (!authors || authors.length !== 1 || !limit || offset === undefined
             || !kinds || kinds.length === 0 || kinds.some(kind => !(ACTIVITY_KINDS as readonly string[]).includes(kind))) {
             res.status(400).json({ error: `expected one author parameter, limit 1 to ${MAX_LIMIT}, offset, and any kind parameters among ${ACTIVITY_KINDS.join(', ')}` });
             return;
         }
+        if (labellers === undefined) {
+            res.status(400).json({ error: LABELLERS_ERROR });
+            return;
+        }
 
         const activity = index.activity(authors[0], kinds);
+        const page = activity.slice(offset, offset + limit);
 
-        res.json({ total: activity.length, publications: activity.slice(offset, offset + limit) });
+        res.json({ total: activity.length, publications: labellers ? page.map(each => index.labelled(each, labellers)) : page });
     });
 
     router.get('/threads/:did', (req, res) => {
-        res.json(index.thread(req.params.did));
+        const labellers = labellersOf(req.query.labellers);
+
+        if (labellers === undefined) {
+            res.status(400).json({ error: LABELLERS_ERROR });
+            return;
+        }
+
+        const thread = index.thread(req.params.did);
+
+        res.json(labellers ? thread.map(reply => ({ ...reply, publication: index.labelled(reply.publication, labellers) })) : thread);
     });
 
     router.get('/boosts/:did', (req, res) => {

@@ -20,6 +20,22 @@ export interface Reply {
     depth: number;
 }
 
+// A word tag applied to a publication by one of the labellers a reader trusts.
+export interface Label {
+    tag: string;
+    author: string;
+}
+
+// A tag value that is a reaction rather than a word: exactly one RGI emoji.
+// The `v` flag is passed at run time because the compile target predates it.
+const EMOJI = new RegExp('^\\p{RGI_Emoji}$', 'v');
+
+// Whether a tag object applies a word (a label) rather than a reaction. A tag
+// with an `image` is a custom emoji, which is a reaction whatever its text.
+export function isWordTag(object: Record<string, any>): boolean {
+    return typeof object.tag === 'string' && object.image === undefined && !EMOJI.test(object.tag);
+}
+
 export interface RatingSummary {
     // The ratings that count: one for each author.
     ratings: Publication[];
@@ -331,6 +347,35 @@ export class MemeplexIndex {
         return this.under(this.byTarget, target)
             .filter(each => each.state === 'published' && kindOf(each) === 'tag')
             .sort(newestFirst);
+    }
+
+    // The word tags that the given labellers applied to the version of a
+    // publication that it shows (`current`), published and not withdrawn: one
+    // entry per tag and author, sorted by tag and then author. Tags by a blocked
+    // author are left out like any blocked object.
+    labels(publication: Publication, labellers: ReadonlySet<string>): Label[] {
+        const version = publication.versions[publication.current ?? -1]?.opid;
+        const found = new Map<string, Label>();
+
+        if (!publication.did || !version || labellers.size === 0) {
+            return [];
+        }
+        for (const each of this.under(this.byTarget, publication.did)) {
+            const object = each.memeplex!;
+
+            if (each.state === 'published' && kindOf(each) === 'tag' && labellers.has(object.author)
+                && object.targetVersion === version && isWordTag(object)) {
+                found.set(JSON.stringify([object.tag, object.author]), { tag: object.tag, author: object.author });
+            }
+        }
+
+        return [...found.values()].sort((a, b) => (a.tag !== b.tag ? (a.tag < b.tag ? -1 : 1) : a.author < b.author ? -1 : a.author > b.author ? 1 : 0));
+    }
+
+    // A copy of a publication with its `labels` from the given labellers, an
+    // empty list where it has none.
+    labelled<T extends Publication>(publication: T, labellers: ReadonlySet<string>): T & { labels: Label[] } {
+        return { ...publication, labels: this.labels(publication, labellers) };
     }
 
     // How each coauthor a paper lists stands towards the revision it shows.
