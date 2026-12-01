@@ -63,8 +63,10 @@ creation time.
 Implementation: the existing author and target indexes cover everything except
 coauthor listings. Add one index, from each listed coauthor to the papers that
 list them, maintained in `derive()` the same way as the other two. The view
-stays a pure function of the stored versions, so the existing "rebuilt index
-equals running index" test covers it.
+stays a pure function of the stored versions. The "a rebuilt index" test in
+`tests/memeplex/index.test.ts` compares a fixed list of views between a rebuilt
+index and one filled in a random order; `activity` has to be added to that list,
+or the new index is not covered.
 
 Also add a method to `IndexerClient` (`@didcid/memeplex/client`) and add the
 route to Drawbridge's `MEMEPLEX_ROUTES`. The path has no DID in it, so it needs
