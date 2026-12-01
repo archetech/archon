@@ -518,6 +518,16 @@ These rules apply to coding agents working in this repository.
 - Notification seen state lives only in the browser, in `localStorage` under `memepool.seen.<user DID>` as `{ seen: [did, time][], cutoff?: string }`, capped at the 500 newest entries with `cutoff` covering those dropped.
 - The header's unread count is derived from the first page of the indexer's `/activity` for the user, grouped the same way as the notifications page groups it.
 
+### Pages: muting
+
+- A user's muted authors are stored only in the browser, in `localStorage` under `memepool.muted.<user DID>` as a JSON list of DIDs. Nothing is published and the service is not told. Malformed data is read as an empty list, and a browser without storage keeps the list until the page is left.
+- Mute and Unmute are on an author's page and in the menu of an open post. They are not offered for the user's own DID or to a visitor. The user's own author page lists the muted authors, each with Unmute.
+- One `Muted` context in `apps/memepool/src/App.tsx` carries the list. `Collapsed` replaces a muted author's content with one line ("Reply from an author you muted", "Post from an author you muted") and a Show button; Show is not remembered.
+- Where content is hidden: a reply in a thread is collapsed and the replies under it keep their place; the post inside a boost or a quote card is collapsed; the user's timeline leaves out the muted author's own posts, even when the user follows them; notifications leave out the muted author's entries, and so does the header's unread count.
+- A muted author's own page (`a/<DID>`) shows their posts as usual, since the user went there on purpose.
+- Tag and boost counts are indexer totals and are not changed by muting.
+- See `docs/plans/memepool-moderation.md`, step 1.
+
 ### The schema files
 
 - The schemas in `share/schema/memeplex/v1` are mirrored in `archetech/schemas`; make every change in both.
