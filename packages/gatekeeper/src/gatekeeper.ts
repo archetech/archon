@@ -376,19 +376,16 @@ export default class Gatekeeper implements GatekeeperInterface {
         }
     }
 
+    // Garbage collection verifies every DID. It takes the history lock for one
+    // DID at a time, so that a resolve or an import waits for one verification
+    // and not for the whole pass.
     async verifyDb(options?: { chatty?: boolean }): Promise<VerifyDbResult> {
         await this.ensureHistoryReady();
-        return this.withHistoryLock(() => this.verifyDbOnce(options));
-    }
-
-    private async verifyDbOnce(options?: { chatty?: boolean }): Promise<VerifyDbResult> {
         const chatty = options?.chatty ?? true;
-        const dids = await this.getDIDsOnce() as string[];
-        const removed: string[] = [];
+        const dids = await this.withHistoryLock(() => this.getDIDsOnce()) as string[];
+        const doomed: string[] = [];
         const total = dids.length;
         let n = 0;
-        let expired = 0;
-        let invalid = 0;
         let verified = Object.keys(this.verifiedDIDs).length;
 
         if (chatty) {
@@ -402,60 +399,81 @@ export default class Gatekeeper implements GatekeeperInterface {
                 continue;
             }
 
-            let validUntil = null;
+            const { state, minutesLeft } = await this.withHistoryLock(() => this.verifyDIDOnce(did));
 
-            try {
-                const doc = await this.resolveDIDAt(did, { verify: true });
-                validUntil = doc.didDocumentRegistration?.validUntil;
-            }
-            catch (error) {
-                if (chatty) {
-                    console.log(`removing ${n}/${total} ${did} invalid`);
-                }
-                invalid += 1;
-                removed.push(did);
-                continue;
-            }
-
-            if (validUntil) {
-                const expires = new Date(validUntil);
-                const now = new Date();
-
-                if (expires < now) {
-                    if (chatty) {
-                        console.log(`removing ${n}/${total} ${did} expired`);
-                    }
-                    removed.push(did);
-                    expired += 1;
-                }
-                else {
-                    const minutesLeft = Math.round((expires.getTime() - now.getTime()) / 60 / 1000);
-
-                    if (chatty) {
-                        console.log(`expiring ${n}/${total} ${did} in ${minutesLeft} minutes`);
-                    }
-                    verified += 1;
-                }
+            if (state === 'invalid' || state === 'expired') {
+                doomed.push(did);
             }
             else {
-                if (chatty) {
-                    console.log(`verifying ${n}/${total} ${did} OK`);
-                }
-                this.verifiedDIDs[did] = true;
                 verified += 1;
+            }
+
+            if (chatty) {
+                if (state === 'valid') console.log(`verifying ${n}/${total} ${did} OK`);
+                else if (state === 'expiring') console.log(`expiring ${n}/${total} ${did} in ${minutesLeft} minutes`);
+                else console.log(`removing ${n}/${total} ${did} ${state}`);
             }
         }
 
-        await this.removeDIDsOnce(removed);
+        // Imports ran between the verifications above, so a DID found invalid
+        // or expired is judged again here, in the same lock hold that removes it.
+        const { expired, invalid } = await this.withHistoryLock(async () => {
+            const removed: string[] = [];
+            let expired = 0;
+            let invalid = 0;
 
-        // Clear queue of permanently invalid events
-        this.eventsQueue = [];
+            for (const did of doomed) {
+                const { state } = await this.verifyDIDOnce(did);
+
+                if (state === 'invalid') invalid += 1;
+                else if (state === 'expired') expired += 1;
+                else {
+                    verified += 1;
+                    continue;
+                }
+                removed.push(did);
+            }
+
+            await this.removeDIDsOnce(removed);
+
+            // Clear queue of permanently invalid events
+            this.eventsQueue = [];
+
+            return { expired, invalid };
+        });
 
         if (chatty) {
             console.timeEnd('verifyDb');
         }
 
         return { total, verified, expired, invalid };
+    }
+
+    // Call with the history lock held.
+    private async verifyDIDOnce(did: string): Promise<{ state: 'valid' | 'expiring' | 'expired' | 'invalid'; minutesLeft?: number }> {
+        let validUntil;
+
+        try {
+            const doc = await this.resolveDIDAt(did, { verify: true });
+            validUntil = doc.didDocumentRegistration?.validUntil;
+        }
+        catch (error) {
+            return { state: 'invalid' };
+        }
+
+        if (!validUntil) {
+            this.verifiedDIDs[did] = true;
+            return { state: 'valid' };
+        }
+
+        const expires = new Date(validUntil);
+        const now = new Date();
+
+        if (expires < now) {
+            return { state: 'expired' };
+        }
+
+        return { state: 'expiring', minutesLeft: Math.round((expires.getTime() - now.getTime()) / 60 / 1000) };
     }
 
     async checkDIDs(options?: CheckDIDsOptions): Promise<CheckDIDsResult> {

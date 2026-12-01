@@ -628,19 +628,71 @@ async fn scan_dids(
     }
 }
 
+enum GcVerdict {
+    Valid,
+    Expiring(i64),
+    Expired,
+    Invalid,
+}
+
+// Call with history_lock held.
+async fn verify_did_locked(state: &AppState, did: &str) -> GcVerdict {
+    let doc = resolve_local_doc_async(
+        state,
+        did,
+        ResolveOptions {
+            verify: true,
+            ..ResolveOptions::default()
+        },
+    )
+    .await;
+
+    let Ok(doc) = doc else {
+        return GcVerdict::Invalid;
+    };
+
+    let valid_until = doc
+        .get("didDocumentRegistration")
+        .and_then(|value| value.get("validUntil"))
+        .and_then(Value::as_str);
+
+    let Some(valid_until) = valid_until else {
+        state
+            .verified_dids
+            .lock()
+            .await
+            .insert(did.to_string(), true);
+        return GcVerdict::Valid;
+    };
+
+    if valid_until < chrono_like_now().as_str() {
+        return GcVerdict::Expired;
+    }
+
+    let minutes_left = chrono::DateTime::parse_from_rfc3339(valid_until)
+        .ok()
+        .map(|expiry| {
+            let delta = expiry.with_timezone(&chrono::Utc) - chrono::Utc::now();
+            (delta.num_seconds() as f64 / 60.0).round() as i64
+        })
+        .unwrap_or_default();
+    GcVerdict::Expiring(minutes_left)
+}
+
+// Garbage collection verifies every DID. It takes history_lock for one DID at a
+// time, so that a resolve or an import waits for one verification and not for
+// the whole pass.
 pub(crate) async fn verify_db_impl(state: &AppState, chatty: bool) -> Result<VerifyDbResult> {
-    let _history_guard = state.history_lock.lock().await;
     let started = std::time::Instant::now();
     let dids = {
+        let _history_guard = state.history_lock.lock().await;
         let store = state.store.lock().await;
         store.list_dids(&state.config.did_prefix, None)
     };
     let total = dids.len();
-    let mut expired = 0;
-    let mut invalid = 0;
     let mut verified = state.verified_dids.lock().await.len();
     let mut n = 0usize;
-    let mut removed = Vec::new();
+    let mut doomed = Vec::new();
 
     for did in dids {
         n += 1;
@@ -648,48 +700,21 @@ pub(crate) async fn verify_db_impl(state: &AppState, chatty: bool) -> Result<Ver
             continue;
         }
 
-        let doc = resolve_local_doc_async(
-            state,
-            &did,
-            ResolveOptions {
-                verify: true,
-                ..ResolveOptions::default()
-            },
-        )
-        .await;
-
-        let Ok(doc) = doc else {
-            if chatty {
-                info!("removing {}/{} {} invalid", n, total, did);
-            }
-            invalid += 1;
-            removed.push(did);
-            continue;
+        let verdict = {
+            let _history_guard = state.history_lock.lock().await;
+            verify_did_locked(state, &did).await
         };
+        tokio::task::yield_now().await;
 
-        let valid_until = doc
-            .get("didDocumentRegistration")
-            .and_then(|value| value.get("validUntil"))
-            .and_then(Value::as_str)
-            .map(ToString::to_string);
-
-        if let Some(valid_until) = valid_until {
-            if valid_until < chrono_like_now() {
+        match verdict {
+            GcVerdict::Valid => {
                 if chatty {
-                    info!("removing {}/{} {} expired", n, total, did);
+                    info!("verifying {}/{} {} OK", n, total, did);
                 }
-                expired += 1;
-                removed.push(did);
-            } else {
+                verified += 1;
+            }
+            GcVerdict::Expiring(minutes_left) => {
                 if chatty {
-                    let minutes_left = chrono::DateTime::parse_from_rfc3339(&valid_until)
-                        .ok()
-                        .map(|expiry| {
-                            let now = chrono::Utc::now();
-                            let delta = expiry.with_timezone(&chrono::Utc) - now;
-                            (delta.num_seconds() as f64 / 60.0).round() as i64
-                        })
-                        .unwrap_or_default();
                     info!(
                         "expiring {}/{} {} in {} minutes",
                         n, total, did, minutes_left
@@ -697,13 +722,38 @@ pub(crate) async fn verify_db_impl(state: &AppState, chatty: bool) -> Result<Ver
                 }
                 verified += 1;
             }
-        } else {
-            if chatty {
-                info!("verifying {}/{} {} OK", n, total, did);
+            GcVerdict::Expired => {
+                if chatty {
+                    info!("removing {}/{} {} expired", n, total, did);
+                }
+                doomed.push(did);
             }
-            state.verified_dids.lock().await.insert(did, true);
-            verified += 1;
+            GcVerdict::Invalid => {
+                if chatty {
+                    info!("removing {}/{} {} invalid", n, total, did);
+                }
+                doomed.push(did);
+            }
         }
+    }
+
+    // Imports ran between the verifications above, so a DID found invalid or
+    // expired is judged again here, in the same lock hold that removes it.
+    let _history_guard = state.history_lock.lock().await;
+    let mut expired = 0;
+    let mut invalid = 0;
+    let mut removed = Vec::new();
+
+    for did in doomed {
+        match verify_did_locked(state, &did).await {
+            GcVerdict::Invalid => invalid += 1,
+            GcVerdict::Expired => expired += 1,
+            GcVerdict::Valid | GcVerdict::Expiring(_) => {
+                verified += 1;
+                continue;
+            }
+        }
+        removed.push(did);
     }
 
     crate::history::remove_histories(state, &removed).await?;
@@ -1021,9 +1071,9 @@ mod tests {
     // Takes history_lock as a reader would, as often as it can while the scan
     // runs, invalidating the snapshot on the reads `invalidate_on` selects.
     // Returns how many reads got the lock before the scan finished.
-    async fn read_during_scan(
+    async fn read_during_scan<T>(
         state: &AppState,
-        scan: &tokio::task::JoinHandle<Result<CheckDidsResult>>,
+        scan: &tokio::task::JoinHandle<T>,
         invalidate_on: impl Fn(usize) -> bool,
     ) -> usize {
         let mut reads = 0;
@@ -1061,6 +1111,23 @@ mod tests {
             assert_eq!(scan.await.unwrap().unwrap().total, DIDS);
             assert!(state.status_snapshot.lock().await.is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn garbage_collection_releases_history_lock_between_dids() {
+        let (state, _directory) = scan_state().await;
+        let guard = state.history_lock.lock().await;
+        let collecting = state.clone();
+        let pass = tokio::spawn(async move { verify_db_impl(&collecting, false).await });
+        tokio::task::yield_now().await;
+        drop(guard);
+        // A read gets the lock after each DID; a pass holding it throughout
+        // admits one at most.
+        let reads = read_during_scan(&state, &pass, |_| false).await;
+        assert!(reads >= DIDS / 2, "reads: {reads}");
+        let result = pass.await.unwrap().unwrap();
+        assert_eq!(result.total, DIDS);
+        assert_eq!(result.invalid, DIDS);
     }
 
     #[tokio::test]
