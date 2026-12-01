@@ -72,13 +72,32 @@ and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
 | `hides` | authors whose content is hidden in this view |
 | `labellers` | the DIDs whose labels count in this view |
 | `hideLabels` | the labels that collapse a post; default `spam`, `nsfw` |
+| `includes` | other views, by DID, whose lists are added to this one's |
 
 The lists have no limits of their own. A view's lists are stored as content,
 not inside an operation, so the only bounds are the ones the node already
 applies to any stored content.
 
-A view does not include another view or point at a group. Combining views is
-left out on purpose.
+**A view can include other views.** Its effective lists are its own plus those
+of every view it includes, and of the views those include:
+
+- each of the four lists is the union;
+- an author who ends up both followed and hidden is hidden;
+- a view can only add. It cannot follow someone an included view hides, or
+  remove a labeller an included view trusts.
+
+Including a view is how views are combined. It is used for three things that
+would otherwise each need a mechanism of their own:
+
+- **Blocking someone everywhere.** A user has a private view, "My blocks", that
+  their other views include. There is no separate mute list.
+- **Subscribing to a published view.** The user makes a view of their own that
+  includes it. They get its changes, and can add their own follows and blocks
+  on top.
+- **A site's defaults.** A new user's first view includes the site's default
+  view (decision 8).
+
+A view does not point at a group.
 
 ### 2. The indexer takes lists and knows nothing about views
 
@@ -113,8 +132,9 @@ The page names a view by its DID, and the Memepool service does the rest. The
 service offers the indexer's reads (timeline, thread, activity, one
 publication) with a `view=<DID>` parameter:
 
-1. It resolves the view to its lists: a private view from its vault, a
-   published view from the view object and its content on the node.
+1. It resolves the view to its effective lists: a private view from its
+   vault, a published view from the view object and its content on the node,
+   and then each view it includes, in the same way.
 2. It asks the indexer, on the internal connection it already has, with those
    lists attached.
 3. It returns the indexer's answer.
@@ -125,21 +145,31 @@ publication) with a `view=<DID>` parameter:
   sign-in, so a visitor can read through one.
 - The lists never go to the browser and back.
 - The service keeps a view's lists in memory and reads them again when the
-  view changes.
+  view, or a view it includes, changes.
+- A view can include a view that includes it back. The service follows each
+  view once and goes no further.
+- An included view that cannot be read, is withdrawn, is blocked by the site,
+  or is someone else's private view is left out, and the answer names it so
+  that the page can say so.
 
 Reads that use no view go from the page to the indexer through Drawbridge, as
 they do today.
 
-### 4. Mute stays personal
+### 4. Blocking is one thing, with two scopes
 
-The existing mute list stays as it is: per user, and applied by the pages on
-top of whichever view is in use. Muting someone who bothers you should not
-depend on the view, and it must still work while reading through someone
-else's view, which cannot be edited. It moves into the user's list vault
-(decision 5), so that it follows them between browsers.
+A user blocks an author either in the current view or everywhere:
 
-A view's `hides` list is separate. It is part of the view's curation and is
-published with it.
+- **In this view** adds the author to the view's `hides`.
+- **Everywhere** adds the author to the `hides` of the user's "My blocks" view,
+  which their other views include.
+
+Both behave the same way: the indexer leaves the author's publications out, as
+it does for any hidden author.
+
+This replaces the Mute added in #1920, which kept a separate list in the
+browser and collapsed a muted author's content behind a Show button in the
+pages. The existing mute list becomes the user's "My blocks" view, the buttons
+are renamed, and the pages' own collapsing of muted authors is removed.
 
 ### 5. Private views live in vaults
 
@@ -147,9 +177,8 @@ Each private view is an Archon vault of its own, shared between the user and
 the Memepool service and nobody else: the service creates and owns it, and the
 user is its only member. The vault's DID is the view's DID.
 
-- A user also has one more vault, their **list**: the DIDs of their own views,
-  the published views they subscribe to, their mute
-  list, and which view is current.
+- A user also has one more vault, their **list**: the DIDs of their own views
+  and which one is current.
 - Vaults are created on `hyperswarm`, as embedded images are, whatever registry
   the service's own identity is on. They are not Memeplex objects and are not
   anchored on a mainnet, so a change is fast and costs nothing.
@@ -167,8 +196,8 @@ user is its only member. The vault's DID is the view's DID.
   service and its own vaults, so private views do not carry over to it; a
   published view does.
 - On first use, the lists in the browser's `localStorage` become the user's
-  first view, "Home", and their mute list. `localStorage` is not used for them
-  after that.
+  first view, "Home", and their mute list becomes "My blocks", which "Home"
+  includes. `localStorage` is not used for them after that.
 
 The service can read every user's private views. That is the trust a user
 already gives it to publish in their name, and its indexer already sees their
@@ -210,18 +239,20 @@ owned by the service, which shows nothing about whose view it is.
 
 ### 7. Using views in the pages
 
-- The header has a view switcher: the user's own views and the published
-  views they subscribe to.
-- Follow, the labeller buttons and the choice of hiding labels act on the
-  current view when it is the user's own. A view can be created, renamed,
-  copied and deleted. The last one cannot be deleted.
+- The header has a view switcher listing the user's views. All of them are the
+  user's own; some include other people's published views.
+- Follow, Block, the labeller buttons and the choice of hiding labels act on
+  the current view. A view can be created, renamed, copied and deleted, and the
+  views it includes can be added and removed. The last view cannot be deleted.
 - A published view has an address, `v/<DID>`. Opening it shows the timeline
   through that view. A visitor can do this without signing in.
-- A signed-in user can **subscribe** to a published view, which adds it to
-  their switcher by its DID and follows its changes, or **copy** it, which
-  makes a private view of their own with the same contents.
-- A view that cannot be read, is withdrawn, or is blocked by the site is shown
-  as unavailable in the switcher, and the user is moved to another view.
+- From a published view, a signed-in user can **subscribe**, which makes a view
+  of their own that includes it and their "My blocks", or **copy** it, which
+  makes a view of their own with the same lists and no link to the original.
+- A view shows which of its included views could not be applied.
+- A published view can include only published views, because nobody else could
+  resolve a private one. Publishing a view that includes a private view offers
+  to copy that view's lists into it.
 - An author's published views are listed on their page, at `a/<DID>/views`.
 - The service answers `v/<DID>` with the page and a link preview: the view's
   title and its author.
@@ -229,8 +260,9 @@ owned by the service, which shows nothing about whose view it is.
 ### 8. A site's default view
 
 A site can name one published view in `ARCHON_MEMEPOOL_VIEW`. The landing page
-shows a visitor the timeline through it, and a new user's "Home" view starts
-with its labellers and hiding labels.
+shows a visitor the timeline through it, and a new user's "Home" view includes
+it, so they start with its follows, labellers and hiding labels and can remove
+it.
 
 `ARCHON_MEMEPOOL_FEATURED` and `ARCHON_MEMEPOOL_LABELLERS` keep working. When
 `ARCHON_MEMEPOOL_VIEW` is set, it is used in their place.
@@ -239,9 +271,10 @@ with its labellers and hiding labels.
 
 1. **Private views.** Indexer: the four lists on its reads, in a request body
    as well as the query, and the hide flag on labels. Service: the vault,
-   listing and changing a user's views, and reading through a view. Pages: the
-   "Home" migration, the switcher, per-view hiding labels, and reading through
-   the service. Usable without anything after it.
+   listing and changing a user's views, resolving a view with the views it
+   includes, and reading through one. Pages: the "Home" and "My blocks"
+   migration, the switcher, blocking in a view or everywhere, per-view hiding
+   labels, and reading through the service. Usable without anything after it.
 2. **Extension kinds in the verifier**, as the reference already specifies
    them: validation of an object whose kind is a schema DID URL, and
    attribution only under a grant that lists it. This is not specific to views.
@@ -262,20 +295,26 @@ site, before anything is published.
 - Private views: creating a user's vault on first use, and listing their views
   from a browser that has none stored; the
   migration from `localStorage`; switching (timeline, hidden authors, labellers,
-  collapsing labels); create, rename, copy and delete; the personal mute list
-  applying in every view; a second browser seeing the same views; the service
-  refusing to resolve one user's private view for another.
+  collapsing labels); create, rename, copy and delete; a second browser seeing
+  the same views; the service refusing to resolve one user's private view for
+  another.
+- Including views: the union of each list; an author both followed and hidden
+  being hidden; "My blocks" applying in every view that includes it; two views
+  that include each other; an included view that is unavailable being left out
+  and named; someone else's private view not being resolved.
 - Extension kinds: an object of an extension kind is valid; it is attributed
   only under a grant that lists its schema DID URL; an unknown extension kind
   is not attributed as a core kind.
 - Published views: reading through a published view giving the same result as
   the same lists in a private view; a visitor reading through one; a pending
-  edit; subscribe following an edit and copy not following it; a withdrawn
-  view; a view whose content cannot be read; `v/<DID>` and its page head.
+  edit; subscribe following an edit and copy not following it; a published
+  view that includes another; a withdrawn view; a view whose content cannot be read; `v/<DID>` and its page head.
 
 ## Not in this plan
 
-- A view that combines other views or groups.
+- Subtracting from an included view: following someone it hides, or dropping a
+  labeller it trusts.
+- A view that points at a group.
 - Discovering views: search, popularity, or recommendations.
 - Ranking. A view chooses what is shown, not its order.
 - Editing a published view from a site other than the one that published it.
