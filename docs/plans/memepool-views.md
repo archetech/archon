@@ -42,14 +42,17 @@ and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
 - **The Memepool service holds a key.** It creates and controls every object
   published through the site, under the user's grant. It can own a vault in the
   same way.
-- **An operation is at most 64 KB.**
+- **Large content is stored by reference.** An operation is at most 64 KB, so
+  an object refers to anything larger by `content: { cid, type, bytes }`, as an
+  article does for its body. The client that publishes the object stores and
+  pins the content. A vault's items are stored the same way.
 
 ## Constraints
 
 - A site's block lists are what the site refuses to serve. A view is what a
   reader chooses to see. A view must not be able to show what the site blocks.
-- A view written by someone else is untrusted: its lists need size limits and
-  its title is untrusted text.
+- A view written by someone else is untrusted: its lists are data to check,
+  and its title is untrusted text.
 - The indexer cannot decrypt a vault.
 - The service keeps no record of users. It finds a user's grant on the node by
   who created it, and must find a user's views without a table of users.
@@ -60,16 +63,17 @@ and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
 
 ### 1. What a view contains
 
-| Field | Meaning | Limit |
-| --- | --- | --- |
-| `title` | the view's name | 100 characters |
-| `follows` | the authors whose publications make up the timeline | 400 |
-| `hides` | authors whose content is hidden in this view | 100 |
-| `labellers` | the DIDs whose labels count in this view | 50 |
-| `hideLabels` | the labels that collapse a post; default `spam`, `nsfw` | 20 |
+| Field | Meaning |
+| --- | --- |
+| `title` | the view's name, with the rules of a post's title |
+| `follows` | the authors whose publications make up the timeline |
+| `hides` | authors whose content is hidden in this view |
+| `labellers` | the DIDs whose labels count in this view |
+| `hideLabels` | the labels that collapse a post; default `spam`, `nsfw` |
 
-The limits keep a whole view inside one 64 KB operation, so the same view can
-be private or published.
+The lists have no limits of their own. A view's lists are stored as content,
+not inside an operation, so the only bounds are the ones the node already
+applies to any stored content (its upload and download limits).
 
 A view does not include another view or point at a group. Combining views is
 left out on purpose.
@@ -140,12 +144,17 @@ a Memeplex object of an extension kind, published under the user's grant:
 { "memeplex": { "v": 1, "kind": "did:cid:…view-schema?versionId=…",
                 "author": "did:cid:…alice", "grant": "did:cid:…alice-grant",
                 "title": "Bitcoin researchers",
-                "follows": ["did:cid:…"], "hides": [], "labellers": ["did:cid:…"],
-                "hideLabels": ["spam", "nsfw"] } }
+                "content": { "cid": "bafy…", "type": "application/json", "bytes": 5120 } } }
 ```
 
-- The lists are in the object itself, so the indexer, which reads objects and
-  not IPFS content, has them.
+- The lists (`follows`, `hides`, `labellers`, `hideLabels`) are a JSON document
+  that the object refers to by `content`, the way an article refers to its
+  body. The service stores and pins it, as it does an article's body.
+- The indexer reads that document from its node when it indexes the view, and
+  again when the view is edited. This is new for the indexer, which reads only
+  objects today. The node's download limit bounds the read. Until the document
+  has been read the view is not usable, and the indexer tries again at each
+  poll, as it does for a block list it could not read.
 - It is attributed to its author by the same rules as every other object, so
   "whose view is this" has a verifiable answer.
 - The user's grant must list the view schema's DID URL. A user whose grant does
@@ -172,7 +181,10 @@ two forms:
 - `view=<DID>` for a published view. The indexer already holds it, as it holds
   every Memeplex object, and uses its latest attributed version.
 - the explicit lists, for a private view. `authors` and `labellers` exist
-  today; `hides` and `hideLabels` are added.
+  today; `hides` and `hideLabels` are added. Today the lists go in the query
+  string, which limits each to 1,000 entries. So that a private view is not
+  limited by the length of a URL, these endpoints also accept the lists in a
+  request body, and Drawbridge lets that request through to the indexer.
 
 Both become the same filter inside the index:
 
@@ -222,7 +234,7 @@ with its labellers and hiding labels.
 1. **Private views in a vault.** Service: the vault, finding it, and the
    endpoints to read and change a user's views. Pages: the "Home" migration,
    the switcher, per-view hiding labels. Indexer: `hides` and `hideLabels` on
-   requests, and the hide flag on labels. Usable without anything after it.
+   requests, the lists in a request body, and the hide flag on labels. Usable without anything after it.
 2. **Sharing a private view** with chosen users.
 3. **Extension kinds in the verifier**, as the reference already specifies
    them: validation of an object whose kind is a schema DID URL, and
@@ -247,7 +259,8 @@ anything is published.
 - Extension kinds: an object of an extension kind is valid; it is attributed
   only under a grant that lists its schema DID URL; an unknown extension kind
   is not attributed as a core kind.
-- Published views: list size limits; a pending edit; `view=<DID>` giving the
+- Published views: a view with several thousand follows; lists that cannot be
+  read yet; a pending edit; `view=<DID>` giving the
   same result as the same lists passed explicitly; a hidden author's reply and
   its replies left out of a thread; the site's block lists applying first; a
   withdrawn view; a rebuilt index matching a running one; `v/<DID>` for a
