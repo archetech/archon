@@ -2374,6 +2374,8 @@ describe('a reply opened in its thread', () => {
         await waitFor(() => expect(window.location.pathname).toBe(`/p/${FIRST}`));
         await waitFor(() => expect(api.thread).toHaveBeenCalledWith(FIRST));
         await waitFor(() => expect(document.querySelector('.marked')).toBeNull());
+        // Opened alone, a reply shows what it replies to.
+        expect(await screen.findByText('Replying to')).toBeTruthy();
     });
 });
 

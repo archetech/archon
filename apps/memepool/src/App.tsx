@@ -3161,6 +3161,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         waiting={Boolean(waits) || edited !== undefined}
                         reader={me}
                         opened
+                        // A reply opened alone shows what it replies to.
+                        answers
                         // A boost that is open is opened no further: a click on it goes to the post it is of.
                         onOpen={root.memeplex && boosted(root.memeplex) ? open : undefined}
                         onWithdraw={mine && root.state === 'published' ? withdraw : undefined}
