@@ -95,8 +95,9 @@ The header shows an unread count next to a link to the notifications page.
 Seen state is stored in `localStorage` per user DID, as a set of entry DIDs.
 Each time the user opens the notifications page, the entries on the first page
 are added to the set. An entry on the first page that isn't in the set is
-unread. The count is capped at one page: if every entry on the first page is
-unread, it shows "50+".
+unread. The count is capped at one page. If the first page is full (50
+entries) and all of them are unread, it shows "50+". Otherwise it shows the
+exact number.
 
 - **Why a set and not a "last seen" timestamp.** Entries are ordered by block
   time, and chains anchor at different speeds. A reply anchored on Bitcoin can
