@@ -247,5 +247,9 @@ svg.qr { background: #fff; padding: 0.5rem; border-radius: 0.375rem; }
 .notice .happened .avatar { width: 1.4rem; height: 1.4rem; }
 .notice .target, .notice .tag { overflow-wrap: anywhere; }
 .notice .excerpt { max-height: 7.5em; overflow: hidden; margin-top: 0.5rem; }
-.notice.unread { border-left: 3px solid var(--accent); }
-.notice .new { border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 0 0.5rem; font-size: 0.75rem; }
+/* An unread notification, or a post that is new on the timeline. */
+.post.unread { border-left: 3px solid var(--accent); }
+.post .new { border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 0 0.5rem; font-size: 0.75rem; }
+/* On a timeline post, the label sits at the left with the author beside it. */
+.post header > .new { align-self: center; }
+.post header > .new + .identity { margin-right: auto; }

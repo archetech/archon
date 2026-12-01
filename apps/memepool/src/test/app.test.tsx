@@ -7409,3 +7409,201 @@ describe('notifications', () => {
         }
     });
 });
+
+describe('new posts on the timeline', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    const TIMELINE_KEY = `memepool.seen-timeline.${ALICE}`;
+
+    // A fixed time, n minutes past noon.
+    const minute = (n: number) => new Date(Date.UTC(2026, 10, 21, 12, n)).toISOString();
+    // A post anchored at minute `at`.
+    const at = (did: string, author: string, n: number, text = `Post ${did.slice(8)}.`) => post(did, author, text, {
+        versions: [{ opid: `bafy${did.replace(/\W/g, '')}`, type: 'create', outcome: 'attributed', position: { block: 1, time: minute(n) } }],
+    });
+    const storeSeen = (seen: [string, string][], cutoff?: string) => localStorage.setItem(TIMELINE_KEY, JSON.stringify(cutoff ? { seen, cutoff } : { seen }));
+    const storedSeen = () => JSON.parse(localStorage.getItem(TIMELINE_KEY) ?? 'null') as { seen: [string, string][]; cutoff?: string } | null;
+    const setup = (timeline: Publication[]) => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB, CAROL]));
+
+        return services({ me: granted, timeline });
+    };
+    // The Timeline heading's text without its Refresh button, once the timeline has loaded.
+    const heading = async () => {
+        const found = await screen.findByRole('heading', { name: /^Timeline/ });
+
+        await waitFor(() => {
+            if (!found.closest('section')!.querySelector('article.post')) {
+                throw new Error('the timeline has not loaded');
+            }
+        });
+
+        return found.textContent!.replace(/ ?Refresh$/, '');
+    };
+    // The posts listed with the "New" marker, by their text.
+    const marked = () => [...document.querySelectorAll('article.post.unread')].map(each => [
+        each.querySelector('.markdown')?.textContent?.trim(),
+        each.querySelector('.new')?.textContent,
+    ]);
+
+    it('marks nothing as new on the first visit, and fills the seen set', async () => {
+        const { api } = setup([at('did:cid:b2', BOB, 3), at('did:cid:c1', CAROL, 2), at('did:cid:a1', ALICE, 1)]);
+        render(<App api={api} />);
+
+        expect(await heading()).toBe('Timeline');
+        expect(marked()).toStrictEqual([]);
+        await waitFor(() => expect(storedSeen()).toStrictEqual({ seen: [['did:cid:b2', minute(3)], ['did:cid:c1', minute(2)], ['did:cid:a1', minute(1)]] }));
+    });
+
+    it('counts and marks unseen posts by others, and not the user\'s own or waiting posts', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([{ did: 'did:cid:waiting', text: 'Still waiting.' }]));
+        const { api } = setup([at('did:cid:b3', BOB, 4), at('did:cid:a2', ALICE, 3), at('did:cid:c2', CAROL, 2), at('did:cid:b1', BOB, 1)]);
+        render(<App api={api} />);
+
+        expect(await heading()).toBe('Timeline (2 new)');
+        expect(marked()).toStrictEqual([['Post b3.', 'New'], ['Post c2.', 'New']]);
+        expect(await screen.findByText('Still waiting.')).toBeTruthy();
+        expect(storedSeen()!.seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:a2', 'did:cid:b1', 'did:cid:b3', 'did:cid:c2']);
+    });
+
+    it('shows no count or markers after a refresh, after coming back from a post, or after a reload', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        const { api, state } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await heading()).toBe('Timeline (1 new)');
+        await user.click(screen.getByText('Post b2.'));
+        await user.click(await screen.findByRole('button', { name: 'Back' }));
+        await waitFor(() => expect(vi.mocked(api.timeline)).toHaveBeenCalledTimes(2));
+        expect(await heading()).toBe('Timeline');
+        expect(marked()).toStrictEqual([]);
+
+        state.timeline = [at('did:cid:c3', CAROL, 3), ...state.timeline];
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(marked()).toStrictEqual([['Post c3.', 'New']]));
+        expect(await heading()).toBe('Timeline (1 new)');
+
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(vi.mocked(api.timeline)).toHaveBeenCalledTimes(4));
+        await waitFor(() => expect(marked()).toStrictEqual([]));
+        expect(await heading()).toBe('Timeline');
+        cleanup();
+
+        render(<App api={api} />);
+        expect(await heading()).toBe('Timeline');
+        expect(marked()).toStrictEqual([]);
+    });
+
+    it('shows 50+ only for a full page whose posts by others are all unseen, and the exact number otherwise', async () => {
+        storeSeen([['did:cid:elsewhere', minute(0)]]);
+        const page = [at('did:cid:mine', ALICE, 200), ...Array.from({ length: 49 }, (_, index) => at(`did:cid:b${index}`, BOB, 100 - index))];
+        const full = setup(page);
+        render(<App api={full.api} />);
+        expect(await heading()).toBe('Timeline (50+ new)');
+        cleanup();
+
+        storeSeen([['did:cid:b5', minute(95)]]);
+        const almost = setup(page);
+        render(<App api={almost.api} />);
+        expect(await heading()).toBe('Timeline (48 new)');
+        cleanup();
+
+        storeSeen([['did:cid:elsewhere', minute(0)]]);
+        const short = setup([at('did:cid:b3', BOB, 3), at('did:cid:c2', CAROL, 2), at('did:cid:b1', BOB, 1)]);
+        render(<App api={short.api} />);
+        expect(await heading()).toBe('Timeline (3 new)');
+    });
+
+    it('adds posts loaded with Older to the seen set without changing the count', async () => {
+        storeSeen([['did:cid:elsewhere', minute(0)]]);
+        const { api } = setup(Array.from({ length: 52 }, (_, index) => at(`did:cid:b${index}`, BOB, 100 - index)));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await heading()).toBe('Timeline (50+ new)');
+        await user.click(screen.getByRole('button', { name: 'Older' }));
+        await waitFor(() => expect(storedSeen()!.seen.map(([did]) => did)).toContain('did:cid:b51'));
+        expect(storedSeen()!.seen.map(([did]) => did)).toContain('did:cid:b50');
+        expect(await heading()).toBe('Timeline (50+ new)');
+        expect(marked()).toHaveLength(50);
+    });
+
+    it('keeps the 500 newest seen posts, sets the cutoff from those dropped, and treats posts at or before it as seen', async () => {
+        storeSeen(Array.from({ length: 500 }, (_, index) => [`did:cid:s${index}`, minute(index)]));
+        const adding = setup([at('did:cid:n2', BOB, 602), at('did:cid:n1', BOB, 601), at('did:cid:n0', BOB, 600)]);
+        render(<App api={adding.api} />);
+
+        expect(await heading()).toBe('Timeline (3 new)');
+        await waitFor(() => expect(storedSeen()!.cutoff).toBe(minute(2)));
+        expect(storedSeen()!.seen).toHaveLength(500);
+        cleanup();
+
+        const after = setup([at('did:cid:late', CAROL, 450), at('did:cid:old', CAROL, 2), at('did:cid:older', CAROL, 1)]);
+        render(<App api={after.api} />);
+        expect(await heading()).toBe('Timeline (1 new)');
+        expect(marked()).toStrictEqual([['Post late.', 'New']]);
+    });
+
+    it('shows no count on an author\'s page and writes nothing to the timeline\'s seen set', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        const stored = localStorage.getItem(TIMELINE_KEY);
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        const { api } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('Post b2.')).toBeTruthy();
+        await waitFor(() => expect(vi.mocked(api.timeline).mock.calls.some(([authors]) => authors.length === 1 && authors[0] === BOB)).toBe(true));
+        expect(screen.queryByRole('heading', { name: /^Timeline/ })).toBeNull();
+        expect(marked()).toStrictEqual([]);
+        expect(localStorage.getItem(TIMELINE_KEY)).toBe(stored);
+    });
+
+    it('shows a visitor\'s featured list with no markers and writes no timeline seen set', async () => {
+        const tag = document.createElement('meta');
+
+        tag.name = 'memepool:featured';
+        tag.content = BOB;
+        document.head.append(tag);
+        try {
+            const { api } = services({ timeline: [at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)] });
+            render(<App api={api} />);
+
+            expect(await screen.findByText('Post b2.')).toBeTruthy();
+            expect(marked()).toStrictEqual([]);
+            expect(Object.keys(localStorage).filter(key => key.startsWith('memepool.seen'))).toStrictEqual([]);
+        }
+        finally {
+            tag.remove();
+        }
+    });
+
+    it('does not mark timeline posts as seen while the notifications page is shown over them', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        window.history.replaceState(null, '', '/notifications');
+        const { api } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: 'Notifications' });
+        await waitFor(() => expect(api.timeline).toHaveBeenCalled());
+        await act(async () => { await Promise.resolve(); });
+        expect(storedSeen()).toStrictEqual({ seen: [['did:cid:b1', minute(1)]] });
+
+        await user.click(screen.getByRole('button', { name: 'Back to your timeline' }));
+        expect(await heading()).toBe('Timeline (1 new)');
+        expect(marked()).toStrictEqual([['Post b2.', 'New']]);
+    });
+
+    it('keeps the notifications count and the timeline count apart', async () => {
+        storeSeen([['did:cid:b1', minute(1)]]);
+        const { api, state } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        state.activity = [post('did:cid:reply', CAROL, 'A reply.', { memeplex: { kind: 'reply', author: CAROL, target: 'did:cid:a1', text: 'A reply.' } })];
+        render(<App api={api} />);
+
+        expect(await heading()).toBe('Timeline (1 new)');
+        await waitFor(async () => expect((await screen.findByRole('link', { name: /^Notifications/ })).textContent).toBe('Notifications (1)'));
+        expect(storedSeen()!.seen.map(([did]) => did)).not.toContain('did:cid:reply');
+        expect(localStorage.getItem(`memepool.seen.${ALICE}`)).toBeNull();
+    });
+});
