@@ -515,6 +515,9 @@ function SignIn({ api, onSignedIn, onStarted, pollMs }: {
             {asked && answered && (
                 <>
                     <p>A wallet answered as:</p>
+                    {/* Shown as an identity is elsewhere, but not as a link: following it would leave the sign-in. */}
+                    <p><Visits.Provider value={undefined}><Identity did={answered} /></Visits.Provider></p>
+                    {/* The name and address are claims, so the whole DID is shown for the user to check. */}
                     <p className="mono">{answered}</p>
                     <p>Anyone can answer a sign-in challenge. Continue only if this is your identity.</p>
                     <button onClick={() => finish({ confirm: answered })}>This is me</button>{' '}
@@ -3129,12 +3132,6 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 ? <button className="quiet" onClick={() => see(null)}>Latest version</button>
                 : <button className="quiet" onClick={load}>Refresh</button>}{' '}
             {versions}
-            {(revisions.length > 1 || looking) && (
-                <label className="inline">
-                    <input type="checkbox" checked={only} onChange={event => setOnly(event.target.checked)} />
-                    Only responses to this version
-                </label>
-            )}
             {looking && <p className="muted note">An earlier version of this.</p>}
             {looking && then === undefined && <p className="muted">Reading that version.</p>}
             {looking && then === null && <p role="alert" className="error">That version could not be read.</p>}
@@ -3165,6 +3162,15 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     so that what is saved was written against what the reader saw. */}
                 {editing && !gone && <Edit key={versionKey(root)} api={api} publication={root} blocked={waits !== null} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
             </div>
+            {/* Below whichever version of the post is shown, at the head of the responses it filters. */}
+            {(revisions.length > 1 || looking) && (
+                <p className="muted only">
+                    <label className="inline">
+                        <input type="checkbox" checked={only} onChange={event => setOnly(event.target.checked)} />
+                        Only responses to this version
+                    </label>
+                </p>
+            )}
             {!gone && (
                 <Respond
                     api={api}

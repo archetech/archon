@@ -179,6 +179,11 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .respond a.tag:hover, .respond a.tag:focus-visible { border-color: var(--accent); }
 .respond .tag.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 label.inline { display: inline-block; margin: 0 0.25rem; }
+/* The version filter, at the head of the responses under a post. */
+.only { margin: 0.5rem 0 0; }
+.only label.inline { margin: 0; }
+/* A checkbox, not the text field the inline label rule sizes. */
+.only label.inline input { width: auto; margin: 0 0.35rem 0 0; vertical-align: middle; }
 label.inline input { display: inline-block; width: 8rem; margin: 0 0 0 0.25rem; padding: 0.2rem 0.4rem; }
 
 .mono { font-family: ui-monospace, monospace; font-size: 0.85rem; overflow-wrap: anywhere; }

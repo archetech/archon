@@ -172,6 +172,7 @@ describe('signing in', () => {
     it('shows the challenge as a code and a link, and signs in when the user confirms who answered', async () => {
         const { api, state } = services();
         const login = vi.mocked(api.login);
+        state.people[ALICE] = { name: 'Alice A.' };
         render(<App api={api} pollMs={10} />);
         const user = userEvent.setup();
 
@@ -183,6 +184,10 @@ describe('signing in', () => {
         // A wallet answers, and the page says who before it goes on.
         login.mockResolvedValue({ answered: ALICE });
         expect(await screen.findByText(ALICE)).toBeTruthy();
+        // It is shown as an identity is, with its name, and not as a link away from the sign-in.
+        const shown = (await screen.findByText('Alice A.')).closest('.identity')!;
+        expect(shown.tagName).toBe('SPAN');
+        expect(shown.querySelector('.avatar')).toBeTruthy();
         expect(screen.getByText(/Anyone can answer a sign-in challenge/)).toBeTruthy();
         expect(screen.queryByRole('heading', { name: /Timeline/ })).toBeNull();
 
@@ -5391,6 +5396,11 @@ describe('the earlier versions of a post', () => {
     it('are all counted together where the latest is shown, until the reader asks for that version\'s alone', async () => {
         const { user } = await opened();
         const only = screen.getByLabelText('Only responses to this version') as HTMLInputElement;
+
+        // The filter is below the post and above the responses it filters, not in the toolbar.
+        const after = (first: Element, second: Element) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(after(document.querySelector('article.post')!, only)).toBe(true);
+        expect(after(only, document.querySelector('.respond')!)).toBe(true);
 
         // An edit puts nothing out of sight: every answer, and all that was made of the post.
         expect(only.checked).toBe(false);
