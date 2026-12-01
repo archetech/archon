@@ -2,6 +2,7 @@ import CipherNode from '@didcid/cipher/node';
 import Gatekeeper from '@didcid/gatekeeper';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory.ts';
 import MemoryClient from '@didcid/ipfs/memory';
+import { jest } from '@jest/globals';
 import TestHelper from './helper.ts';
 
 const mockConsole = {
@@ -185,5 +186,48 @@ describe('checkDIDs', () => {
 
         expect(check.total).toBe(3);
         expect(check.byType.invalid).toBe(1);
+    });
+
+    it('should let a resolve through while the pass is running', async () => {
+        const keypair = cipher.generateRandomJwk();
+        const agentDID = await gatekeeper.createDID(await helper.createAgentOp(keypair));
+        for (let i = 0; i < 8; i++) {
+            await gatekeeper.createDID(await helper.createAssetOp(agentDID, keypair));
+        }
+
+        let finished = false;
+        const pass = gatekeeper.verifyDb().then(result => { finished = true; return result; });
+        const doc = await gatekeeper.resolveDID(agentDID);
+
+        expect(doc.didDocument!.id).toBe(agentDID);
+        expect(finished).toBe(false);
+        expect((await pass).verified).toBe(9);
+    });
+
+    it('should keep a DID that is valid again when the pass removes what it found', async () => {
+        const keypair = cipher.generateRandomJwk();
+        const agentDID = await gatekeeper.createDID(await helper.createAgentOp(keypair));
+        const assetDID = await gatekeeper.createDID(await helper.createAssetOp(agentDID, keypair));
+        const getEvents = db.getEvents.bind(db);
+        let reads = 0;
+        // The pass reads the asset's evidence as invalid once; by the time it
+        // comes to remove the asset, the evidence is valid.
+        const spy = jest.spyOn(db, 'getEvents').mockImplementation(async (did: string) => {
+            const events = await getEvents(did);
+            if (did === assetDID && reads++ === 0) {
+                events[0].operation.proof!.proofValue = 'invalid';
+            }
+            return events;
+        });
+
+        try {
+            const result = await gatekeeper.verifyDb();
+
+            expect(result).toEqual({ total: 2, verified: 2, expired: 0, invalid: 0 });
+            expect(await getEvents(assetDID)).toHaveLength(1);
+        }
+        finally {
+            spy.mockRestore();
+        }
     });
 });

@@ -1670,6 +1670,11 @@ import_queue.clear()
 return { total, verified, expired, invalid }
 ```
 
+The pass takes the history lock for one DID at a time, so a resolve or an import
+waits for one verification and not for the whole pass. Because imports can run
+between verifications, a DID found invalid or expired is verified again in the
+lock hold that removes it, and is kept if it has become valid.
+
 `verifyDb` clears the import queue only after successful removal and dependent replay.
 The `verified` count is seeded from the size of the memoized
 `verifiedDIDs` set, so DIDs verified in prior runs are included in the count
