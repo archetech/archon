@@ -23,6 +23,10 @@ none of it follows the user to another device (#1728). It is not secret from the
 site, though: the pages send the follows and the labellers to the indexer with
 every timeline request.
 
+The pages read timelines, threads and notifications from the indexer, through
+Drawbridge. The Memepool service talks to the indexer directly, on the internal
+network, for link previews.
+
 A site has its own fixed choices: featured authors on the landing page
 (`ARCHON_MEMEPOOL_FEATURED`), default labellers (`ARCHON_MEMEPOOL_LABELLERS`),
 and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
@@ -39,9 +43,9 @@ and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
   needs no new protocol version; version 1's rules are frozen and already allow
   it. The verifier does not implement it yet: `validate.ts` rejects every kind
   that is not a core kind.
-- **The Memepool service holds a key.** It creates and controls every object
-  published through the site, under the user's grant. It can own a vault in the
-  same way.
+- **The Memepool service holds a key and the user's session.** It creates and
+  controls every object published through the site, under the user's grant. It
+  can own a vault in the same way, and it knows who is signed in.
 - **Large content is stored by reference.** An operation is at most 64 KB, so
   an object refers to anything larger by `content: { cid, type, bytes }`, as an
   article does for its body. The client that publishes the object stores and
@@ -53,7 +57,7 @@ and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
   reader chooses to see. A view must not be able to show what the site blocks.
 - A view written by someone else is untrusted: its lists are data to check,
   and its title is untrusted text.
-- The indexer cannot decrypt a vault.
+- The indexer has no key and does not know who is asking.
 - The service keeps no record of users. It finds a user's grant on the node by
   who created it, and must find a user's views without a table of users.
 - An object published through one Memepool site can be edited only through
@@ -73,23 +77,73 @@ and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
 
 The lists have no limits of their own. A view's lists are stored as content,
 not inside an operation, so the only bounds are the ones the node already
-applies to any stored content (its upload and download limits).
+applies to any stored content.
 
 A view does not include another view or point at a group. Combining views is
 left out on purpose.
 
-### 2. Mute stays personal
+### 2. The indexer takes lists and knows nothing about views
 
-The existing mute list stays as it is: per user, and applied on top of
-whichever view is in use. Muting someone who bothers you should not depend on
-the view, and it must still work while reading through someone else's view,
-which cannot be edited. It moves into the user's vault with their views
-(decision 3), so that it follows them between devices.
+The indexer's interface is the four lists. Its list endpoints and
+`/publications/:did` accept `follows`, `hides`, `labellers` and `hideLabels`
+with a request, and apply them:
+
+- `/timeline` returns the publications of `follows`;
+- every endpoint leaves out the publications of `hides`, and in a thread
+  leaves out a hidden author's reply with the replies under it, as a block list
+  does;
+- each publication carries the labels applied by `labellers`, and a flag saying
+  whether one of them is in `hideLabels`. The pages collapse a publication from
+  that flag and no longer hard-code `spam` and `nsfw`.
+
+The indexer does not know whether the lists came from a private view or a
+published one, or that views exist. It needs no key, reads no vault, and does
+not fetch a view's content.
+
+`authors` and `labellers` exist today as query parameters, limited to 1,000
+entries each by the length of a URL. The lists are also accepted in a request
+body, which has no such limit. Drawbridge's proxy to the indexer stays
+read-only and is not changed: the request with a body comes from the Memepool
+service on the internal network.
+
+The site's block lists are applied first. The lists can only narrow what the
+site serves.
+
+### 3. The Memepool service turns a view into lists
+
+The page names a view by its DID, and the Memepool service does the rest. The
+service offers the indexer's reads (timeline, thread, activity, one
+publication) with a `view=<DID>` parameter:
+
+1. It resolves the view to its lists: a private view from the vault it is kept
+   in, a published view from the view object and its content on the node.
+2. It asks the indexer, on the internal connection it already has, with those
+   lists attached.
+3. It returns the indexer's answer.
+
+- The page has one way to read through a view, private or published.
+- The service knows who is signed in, so it resolves a private view only for
+  its owner or for someone it is shared with. A published view needs no
+  sign-in, so a visitor can read through one.
+- The lists never go to the browser and back.
+- The service keeps a view's lists in memory and reads them again when the
+  view changes.
+
+Reads that use no view go from the page to the indexer through Drawbridge, as
+they do today.
+
+### 4. Mute stays personal
+
+The existing mute list stays as it is: per user, and applied by the pages on
+top of whichever view is in use. Muting someone who bothers you should not
+depend on the view, and it must still work while reading through someone
+else's view, which cannot be edited. It moves into the user's vault with their
+views (decision 5), so that it follows them between devices.
 
 A view's `hides` list is separate. It is part of the view's curation and is
 shared or published with it.
 
-### 3. Private views live in a vault
+### 5. Private views live in a vault
 
 A user's views are kept in an Archon vault that the Memepool service creates
 and owns, with the user as a member.
@@ -97,11 +151,11 @@ and owns, with the user as a member.
 - The vault is on the service's own registry (`ARCHON_MEMEPOOL_REGISTRY`), like
   the images it stores. It is not a Memeplex object and is not anchored on a
   mainnet, so a change is fast and costs nothing.
-- Each view is one item in the vault. One more item holds the user's mute list
-  and which view is current.
-- The service writes to the vault for a signed-in user, the way it publishes
-  for them. Its contents are encrypted, so only the service and the vault's
-  members can read them. The user can read the vault from their wallet.
+- Each view is one item in the vault, and has a DID of its own to be named by.
+  One more item holds the user's mute list and which view is current.
+- The service reads and writes the vault for a signed-in user. Its contents are
+  encrypted, so only the service and the vault's members can read them. The
+  user can read the vault from their wallet.
 - The service finds a user's vault on the node, without keeping a record: the
   vault's asset carries a plaintext marker naming the user it is for, beside
   its encrypted contents, and the service searches for its own asset with that
@@ -114,28 +168,24 @@ and owns, with the user as a member.
   first view, "Home", and their mute list. `localStorage` is not used for them
   after that.
 
-The service needs endpoints to read and change a signed-in user's views. This
-is an exception to "the Memepool service only publishes": the node cannot serve
-this data, because only the service's key can decrypt it.
-
 The service can read every user's private views. That is the trust a user
 already gives it to publish in their name, and its indexer already sees their
 follows.
 
-### 4. Sharing a private view with chosen people
+### 6. Sharing a private view with chosen people
 
 The owner of a view can share it with other users by their DIDs. The service
 puts a copy of that one view in a second vault, with those users as members,
 and keeps the copy up to date when the view changes.
 
 - A user who is a member sees the view in their switcher, read-only, and can
-  copy it.
+  copy it. The service resolves it for them because they are a member.
 - Removing a member stops further updates reaching them. It cannot take back
   what they have already read.
 - A shared view is a separate vault so that a member can read that view and
   nothing else of the owner's.
 
-### 5. Published views
+### 7. Published views
 
 To let anyone read through a view, the user publishes it. A published view is
 a Memeplex object of an extension kind, published under the user's grant:
@@ -150,13 +200,9 @@ a Memeplex object of an extension kind, published under the user's grant:
 - The lists (`follows`, `hides`, `labellers`, `hideLabels`) are a JSON document
   that the object refers to by `content`, the way an article refers to its
   body. The service stores and pins it, as it does an article's body.
-- The indexer reads that document from its node when it indexes the view, and
-  again when the view is edited. This is new for the indexer, which reads only
-  objects today. The node's download limit bounds the read. Until the document
-  has been read the view is not usable, and the indexer tries again at each
-  poll, as it does for a block list it could not read.
 - It is attributed to its author by the same rules as every other object, so
-  "whose view is this" has a verifiable answer.
+  "whose view is this" has a verifiable answer. The indexer indexes it like any
+  other object, which is what lets an author's views be listed.
 - The user's grant must list the view schema's DID URL. A user whose grant does
   not include it updates the grant in their wallet first. Memepool's grant
   request asks for it from then on.
@@ -173,36 +219,7 @@ Not chosen: adding `view` as a sixth core kind. That changes version 1's frozen
 rules and needs a new protocol version. Also not chosen: an ordinary asset
 owned by the service, which shows nothing about whose view it is.
 
-### 6. The indexer applies a view
-
-The indexer's list endpoints and `/publications/:did` accept a view in one of
-two forms:
-
-- `view=<DID>` for a published view. The indexer already holds it, as it holds
-  every Memeplex object, and uses its latest attributed version.
-- the explicit lists, for a private view. `authors` and `labellers` exist
-  today; `hides` and `hideLabels` are added. Today the lists go in the query
-  string, which limits each to 1,000 entries. So that a private view is not
-  limited by the length of a URL, these endpoints also accept the lists in a
-  request body, and Drawbridge lets that request through to the indexer.
-
-Both become the same filter inside the index:
-
-- `/timeline` returns the publications of the view's `follows`;
-- every view leaves out the publications of the view's `hides`, and in a
-  thread leaves out a hidden author's reply with the replies under it, as a
-  block list does;
-- each publication carries the labels applied by the view's `labellers`, and a
-  flag saying whether one of them is in `hideLabels`. The pages collapse a
-  publication from that flag and no longer hard-code `spam` and `nsfw`.
-
-The site's block lists are applied first. A view can only narrow what the site
-serves.
-
-A user's personal mute list is applied by the pages, on top of what the
-indexer returns, as now.
-
-### 7. Using views in the pages
+### 8. Using views in the pages
 
 - The header has a view switcher: the user's own views, the views shared with
   them, and the published views they subscribe to.
@@ -220,7 +237,7 @@ indexer returns, as now.
 - The service answers `v/<DID>` with the page and a link preview: the view's
   title and its author.
 
-### 8. A site's default view
+### 9. A site's default view
 
 A site can name one published view in `ARCHON_MEMEPOOL_VIEW`. The landing page
 shows a visitor the timeline through it, and a new user's "Home" view starts
@@ -231,17 +248,18 @@ with its labellers and hiding labels.
 
 ## Order of work
 
-1. **Private views in a vault.** Service: the vault, finding it, and the
-   endpoints to read and change a user's views. Pages: the "Home" migration,
-   the switcher, per-view hiding labels. Indexer: `hides` and `hideLabels` on
-   requests, the lists in a request body, and the hide flag on labels. Usable without anything after it.
+1. **Private views.** Indexer: the four lists on its reads, in a request body
+   as well as the query, and the hide flag on labels. Service: the vault,
+   finding it, changing a user's views, and reading through a view. Pages: the
+   "Home" migration, the switcher, per-view hiding labels, and reading through
+   the service. Usable without anything after it.
 2. **Sharing a private view** with chosen users.
 3. **Extension kinds in the verifier**, as the reference already specifies
    them: validation of an object whose kind is a schema DID URL, and
    attribution only under a grant that lists it. This is not specific to views.
 4. **Published views.** The view schema; publishing and editing through the
-   service; `view=<DID>` in the indexer; `v/<DID>`, subscribe, copy and
-   `a/<DID>/views` in the pages; Drawbridge's route labels.
+   service; the service resolving a published view; `v/<DID>`, subscribe, copy
+   and `a/<DID>/views` in the pages; Drawbridge's route labels.
 5. **A site's default view.**
 
 Step 1 shows whether switching views is useful, and fixes #1728, before
@@ -249,23 +267,24 @@ anything is published.
 
 ## Tests
 
+- The indexer: each list applied on each endpoint; the lists in a body giving
+  the same result as in the query; a list of several thousand follows; a hidden
+  author's reply and its replies left out of a thread; the hide flag; the
+  site's block lists applying first; responses unchanged when no list is given.
 - Private views: finding a user's vault, and creating it on first use; the
   migration from `localStorage`; switching (timeline, hidden authors, labellers,
   collapsing labels); create, rename, copy and delete; the personal mute list
-  applying in every view; a second browser seeing the same views; one user
-  being unable to read another's views.
+  applying in every view; a second browser seeing the same views; the service
+  refusing to resolve one user's private view for another.
 - Sharing: a member sees the view and its later changes; a removed member gets
   no further changes; a member cannot read the owner's other views.
 - Extension kinds: an object of an extension kind is valid; it is attributed
   only under a grant that lists its schema DID URL; an unknown extension kind
   is not attributed as a core kind.
-- Published views: a view with several thousand follows; lists that cannot be
-  read yet; a pending edit; `view=<DID>` giving the
-  same result as the same lists passed explicitly; a hidden author's reply and
-  its replies left out of a thread; the site's block lists applying first; a
-  withdrawn view; a rebuilt index matching a running one; `v/<DID>` for a
-  visitor; subscribe following an edit and copy not following it; the service's
-  page head.
+- Published views: reading through a published view giving the same result as
+  the same lists in a private view; a visitor reading through one; a pending
+  edit; subscribe following an edit and copy not following it; a withdrawn
+  view; a view whose content cannot be read; `v/<DID>` and its page head.
 
 ## Not in this plan
 
