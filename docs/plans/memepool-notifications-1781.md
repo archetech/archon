@@ -91,9 +91,14 @@ a visitor there is asked to sign in.
 The header says how many entries are new, beside a link to the list.
 
 What the reader has seen is kept in the browser under their DID: the entries
-that were on the list's first page when they last opened it. New is what is on
-the first page now and was not then. So at most a page is counted, and the count
-says "50+" where the whole page is new.
+they have been shown on the list's first page, added to each time they open it.
+New is what is on the first page now and is not among them. So at most a page is
+counted, and the count says "50+" where the whole page is new.
+
+The record is added to and not replaced, or an entry already seen would count as
+new again: pushed off the first page by a later one, it comes back when the
+later one is withdrawn. It holds the 500 newest it was given, and an entry older
+than the oldest it holds counts as seen.
 
 A single time of last looking would be simpler and would miss entries. The order
 is by the time of the block, chains anchor at different delays, and so an entry
