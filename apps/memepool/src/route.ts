@@ -3,6 +3,9 @@
 // by theirs, with the author's articles, papers and replies each apart from
 // their posts, and the page on getting a wallet by `wallet`.
 //
+// The thread of a publication can also be opened at one of its replies, which
+// is marked and scrolled to: `p/<DID>/r/<reply DID>`.
+//
 // It is a path under the pages' own, `p/<DID>` and `a/<DID>`, since whatever
 // shows a link asks for the address and is given the page that says what is
 // there, and the part of an address after a `#` is never asked for. The
@@ -13,8 +16,8 @@ export const LISTS = ['posts', 'articles', 'papers', 'replies'] as const;
 export type Listing = typeof LISTS[number];
 
 export type Route =
-    // A publication, or with `boosts` the list of its boosts.
-    | { publication: string; boosts?: true }
+    // A publication, the list of its boosts with `boosts`, or its thread with a reply in it marked.
+    | { publication: string; boosts?: true; reply?: string }
     | { author: string; list?: Listing }
     // The page on getting a wallet.
     | { wallet: true }
@@ -41,7 +44,7 @@ const named = (parts: (string | undefined)[]): Route => {
     if (kind === 'notifications' && parts.length === 1) {
         return { notifications: true };
     }
-    if (more.length > 0 || !DID.test(did ?? '')) {
+    if (more.length > (kind === 'p' && rest === 'r' ? 1 : 0) || !DID.test(did ?? '')) {
         return null;
     }
     if (kind === 'p' && rest === undefined) {
@@ -49,6 +52,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (kind === 'p' && rest === 'boosts') {
         return { publication: did as string, boosts: true };
+    }
+    if (kind === 'p' && rest === 'r' && more.length === 1 && DID.test(more[0] ?? '')) {
+        return { publication: did as string, reply: more[0] };
     }
     if (kind === 'a' && (rest === undefined || (rest !== 'posts' && (LISTS as readonly string[]).includes(rest)))) {
         return { author: did as string, list: (rest ?? 'posts') as Listing };
@@ -80,7 +86,9 @@ export function pathOf(route: Route): string {
     }
 
     if ('publication' in route) {
-        return `${root}p/${route.publication}${route.boosts ? '/boosts' : ''}`;
+        const at = route.reply ? `/r/${route.reply}` : route.boosts ? '/boosts' : '';
+
+        return `${root}p/${route.publication}${at}`;
     }
     if ('wallet' in route) {
         return `${root}wallet`;

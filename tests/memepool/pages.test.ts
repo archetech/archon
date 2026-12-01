@@ -14,6 +14,7 @@ const ALICE = 'did:cid:bagaaieraalice';
 const POST = 'did:cid:bagaaierapost';
 const ARTICLE = 'did:cid:bagaaieraarticle';
 const IMAGE = 'did:cid:bagaaieraimage';
+const REPLY = 'did:cid:bagaaierareply';
 
 // The page as the build makes it.
 const BUILT = `<!doctype html>
@@ -226,6 +227,31 @@ describe('the page at the address of a publication', () => {
         expect(answer.text).toContain('<title>Memepool</title>');
         expect(answer.text).toContain('src="../assets/index-abc.js"');
         expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    it('describes the reply at the address of a thread opened at that reply, with its files three levels up', async () => {
+        known[REPLY] = { state: 'published', memeplex: { kind: 'reply', author: ALICE, target: POST, text: 'What the reply says.' } };
+
+        const answer = await request(app()).get(`/p/${POST}/r/${REPLY}`);
+
+        expect(answer.status).toBe(200);
+        expect(answer.text).toContain('<title>Alice A. on Memepool</title>');
+        expect(tag(answer.text, 'og:description')).toBe('What the reply says.');
+        expect(tag(answer.text, 'og:url')).toBe(`https://node.example/memepool/p/${POST}/r/${REPLY}`);
+        expect(answer.text).toContain('src="../../../assets/index-abc.js"');
+        expect(answer.text).toContain('href="../../../assets/index-abc.css"');
+        expect(asked).toStrictEqual([REPLY]);
+    });
+
+    it('asks for nothing at the address of a thread where either DID has not the shape of one', async () => {
+        for (const path of [`/p/not-a-did/r/${REPLY}`, `/p/${POST}/r/not-a-did`]) {
+            const answer = await request(app()).get(path);
+
+            expect([path, answer.status]).toStrictEqual([path, 200]);
+            expect(answer.text).toContain('<title>Memepool</title>');
+        }
+        expect(asked).toStrictEqual([]);
+        expect((await request(app()).get(`/p/${POST}/r/${REPLY}/`)).status).toBe(404);
     });
 
     it('asks the indexer for nothing that has not the shape of a DID', async () => {

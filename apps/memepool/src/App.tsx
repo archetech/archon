@@ -949,9 +949,12 @@ const Reads = createContext(0);
 
 // How many boosts of boosts are followed to the post they pass on.
 const BOOST_DEPTH = 5;
+// How many replies up a reply's conversation is followed to find where it starts.
+const THREAD_DEPTH = 20;
 
-// How a reader opens a publication from inside another's text.
-const Opens = createContext<((publication: Publication) => void) | undefined>(undefined);
+// How a reader opens a publication from inside another's text. With
+// `inThread`, a reply is opened in the thread it belongs to, at that reply.
+const Opens = createContext<((publication: Publication, inThread?: boolean) => void) | undefined>(undefined);
 // How many times the reader has gone somewhere. A post that is read before it
 // is opened is opened only if the reader has gone nowhere since asking.
 const Goings = createContext<() => number>(() => 0);
@@ -977,7 +980,7 @@ const IMAGE_BYTES = 10_000_000;
 // responses waits, who the reader muted, and how publications are read with
 // the labels of the labellers in effect.
 function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, muting, reading, children }: {
-    visit: (did: string) => void; open: (publication: Publication) => void; gone: () => number; embedding: Embedding;
+    visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
     upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; muting: Muting; reading: Reading; children: ReactNode;
@@ -1352,9 +1355,21 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
                     <Identity did={object.author} />
                     {!waiting && publication.versions.slice(0, (publication.current ?? 0) + 1).filter(each => each.outcome === 'attributed' && each.type !== 'delete').length > 1
                         && <span className="muted">edited</span>}
-                    {/* The time is the link to this publication alone, as it is elsewhere. */}
+                    {/* The time is the link to this publication alone, as it is elsewhere. A plain
+                        click on a listed reply's time opens its thread, as a click on the reply does. */}
                     {publication.did
-                        ? <a className="when" href={pathOf({ publication: publication.did })} title="Link to this"><time title={at}>{when(publication)}</time></a>
+                        ? (
+                            <a
+                                className="when"
+                                href={pathOf({ publication: publication.did })}
+                                title="Link to this"
+                                onClick={answers && onOpen && object.kind === 'reply'
+                                    ? event => { if (plainClick(event)) { event.preventDefault(); event.stopPropagation(); onOpen(publication); } }
+                                    : undefined}
+                            >
+                                <time title={at}>{when(publication)}</time>
+                            </a>
+                        )
                         : <time title={at}>{when(publication)}</time>}
                     {more && <Menu items={more} />}
                 </header>
@@ -2934,8 +2949,10 @@ function Edit({ api, publication, blocked = false, onDone }: {
     );
 }
 
-function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts }: {
+function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, marked }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
+    // The reply the thread was opened at, which is marked and scrolled to.
+    marked?: string;
     onPublished: (waiting: Waiting) => void; onDismiss: (did: string) => void; onBack: () => void;
     // Opens the list of the post's boosts, of one version where only that version's responses
     // are shown, under the post as the thread shows it.
@@ -2984,6 +3001,21 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     };
     // The same for each reply of the reader's own that the thread shows.
     const [answers, setAnswers] = useState<Record<string, NonNullable<Publication['memeplex']>>>({});
+    // Each marked reply is scrolled into view the first time it is rendered, and
+    // not again while it stays marked. When it stops being marked or leaves the
+    // page, the record is cleared, so coming back to it scrolls to it again.
+    const scrolledTo = useRef<string | undefined>(undefined);
+    const toMarked = useCallback((element: HTMLDivElement | null) => {
+        if (!element) {
+            scrolledTo.current = undefined;
+
+            return;
+        }
+        if (marked && scrolledTo.current !== marked) {
+            scrolledTo.current = marked;
+            element.scrollIntoView({ block: 'center' });
+        }
+    }, [marked]);
 
     const load = useCallback(async () => {
         const asked = reads.current += 1;
@@ -3091,6 +3123,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             return kept;
         });
     };
+    // The replies listed: all of them, or those of the version shown where the filter is on.
+    const listed = only && (looking ?? latest) ? answering((looking ?? latest) as string) : replies ?? [];
     const versions = (revisions.length > 1 || looking) && (
         <label className="inline versions">
             Version
@@ -3135,6 +3169,11 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 ? <button className="quiet" onClick={() => see(null)}>Latest version</button>
                 : <button className="quiet" onClick={load}>Refresh</button>}{' '}
             {versions}
+            {/* A thread opened at a reply starts at a reply only where the walk up its conversation could go no further. */}
+            {marked && root.memeplex?.kind === 'reply' && <p className="muted note">The start of this conversation could not be read, so the thread begins at the earliest reply that could.</p>}
+            {marked && replies !== null && !listed.some(each => each.publication.did === marked) && (
+                <p className="muted note">The reply you opened is not shown in this thread.</p>
+            )}
             {looking && <p className="muted note">An earlier version of this.</p>}
             {looking && then === undefined && <p className="muted">Reading that version.</p>}
             {looking && then === null && <p role="alert" className="error">That version could not be read.</p>}
@@ -3152,6 +3191,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         waiting={Boolean(waits) || edited !== undefined}
                         reader={me}
                         opened
+                        // A reply opened alone shows what it replies to.
+                        answers
                         // A boost that is open is opened no further: a click on it goes to the post it is of.
                         onOpen={root.memeplex && boosted(root.memeplex) ? open : undefined}
                         onWithdraw={mine && root.state === 'published' ? withdraw : undefined}
@@ -3189,8 +3230,13 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             )}
             {!looking && error && <p role="alert" className="error">{error}</p>}
             {replies === null && !error && <p className="muted">Loading replies…</p>}
-            {(only && (looking ?? latest) ? answering((looking ?? latest) as string) : replies ?? []).map(each => (
-                <div key={each.publication.did} style={{ marginLeft: `${Math.min(each.depth, 6)}rem` }}>
+            {listed.map(each => (
+                <div
+                    key={each.publication.did}
+                    style={{ marginLeft: `${Math.min(each.depth, 6)}rem` }}
+                    className={marked && each.publication.did === marked ? 'marked' : undefined}
+                    ref={marked && each.publication.did === marked ? toMarked : undefined}
+                >
                     {/* An answer is to the version it names, which may not be the one shown. */}
                     {each.depth === 1 && typeof each.publication.memeplex?.targetVersion === 'string' && each.publication.memeplex.targetVersion !== (looking ?? latest) && (
                         <p className="muted note">
@@ -3746,6 +3792,8 @@ function NoticeItem({ notice, unread, targetOf }: {
     // Replies, reviews, quotes and coauthor listings open the entry itself;
     // reactions, boosts and coauthor confirmations open the user's publication.
     const opensEntry = ['reviewed', 'replied', 'quoted', 'listed'].includes(notice.happened);
+    // A reply or a review is opened in its thread, at the reply.
+    const inThread = notice.happened === 'reviewed' || notice.happened === 'replied';
     const opensDid = opensEntry || !notice.target ? newest.did! : notice.target;
     const target = notice.target ? <TargetName read={targetOf(notice.target)} /> : null;
     // A coauthor tag is a confirmation only on the user's paper that lists
@@ -3772,7 +3820,7 @@ function NoticeItem({ notice, unread, targetOf }: {
     const open = async () => {
         setUnopened(false);
         if (opensEntry) {
-            onOpen?.(newest);
+            onOpen?.(newest, inThread);
             return;
         }
 
@@ -3819,7 +3867,16 @@ function NoticeItem({ notice, unread, targetOf }: {
                 </p>
                 {!opensEntry && withdrawn.dids.has(opensDid)
                     ? <time title={anchoredWhen(newest)}>{when(newest)}</time>
-                    : <a className="when" href={pathOf({ publication: opensDid })} title="Link to this"><time title={anchoredWhen(newest)}>{when(newest)}</time></a>}
+                    : (
+                        <a
+                            className="when"
+                            href={pathOf({ publication: opensDid })}
+                            title="Link to this"
+                            onClick={inThread ? event => { if (plainClick(event)) { event.preventDefault(); event.stopPropagation(); open(); } } : undefined}
+                        >
+                            <time title={anchoredWhen(newest)}>{when(newest)}</time>
+                        </a>
+                    )}
             </header>
             {hasText && <Collapsed publication={newest} what={whatIs(object)}><div className="excerpt"><Body object={object} embeds={false} /></div></Collapsed>}
             {unopened && <p role="alert" className="error">This can't be opened. It may have been withdrawn.</p>}
@@ -4014,15 +4071,19 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const dismiss = useCallback((did: string) => setWaiting(current => current.filter(each => each.did !== did)), []);
     // Whether the reader is writing an article, which has a form of its own.
     const [writing, setWriting] = useState<false | 'article' | 'paper'>(false);
-    const [open, setOpen] = useState<Publication | null>(null);
+    const [open, setOpened] = useState<Publication | null>(null);
+    // The reply the open thread was opened at. It applies only while that root is open.
+    const [focus, setFocus] = useState<{ root: string; reply: string } | null>(null);
+    const marked = focus && open?.did === focus.root ? focus : null;
     // The publication whose boosts are listed in place of its thread, and the
     // version they are of where the count it was opened from was of one version.
     const [boostsOf, setBoostsOf] = useState<{ of: string; version?: string; shown?: Publication } | null>(null);
     const listingBoosts = boostsOf !== null && boostsOf.of === open?.did ? boostsOf : null;
-    // Opens a publication with its thread, not its list of boosts.
-    const show = useCallback((publication: Publication) => {
+    // Opens a publication by itself: at no reply, and with its thread, not its list of boosts.
+    const setOpen = useCallback((publication: Publication | null) => {
+        setOpened(publication);
+        setFocus(null);
         setBoostsOf(null);
-        setOpen(publication);
     }, []);
     // The author whose posts alone are shown, where the reader went to one,
     // and whether it is the author's replies that are shown in their place. A
@@ -4140,7 +4201,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : {}) } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -4293,9 +4354,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // What is shown as it is at this moment, for what follows an address: it
     // is asked when the reader goes somewhere, which may be before the pages
     // have taken note of the last place they went.
-    const shown = useRef({ open, author, listing, loadTimeline });
+    const shown = useRef({ open, marked, author, listing, loadTimeline });
 
-    shown.current = { open, author, listing, loadTimeline };
+    shown.current = { open, marked, author, listing, loadTimeline };
 
     // Shows what the address names: at the start, which is how a link given by
     // someone else is followed, and whenever the reader goes back or forward
@@ -4354,6 +4415,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setArriving(false);
             setGuide(false);
             setBoostsOf(current => (listed && current?.of === listed.of ? current : listed));
+            // The same thread, at another reply or at none.
+            if (shown.current.marked?.reply !== route.reply) {
+                setFocus(route.reply ? { root: route.publication, reply: route.reply } : null);
+            }
             return;
         }
         setArriving(true);
@@ -4374,7 +4439,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         setGuide(false);
         // What its author withdrew is published no longer.
         if (found?.state === 'published' && found.memeplex) {
-            setOpen(found);
+            setOpened(found);
+            setFocus(route.reply ? { root: route.publication, reply: route.reply } : null);
             setBoostsOf(listed);
             return;
         }
@@ -4383,7 +4449,50 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         addressed.current = pathOf(null);
         list(null, 'posts');
         setLost(said);
-    }, [api]);
+    }, [api, setOpen]);
+
+    // Opens a reply in the thread of the publication its conversation starts
+    // from, found by following each reply's target up to one that is not a
+    // reply. An ancestor that cannot be read ends the walk, and the thread
+    // starts at the nearest one that could. Where not even the reply's own
+    // target can be read, the reply is opened alone.
+    const openInThread = useCallback(async (reply: Publication) => {
+        // A walk counts as going somewhere, so that of two clicks the later one wins.
+        const from = arrivals.current += 1;
+        const targetOf = (each: Publication) => (typeof each.memeplex?.target === 'string' ? each.memeplex.target : undefined);
+        let root: Publication | undefined;
+
+        for (let next = targetOf(reply), step = 0; next && step < THREAD_DEPTH; step += 1) {
+            const found = await asItIs(reading, next);
+
+            if (!found) {
+                break;
+            }
+            root = found;
+            if (found.memeplex?.kind !== 'reply') {
+                break;
+            }
+            next = targetOf(found);
+        }
+        if (arrivals.current !== from) {
+            return;
+        }
+        if (!root?.did || !reply.did) {
+            setOpen(reply);
+            return;
+        }
+        setOpened(root);
+        setFocus({ root: root.did, reply: reply.did });
+        setBoostsOf(null);
+    }, [reading, setOpen]);
+    const opening = useCallback((publication: Publication, inThread?: boolean) => {
+        if (inThread && publication.memeplex?.kind === 'reply') {
+            openInThread(publication);
+        }
+        else {
+            setOpen(publication);
+        }
+    }, [openInThread, setOpen]);
 
     const arrived = useRef(false);
 
@@ -4823,7 +4932,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying) && !guide;
 
     return (
-        <Ways visit={visit} open={show} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} muting={muting} reading={reading}>
+        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} muting={muting} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -4902,6 +5011,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     shown.current.loadTimeline();
                                 }}
                                 onRead={read}
+                                marked={marked?.reply}
                                 onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
                             />
                         </div>
@@ -4994,7 +5104,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     waiting={Boolean(each.did && edits[each.did])}
                                     unread={!author && fresh.dids.has(each.did ?? '')}
                                     answers
-                                    onOpen={opened => setOpen(opened.did === each.did ? each : opened)}
+                                    // A listed reply is opened in its thread, at the reply.
+                                    onOpen={opened => (opened.did === each.did ? opening(each, true) : setOpen(opened))}
                                     undo={changeable(each) && each.memeplex && boosted(each.memeplex)
                                         ? () => unboost(each.did!, boosted(each.memeplex!)!.did)
                                         : undefined}

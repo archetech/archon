@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -2189,6 +2189,265 @@ describe('an author\'s own posts', () => {
 
         expect(await screen.findByText(`Bob ${PAGE + 1}.`)).toBeTruthy();
         expect(lastRead(api)).toStrictEqual([[BOB], PAGE, ['post'], false]);
+    });
+});
+
+describe('a reply opened in its thread', () => {
+    const ROOT = 'did:cid:root';
+    const FIRST = 'did:cid:first';
+    const SECOND = 'did:cid:second';
+    const DIRECT = 'did:cid:direct';
+    const reply = (did: string, author: string, text: string, target: string): Publication =>
+        ({ ...post(did, author, text), memeplex: { kind: 'reply', author, text, target, targetVersion: `op-${target}` } });
+    // Alice's post, Alice's reply to it, Bob's reply to that, and Bob's reply to the post.
+    const root = post(ROOT, ALICE, 'Where it starts.');
+    const first = reply(FIRST, ALICE, 'Alice answers herself.', ROOT);
+    const second = reply(SECOND, BOB, 'Bob answers Alice.', FIRST);
+    const direct = reply(DIRECT, BOB, 'Bob answers the post.', ROOT);
+    let scrolled: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+        scrolled = vi.fn();
+        // jsdom has no layout and no scrollIntoView.
+        Element.prototype.scrollIntoView = scrolled as unknown as Element['scrollIntoView'];
+    });
+    afterEach(() => {
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+
+    const setup = (known: Publication[] = [root, first, second, direct]) => {
+        const made = services({ me: granted, timeline: [root, first, second, direct] });
+
+        for (const each of known) {
+            made.state.known[each.did!] = each;
+        }
+        vi.mocked(made.api.thread).mockImplementation(async did => (did === ROOT
+            ? [{ depth: 1, publication: first }, { depth: 2, publication: second }, { depth: 1, publication: direct }]
+            : did === FIRST ? [{ depth: 1, publication: second }] : []));
+
+        return made;
+    };
+    // The reply that is marked, by its text.
+    const markedText = () => document.querySelector('.marked .text, .marked .markdown')?.textContent ?? null;
+    const atBobsReplies = () => window.history.replaceState(null, '', `/a/${BOB}/replies`);
+
+    it('opens a reply on the Replies tab in the thread of the post it answers, marked and scrolled to', async () => {
+        const { api } = setup();
+        atBobsReplies();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Bob answers the post.')).closest('article')!);
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}/r/${DIRECT}`));
+        expect(await screen.findByText('Where it starts.')).toBeTruthy();
+        await waitFor(() => expect(markedText()).toBe('Bob answers the post.'));
+        expect(api.thread).toHaveBeenCalledWith(ROOT);
+        expect(scrolled).toHaveBeenCalledTimes(1);
+        expect(screen.queryByText(/could not be read/)).toBeNull();
+        expect(screen.queryByText(/not shown in this thread/)).toBeNull();
+    });
+
+    it('opens a reply two levels down in the thread of the post its conversation starts from', async () => {
+        const { api } = setup();
+        atBobsReplies();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Bob answers Alice.')).closest('article')!);
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}/r/${SECOND}`));
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+        expect(screen.getByText('Alice answers herself.')).toBeTruthy();
+        expect(api.publication).toHaveBeenCalledWith(FIRST);
+        expect(api.publication).toHaveBeenCalledWith(ROOT);
+        expect(scrolled).toHaveBeenCalledTimes(1);
+    });
+
+    it('links a listed reply\'s time to the reply alone, and opens the thread on a plain click of it', async () => {
+        const { api } = setup();
+        atBobsReplies();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const listed = (await screen.findByText('Bob answers the post.')).closest('article')!;
+        const time = listed.querySelector('a.when')!;
+
+        expect(time.getAttribute('href')).toBe(`/p/${DIRECT}`);
+        await user.click(time);
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}/r/${DIRECT}`));
+        await waitFor(() => expect(markedText()).toBe('Bob answers the post.'));
+    });
+
+    it('starts the thread at the nearest reply that could be read, and says that earlier context is missing', async () => {
+        const { api } = setup([first, second, direct]);
+        atBobsReplies();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Bob answers Alice.')).closest('article')!);
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${FIRST}/r/${SECOND}`));
+        expect(await screen.findByText('The start of this conversation could not be read, so the thread begins at the earliest reply that could.')).toBeTruthy();
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+        expect(api.thread).toHaveBeenCalledWith(FIRST);
+    });
+
+    it('opens the reply alone where the publication it answers cannot be read', async () => {
+        const { api } = setup([first, second, direct]);
+        atBobsReplies();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Bob answers the post.')).closest('article')!);
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${DIRECT}`));
+        await waitFor(() => expect(api.thread).toHaveBeenCalledWith(DIRECT));
+        expect(document.querySelector('.marked')).toBeNull();
+        expect(screen.queryByText(/could not be read/)).toBeNull();
+        expect(scrolled).not.toHaveBeenCalled();
+    });
+
+    it('opens a reply notification in the thread, at the reply', async () => {
+        const { api, state } = setup();
+        state.activity = [second];
+        window.history.replaceState(null, '', '/notifications');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const notice = await waitFor(() => {
+            const found = document.querySelector<HTMLElement>('article.notice');
+
+            if (!found) {
+                throw new Error('no notification yet');
+            }
+
+            return found;
+        });
+
+        expect(notice.querySelector('a.when')!.getAttribute('href')).toBe(`/p/${SECOND}`);
+        await user.click(notice.querySelector('.happened > span:last-child')!);
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}/r/${SECOND}`));
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+        expect(scrolled).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens the thread at the reply an address names', async () => {
+        const { api } = setup();
+        window.history.replaceState(null, '', `/p/${ROOT}/r/${SECOND}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('Where it starts.')).toBeTruthy();
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+        expect(scrolled).toHaveBeenCalledTimes(1);
+        expect(window.location.pathname).toBe(`/p/${ROOT}/r/${SECOND}`);
+    });
+
+    it('shows the thread from the top, and says so, where the reply the address names is not in it', async () => {
+        const { api } = setup();
+        window.history.replaceState(null, '', `/p/${ROOT}/r/did:cid:elsewhere`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('The reply you opened is not shown in this thread.')).toBeTruthy();
+        expect(screen.getByText('Where it starts.')).toBeTruthy();
+        expect(screen.getByText('Bob answers Alice.')).toBeTruthy();
+        expect(document.querySelector('.marked')).toBeNull();
+        expect(scrolled).not.toHaveBeenCalled();
+    });
+
+    it('marks and scrolls to the collapsed line of a reply from a muted author', async () => {
+        localStorage.setItem(`memepool.muted.${ALICE}`, JSON.stringify([BOB]));
+        const { api } = setup();
+        window.history.replaceState(null, '', `/p/${ROOT}/r/${SECOND}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelector('.marked > .collapsed')?.textContent).toContain('Reply from an author you muted'));
+        expect(screen.queryByText('Bob answers Alice.')).toBeNull();
+        expect(scrolled).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a reply draft when the focused reply changes within the same thread, and scrolls to each new focused reply once', async () => {
+        const { api } = setup();
+        window.history.replaceState(null, '', `/p/${ROOT}/r/${SECOND}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+        await user.type(await screen.findByLabelText('Reply'), 'A draft.');
+
+        // The root's time link opens the same thread at no reply.
+        await user.click(screen.getByText('Where it starts.').closest('article')!.querySelector('a.when')!);
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}`));
+        await waitFor(() => expect(document.querySelector('.marked')).toBeNull());
+        expect((screen.getByLabelText('Reply') as HTMLTextAreaElement).value).toBe('A draft.');
+
+        // Going to another reply of the same thread marks it and scrolls to it.
+        window.history.pushState(null, '', `/p/${ROOT}/r/${DIRECT}`);
+        fireEvent(window, new PopStateEvent('popstate'));
+        await waitFor(() => expect(markedText()).toBe('Bob answers the post.'));
+        expect(scrolled).toHaveBeenCalledTimes(2);
+        expect((screen.getByLabelText('Reply') as HTMLTextAreaElement).value).toBe('A draft.');
+        expect(api.thread).toHaveBeenCalledTimes(1);
+
+        // Coming back to a reply that was focused before scrolls to it again.
+        window.history.pushState(null, '', `/p/${ROOT}`);
+        fireEvent(window, new PopStateEvent('popstate'));
+        await waitFor(() => expect(document.querySelector('.marked')).toBeNull());
+        window.history.pushState(null, '', `/p/${ROOT}/r/${DIRECT}`);
+        fireEvent(window, new PopStateEvent('popstate'));
+        await waitFor(() => expect(markedText()).toBe('Bob answers the post.'));
+        expect(scrolled).toHaveBeenCalledTimes(3);
+    });
+
+    it('says that earlier context is missing where the address names a thread whose root is a reply', async () => {
+        const { api } = setup();
+        window.history.replaceState(null, '', `/p/${FIRST}/r/${SECOND}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('The start of this conversation could not be read, so the thread begins at the earliest reply that could.')).toBeTruthy();
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+    });
+
+    it('opens the thread of the later of two clicks when both are still finding their root', async () => {
+        const { api, state } = setup();
+        // Each read of the root waits until the test lets it through, in turn.
+        const held: (() => void)[] = [];
+        vi.mocked(api.publication).mockImplementation(async did => {
+            if (did === ROOT && held.length < 2) {
+                await new Promise<void>(resolve => { held.push(resolve); });
+            }
+            return state.known[did];
+        });
+        atBobsReplies();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Bob answers the post.')).closest('article')!);
+        await user.click(screen.getByText('Bob answers Alice.').closest('article')!);
+        await waitFor(() => expect(held).toHaveLength(2));
+        // The first click's walk finishes first, and the page renders before the second's does.
+        await act(async () => { held[0](); await new Promise(resolve => setTimeout(resolve, 20)); });
+        await act(async () => { held[1](); });
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}/r/${SECOND}`));
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+    });
+
+    it('opens a reply clicked inside a thread by itself', async () => {
+        const { api } = setup();
+        window.history.replaceState(null, '', `/p/${ROOT}/r/${SECOND}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
+        await user.click(screen.getByText('Alice answers herself.').closest('article')!);
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${FIRST}`));
+        await waitFor(() => expect(api.thread).toHaveBeenCalledWith(FIRST));
+        await waitFor(() => expect(document.querySelector('.marked')).toBeNull());
+        // Opened alone, a reply shows what it replies to.
+        expect(await screen.findByText('Replying to')).toBeTruthy();
     });
 });
 
@@ -6308,6 +6567,12 @@ describe('the address of what is shown', () => {
         expect(at(`/a/${BOB}/papers`)).toStrictEqual({ author: BOB, list: 'papers' });
         // A DID's own part may be written encoded, as an address may be.
         expect(at(`/p/${encodeURIComponent(BOB)}`)).toStrictEqual({ publication: BOB });
+        // The thread of a publication, at one of its replies.
+        expect(at(`/p/${BOB}/r/${ALICE}`)).toStrictEqual({ publication: BOB, reply: ALICE });
+        expect(pathOf({ publication: BOB, reply: ALICE })).toBe(`/p/${BOB}/r/${ALICE}`);
+        for (const path of [`/p/${BOB}/r`, `/p/${BOB}/r/`, `/p/${BOB}/r/not-a-did`, `/p/not-a-did/r/${ALICE}`, `/p/${BOB}/x/${ALICE}`, `/p/${BOB}/r/${ALICE}/more`, `/a/${BOB}/r/${ALICE}`]) {
+            expect([path, at(path)]).toStrictEqual([path, null]);
+        }
         expect(at('/wallet')).toStrictEqual({ wallet: true });
         expect(pathOf({ wallet: true })).toBe('/wallet');
         expect(at('/notifications')).toStrictEqual({ notifications: true });
@@ -6318,7 +6583,7 @@ describe('the address of what is shown', () => {
 
         // An address is read back as the route it was made from.
         // A DID's own part may have colons in it.
-        for (const route of [{ publication: BOB }, { author: BOB, list: 'posts' as const }, { author: BOB, list: 'articles' as const }, { author: BOB, list: 'papers' as const }, { author: BOB, list: 'replies' as const }, { publication: 'did:web:example.org:users:alice' }, { publication: BOB, boosts: true as const }]) {
+        for (const route of [{ publication: BOB }, { publication: BOB, reply: ALICE }, { publication: BOB, boosts: true as const }, { author: BOB, list: 'posts' as const }, { author: BOB, list: 'articles' as const }, { author: BOB, list: 'papers' as const }, { author: BOB, list: 'replies' as const }, { publication: 'did:web:example.org:users:alice' }]) {
             expect(at(pathOf(route))).toStrictEqual(route);
         }
         expect(pathOf(null)).toBe('/');
@@ -6338,6 +6603,8 @@ describe('the address of what is shown', () => {
             expect(routeOf({ pathname: `/memepool/a/${BOB}/replies` })).toStrictEqual({ author: BOB, list: 'replies' });
             expect(pathOf({ publication: BOB, boosts: true })).toBe(`/memepool/p/${BOB}/boosts`);
             expect(routeOf({ pathname: `/memepool/p/${BOB}/boosts` })).toStrictEqual({ publication: BOB, boosts: true });
+            expect(pathOf({ publication: BOB, reply: ALICE })).toBe(`/memepool/p/${BOB}/r/${ALICE}`);
+            expect(routeOf({ pathname: `/memepool/p/${BOB}/r/${ALICE}` })).toStrictEqual({ publication: BOB, reply: ALICE });
             // A path that is not under the pages' own names nothing.
             expect(routeOf({ pathname: `/p/${BOB}` })).toBeNull();
             expect(linkTo({ author: BOB }, { origin: 'https://node.example' })).toBe(`https://node.example/memepool/a/${BOB}`);
@@ -7703,7 +7970,8 @@ describe('notifications', () => {
 
     it('opens what each kind of entry is about, and Back returns to the list', async () => {
         const cases: [string, string][] = [
-            ['did:cid:review', '/p/did:cid:review'],
+            // A review is opened in the thread of the post it reviews, at the review.
+            ['did:cid:review', `/p/${MINE}/r/did:cid:review`],
             ['did:cid:quote', '/p/did:cid:quote'],
             ['did:cid:boost', `/p/${MINE}`],
             ['did:cid:confirm', `/p/${PAPER}`],
