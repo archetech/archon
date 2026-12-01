@@ -440,6 +440,12 @@ describe('block lists', () => {
         expect(blocking([reply]).thread(post)).toStrictEqual(without(each => each.publication.did === reply));
         expect(blocking([reply]).thread(post).some(each => each.publication.did === nested)).toBe(false);
         expect(blocking([post]).thread(post)).toStrictEqual([]);
+
+        // A listed object has no thread even when the index holds no history for it.
+        const emptied = blocking([post]);
+
+        emptied.put(post, []);
+        expect(emptied.thread(post)).toStrictEqual([]);
     });
 
     it('restores what it blocked when the DID is taken off the list', () => {

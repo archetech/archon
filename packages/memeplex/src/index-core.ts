@@ -279,7 +279,7 @@ export class MemeplexIndex {
         const thread: Reply[] = [];
         const root = this.publications.get(target);
         // Newest first on the stack, so that the oldest is taken first.
-        const waiting = root && this.blocked(root) ? [] : repliesTo(target, 1);
+        const waiting = this.blockedDids.has(target) || (root && this.blocked(root)) ? [] : repliesTo(target, 1);
 
         while (waiting.length > 0) {
             const reply = waiting.pop()!;
