@@ -4,8 +4,8 @@ Status: plan; not implemented.
 
 A view is a named way of reading Memepool: who to show, who to hide, whose
 labels to trust, and which labels hide a post. A user can keep several views
-and switch between them. A view can be shared privately with chosen people, or
-published so that anyone can read through it.
+and switch between them. A view is private until its
+owner publishes it, which lets anyone read through it.
 
 ## Current state
 
@@ -121,7 +121,7 @@ publication) with a `view=<DID>` parameter:
 
 - The page has one way to read through a view, private or published.
 - The service knows who is signed in, so it resolves a private view only for
-  its owner or for someone it is shared with. A published view needs no
+  its owner. A published view needs no
   sign-in, so a visitor can read through one.
 - The lists never go to the browser and back.
 - The service keeps a view's lists in memory and reads them again when the
@@ -139,15 +139,16 @@ else's view, which cannot be edited. It moves into the user's list vault
 (decision 5), so that it follows them between browsers.
 
 A view's `hides` list is separate. It is part of the view's curation and is
-shared or published with it.
+published with it.
 
 ### 5. Private views live in vaults
 
-Each private view is an Archon vault of its own, created and owned by the
-Memepool service, with the user as a member. The vault's DID is the view's DID.
+Each private view is an Archon vault of its own, shared between the user and
+the Memepool service and nobody else: the service creates and owns it, and the
+user is its only member. The vault's DID is the view's DID.
 
 - A user also has one more vault, their **list**: the DIDs of their own views,
-  the views shared with them, the published views they subscribe to, their mute
+  the published views they subscribe to, their mute
   list, and which view is current.
 - Vaults are created on `hyperswarm`, as embedded images are, whatever registry
   the service's own identity is on. They are not Memeplex objects and are not
@@ -173,21 +174,7 @@ The service can read every user's private views. That is the trust a user
 already gives it to publish in their name, and its indexer already sees their
 follows.
 
-### 6. Sharing a private view with chosen people
-
-The owner of a view can share it with other users by their DIDs. The service
-adds them as members of that view's vault, and adds the view's DID to each
-one's list.
-
-- A member sees the view in their switcher, read-only, and can copy it. The
-  service resolves it for them because they are a member. They can also read
-  it from their wallet.
-- A member can read that view and nothing else of the owner's, because each
-  view is its own vault.
-- The owner can remove a member, which is an ordinary removal of a vault
-  member. It cannot take back what the member already read.
-
-### 7. Published views
+### 6. Published views
 
 To let anyone read through a view, the user publishes it. A published view is
 a Memeplex object of an extension kind, published under the user's grant:
@@ -221,10 +208,10 @@ Not chosen: adding `view` as a sixth core kind. That changes version 1's frozen
 rules and needs a new protocol version. Also not chosen: an ordinary asset
 owned by the service, which shows nothing about whose view it is.
 
-### 8. Using views in the pages
+### 7. Using views in the pages
 
-- The header has a view switcher: the user's own views, the views shared with
-  them, and the published views they subscribe to.
+- The header has a view switcher: the user's own views and the published
+  views they subscribe to.
 - Follow, the labeller buttons and the choice of hiding labels act on the
   current view when it is the user's own. A view can be created, renamed,
   copied and deleted. The last one cannot be deleted.
@@ -239,7 +226,7 @@ owned by the service, which shows nothing about whose view it is.
 - The service answers `v/<DID>` with the page and a link preview: the view's
   title and its author.
 
-### 9. A site's default view
+### 8. A site's default view
 
 A site can name one published view in `ARCHON_MEMEPOOL_VIEW`. The landing page
 shows a visitor the timeline through it, and a new user's "Home" view starts
@@ -255,14 +242,13 @@ with its labellers and hiding labels.
    listing and changing a user's views, and reading through a view. Pages: the
    "Home" migration, the switcher, per-view hiding labels, and reading through
    the service. Usable without anything after it.
-2. **Sharing a private view** with chosen users.
-3. **Extension kinds in the verifier**, as the reference already specifies
+2. **Extension kinds in the verifier**, as the reference already specifies
    them: validation of an object whose kind is a schema DID URL, and
    attribution only under a grant that lists it. This is not specific to views.
-4. **Published views.** The view schema; publishing and editing through the
+3. **Published views.** The view schema; publishing and editing through the
    service; the service resolving a published view; `v/<DID>`, subscribe, copy
    and `a/<DID>/views` in the pages; Drawbridge's route labels.
-5. **A site's default view.**
+4. **A site's default view.**
 
 Step 1 shows whether switching views is useful, and fixes #1728 for one
 site, before anything is published.
@@ -279,9 +265,6 @@ site, before anything is published.
   collapsing labels); create, rename, copy and delete; the personal mute list
   applying in every view; a second browser seeing the same views; the service
   refusing to resolve one user's private view for another.
-- Sharing: a member sees the view and its later changes; a member cannot read
-  the owner's other views; the service does not resolve the view for a removed
-  member.
 - Extension kinds: an object of an extension kind is valid; it is attributed
   only under a grant that lists its schema DID URL; an unknown extension kind
   is not attributed as a core kind.
@@ -296,3 +279,5 @@ site, before anything is published.
 - Discovering views: search, popularity, or recommendations.
 - Ranking. A view chooses what is shown, not its order.
 - Editing a published view from a site other than the one that published it.
+- Sharing a private view with chosen people. A view is shared by publishing
+  it.
