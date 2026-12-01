@@ -58,8 +58,6 @@ and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
 - A view written by someone else is untrusted: its lists are data to check,
   and its title is untrusted text.
 - The indexer has no key and does not know who is asking.
-- The service keeps no record of users. It finds a user's grant on the node by
-  who created it, and must find a user's views without a table of users.
 - An object published through one Memepool site can be edited only through
   that site, under the grant it was published with. Another site can read it.
 
@@ -156,11 +154,11 @@ and owns, with the user as a member.
 - The service reads and writes the vault for a signed-in user. Its contents are
   encrypted, so only the service and the vault's members can read them. The
   user can read the vault from their wallet.
-- The service finds a user's vault on the node, without keeping a record: the
-  vault's asset carries a plaintext marker naming the user it is for, beside
-  its encrypted contents, and the service searches for its own asset with that
-  marker. That a user has a views vault at a site is therefore public. What is
-  in it is not.
+- The page names a view by its DID with every read. The only time the service
+  has to look anything up is when a user signs in from a browser that does not
+  know their views yet, to list them. For that it keeps a name for each user's
+  vault in its own wallet, which already holds the key that owns the vault.
+  Nothing about a user's views is public.
 - Because the vault is on the node, the user's views are the same in every
   browser they sign in from. This fixes #1728 for follows, muted authors and
   labellers.
@@ -250,7 +248,7 @@ with its labellers and hiding labels.
 
 1. **Private views.** Indexer: the four lists on its reads, in a request body
    as well as the query, and the hide flag on labels. Service: the vault,
-   finding it, changing a user's views, and reading through a view. Pages: the
+   listing and changing a user's views, and reading through a view. Pages: the
    "Home" migration, the switcher, per-view hiding labels, and reading through
    the service. Usable without anything after it.
 2. **Sharing a private view** with chosen users.
@@ -271,7 +269,8 @@ anything is published.
   the same result as in the query; a list of several thousand follows; a hidden
   author's reply and its replies left out of a thread; the hide flag; the
   site's block lists applying first; responses unchanged when no list is given.
-- Private views: finding a user's vault, and creating it on first use; the
+- Private views: creating a user's vault on first use, and listing their views
+  from a browser that has none stored; the
   migration from `localStorage`; switching (timeline, hidden authors, labellers,
   collapsing labels); create, rename, copy and delete; the personal mute list
   applying in every view; a second browser seeing the same views; the service
