@@ -4,8 +4,8 @@ Status: plan; not implemented.
 
 A view is a named way of reading Memepool: who to show, who to hide, whose
 labels to trust, and which labels hide a post. A user can keep several views
-and switch between them. A view is private until its
-owner publishes it, which lets anyone read through it.
+and switch between them. A view is private until its owner publishes it, which
+lets anyone read through it.
 
 ## Current state
 
@@ -130,10 +130,10 @@ published one, or that views exist. It needs no key, reads no vault, and does
 not fetch a view's content.
 
 `authors` and `labellers` exist today as query parameters, limited to 1,000
-entries each by the length of a URL. The lists are also accepted in a request
-body, which has no such limit. Drawbridge's proxy to the indexer stays
-read-only and is not changed: the request with a body comes from the Memepool
-service on the internal network.
+entries each by the length of a URL. The same reads are also offered as POST
+requests that take the lists in the body, which has no such limit. Drawbridge's
+proxy to the indexer stays read-only and is not changed: the POST comes from
+the Memepool service on the internal network.
 
 The site's block lists are applied first. The lists can only narrow what the
 site serves.
@@ -153,11 +153,14 @@ publication) with a `view=<DID>` parameter:
 
 - The page has one way to read through a view, private or published.
 - The service knows who is signed in, so it resolves a private view only for
-  its owner. A published view needs no
-  sign-in, so a visitor can read through one.
+  its owner. A published view needs no sign-in, so a visitor can read through
+  one.
 - The lists never go to the browser and back.
-- The service keeps a view's lists in memory and reads them again when the
-  view, or a view it includes, changes.
+- The service keeps a view's lists in memory. It changes a user's private
+  views itself, so it knows when one changes. For a published view, which
+  someone else may edit through another site, it looks up the view's current
+  version each time the view is used and reads the lists again when the
+  version is new.
 - Only a private view has includes to resolve, and only its owner can read
   through it. Two of a user's own views can include each other; the service
   follows each view once and goes no further.
@@ -203,6 +206,9 @@ user is its only member. The vault's DID is the view's DID.
 - A write to a vault is work for the node, so settings that change on every
   page view, such as what has been seen, are written in batches and not once
   per view.
+- A user can be signed in from two browsers at once. The service makes one
+  user's writes one at a time, and adds to what has been seen instead of
+  replacing it, so that neither browser undoes the other.
 - A user's pending actions (a post or reaction that has not been anchored yet)
   stay in the browser. They are short-lived and clear themselves when the
   indexer catches up.
@@ -218,14 +224,15 @@ user is its only member. The vault's DID is the view's DID.
   in its own wallet, which already holds the key that owns the vault. Nothing
   about a user's views is public.
 - Because the vaults are on the node, the user's views are the same in every
-  browser they sign in from on that site. This fixes #1728 on one site, for follows, blocked
-  authors and labellers, and makes the unread counts the same in every browser. A different Memepool site has its own
-  service and its own vaults, so private views do not carry over to it; a
-  published view does.
-- On first use, the lists in the browser's `localStorage` become the user's
-  first view, "Home", their mute list becomes "My blocks", which "Home"
-  includes, and their seen state moves into their settings. `localStorage` is
-  not used for any of them after that.
+  browser they sign in from on that site. This fixes #1728 on one site, for
+  follows, blocked authors and labellers, and makes the unread counts the same
+  in every browser. A different Memepool site has its own service and its own
+  vaults, so private views do not carry over to it; a published view does.
+- On first use, the follows and labeller choices in the browser's
+  `localStorage` become the user's first view, "Home", and their seen state
+  moves into their settings. `localStorage` is not used for them after that.
+  The mute list moves later, when blocking is built (decision 4): it becomes
+  "My blocks", which the user's views then include.
 
 The service can read every user's private views. That is the trust a user
 already gives it to publish in their name, and its indexer already sees their
@@ -328,11 +335,13 @@ it.
 2. **Private views.** Service: the vaults, listing and changing a user's views,
    and reading through one. Pages: the "Home" migration, the switcher, the page
    of a view's lists, per-view hiding labels, reading through the service, and
-   the user's settings vault with their seen state in it. This fixes #1728 for
-   one site.
+   the user's settings vault with their seen state in it. Mute is not touched
+   in this step and works as it does today. This fixes #1728 for one site,
+   except for the mute list.
 3. **Including views, and blocking.** The service resolves a view with the
-   views it includes. "My blocks", blocking in a view or everywhere, and the
-   removal of the Mute from #1920.
+   views it includes. The mute list becomes "My blocks"; blocking in a view or
+   everywhere replaces the Mute from #1920; a view's page lists the views it
+   includes.
 4. **Extension kinds in the verifier** (decision 6), with the reference.
 5. **Published views.** The view schema; publishing and editing through the
    service; the service resolving a published view; `v/<DID>`, subscribe, copy
@@ -343,17 +352,18 @@ Steps 1 to 3 need nothing published and no change to the verifier.
 
 ## Tests
 
-- The indexer: each list applied on each endpoint; the lists in a body giving
-  the same result as in the query; a list of several thousand follows; a hidden
+- The indexer: each list applied on each endpoint; the lists in a POST body
+  giving the same result as in the query; a list of several thousand follows; a hidden
   author's reply and its replies left out of a thread; the hide flag; the
   site's block lists applying first; responses unchanged when no list is given.
 - Private views: creating a user's vault on first use, and listing their views
-  from a browser that has none stored; the
-  migration from `localStorage`; switching (timeline, hidden authors, labellers,
-  collapsing labels); create, rename, copy and delete; the page of a view's
-  lists, and removing an entry there; a second browser seeing the same views
-  and the same unread counts; seen state written in batches; the service refusing to resolve one user's private view for
-  another.
+  from a browser that has none stored; the migration from `localStorage`;
+  switching (timeline, hidden authors, labellers, collapsing labels); create,
+  rename, copy and delete; the page of a view's lists, and removing an entry
+  there; a second browser seeing the same views and the same unread counts;
+  seen state written in batches; two browsers recording what was seen at the
+  same time, with neither losing the other's; the service refusing to resolve
+  one user's private view for another.
 - Including views: the union of each list; an author both followed and hidden
   being hidden; "My blocks" applying in every view that includes it; a blocked
   author's page saying which views block them, and unblocking there; two views
@@ -364,10 +374,11 @@ Steps 1 to 3 need nothing published and no change to the verifier.
   URL; a grant with no `actions` does not permit it; a core kind is unaffected.
 - Published views: reading through a published view giving the same result as
   the same lists in a private view; a visitor reading through one; a pending
-  edit; subscribe following an edit and copy not following it; publishing a view
-  that includes others writing out its effective lists, and not changing when
-  an included view changes later; a withdrawn view; a view whose content cannot be
-  read or is not a valid view; `v/<DID>` and its page head.
+  edit; subscribe following an edit made through another site, and copy not
+  following it; publishing a view that includes others writing out its
+  effective lists, and not changing when an included view changes later; a
+  withdrawn view; a view whose content cannot be read or is not a valid view;
+  `v/<DID>` and its page head.
 
 ## Not in this plan
 
