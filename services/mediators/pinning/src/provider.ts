@@ -50,6 +50,16 @@ export class PinningServiceProvider {
         const response = await this.client.get(`/pins/${encodeURIComponent(requestid)}`);
         return normalizeStatus(response.data);
     }
+
+    // The provider's own record of a pin of this CID, if it has one. A provider
+    // can replace a request with another, after which the first request ID is
+    // unknown and a new pin of the same CID is refused as a duplicate.
+    async find(cid: string): Promise<ProviderPinStatus | undefined> {
+        const response = await this.client.get('/pins', { params: { cid, status: 'queued,pinning,pinned' } });
+        const found = Array.isArray(response.data?.results) ? response.data.results[0] : undefined;
+
+        return found ? normalizeStatus(found) : undefined;
+    }
 }
 
 export function createProvider(): PinningServiceProvider {
