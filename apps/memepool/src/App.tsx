@@ -4441,7 +4441,12 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         }
     }, [api, show, view, readFeed]);
 
+    // Each work's place in the order it was queued, and the last place given
+    // out when a work last failed.
+    const queued = useRef(0);
+    const failedAt = useRef(0);
     const write = useCallback(<T,>(work: () => Promise<T>): Promise<T | undefined> => {
+        const place = ++queued.current;
         const run = queue.current.then(work);
 
         // A work that answers `false` wrote nothing, and is not taken as a write.
@@ -4450,9 +4455,14 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
                 if (done === false) {
                     return;
                 }
-                setError('');
+                // A work queued before the failure does not clear its
+                // message: the change that failed is still unsaved.
+                if (place > failedAt.current) {
+                    setError('');
+                }
             },
             async failure => {
+                failedAt.current = queued.current;
                 setError(`Your change to your feeds was not saved: ${message(failure)}`);
                 if (failure instanceof FeedConflict) {
                     setRevision(count => count + 1);
