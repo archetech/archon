@@ -44,12 +44,14 @@ and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
   follows are never published, and are kept "on the device, or in a vault the
   user owns so that several clients share them" (`memeplex-reference-1436.md`,
   Follows).
-- **Extension kinds.** A kind that is not one of the five core kinds is named
-  by the DID of its schema: `"kind": "did:cid:…schema?versionId=…"`. A grant
-  permits it only by listing that schema's DID URL among its `actions`. This
-  needs no new protocol version; version 1's rules are frozen and already allow
-  it. The verifier does not implement it yet: `validate.ts` rejects every kind
-  that is not a core kind.
+- **Version 1 of Memeplex is not fixed yet.** The reference says a version's
+  rules never change, and its roadmap says when that starts: "publication fixes
+  the schemas of `v: 1`". The version 1 schemas are not published, and they
+  have been changed in place four times, most recently to add a post's
+  `firstPublished` and `original`. A kind can still be added to version 1.
+- **A grant with no `actions` permits every core kind.** That is the grant
+  Memepool asks for. A grant that lists `actions` permits only the kinds those
+  actions name.
 - **The Memepool service holds a key and the user's session.** It creates and
   controls every object published through the site, under the user's grant. It
   can own a vault in the same way, and it knows who is signed in.
@@ -126,10 +128,10 @@ use ratings. Four rules now keep that cheap:
   through a newer feed.
 - **Anything new goes in that document, not in the published object.** A
   published feed's object holds only a title and a reference to the document
-  (decision 7), so its schema never has to change. This matters because an
-  extension kind is named by one version of its schema, and a user's grant
-  lists exactly that version: a changed schema would be a new kind that every
-  user had to grant again before publishing.
+  (decision 7), so its schema never has to change. This matters because the
+  schemas of version 1 are fixed once they are published: after that, a change
+  to the object would need a new version of the protocol, and a change to the
+  document needs nothing.
 - **A new field says how it combines.** Everything in a feed today is a list,
   and including a feed merges lists. A field that is not a list, such as a
   rating threshold, cannot be merged that way, so it has to come with its own
@@ -145,7 +147,8 @@ the list a feed calls `follows`.
 - `/timeline` returns the publications of `authors`;
 - every endpoint leaves out the publications of `hides`, and in a thread
   leaves out a hidden author's reply with the replies under it, as a block list
-  does;
+  does. That includes a publication's boosts and tags: a hidden author's boost
+  is not listed and their tag is not counted;
 - each publication carries the labels applied by `labellers`, each marked when
   it is in `hideLabels`. The pages collapse a publication that has a marked
   label and no longer hard-code `spam` and `nsfw`. The indexer does not know
@@ -169,8 +172,10 @@ site serves.
 ### 3. The Memepool service turns a feed into lists
 
 The page names a feed by its DID, and the Memepool service does the rest. The
-service offers the indexer's reads (timeline, thread, activity, one
-publication) with a `feed=<DID>` parameter:
+service offers the indexer's reads with a `feed=<DID>` parameter: the
+timeline, a thread, activity, one publication, and a publication's boosts and
+tags. Boosts and tags are included so that a hidden author does not show up in
+a boost list or a reaction badge.
 
 1. It resolves the feed to its effective lists: a private feed from its
    vault, a published feed from the attributed version of the feed object and
@@ -256,7 +261,10 @@ user is its only member. The vault's DID is the feed's DID.
   in its own wallet, which already holds the key that owns the vault. Nothing
   in a user's feeds or settings can be read by anyone else. The vaults are
   assets on the node like any other, so that they exist and when they change
-  can be seen; whose they are cannot.
+  can be seen. Whose they are can be worked out too: a vault records each
+  member as a hash of its public salt and the member's DID, so someone who
+  already knows a user's DID can test whether a vault is theirs. What is
+  private is the contents, not the fact that a user keeps feeds at a site.
 - Because the vaults are on the node, the user's feeds are the same in every
   browser they sign in from on that site. This fixes #1728 on one site, for
   follows, blocked authors and labellers, and makes the unread counts the same
@@ -272,32 +280,40 @@ The service can read every user's private feeds. That is the trust a user
 already gives it to publish in their name, and its indexer already sees their
 follows.
 
-### 6. Extension kinds in the verifier
+### 6. A sixth kind in Memeplex: `feed`
 
-The reference says how an extension kind is named and that a grant permits one
-only by listing its schema's DID URL. It does not say how a verifier validates
-an object of an extension kind, and the verifier rejects them all today. This
-plan adds that rule, to the reference and to the verifier:
+A published feed is a Memeplex object of a new core kind, `feed`, added to
+version 1 beside `post`, `paper`, `reply`, `rating` and `tag`.
 
-- The verifier applies to an extension object the checks that hold for every
-  kind: `v`, the shape of `kind`, `author`, `grant`, a `target` if there is
-  one, and that an update changes none of them.
-- It attributes the object only under a grant whose `actions` list the kind's
-  schema DID URL, exactly as written in `kind`.
-- It does not validate the rest of the object against the extension's schema.
-  The verifier makes no network requests and has no schema for a kind it does
-  not know. Whoever uses a kind validates it: for feeds, the Memepool service,
-  when it resolves one.
+- It is added the way the last change to version 1 was: the reference's schema
+  text first, then the schema file in `share/schema/memeplex/v1` and its mirror
+  in `archetech/schemas`, then the generated validators and the signed vectors.
+- The verifier validates a feed against its schema and attributes it by the
+  same rules as every other kind.
+- A new grant action, `memeplex:feed`, permits it. A grant with no `actions`
+  already permits every core kind, so the users of a full client such as
+  Memepool have nothing to change in their wallet.
+- The indexer indexes feeds and lists an author's. A feed is not part of any
+  timeline or thread.
+- A node on an older build rejects a `feed` object as an unknown kind until it
+  is updated.
+- This has to be done before the version 1 schemas are published. After that,
+  adding a kind needs version 2.
 
-This rule is not specific to feeds. It is what makes any extension kind usable.
+Not chosen: an extension kind, named by its own schema's DID. It keeps feeds
+out of the core protocol, but a grant never implies an extension kind, so every
+user would have to update their grant before publishing a feed, and the
+verifier would need a rule for kinds whose schema it does not have. Also not
+chosen: an ordinary asset owned by the service, which shows nothing about whose
+feed it is.
 
 ### 7. Published feeds
 
-To let anyone read through a feed, the user publishes it. A published feed is
-a Memeplex object of an extension kind, published under the user's grant:
+To let anyone read through a feed, the user publishes it, as a `feed` object
+under their grant:
 
 ```jsonc
-{ "memeplex": { "v": 1, "kind": "did:cid:…feed-schema?versionId=…",
+{ "memeplex": { "v": 1, "kind": "feed",
                 "author": "did:cid:…alice", "grant": "did:cid:…alice-grant",
                 "title": "Bitcoin researchers",
                 "content": { "cid": "bafy…", "type": "application/json", "bytes": 5120 } } }
@@ -311,21 +327,15 @@ a Memeplex object of an extension kind, published under the user's grant:
 - It is attributed to its author by the same rules as every other object, so
   "whose feed is this" has a verifiable answer. The indexer indexes it like any
   other object, which is what lets an author's feeds be listed.
-- The user's grant must list the feed schema's DID URL. A user whose grant does
-  not include it updates the grant in their wallet first. Memepool's grant
-  request asks for it from then on.
+- A user whose grant lists `actions` without `memeplex:feed` cannot publish a
+  feed until they update it. The pages do not offer publishing to them, as for
+  any action a grant does not allow.
 - Editing a published feed is an edit of the object: anchored on the grant's
   registry, and pending until then. It can be edited only through the site that
   published it. On another site it can be read, subscribed to and copied.
-- The feed schema is published as a schema asset and kept in
-  `share/schema/memeplex` and `archetech/schemas`.
 
 Publishing a feed makes its follow and hide lists public. The pages list both
 before the user confirms.
-
-Not chosen: adding `feed` as a sixth core kind. That changes version 1's frozen
-rules and needs a new protocol version. Also not chosen: an ordinary asset
-owned by the service, which shows nothing about whose feed it is.
 
 ### 8. Using feeds in the pages
 
@@ -378,19 +388,21 @@ it.
    feeds it includes. The mute list becomes "My blocks"; blocking in a feed or
    everywhere replaces the Mute from #1920; a feed's page lists the feeds it
    includes.
-4. **Extension kinds in the verifier** (decision 6), with the reference.
-5. **Published feeds.** The feed schema; publishing and editing through the
+4. **The `feed` kind in Memeplex** (decision 6): the reference, the schema, the
+   verifier, the indexer, and the grant action.
+5. **Published feeds.** Publishing and editing through the
    service; the service resolving a published feed; `f/<DID>`, subscribe, copy
    and `a/<DID>/feeds` in the pages; Drawbridge's route labels.
 6. **A site's default feed.**
 
-Steps 1 to 3 need nothing published and no change to the verifier.
+Steps 1 to 3 need nothing published and no change to Memeplex.
 
 ## Tests
 
 - The indexer: each list applied on each endpoint; the lists in a POST body
   giving the same result as in the query; a list of several thousand follows; a hidden
-  author's reply and its replies left out of a thread; the mark on a hiding
+  author's reply and its replies left out of a thread; a hidden author's boost
+  and tag left out of a publication's boosts and tags; the mark on a hiding
   label, and the pages not collapsing the user's own publication or for the
   user's own label; the
   site's block lists applying first; responses unchanged when no list is given.
@@ -407,9 +419,11 @@ Steps 1 to 3 need nothing published and no change to the verifier.
   author's page saying which feeds block them, and unblocking there; two feeds
   that include each other; an included feed that is unavailable being left out
   and named; someone else's private feed not being resolved.
-- Extension kinds: an object of an extension kind passes the checks common to
-  every kind; it is attributed only under a grant that lists its schema DID
-  URL; a grant with no `actions` does not permit it; a core kind is unaffected.
+- The `feed` kind: signed vectors for a valid feed and for each way one can be
+  invalid; attribution under a grant with no `actions`, and under one that
+  lists `memeplex:feed`; no attribution under a grant that lists other actions
+  only; a feed left out of timelines and threads; an author's feeds listed; a
+  rebuilt index matching a running one.
 - Published feeds: reading through a published feed giving the same result as
   the same lists in a private feed; a visitor reading through one; a pending
   edit not being used until it is attributed; an edit that is never attributed
