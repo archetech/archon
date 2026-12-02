@@ -9426,8 +9426,8 @@ describe('feeds', () => {
             expect(api.addSeen).not.toHaveBeenCalled();
 
             // Both lists are written together, a short time after the last change.
-            const write = timers.mock.calls.filter(([, ms]) => ms === SEEN_WRITE_MS).pop()![0] as () => void;
-            act(() => write());
+            const write = timers.mock.calls.filter(([, ms]) => ms === SEEN_WRITE_MS).pop()![0] as () => Promise<void> | void;
+            await act(async () => { await write(); });
             expect(api.addSeen).toHaveBeenCalledTimes(1);
             const [sent] = vi.mocked(api.addSeen).mock.calls[0];
             expect(sent.notifications!.seen).toStrictEqual([['did:cid:r2', minute(2)], ['did:cid:r1', minute(1)]]);
@@ -9462,5 +9462,139 @@ describe('feeds', () => {
         finally {
             visible.mockRestore();
         }
+    });
+
+    it('imports the browser\'s seen state again on the next load when posting it failed', async () => {
+        localStorage.setItem(`memepool.seen.${ALICE}`, JSON.stringify({ seen: [['did:cid:n1', minute(1)]] }));
+        const { api, state } = services({ me: granted, timeline: posts() });
+        vi.mocked(api.addSeen).mockRejectedValueOnce(new ApiError(502, 'the node did not answer'));
+        render(<App api={api} />);
+
+        expect((await screen.findByRole('alert')).textContent).toMatch(/^Your feeds could not be read/);
+        cleanup();
+
+        render(<App api={api} />);
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(state.seen.notifications.seen).toStrictEqual([['did:cid:n1', minute(1)]]);
+        expect(state.feeds).toHaveLength(1);
+    });
+
+    it('sends what was seen before signing out', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        // Once signed out, the service refuses the user's writes.
+        vi.mocked(api.addSeen).mockImplementation(async added => {
+            if (!state.me) {
+                throw new ApiError(401, 'not signed in');
+            }
+            state.seen = { notifications: state.seen.notifications, timeline: { seen: [...state.seen.timeline.seen, ...added.timeline?.seen ?? []] } };
+
+            return state.seen;
+        });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(api.addSeen).not.toHaveBeenCalled();
+        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+        expect(state.seen.timeline.seen.map(([did]) => did)).toStrictEqual(['did:cid:b1', 'did:cid:a1']);
+    });
+
+    it('takes up the feeds another browser changed when the tab becomes visible', async () => {
+        const OTHER = 'did:cid:bagaaieraotherother';
+        const { api, state } = keeping([[HOME, homeOf([BOB])], [WORK, homeOf([CAROL], { title: 'Work' })]]);
+        window.history.replaceState(null, '', `/a/${CAROL}`);
+        render(<App api={api} />);
+        const visible = async () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        expect(await screen.findByRole('button', { name: 'Follow' })).toBeTruthy();
+
+        // Another browser follows Carol in Home and makes a feed.
+        state.feeds = [{ did: HOME, feed: homeOf([BOB, CAROL]), version: 'v5' }, state.feeds[1], { did: OTHER, feed: homeOf([], { title: 'Other' }), version: 'v6' }];
+        await visible();
+        expect(await screen.findByRole('button', { name: 'Unfollow' })).toBeTruthy();
+        expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Home', 'Work', 'Other']);
+
+        // Then it deletes Home, which was current here.
+        state.feeds = state.feeds.slice(1);
+        state.current = WORK;
+        await visible();
+        await waitFor(async () => expect((await switcher()).value).toBe(WORK));
+        expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Work', 'Other']);
+        await waitFor(() => expect(state.feedReads[state.feedReads.length - 1]).toBe(WORK));
+    });
+
+    it('keeps an edit that is still being written when the feeds are read again', async () => {
+        const { api, state } = keeping([[HOME, homeOf()]]);
+        let finish!: () => void;
+        vi.mocked(api.saveFeed).mockImplementationOnce(async (did, feed) => {
+            await new Promise<void>(resolve => { finish = resolve; });
+            state.feeds = [{ did, feed, version: 'v1' }];
+
+            return 'v1';
+        });
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        await user.click(await screen.findByRole('button', { name: 'Follow' }));
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        expect(screen.getByRole('button', { name: 'Unfollow' })).toBeTruthy();
+
+        finish();
+        await waitFor(() => expect(state.feeds[0].feed!.follows).toStrictEqual([BOB]));
+        expect(screen.getByRole('button', { name: 'Unfollow' })).toBeTruthy();
+    });
+
+    it('writes an edit queued behind a write that failed', async () => {
+        const { api, state } = keeping([[HOME, homeOf()]]);
+        let fail!: (error: Error) => void;
+        vi.mocked(api.saveFeed).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        await user.click(await screen.findByRole('button', { name: 'Follow' }));
+        await user.click(screen.getByRole('button', { name: 'Use their labels' }));
+        fail(new ApiError(502, 'the node did not answer'));
+
+        await waitFor(() => expect(api.saveFeed).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(state.feeds[0].feed).toStrictEqual(homeOf([], { labellers: [BOB] })));
+        expect(await screen.findByRole('button', { name: 'Follow' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Stop using their labels' })).toBeTruthy();
+    });
+
+    it('goes back from a feed\'s page to the publication it was opened from', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        state.known['did:cid:b1'] = state.timeline[0];
+        window.history.replaceState(null, '', '/p/did:cid:b1');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('button', { name: 'Back' });
+        await user.click(screen.getByRole('link', { name: 'Edit feed' }));
+        await screen.findByRole('heading', { name: 'Home' });
+
+        // The publication is read slowly when the user goes back.
+        let read!: () => void;
+        vi.mocked(api.publication).mockImplementationOnce(async did => {
+            await new Promise<void>(resolve => { read = resolve; });
+
+            return state.known[did];
+        });
+        window.history.back();
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:b1'));
+        await waitFor(() => expect(read).toBeDefined());
+        // The feed's page stays until the publication is read.
+        expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy();
+        read();
+
+        expect(await screen.findByRole('button', { name: 'Back' })).toBeTruthy();
+        expect(screen.getByText('From Bob.')).toBeTruthy();
+        expect(window.location.pathname).toBe('/p/did:cid:b1');
     });
 });

@@ -3821,6 +3821,13 @@ async function keptFor(api: Api, reader: string, siteLabellers: string[]): Promi
         return { feeds: await withCurrent(api, feeds), seen: await api.seen() };
     }
 
+    // The browser's seen state is added first: adding it again does nothing,
+    // so where creating the feed then fails, the next load does both again.
+    const notifications = storedSeen(SEEN + reader);
+    const timeline = storedSeen(SEEN_TIMELINE + reader);
+    const seen = notifications || timeline
+        ? await api.addSeen({ ...(notifications ? { notifications } : {}), ...(timeline ? { timeline } : {}) })
+        : undefined;
     const { did: made } = await api.createFeed(homeFeed(reader, siteLabellers));
 
     feeds = await api.feeds();
@@ -3835,16 +3842,7 @@ async function keptFor(api: Api, reader: string, siteLabellers: string[]): Promi
         feeds = { feeds: feeds.feeds.filter(each => each.did !== made), current: feeds.current === made ? first : feeds.current };
     }
 
-    const notifications = storedSeen(SEEN + reader);
-    const timeline = storedSeen(SEEN_TIMELINE + reader);
-
-    const held = await withCurrent(api, feeds);
-
-    if (!notifications && !timeline) {
-        return { feeds: held, seen: await api.seen() };
-    }
-
-    return { feeds: held, seen: await api.addSeen({ ...(notifications ? { notifications } : {}), ...(timeline ? { timeline } : {}) }) };
+    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen() };
 }
 
 // The listed feeds with the current one's document. Where it cannot be read
@@ -3888,10 +3886,11 @@ function useSeen(api: Api, kept: SeenState | undefined, reader: string) {
         const added = unsent.current;
 
         if (!added.notifications && !added.timeline) {
-            return;
+            return Promise.resolve();
         }
         unsent.current = {};
-        api.addSeen(added, leaving).then(take, () => {
+
+        return api.addSeen(added, leaving).then(take, () => {
             // Sent again with what is added next.
             const later = unsent.current;
 
@@ -3908,7 +3907,7 @@ function useSeen(api: Api, kept: SeenState | undefined, reader: string) {
         }
         unsent.current = { ...unsent.current, [list]: addSeen(unsent.current[list] ?? { seen: [] }, entries) };
         clearTimeout(timer.current);
-        timer.current = setTimeout(send, SEEN_WRITE_MS);
+        timer.current = setTimeout(() => send(), SEEN_WRITE_MS);
     }, [sending, send]);
 
     useEffect(() => {
@@ -3960,7 +3959,10 @@ function useSeen(api: Api, kept: SeenState | undefined, reader: string) {
         }
     }, [api, sending, take]);
 
-    return { notifications, markNotifications, seeTimeline, refresh };
+    // Sends what has not been sent, and waits for the answer.
+    const flush = useCallback(() => send(), [send]);
+
+    return { notifications, markNotifications, seeTimeline, refresh, flush };
 }
 
 const SNIPPET = 80;
@@ -4243,6 +4245,8 @@ interface FeedControl {
     remove: (did: string) => void;
     // Reads a feed's document, where it has not been read.
     load: (did: string) => void;
+    // Reads the list, the current feed and its document again.
+    refresh: () => void;
 }
 
 type Change = (doc: FeedDocument) => FeedDocument;
@@ -4284,6 +4288,22 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         ).finally(() => loading.current.delete(did));
     }, [api, show, stored]);
 
+    // Lists the feeds again. A document whose version is unchanged is kept;
+    // the current feed's is read again where it changed.
+    const relist = useCallback(async () => {
+        const next = heldFrom(await api.feeds(), latest.current.feeds);
+        const current = next.feeds.find(each => each.did === next.current);
+
+        show(next);
+        if (current && current.feed === undefined && current.version !== null) {
+            const read = await api.feed(current.did).catch(() => undefined);
+
+            if (read) {
+                stored(current.did, read.feed, read.version);
+            }
+        }
+    }, [api, show, stored]);
+
     // The current feed's document is read whenever it is not held.
     const currentFeed = feeds.feeds.find(each => each.did === feeds.current);
 
@@ -4300,8 +4320,12 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
     const write = useCallback(<T,>(work: () => Promise<T>, reread: boolean): Promise<T | undefined> => {
         const run = queue.current.then(work);
 
+        // A work that answers `false` wrote nothing, and is not taken as a write.
         queue.current = run.then(
-            () => {
+            done => {
+                if (done === false) {
+                    return;
+                }
                 setError('');
                 if (reread) {
                     setRevision(count => count + 1);
@@ -4313,9 +4337,10 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
                     setRevision(count => count + 1);
                     return;
                 }
-                // The documents are read again as they are needed.
+                // A document whose version is unchanged is kept; another is
+                // read again before the next write is taken.
                 try {
-                    show(heldFrom(await api.feeds()));
+                    await relist();
                 }
                 catch {
                     // What is shown stays until the next change.
@@ -4325,7 +4350,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         );
 
         return run.catch(() => undefined);
-    }, [api, show]);
+    }, [relist]);
 
     const change = useCallback((did: string, changing: Change) => {
         if (!latest.current.feeds.find(each => each.did === did)?.feed) {
@@ -4333,16 +4358,23 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         }
         pending(did, all => [...all, changing]);
         write(async () => {
-            const at = latest.current.feeds.find(each => each.did === did);
+            let at = latest.current.feeds.find(each => each.did === did);
 
+            // A document dropped since the change was made is read again first.
+            if (at && !at.feed) {
+                const read = await api.feed(did);
+
+                stored(did, read.feed, read.version);
+                at = latest.current.feeds.find(each => each.did === did);
+            }
             if (!at?.feed) {
-                return;
+                throw new Error('the feed is no longer yours');
             }
 
             let next = changing(at.feed);
 
             if (next === at.feed) {
-                return;
+                return false;
             }
 
             let version: string | null;
@@ -4358,7 +4390,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
                 stored(did, failure.feed, failure.version);
                 next = changing(failure.feed);
                 if (next === failure.feed) {
-                    return;
+                    return false;
                 }
                 try {
                     version = await api.saveFeed(did, next, failure.version) ?? null;
@@ -4371,6 +4403,8 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
                 }
             }
             stored(did, next, version);
+
+            return true;
         }, true).finally(() => pending(did, all => all.slice(1)));
     }, [api, pending, stored, write]);
 
@@ -4394,6 +4428,16 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
     }, false), [api, show, write]);
 
     // The last feed is not deleted. Where the current feed is, the first left becomes current, as at the service.
+    // Takes up what another browser changed: the list, the current feed and
+    // its document. It waits for the changes this page has queued.
+    const refresh = useCallback(() => {
+        write(async () => {
+            await relist().catch(() => undefined);
+
+            return false;
+        }, false);
+    }, [relist, write]);
+
     const remove = useCallback((did: string) => {
         const now = latest.current;
         const left = now.feeds.filter(each => each.did !== did);
@@ -4423,6 +4467,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         create,
         remove,
         load,
+        refresh,
     };
 }
 
@@ -4622,6 +4667,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 }) {
     const visitor = me === VISITOR;
     const feeds = useFeeds(base, stored?.feeds);
+    // Another browser's changes to the feeds are taken up with the unread count.
+    const refreshFeeds = stored ? feeds.refresh : undefined;
     const doc = feeds.doc;
     // A visitor's labellers are the site's. A signed-in user's are their current feed's.
     const labellers = doc ? doc.labellers : siteLabellers;
@@ -4640,7 +4687,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // The feed the user reads through, if any.
     const through = feeds.current;
     // Which notifications and timeline posts the user has seen.
-    const { notifications: seen, markNotifications: markSeen, seeTimeline, refresh: refreshSeen } = useSeen(base, stored?.seen, me.did);
+    const { notifications: seen, markNotifications: markSeen, seeTimeline, refresh: refreshSeen, flush: flushSeen } = useSeen(base, stored?.seen, me.did);
     const trustLabeller = (did: string, on: boolean) => {
         if (feeds.current) {
             feeds.change(feeds.current, now => (on
@@ -4930,6 +4977,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             if (document.visibilityState === 'visible') {
                 fetchFirstPage();
                 refreshSeen().catch(() => undefined);
+                refreshFeeds?.();
             }
         };
         const timer = setInterval(back, ACTIVITY_POLL_MS);
@@ -4942,7 +4990,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             clearInterval(timer);
             document.removeEventListener('visibilitychange', back);
         };
-    }, [api, me.did, visitor, refreshSeen]);
+    }, [api, me.did, visitor, refreshSeen, refreshFeeds]);
 
     // A muted author's activity is not counted.
     const unread = useMemo(
@@ -4999,6 +5047,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         const list = (to: string | null, listed: Listing) => {
             const now = shown.current;
 
+            setFeedPage(null);
+
             if (to !== now.author || listed !== now.listing) {
                 setTimeline(null);
                 setFetched(0);
@@ -5027,7 +5077,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setFeedPage(route.feed);
             return;
         }
-        setFeedPage(null);
+        // A feed's page stays shown until what replaces it is: a list here,
+        // or a publication once it has been read.
         if (route && 'notifications' in route) {
             setArriving(false);
             setGuide(false);
@@ -5552,6 +5603,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Signed out only when the service says so: the session is a cookie the
     // page cannot remove, and a reader who is told they are signed out must be.
     const signOut = async () => {
+        // What is seen is sent while the session still exists.
+        await flushSeen();
         try {
             await api.logout();
         }
