@@ -344,7 +344,39 @@ it('tells a missing publication from an indexer that is failing or is not one', 
     await expect(absent.timeline(['did:cid:any'])).rejects.toThrow('the indexer answered 404');
     await expect(absent.thread('did:cid:any')).rejects.toThrow('the indexer answered 404');
     await expect(absent.activity('did:cid:any')).rejects.toThrow('the indexer answered 404');
+    await expect(absent.feeds('did:cid:any')).rejects.toThrow('the indexer answered 404');
 });
+
+it('asks for an author\'s feeds with the limit and offset given', async () => {
+    const asked: string[] = [];
+    const recording = new IndexerClient('http://indexer.invalid/', async url => {
+        asked.push(String(url));
+        return new Response('{"total":0,"publications":[]}');
+    });
+
+    expect(await recording.feeds('did:cid:a', { limit: 10, offset: 20 })).toEqual({ total: 0, publications: [] });
+    await recording.feeds('did:cid:b');
+    expect(asked).toStrictEqual([
+        'http://indexer.invalid/api/v1/feeds?author=did%3Acid%3Aa&limit=10&offset=20',
+        'http://indexer.invalid/api/v1/feeds?author=did%3Acid%3Ab',
+    ]);
+});
+
+it('publishes a feed under a grant that lists no actions, and reads it back from the indexer', async () => {
+    const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
+    await grantFrom(link);
+    await anchor();
+    const grant = usable(await client.findGrants(request))!;
+    const content = { cid: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', type: 'application/json', bytes: 120 };
+
+    const feed = await client.publish(grant, { kind: 'feed', title: 'Researchers', content });
+    await expect(client.publish(grant, { kind: 'feed', title: 'No lists' })).rejects.toThrow('not a valid feed: schema');
+    await anchor();
+
+    expect(await indexer.publication(feed)).toMatchObject({ state: 'published', memeplex: { kind: 'feed', title: 'Researchers', content } });
+    expect(await indexer.feeds(userDid)).toMatchObject({ total: 1, publications: [{ did: feed }] });
+    expect(await indexer.timeline([userDid])).toEqual({ total: 0, publications: [] });
+}, 120_000);
 
 it('asks for activity with the author, kinds, limit and offset given', async () => {
     const asked: string[] = [];
@@ -419,4 +451,11 @@ it('lets a scope allow the core kinds it lists, all of them when it lists none, 
     expect(allows({ actions: ['memeplex:post'] }, 'paper')).toBe(true);
     expect(allows({ actions: ['memeplex:post'] }, 'reply')).toBe(false);
     expect(allows({ actions: [] }, 'post')).toBe(false);
+});
+
+it('lets a scope that lists no actions or lists the feed action allow a feed, and no other scope', () => {
+    expect(allows({}, 'feed')).toBe(true);
+    expect(allows({ actions: ['memeplex:feed'] }, 'feed')).toBe(true);
+    expect(allows({ actions: ['memeplex:feed'] }, 'post')).toBe(false);
+    expect(allows({ actions: ['memeplex:post', 'memeplex:reply', 'memeplex:rate', 'memeplex:tag'] }, 'feed')).toBe(false);
 });

@@ -236,7 +236,7 @@ class Expiring<V> {
 
 // The actions a grant's scope may list, in the protocol's order. A scope that
 // lists none allows all of them.
-const GRANT_ACTIONS = ['memeplex:post', 'memeplex:reply', 'memeplex:rate', 'memeplex:tag'];
+const GRANT_ACTIONS = ['memeplex:post', 'memeplex:reply', 'memeplex:rate', 'memeplex:tag', 'memeplex:feed'];
 
 // How a grant ended, where it has: `ended` by an anchored version that is no
 // scope update, at the time of that version's block, or `expired` at the

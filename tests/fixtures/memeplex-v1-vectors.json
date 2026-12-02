@@ -422,6 +422,41 @@
    }
   },
   {
+   "name": "grant: the feed action",
+   "schema": "grant",
+   "member": "memeplexGrant",
+   "expect": "valid",
+   "did": "did:cid:bagaaiera6q5pjb5zvduwg3pt7cf2jhcmcxi6eaxfpdnrzhifpntgop4dfcea",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+    "data": {
+     "memeplexGrant": {
+      "v": 1,
+      "client": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+      "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestr5",
+      "actions": [
+       "memeplex:feed"
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "N_pT2SftYjbG88GhVLubsq1OKElBN2l44UQgY2pCnt1KLe6xKjfradU4-AkTu5m_hYkoIseT7Zmz3E-uiRB0SA"
+    }
+   }
+  },
+  {
    "name": "grant: lacks client",
    "schema": "grant",
    "member": "memeplexGrant",
@@ -4573,6 +4608,477 @@
    }
   },
   {
+   "name": "feed: a title and its lists",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieraqznmzkdexzlzdjfapovi7qnxkqq3mnewsbv4vwjsmtvhc7lx6rja",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "6HdHmvNqEPrYnQ4sWBnM2k6TLpM73MyeWoAPrW2JERFOTRQXeyNw9YtkCvk9pLluHGJqIaa1QOM7KhALqhqatQ"
+    }
+   }
+  },
+  {
+   "name": "feed: a title of 300 code points",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieraogxnisvifbbjc37zb4v76tqcd6ijfpyjbbiwee62akkoqxzvf4bq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "cdK8SapH-qfm0fgCONnPNHOl0MFEmv7b5japvqfoqH0t5Z2GzOcDWy_MWXgLNJo-IoBthhxN_CH8BjAkQcwKPA"
+    }
+   }
+  },
+  {
+   "name": "feed: an unknown field is ignored",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaierawjcfh64b7rqqfllyk6zzgjlcwxdmajs4eufkx6hyz3mnr2mz4vkq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "follows": [
+       "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a"
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "KbRHQD8btD8Gg4eqXdURRPU1gj8jj30GvIYrT9IbyIZhtquKzVe91aq26amqjJ-dSkq_qKqqjB-21MvryCpBaA"
+    }
+   }
+  },
+  {
+   "name": "feed: a title of 301 code points",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraeod4zna4vzzwc7orb3hmjfkizicaswmzxna7jxprgdxb6f4ahwwq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "7Hj6AelQ5bLoDeI-xly4I5wI-ENLbB46Hh8bA5tTwc1pwlFCsH6sOvrLnuRA28j_eLzSbu57Tf0V1u6tKcr9cQ"
+    }
+   }
+  },
+  {
+   "name": "feed: a title that is not a string",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera4xqsmcj5vpkjr4h4jqwzansghmflwq2glazqylyhyqmcbvljbpfa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": [
+       "Bitcoin researchers"
+      ],
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "dXkdnA6nnpEWmI4ZOvCqi8qWAz9UYGfcxn9pAxzhGTVUf_zvoMQWjGUkhlzVCsuyQjinkQUFWhJYvHptMwJaJQ"
+    }
+   }
+  },
+  {
+   "name": "feed: content that is Markdown",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraai3gm5lahv2vojct7cel3bf4d5utxhrswvjdgssctbrz7l3uvd6q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierak742c3wad7fh4ahplhiid5kf3avkk3nb3kpdx5vqb2hw4vbxgdga",
+       "type": "text/markdown",
+       "bytes": 48213
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "kHN2b4tniA5K8IzRgXfNXMksBxMfJC8jUMDoFPKzBz58BK0UHFb4wcP_k-wlm_5jYoqCKidaZSLk6IQZBGcYAg"
+    }
+   }
+  },
+  {
+   "name": "feed: content without a type",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera4jmi3ao7ati7hjp27s5i3q4ybdejmzulapeordjjvnoj3dhw6m2q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "jo8HZUr3OYJ3U7_IccllsUkicDpUXSnrNO1T57rI1hMmK0Vuhh5dVF_cbvu7tgLE9pcQ8LoPL7n7sfZwRHrEfg"
+    }
+   }
+  },
+  {
+   "name": "feed: content without bytes",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera3wmlxp7n6hjkrlmteyr54lomrte7yksgn3knxmhowr47jcza45ma",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "LkR3NiU1HR19T7T3MnvgYTP9rPLMkt6PTIVKruw4JxEOiImSiC5w0B245tC_d3hVYIbljSRv-Jojs1z2pWQZew"
+    }
+   }
+  },
+  {
+   "name": "feed: content with negative bytes",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierasmyosy36n33lj4biwyc2qw7ydtttz2xvya4r44cv6psshz6eouiq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": -1
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "-JfJVqB6mZwiIx3f03tpFTtjK653Vcqwaaa01duLDXAkwBTFKhzZLr3-z52C4By3rEb--MsFP5yoEz2XD7HmpA"
+    }
+   }
+  },
+  {
+   "name": "feed: content whose cid is not a CID",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraoqlzkchmxuudxthhtwsoi2usidefvresqjvhjcab6hy6wknaccfa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "https://example.com/feed.json",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "snCtX5u5BItJJZcAae1We_MvAHWSMsRdNz4Orq2QDjQBaHqDwpHy4q9XfDbU0C5cbCwwUSVOofonPZhZD7-qCg"
+    }
+   }
+  },
+  {
+   "name": "feed: the lists in place of a reference",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierazj4e66brb4gcctwiyppfgtaxtjsimkftry4nwiwvxwjbw7cmitba",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "follows": [
+        "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a"
+       ]
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "k7Gd5LWKMxwYG75gG2HSDyxdSvnpD3_pJRNHr8RLNw1-S6Kn9v6G0LAA9otIb8tI0yRLx9kMRKFIvu_GMwlPyA"
+    }
+   }
+  },
+  {
+   "name": "feed: a later v",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "unsupported",
+   "did": "did:cid:bagaaieraqejpqlwknxwox2izakekafujwwzcvg5jtq3otouvb4paevvepffa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 2,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "sdWduEckUbnQKznor9z3oT5DnhXkA7AmPb4dOd1RZfR_M6PSLnazCxam1GK28j_AXhmKPsFBjUSqeHbyTvjy0A"
+    }
+   }
+  },
+  {
    "name": "post: lacks author",
    "schema": "post",
    "member": "memeplex",
@@ -7814,6 +8320,846 @@
      "verificationMethod": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "RvJzypHHAKAv7q4qWd0y8KP0dSFPcZJPqgnBnkxAJyEFWbJWy7pkdvTWjEIWLrTnDNRaF5p8kIEGZ-4svsJDzg"
+    }
+   }
+  },
+  {
+   "name": "feed: lacks author",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierag2o7ewvq52iboqtgvtboaoimzxgw6xghbxjmbrlb5medg3cozlwa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "n6GiLXlFW8JmeV_JlrMXvWK4eVjKzAqTyKIYxRvwOJo1wmyCgqbWuIGcqJ5FcpZF0g-6NpngEyZRWube61O54g"
+    }
+   }
+  },
+  {
+   "name": "feed: lacks grant",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera4panebwu3w3cloqzb3bjjj2lfy72nocdens2kxnnjq6i7yqcujba",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "9nf2_tNvJzMpISpo2yt7AA16HFdTfVoUdRve6f0I3zUtD1MVdhpCdjfOf5mmCp1YuaehgxAef2kMoTDI0sBqcA"
+    }
+   }
+  },
+  {
+   "name": "feed: lacks title",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraomkvx5shnhgzvqwga6roppyjdwu6pjeuoqcdoqspqyo4p4gtvaxq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "dSAmGL_QJgWvdygzkwlWKXmPJWdxlXlXCfMbvnHaNUdPwY822trH11Kttd7UHCI5sGp5M_FkaaxGHay09CpNBQ"
+    }
+   }
+  },
+  {
+   "name": "feed: lacks content",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraopuwnyps3iqvop5lqudizkccrj77gzddx6uqngbg6ykwfxoc4nta",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "V2s0IGSMAW955wpvbS_rKz0JTvOybu5C10iIKAVr9iZDIIEdye2xCsEgKRQSbqPQCOKMVCPniTFZNFxTR5T0Sg"
+    }
+   }
+  },
+  {
+   "name": "feed: has text",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera2xzjjnrrm4rn2g5o5maqvoheutx3l66ahsrhdirdyf6jvadrr5ba",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "text": "text"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "Qk8THGeUo3a1RpmzKJhzyDdqTClmiBScGSTOPr0uS2tjuSNkNzmczlNtFrVO6SwOkSfAYhCRXoZWuG5Qe5GVwg"
+    }
+   }
+  },
+  {
+   "name": "feed: has target",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierasrjk6smhom2mnpi2adfx5pf47lt4fbufloo6qunyt43btus3wpoq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "target": "did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "z1TDYYWHYo_eymj2hwvGOq05burdz3_q7naokWvTVmk9xsCXXAV2PbXtqGN9-uP-zQVDsRwVGZQTk4EtIkGMhA"
+    }
+   }
+  },
+  {
+   "name": "feed: has targetVersion",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera4lyrz7lwfqjqnr2cresuinhfykzyy4ufvuwiqov7yyoptrvdzjeq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "targetVersion": "bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "ld3YZaQNXK_LqBSgeGJhsUf-nteS3YLEfBO5VfMXWZpCOI4UdVB0nFlMekpjS8wwVBoiC6vUZ_qxIiA_1UGtFw"
+    }
+   }
+  },
+  {
+   "name": "feed: has tags",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierajc2copck74cvhrk7uajy6g7ok2rf6slycuk4exhdpcs5egg7qv2q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "tags": [
+       "archon"
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "9PbJF57Z5LcdMTIvQNL0ZVGn_m5YQzKtQWbqxOSBguERkUSfZIrTUxlUOwuc3fVqvnv4E9e5hIzLlU1oxoChxw"
+    }
+   }
+  },
+  {
+   "name": "feed: has subtitle",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieravhtfkbk7xueykgeq3zlnvdfsjqphzlvwbrz6y6trmtpsnof3kr3a",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "subtitle": "A subtitle"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "foMyNPNY3vDMjOQlbYCxenTLIWWMa7pn5PgyTnHK6EIGtGjPpCttKy4DGC7yxc6p3xGaZiiQ1NIMRT3LbC5pyA"
+    }
+   }
+  },
+  {
+   "name": "feed: has summary",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieratv5iawvx4oaacq2z5onbmsdryynoqbgwuuwxjcdpmimhrr7sp4rq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "summary": "A summary"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "b6FEHysoGx3b9P4Rn3Xp3XJrO9uin3n1mhr2mxnToqRT9xutELFhn5UXyIX_w9_Gg_x2sYBXbvjiwEEQ15P7Pw"
+    }
+   }
+  },
+  {
+   "name": "feed: has authors",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierah4ismbqy7c72iut7xrok332w74te5l5bryw3ogkdpu3vijs7rbxa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "authors": [
+       "did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq"
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "LQvtOnrrVqNmpfUF5-2sbadhkcBUaWOTMaxYQEF2rEYTgFI_uE3iWSp1t9W2IGIULvOxGuMf4VHVP-H33sgXrw"
+    }
+   }
+  },
+  {
+   "name": "feed: has source",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera5uoiogswyv3i3itohlkal2r7nbzobsrhj2q7w5zmtdts52ci7wwq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "source": {
+       "cid": "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy",
+       "type": "application/x-tex",
+       "bytes": 1
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "ggNW93gnOJVfiuEiGj1yWA_hlCvfoR3Iu1OHuEc3m_QVX9FK-1K5d2yjNQZxsDmNivJZWNPK9pcTaTP6JwnoPw"
+    }
+   }
+  },
+  {
+   "name": "feed: has pdf",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieralhxezywc7vqvyvogu7d3yze7vtjnr76uxzlytqy5ogx5eo4n5kdq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "pdf": {
+       "cid": "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy",
+       "type": "application/pdf",
+       "bytes": 1
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "K4fYznu-AAXOM7nw0dNbGNTt7KkL5LCofwqCuEF8qddAty247mOE7YtUEFfbGWl_ScVA2Gv1NHiRoBmZPymfLQ"
+    }
+   }
+  },
+  {
+   "name": "feed: has firstPublished",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieravjepdmh5jlt7dzn2roibssf2uvyx2eb6pe564zlklqqwbqahlnxq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "firstPublished": "2019-03-12"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "LIYE4EfkU7N2VpHUw4rMLlsKNehvKVqitP6KhKCT-H9Pfs3PjrXm9a87SumPH2Jv6y7CKvsL3eep6HAfP2Nlsw"
+    }
+   }
+  },
+  {
+   "name": "feed: has original",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraix55qvwzeqvklpmytxqcofp4hc3kwe2oatgjqii6rejnr3ekbl2a",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "original": "https://example.org/2019/03/a-title"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "kAUQCL2G2FlWh7gJexVp9uu9HEy19hfwasuhv1LskUU263sx6AReQsxK8sUTMRFl0mFGrQgD718wVvp4J_H7qw"
+    }
+   }
+  },
+  {
+   "name": "feed: has verdict",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieranaofck7g56hhgyagn5ivhtypfcmip4nq2qmvrvjdabqeln2aydza",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "verdict": "accept"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "XRINsZ9MwfXmuey2kyupMZ0j4FHhxE1LRAvsemrq-rtPW8yaaQpUyqNbz2xaVerMTuG7c8FRdm9ludUwZdFGeA"
+    }
+   }
+  },
+  {
+   "name": "feed: has rating",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraegjrxibwpdrkpnreqzt7dpmbragylnynk2he6qr6dcoczyu3ofpa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "rating": 3
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "fU-19Lz9tiXYzea7bGdTLlBfbmndD-U0scJpx4AyqCIMg-Qo64aJDCSWNLRGA4KSn6ghqkK3kUbxCunCSRDprg"
+    }
+   }
+  },
+  {
+   "name": "feed: has min",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierauy5imy2rtsvbt62vjikloqaczsitrkexs3aju4vmuqhmmatqzuka",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "min": 1
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "y8554xDhhvdQ16R8JyVoThP5FWhbF6mHskuUaxRaNtUWtEzIhnKUJ2o87HwEdL6aq6J3aL5mlWIagSNgl_omWA"
+    }
+   }
+  },
+  {
+   "name": "feed: has max",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierathwvxvk2lgfcwoow7g5jdroip3d2u6oscob2ztd3shz6mcjz3vfa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "max": 5
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "ItESyBoEqgD7n5IZBW0YMiYH_QQ5P7P-Z-G4cjDwzjZ7PN9PdUK8SwH5blTZ57j7e74fGGqGcvUBtGlfag9w8g"
+    }
+   }
+  },
+  {
+   "name": "feed: has tag",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierayg7lelg65pbfgww7co5dyfh5ssypf7unw7w7e6qer27eehcaofua",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "tag": "archon"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "-7d05bKVxOdowp-xaiudaKjEBwoH9v9HCNJZYFEGTNZEzVtI9mGr_2gY6pqouYFhGRKxq0mlQZzpqZ2liq-JOQ"
+    }
+   }
+  },
+  {
+   "name": "feed: has image",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierauxjppuwegp74h5qb5ah7ugcja4kiatel2pd3gjxnuomndg5gofza",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "image": "did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq?versionId=bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "d6cGM74kawVaYtlonAaAReLaRIAwoESsOQLp9BqI7q5a6q21j7zPSTJF43njNV7mEW3X_-GCwb-wIr7V_Lb-Tw"
     }
    }
   }

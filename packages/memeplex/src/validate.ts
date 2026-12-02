@@ -5,7 +5,7 @@ import * as validators from './validators.generated.js';
 // cannot express. Validity says nothing about who published an object; that is
 // attribution.
 
-export const KINDS = ['post', 'paper', 'reply', 'rating', 'tag'] as const;
+export const KINDS = ['post', 'paper', 'reply', 'rating', 'tag', 'feed'] as const;
 export type Kind = typeof KINDS[number];
 
 // 'valid', or the first thing that makes the value invalid.

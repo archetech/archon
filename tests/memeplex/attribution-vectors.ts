@@ -378,6 +378,32 @@ export async function build(): Promise<{ description: string; registry: string; 
         });
     }
 
+    // A feed is attributed by the same rules: a grant that lists no actions
+    // permits it, and one that lists actions permits it only with `memeplex:feed`.
+    const feed = async (grant: History) => ({
+        memeplex: {
+            v: 1, author: user.did, grant: grant.did, kind: 'feed', title: 'Bitcoin researchers',
+            content: { cid: await cid({ feed: 1 }), type: 'application/json', bytes: 5120 },
+        },
+    });
+    {
+        const grant = await live();
+        const data = await feed(grant);
+        await add('a feed under a grant that lists no actions', await History.create(client, data, 200), grant,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const grant = await History.create(user, grantData({ actions: ['memeplex:feed'] }), 100);
+        const data = await feed(grant);
+        await add('a feed under a grant that lists the feed action', await History.create(client, data, 200), grant,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const grant = await History.create(user, grantData({ actions: ['memeplex:post', 'memeplex:reply', 'memeplex:rate', 'memeplex:tag'] }), 100);
+        await add('a feed under a grant that lists every other action', await History.create(client, await feed(grant), 200), grant,
+            { state: 'none', versions: [outside('scope')] });
+    }
+
     return {
         description: 'The versions of Memeplex v1 objects and of their grants, as a Gatekeeper resolves them, '
             + 'and the publication derived from each pair. Written by tests/memeplex/attribution-vectors.ts.',

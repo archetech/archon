@@ -630,6 +630,90 @@ export const schemas = {
             }
         }
     },
+    "feed": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Memeplex feed",
+        "type": "object",
+        "properties": {
+            "v": {
+                "const": 1
+            },
+            "author": {
+                "$ref": "#/$defs/did"
+            },
+            "grant": {
+                "$ref": "#/$defs/did"
+            },
+            "kind": {
+                "const": "feed"
+            },
+            "title": {
+                "type": "string",
+                "maxLength": 300
+            },
+            "content": {
+                "$ref": "#/$defs/json"
+            },
+            "text": false,
+            "target": false,
+            "targetVersion": false,
+            "tags": false,
+            "subtitle": false,
+            "summary": false,
+            "authors": false,
+            "source": false,
+            "firstPublished": false,
+            "original": false,
+            "pdf": false,
+            "verdict": false,
+            "rating": false,
+            "min": false,
+            "max": false,
+            "tag": false,
+            "image": false
+        },
+        "required": [
+            "v",
+            "kind",
+            "author",
+            "grant",
+            "title",
+            "content"
+        ],
+        "$defs": {
+            "did": {
+                "type": "string",
+                "pattern": "^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$"
+            },
+            "cid": {
+                "type": "string",
+                "pattern": "^(b[a-z2-7]{20,}|Qm[1-9A-HJ-NP-Za-km-z]{44})$"
+            },
+            "bytes": {
+                "type": "integer",
+                "minimum": 0
+            },
+            "json": {
+                "type": "object",
+                "required": [
+                    "cid",
+                    "type",
+                    "bytes"
+                ],
+                "properties": {
+                    "cid": {
+                        "$ref": "#/$defs/cid"
+                    },
+                    "type": {
+                        "const": "application/json"
+                    },
+                    "bytes": {
+                        "$ref": "#/$defs/bytes"
+                    }
+                }
+            }
+        }
+    },
     "grant": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "Memeplex grant",
@@ -671,7 +755,8 @@ export const schemas = {
                             "memeplex:post",
                             "memeplex:reply",
                             "memeplex:rate",
-                            "memeplex:tag"
+                            "memeplex:tag",
+                            "memeplex:feed"
                         ]
                     },
                     {
@@ -743,7 +828,8 @@ export const schemas = {
                             "memeplex:post",
                             "memeplex:reply",
                             "memeplex:rate",
-                            "memeplex:tag"
+                            "memeplex:tag",
+                            "memeplex:feed"
                         ]
                     },
                     {

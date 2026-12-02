@@ -73,6 +73,8 @@ describe('metrics route labels', () => {
         ['/memeplex/api/v1/timeline/extra', '/memeplex/:other'],
         ['/memeplex/api/v1/activity', '/memeplex/api/v1/activity'],
         ['/memeplex/api/v1/activity/anything', '/memeplex/:other'],
+        ['/memeplex/api/v1/feeds', '/memeplex/api/v1/feeds'],
+        ['/memeplex/api/v1/feeds/anything', '/memeplex/:other'],
         ['/memeplex/metrics', '/memeplex/:other'],
         ['/memeplex', '/memeplex/:other'],
         ['/memeplexity', '/memeplexity'],
