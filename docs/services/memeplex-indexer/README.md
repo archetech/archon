@@ -88,7 +88,7 @@ A query is limited by the length of a URL, so the reads that take lists are also
 | `titled` | `true` or `false` |
 | `versionId` | a string |
 
-A body that is not a JSON object, or a field of the wrong type, answers 400. Drawbridge's public mount of the indexer answers 405 to a `POST`: these requests are for services on the node's internal network, such as Memepool.
+A body that is not a JSON object, or a field of the wrong type, answers 400; a count is a number in a body, not a string. A request whose content type is not `application/json` answers 415, since its lists would otherwise be dropped unread. Drawbridge's public mount of the indexer answers 405 to a `POST`: these requests are for services on the node's internal network, such as Memepool.
 
 ## 4. Metrics
 

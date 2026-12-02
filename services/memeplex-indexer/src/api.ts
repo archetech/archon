@@ -117,6 +117,10 @@ function fromQuery(query: Record<string, unknown>): Params {
 // A JSON object: `authors`, `kind`, `labellers`, `hides` and `hideLabels` as
 // arrays of any length, `limit` and `offset` as numbers, `titled` as a boolean
 // and `versionId` as a string. Undefined when the body is not an object.
+// A count in a body is a number. A string, which a query may hold, is passed
+// on as a value no count accepts.
+const numeric = (value: unknown): unknown => (value === undefined || typeof value === 'number' ? value : NaN);
+
 function fromBody(body: unknown): Params | undefined {
     if (body === undefined) {
         return fromBody({});
@@ -131,8 +135,8 @@ function fromBody(body: unknown): Params | undefined {
         authors: fields.authors === undefined ? [] : Array.isArray(fields.authors) ? strings(fields.authors) : undefined,
         maxAuthors: Infinity,
         kind: fields.kind === undefined ? undefined : Array.isArray(fields.kind) ? strings(fields.kind) ?? [] : [],
-        limit: fields.limit,
-        offset: fields.offset,
+        limit: numeric(fields.limit),
+        offset: numeric(fields.offset),
         titled: fields.titled === undefined || typeof fields.titled === 'boolean' ? fields.titled as boolean | undefined : null,
         versionId: fields.versionId === undefined || typeof fields.versionId === 'string' ? fields.versionId as string | undefined : null,
         labellers: arrayList(fields.labellers, isDid),
@@ -325,6 +329,13 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
             res.status(answer.status).json(answer.body);
         });
         router.post(path, json, (req, res) => {
+            // The parser reads only a JSON body. A body of another type would
+            // be read as empty and the lists in it silently dropped.
+            if (!req.is('application/json')) {
+                res.status(415).json({ error: 'expected a JSON body' });
+                return;
+            }
+
             const params = fromBody(req.body);
             const answer = params ? read(index, params, req.params.did as string) : refused('expected a JSON object');
 

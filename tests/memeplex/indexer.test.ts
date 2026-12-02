@@ -761,6 +761,8 @@ describe('the HTTP views', () => {
         ['an empty hiding label', '{"authors":["did:cid:a"],"labellers":["did:cid:l"],"hideLabels":[""]}'],
         ['labellers that are not DIDs', '{"authors":["did:cid:a"],"labellers":["x"]}'],
         ['a limit given as text that is not a number', '{"authors":["did:cid:a"],"limit":"ten"}'],
+        ['a limit given as text that is a number', '{"authors":["did:cid:a"],"limit":"10"}'],
+        ['an offset given as text that is a number', '{"authors":["did:cid:a"],"offset":"0"}'],
         ['a negative offset', '{"authors":["did:cid:a"],"offset":-1}'],
         ['a titled that is not a boolean', '{"authors":["did:cid:a"],"titled":"true!"}'],
         ['a kind that is not a list', '{"authors":["did:cid:a"],"kind":"post"}'],
@@ -772,6 +774,19 @@ describe('the HTTP views', () => {
 
         expect(answer.status).toBe(400);
         expect(answer.body.error).toEqual(expect.any(String));
+    });
+
+    it('refuses a POST whose body is not JSON, and does not answer as if no lists were given', async () => {
+        const index = new MemeplexIndex();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+        const lists = JSON.stringify({ hides: ['did:cid:b'] });
+
+        for (const path of ['/api/v1/threads/did:cid:a', '/api/v1/boosts/did:cid:a', '/api/v1/timeline']) {
+            const answer = await request(app).post(path).set('content-type', 'text/plain').send(lists);
+
+            expect([path, answer.status]).toStrictEqual([path, 415]);
+            expect(answer.body.error).toEqual(expect.any(String));
+        }
     });
 
     it('refuses a POST for a publication with a versionId that is not a string', async () => {
