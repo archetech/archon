@@ -9042,7 +9042,7 @@ describe('feeds', () => {
         const kept = {
             'memepool.follows': JSON.stringify([BOB, ALICE, 'not a DID', BOB]),
             [`memepool.labellers.${ALICE}`]: JSON.stringify({ added: [BOB], removed: [DAVE] }),
-            [`memepool.seen.${ALICE}`]: JSON.stringify({ seen: [['did:cid:n1', minute(1)]], cutoff: minute(0) }),
+            [`memepool.seen.${ALICE}`]: JSON.stringify({ seen: [['did:cid:n1', minute(1)], ['not a DID', minute(1)]], cutoff: minute(0) }),
             [`memepool.seen-timeline.${ALICE}`]: JSON.stringify({ seen: [['did:cid:t1', minute(1)]] }),
         };
 

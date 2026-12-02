@@ -3830,8 +3830,15 @@ async function keptFor(api: Api, reader: string, siteLabellers: string[]): Promi
 
     // The browser's seen state is added first: adding it again does nothing,
     // so where creating the feed then fails, the next load does both again.
-    const notifications = storedSeen(SEEN + reader);
-    const timeline = storedSeen(SEEN_TIMELINE + reader);
+    // The service refuses a list with an entry that is not a DID, so one bad
+    // entry the browser kept is left out and does not stop the rest.
+    const kept = (key: string): Seen | undefined => {
+        const stored = storedSeen(key);
+
+        return stored && { ...stored, seen: stored.seen.filter(([did]) => FEED_DID.test(did)) };
+    };
+    const notifications = kept(SEEN + reader);
+    const timeline = kept(SEEN_TIMELINE + reader);
     const seen = notifications || timeline
         ? await api.addSeen({ ...(notifications ? { notifications } : {}), ...(timeline ? { timeline } : {}) })
         : undefined;
