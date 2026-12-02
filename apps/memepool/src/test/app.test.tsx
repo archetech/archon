@@ -8782,7 +8782,8 @@ describe('new posts on the timeline', () => {
         const { api, state } = setup([at('did:cid:b3', BOB, 4), at('did:cid:a2', ALICE, 3), at('did:cid:c2', CAROL, 2), at('did:cid:b1', BOB, 1)]);
         render(<App api={api} />);
 
-        expect(await heading()).toBe('Timeline (2 new)');
+        // The waiting post is listed before the timeline has been read, so the count is waited for.
+        await waitFor(async () => expect(await heading()).toBe('Timeline (2 new)'));
         expect(marked()).toStrictEqual([['Post b3.', 'New'], ['Post c2.', 'New']]);
         expect(await screen.findByText('Still waiting.')).toBeTruthy();
         expect(storedSeen(state).seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:a2', 'did:cid:b1', 'did:cid:b3', 'did:cid:c2']);
