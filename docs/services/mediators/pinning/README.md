@@ -40,19 +40,35 @@ each tick:
      `pinned`, skip and mark the operation as completed.
    - If the state already has a provider `requestid` for this
      fingerprint (status `queued` or `pinning`), poll
-     `GET ${apiUrl}/pins/<requestid>` for the latest status.
+     `GET ${apiUrl}/pins/<requestid>` for the latest status. If the
+     provider refuses that request (a 4xx response other than 429, for
+     example because it no longer has the request), the stored
+     `requestid` is dropped and the pin is submitted again in the same
+     tick.
+   - If the provider refuses the submission, look for its own pin of
+     that CID (`GET ${apiUrl}/pins?cid=<cid>`) and, if there is one,
+     adopt its `requestid` and status. A provider can replace one
+     request with another, after which the first `requestid` is unknown
+     and a new pin of the same CID is refused as a duplicate.
    - Otherwise pin the operation: compute its IPFS CID
      (`gatekeeper.addJSON(canonicalize(operation))`) and call
      `POST ${apiUrl}/pins` with the PSA payload (§2.2).
    - Record the resulting status (`queued` / `pinning` / `pinned` /
      `failed`) in the local state and, if `pinned`, mark the operation
      as completed.
-   - On a provider error or a `failed` status, **stop processing
-     further operations** and leave the rest queued for the next tick.
+   - On a `failed` status, or when the provider refuses the operation
+     (a 4xx response other than 429), leave that operation queued and
+     **go on to the next one**. One operation the provider will not take does not hold
+     up the rest.
+   - On any other error (the provider did not answer, answered with a 5xx,
+     or is rate limiting with a 429), **stop processing further operations** and leave the rest
+     queued for the next tick.
 3. `gatekeeper.clearQueue('pin', completed)` — remove the completed
    operations from the queue.
 
-The loop is single-flight (a re-entrant tick is dropped). Pins that
+The loop is single-flight (a re-entrant tick is dropped). A tick that
+throws, for example because the Gatekeeper is restarting, is logged and
+the next tick tries again; the process does not exit. Pins that
 the provider has only acknowledged but not yet completed
 (`queued` / `pinning`) stay in the queue and are re-polled on every
 subsequent tick until they reach `pinned` or `failed`.
@@ -242,8 +258,10 @@ Plain `console.log` / `console.error`:
 - `Pinned N pin operation(s) with <provider>` — successful tick summary.
 - `N pin operation(s) still pending with <provider>` — operations
   acknowledged but not yet `pinned`.
-- `Pinning failed[: <message>]; leaving remaining operation(s) queued` —
-  failure path.
+- `Pinning failed for N operation(s)[: <message>]; they stay queued` —
+  failure path, with the last error.
+- `Pin queue import failed: <message>` — a tick that could not run, for
+  example because the Gatekeeper was unreachable.
 
 ---
 

@@ -1,7 +1,7 @@
 import { Operation } from '@didcid/gatekeeper/types';
 import CipherNode from '@didcid/cipher/node';
 import { JsonPinStore } from './state.js';
-import type { PinningServiceProvider } from './provider.js';
+import type { PinningServiceProvider, ProviderPinStatus } from './provider.js';
 import { providerError } from './provider.js';
 
 export interface PinningGatekeeper {
@@ -30,6 +30,16 @@ export function fingerprintOperation(cipher: CipherNode, operation: Operation): 
 export async function operationCid(gatekeeper: PinningGatekeeper, cipher: CipherNode, operation: Operation): Promise<string> {
     const canonical = JSON.parse(cipher.canonicalizeJSON(operation));
     return gatekeeper.addJSON(canonical);
+}
+
+// Whether the provider answered and refused the request (a 4xx response), as
+// opposed to not answering or failing itself. A refusal is about one request,
+// so the rest of the queue is still worth trying. Rate limiting (429) is not a
+// refusal: it applies to every request, so the run stops.
+function refusedByProvider(error: any): boolean {
+    const status = error?.response?.status;
+
+    return typeof status === 'number' && status >= 400 && status < 500 && status !== 429;
 }
 
 function pinName(fingerprint: string): string {
@@ -67,18 +77,46 @@ export async function processPinningQueue(
         try {
             cid ||= await operationCid(gatekeeper, cipher, operation);
 
-            const requestid = existing?.provider === provider.name ? existing.requestid : undefined;
-            const status = requestid
-                ? await provider.getStatus(requestid)
-                : await provider.pin({
-                    cid,
-                    name: pinName(fingerprint),
-                    origins,
-                    meta: {
-                        archonFingerprint: fingerprint,
-                        archonCid: cid,
-                    },
-                });
+            let requestid = existing?.provider === provider.name ? existing.requestid : undefined;
+            let status: ProviderPinStatus | undefined;
+
+            if (requestid) {
+                try {
+                    status = await provider.getStatus(requestid);
+                } catch (error: any) {
+                    if (!refusedByProvider(error)) {
+                        throw error;
+                    }
+                    // The provider no longer has this request, so its status
+                    // can never be read. The pin is submitted again.
+                    requestid = undefined;
+                }
+            }
+
+            if (!status) {
+                try {
+                    status = await provider.pin({
+                        cid,
+                        name: pinName(fingerprint),
+                        origins,
+                        meta: {
+                            archonFingerprint: fingerprint,
+                            archonCid: cid,
+                        },
+                    });
+                } catch (error: any) {
+                    if (!refusedByProvider(error)) {
+                        throw error;
+                    }
+                    // A provider refuses a second pin of a CID it already has.
+                    // Its own record of that pin is used in place of a new one.
+                    const found = await provider.find(cid);
+                    if (!found) {
+                        throw error;
+                    }
+                    status = found;
+                }
+            }
 
             if (requestid) {
                 await store.recordStatus(fingerprint, status.status, status.response);
@@ -104,7 +142,7 @@ export async function processPinningQueue(
                 lastError = 'Pinning provider reported failed status';
                 lastFailedFingerprint = fingerprint;
                 await store.recordFailure(fingerprint, cid, opRegistry, provider.name, lastError, true);
-                break;
+                continue;
             }
 
             pending += 1;
@@ -116,6 +154,12 @@ export async function processPinningQueue(
             failed += 1;
             lastError = message;
             lastFailedFingerprint = fingerprint;
+            // A refusal concerns this operation only. Anything else means the
+            // provider or the node cannot be used right now, so the run stops
+            // and the rest is tried at the next one.
+            if (refusedByProvider(error)) {
+                continue;
+            }
             break;
         }
     }
