@@ -57,15 +57,16 @@ All routes are under `/api/v1`. Those after the sign-in routes need a session.
 | `POST /files?kind=pdf\|source` | Stores a paper's PDF or its source, sent as `application/octet-stream`, 10 MB at most, and returns the reference `{ cid, type, bytes }` that a paper of the user's may carry within the hour. What it is comes from its bytes: a PDF, a gzip archive, or LaTeX as text. Counted with the user's images in the hour |
 | `GET /images/:did?versionId=` | An image asset at a version, as the image it is, for text that embeds it; 404 for anything else |
 | `GET /avatars/:did` | An identity's avatar, as the image it is, or 404 when it has none the service serves |
-| `GET /feeds` | The user's feeds, as `{ feeds: [{ did, title, version }], current }`: each feed's title and version, without its document (both `null` if the document cannot be read), and `current`, the DID of the current feed or `null`. Creates the user's settings vault on first use |
+| `GET /feeds` | The user's feeds, as `{ feeds: [{ did, title, version }], current, blocks }`: each feed's title and version, without its document (both `null` if the document cannot be read), `current`, the DID of the current feed or `null`, and `blocks`, the DID of the user's blocks feed or `null`. Creates the user's settings vault on first use |
 | `GET /feeds/:did` | One of the user's feeds, as `{ feed, version }`. `404` when the DID is not one of the user's feeds, and `502` when its document cannot be read |
 | `POST /feeds` | Creates a feed from a feed document, sent as the body, and returns `{ did, version }`. A user's first feed becomes current |
 | `PUT /feeds/:did` | Replaces one of the user's feeds. The body is `{ version, feed }`: the version the new document was made from and the document. Returns `{ version }`, the new version. `409` with `{ error, feed, version }`, the feed as it is now, when the feed is no longer at that version, and nothing is changed; `400` without a `version` |
-| `DELETE /feeds/:did` | Deletes one of the user's feeds and revokes its vault. `409` for the user's last feed. When the current feed is deleted, the first remaining feed becomes current |
-| `PUT /settings/current` | Makes `{ "feed": "did:cid:…" }`, one of the user's feeds, the current feed |
+| `DELETE /feeds/:did` | Deletes one of the user's feeds and revokes its vault. `409` for the blocks feed and for the user's last feed other than the blocks feed. When the current feed is deleted, the first remaining feed other than the blocks feed becomes current. Feeds that include the deleted feed keep it in `includes` |
+| `PUT /settings/current` | Makes `{ "feed": "did:cid:…" }`, one of the user's feeds, the current feed. `409` for the blocks feed |
+| `PUT /settings/blocks` | Makes `{ "did": "did:cid:…" }`, one of the user's feeds, their blocks feed, unless they already have one. Returns `{ blocks }`, the DID of the blocks feed in effect, which is the one already set if there was one |
 | `GET /settings/seen` | The user's seen state, `{ notifications, timeline }`, each `{ seen: [did, time][], cutoff? }` |
 | `POST /settings/seen` | Adds to the seen state. Takes either or both of `notifications` and `timeline`, merges them with what is stored, and returns the result |
-| `GET /timeline?feed=` | The indexer's timeline for the user and the feed's `follows`, or for `author` alone when given, with the feed's lists. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
+| `GET /timeline?feed=` | The indexer's timeline for the user and the feed's effective `follows`, or for `author` alone when given, with the feed's effective lists. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
 | `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. Takes `kind`, `limit` and `offset` |
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
 | `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
@@ -211,10 +212,25 @@ the same in every browser the user signs in from.
 
   `feed` is the document's version. `title` is at most 300 characters, as a
   post's title is; `follows`, `hides` and `labellers` are lists of DIDs and
-  `hideLabels` a list of non-empty strings. The lists have no size limit, and
-  every other field is stored and returned unchanged.
+  `hideLabels` a list of non-empty strings. `includes`, when present, is a list
+  of DIDs of other feeds. The lists have no size limit, and every other field is
+  stored and returned unchanged.
+- **A feed can include other feeds** of the same user, listed in `includes`. A
+  read through a feed uses its effective lists: each of `follows`, `hides`,
+  `labellers` and `hideLabels` is the union of the feed's own list and those of
+  every feed it includes, transitively. Each feed is read once, so two feeds
+  can include each other. An included DID that is not one of the user's feeds,
+  or whose document cannot be read, is left out, and so is a feed the user has
+  deleted. An author who is both followed and hidden is hidden, because the
+  indexer leaves out hidden authors even from `authors`.
+- **The blocks feed** is the feed whose `hides` block authors everywhere: the
+  pages add it to the `includes` of the user's other feeds. The settings name it
+  as `blocks`, set with `PUT /settings/blocks`; the first feed set is kept, and
+  later requests are answered with it, so two browsers that each created one
+  both learn which one is in effect. The blocks feed is never current and cannot
+  be deleted. While a user has it, at least one other feed is kept.
 - **Each user has one settings vault**, with the item `settings`: the DIDs of
-  their feeds, the current feed, and the seen state for notifications and for the
+  their feeds, the current feed, the blocks feed, and the seen state for notifications and for the
   timeline, each in the form the pages keep (`{ seen: [did, time][], cutoff? }`,
   the 500 newest entries). The service finds it by an alias in its own wallet,
   `settings-` followed by 22 characters of the base64url SHA-256 of the user's
@@ -230,8 +246,8 @@ the same in every browser the user signs in from.
   The pages are expected to send seen state in batches, not on every page view.
 - **A read through a feed** names the feed with `feed=<DID>`. The service checks
   that the DID is one of the signed-in user's feeds, asks the indexer by POST
-  with the feed's `follows` (as `authors`, after the user's own DID), `hides`,
-  `labellers` and `hideLabels`, and returns the indexer's status and body
+  with the feed's effective `follows` (as `authors`, after the user's own DID),
+  `hides`, `labellers` and `hideLabels`, and returns the indexer's status and body
   unchanged. A DID that is not one of the user's feeds gets `404` whether or not
   it is someone else's feed.
 - **Every feed has a version**: the SHA-256 of its stored document, in
@@ -249,7 +265,7 @@ the same in every browser the user signs in from.
   time, so a listing holds at most one document in memory; a page reads a
   document with `GET /feeds/:did`.
 
-Publishing a feed, and feeds that include other feeds, are not built yet.
+Publishing a feed, and including a published feed, are not built yet.
 
 ## Sessions
 

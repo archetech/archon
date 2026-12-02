@@ -128,6 +128,12 @@ timeline posts the user has seen is kept there too, so all of this is the same i
 every browser the user signs in from. The indexer does see which authors a
 timeline is asked for.
 
+A feed can include the user's other feeds, whose lists are added to its own. A
+user blocks an author either in the current feed or everywhere: everywhere adds
+the author to the user's "My blocks" feed, which their other feeds include. A
+blocked author's publications are left out of everything read through the feed,
+and the author's page says which feeds block them, with a way to unblock in each.
+
 ## Running it
 
 ```sh

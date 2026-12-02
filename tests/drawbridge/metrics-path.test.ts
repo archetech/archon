@@ -47,6 +47,7 @@ describe('metrics route labels', () => {
         ['/memepool/api/v1/feeds/did:cid:bagaaiera/more', '/memepool/:other'],
         ['/memepool/api/v1/settings/current', '/memepool/api/v1/settings/current'],
         ['/memepool/api/v1/settings/seen', '/memepool/api/v1/settings/seen'],
+        ['/memepool/api/v1/settings/blocks', '/memepool/api/v1/settings/blocks'],
         ['/memepool/api/v1/settings/anything-a-caller-sends', '/memepool/:other'],
         ['/memepool/api/v1/timeline', '/memepool/api/v1/timeline'],
         ['/memepool/api/v1/activity', '/memepool/api/v1/activity'],

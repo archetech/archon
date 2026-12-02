@@ -53,6 +53,10 @@ follows:
 
 A user can mute an author. It is private and takes effect at once.
 
+This step was replaced by blocking through feeds (`memepool-feeds.md`, decision
+4): the muted list became the user's "My blocks" feed, and the pages no longer
+collapse a muted author's content. What follows describes Mute as it was built.
+
 - The muted list is stored in `localStorage` under `memepool.muted.<user DID>`,
   as a list of author DIDs. Nothing is published and the service is not told.
 - "Mute" and "Unmute" are on the author's page, and in the menu of an open post.
