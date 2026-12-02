@@ -4,7 +4,7 @@ import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { FeedConflict } from './api';
-import type { Api, Coauthor, FeedAt, FeedDocument, FeedList, FileRef, Label, Me, Person, Publication, Reply, Responses, Seen, SeenState } from './api';
+import type { Api, Coauthor, FeedDocument, FeedList, FileRef, Label, Me, Person, Publication, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
@@ -247,35 +247,14 @@ function readFollows(): string[] {
     }
 }
 
-// The authors a user muted, as the browser kept them per user as a JSON list
-// of DIDs before blocking was kept in feeds. They are read once, to make the
-// user's blocks feed.
-const MUTED = 'memepool.muted.';
-
-// Malformed or unreadable storage is read as nobody muted.
-function readMuted(reader: string): string[] {
-    if (!reader) {
-        return [];
-    }
-    try {
-        const stored = JSON.parse(localStorage.getItem(MUTED + reader) ?? '[]');
-
-        return Array.isArray(stored) ? stored.filter((each): each is string => typeof each === 'string') : [];
-    }
-    catch {
-        return [];
-    }
-}
-
-// Who is reading, and how they block an author. `feed` holds the authors the
-// current feed itself hides and `everywhere` those the blocks feed hides; each
-// is undefined where that feed's document is not held. `block` is undefined for
-// a visitor, who blocks nobody.
+// Who is reading, and how they block an author. `hides` holds the authors the
+// current feed itself hides, and is undefined where its document is not held.
+// `block` adds an author to the current feed's hides or removes them, and is
+// undefined for a visitor, who blocks nobody.
 interface Blocking {
     me: string;
-    feed?: ReadonlySet<string>;
-    everywhere?: ReadonlySet<string>;
-    block?: (did: string, scope: 'feed' | 'everywhere', on: boolean) => void;
+    hides?: ReadonlySet<string>;
+    block?: (did: string, on: boolean) => void;
 }
 
 const Blocks = createContext<Blocking>({ me: '' });
@@ -1017,7 +996,7 @@ const IMAGE_BYTES = 10_000_000;
 
 // What a reader's pages are given to go by: the way to an author's posts, the
 // way to open a publication, how an embed is shown, and what of the reader's
-// responses waits, who the reader blocks and how, and how publications are read with
+// responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
 function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, blocking, reading, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
@@ -1328,14 +1307,10 @@ function Answered({ did, version }: { did: string; version?: string }) {
 
 // `answers` says whether a reply is shown with what it answers: it is where a
 // reply is read apart from its thread, and not in the thread itself.
-// What the menu of an open post offers for blocking its author, in the
-// current feed and everywhere, or the matching unblock. Nothing for a visitor
-// or for the user's own post.
-const blockItems = ({ me, feed, everywhere, block }: Blocking, author: string) => (block && author !== me
-    ? [
-        ...(feed ? [{ label: feed.has(author) ? 'Unblock in this feed' : 'Block in this feed', act: () => block(author, 'feed', !feed.has(author)) }] : []),
-        ...(everywhere ? [{ label: everywhere.has(author) ? 'Unblock everywhere' : 'Block everywhere', act: () => block(author, 'everywhere', !everywhere.has(author)) }] : []),
-    ]
+// What the menu of an open post offers for blocking its author in the
+// current feed: Block, or Unblock. Nothing for a visitor or for the user's own post.
+const blockItems = ({ me, hides, block }: Blocking, author: string) => (block && hides && author !== me
+    ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
 function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, waiting, reader, past, unread }: {
@@ -3801,13 +3776,11 @@ interface HeldFeed {
 interface Feeds {
     feeds: HeldFeed[];
     current: string | null;
-    blocks: string | null;
 }
 
 // The listed feeds, with the documents already read kept.
 const heldFrom = (list: FeedList, held: HeldFeed[] = []): Feeds => ({
     current: list.current,
-    blocks: list.blocks,
     feeds: list.feeds.map(each => {
         const known = held.find(one => one.did === each.did);
 
@@ -3825,125 +3798,44 @@ interface Kept {
 
 // Reads what the service keeps of the user. A user with no feeds yet is given
 // their first, "Home", made from what this browser kept, and the seen state
-// this browser kept is added to theirs at the service. A user with no blocks
-// feed is then given one (`blocksFor`). After that the pages neither read nor
-// write those keys, and leave them as they are.
+// this browser kept is added to theirs at the service. After that the pages
+// neither read nor write those keys, and leave them as they are.
 async function keptFor(api: Api, reader: string, siteLabellers: string[]): Promise<Kept> {
     let feeds = await api.feeds();
-    let seen: SeenState | undefined;
 
-    if (feeds.feeds.length === 0) {
-        // The browser's seen state is added first: adding it again does nothing,
-        // so where creating the feed then fails, the next load does both again.
-        // The service refuses a list with an entry that is not a DID, so one bad
-        // entry the browser kept is left out and does not stop the rest.
-        const kept = (key: string): Seen | undefined => {
-            const stored = storedSeen(key);
-
-            return stored && { ...stored, seen: stored.seen.filter(([did]) => FEED_DID.test(did)) };
-        };
-        const notifications = kept(SEEN + reader);
-        const timeline = kept(SEEN_TIMELINE + reader);
-
-        seen = notifications || timeline
-            ? await api.addSeen({ ...(notifications ? { notifications } : {}), ...(timeline ? { timeline } : {}) })
-            : undefined;
-
-        const { did: made } = await api.createFeed(homeFeed(reader, siteLabellers));
-
-        feeds = await api.feeds();
-
-        // Another browser of the user's that started at the same moment made a
-        // feed too. The service lists feeds in the order it made them, so both
-        // browsers keep the first, and the one that made a later feed deletes it.
-        const first = feeds.feeds[0]?.did;
-
-        if (first && first !== made && feeds.feeds.some(each => each.did === made)) {
-            await api.deleteFeed(made).catch(() => undefined);
-            feeds = { ...feeds, feeds: feeds.feeds.filter(each => each.did !== made), current: feeds.current === made ? first : feeds.current };
-        }
+    if (feeds.feeds.length > 0) {
+        return { feeds: await withCurrent(api, feeds), seen: await api.seen() };
     }
 
-    feeds = await blocksFor(api, reader, feeds);
+    // The browser's seen state is added first: adding it again does nothing,
+    // so where creating the feed then fails, the next load does both again.
+    // The service refuses a list with an entry that is not a DID, so one bad
+    // entry the browser kept is left out and does not stop the rest.
+    const kept = (key: string): Seen | undefined => {
+        const stored = storedSeen(key);
+
+        return stored && { ...stored, seen: stored.seen.filter(([did]) => FEED_DID.test(did)) };
+    };
+    const notifications = kept(SEEN + reader);
+    const timeline = kept(SEEN_TIMELINE + reader);
+    const seen = notifications || timeline
+        ? await api.addSeen({ ...(notifications ? { notifications } : {}), ...(timeline ? { timeline } : {}) })
+        : undefined;
+    const { did: made } = await api.createFeed(homeFeed(reader, siteLabellers));
+
+    feeds = await api.feeds();
+
+    // Another browser of the user's that started at the same moment made a
+    // feed too. The service lists feeds in the order it made them, so both
+    // browsers keep the first, and the one that made a later feed deletes it.
+    const first = feeds.feeds[0]?.did;
+
+    if (first && first !== made && feeds.feeds.some(each => each.did === made)) {
+        await api.deleteFeed(made).catch(() => undefined);
+        feeds = { feeds: feeds.feeds.filter(each => each.did !== made), current: feeds.current === made ? first : feeds.current };
+    }
 
     return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen() };
-}
-
-// The title of the feed that blocks authors in every feed that includes it.
-const BLOCKS_TITLE = 'My blocks';
-
-// Writes a change to the `includes` of one of the user's feeds, from the version
-// read, and once more to the feed as the service has it when that version is
-// no longer stored.
-async function changeIncludes(api: Api, did: string, read: FeedAt, changing: (includes: string[]) => string[]): Promise<void> {
-    const write = (at: FeedAt) => api.saveFeed(did, { ...at.feed, includes: changing(at.feed.includes ?? []) }, at.version);
-
-    try {
-        await write(read);
-    }
-    catch (failure) {
-        if (!(failure instanceof FeedConflict)) {
-            throw failure;
-        }
-        await write({ feed: failure.feed, version: failure.version });
-    }
-}
-
-// Gives a user whose feeds the service lists with no blocks feed one: a feed,
-// "My blocks", whose hides are the authors this browser muted, included in
-// every other feed of the user's. The service is told it is the blocks feed
-// last, so that a load that fails before then is done again by the next. A
-// feed that another of the user's feeds already includes was made by such a
-// load, and is used again rather than made twice.
-//
-// Where another browser's blocks feed was set first, that one is kept: this
-// load deletes the feed it made, and includes the other in its place.
-async function blocksFor(api: Api, reader: string, list: FeedList): Promise<FeedList> {
-    if (list.blocks) {
-        return list;
-    }
-
-    // A feed whose document cannot be read is left as it is.
-    const read = new Map<string, FeedAt>();
-
-    for (const { did } of list.feeds) {
-        const found = await api.feed(did).catch(() => undefined);
-
-        if (found) {
-            read.set(did, found);
-        }
-    }
-
-    const included = new Set([...read.values()].flatMap(each => each.feed.includes ?? []));
-    let made = list.feeds.find(each => included.has(each.did))?.did;
-
-    if (!made) {
-        const hides = [...new Set(readMuted(reader))].filter(did => did !== reader && FEED_DID.test(did));
-
-        made = (await api.createFeed({ feed: 1, title: BLOCKS_TITLE, follows: [], hides, labellers: [], hideLabels: [] })).did;
-    }
-
-    const blocks = made;
-    const others = [...read].filter(([did, at]) => did !== blocks && !(at.feed.includes ?? []).includes(blocks));
-
-    for (const [did, at] of others) {
-        await changeIncludes(api, did, at, includes => [...includes, blocks]);
-    }
-
-    const kept = await api.claimBlocks(blocks);
-
-    if (kept !== blocks) {
-        await api.deleteFeed(blocks).catch(() => undefined);
-        for (const [did] of [...read].filter(([did]) => did !== blocks && did !== kept)) {
-            const at = await api.feed(did).catch(() => undefined);
-
-            if (at?.feed.includes?.includes(blocks)) {
-                await changeIncludes(api, did, at, includes => [...new Set(includes.map(each => (each === blocks ? kept : each)))]);
-            }
-        }
-    }
-
-    return api.feeds();
 }
 
 // The listed feeds with the current one's document. Where it cannot be read
@@ -4352,8 +4244,6 @@ function Notifications({ api, me, seen, onShown, onBack }: {
 interface FeedControl {
     list: Feeds['feeds'];
     current: string | null;
-    // The user's blocks feed, which is never current and is not deleted.
-    blocks: string | null;
     doc?: FeedDocument;
     revision: number;
     error: string;
@@ -4377,7 +4267,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
     // The feeds as the service last gave them. Only work run in `queue`
     // changes it, so an answer from the service is never applied after a
     // later write's.
-    const latest = useRef<Feeds>(kept ?? { feeds: [], current: null, blocks: null });
+    const latest = useRef<Feeds>(kept ?? { feeds: [], current: null });
     // The user's actions that are shown before the service has them, in the
     // order they were taken. Each is applied again to whatever the service
     // gives until its write has finished.
@@ -4498,14 +4388,12 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
     }, [readFeed, write]);
 
     const shown = view();
-    // The documents of the current feed, of the feeds it includes, and of the
-    // blocks feed are read whenever they are not held: what the pages show
-    // as blocked comes from all of them.
+    // The documents of the current feed and of the feeds it includes are read
+    // whenever they are not held: what the pages show as blocked comes from all
+    // of them.
     const currentFeed = shown.feeds.find(each => each.did === shown.current);
-    const unread = [
-        ...(currentFeed ? [currentFeed, ...includedBy(shown.feeds, currentFeed.did)] : []),
-        ...shown.feeds.filter(each => each.did === shown.blocks),
-    ].filter(each => each.feed === undefined).map(each => each.did).join(' ');
+    const unread = (currentFeed ? [currentFeed, ...includedBy(shown.feeds, currentFeed.did)] : [])
+        .filter(each => each.feed === undefined).map(each => each.did).join(' ');
 
     useEffect(() => {
         for (const did of unread ? unread.split(' ') : []) {
@@ -4568,11 +4456,11 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
     }, [api, pending, readFeed, stored, view, write]);
 
     // Shown current at once; made current in what the service gave when the
-    // service has it. The blocks feed is never current.
+    // service has it.
     const choose = useCallback((did: string) => {
         const now = view();
 
-        if (now.current === did || did === now.blocks || !now.feeds.some(each => each.did === did)) {
+        if (now.current === did || !now.feeds.some(each => each.did === did)) {
             return;
         }
 
@@ -4606,22 +4494,21 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
 
     const flush = useCallback(() => queue.current, []);
 
-    // Neither the blocks feed nor the last other feed is deleted. Where the
-    // current feed is, the first left that is not the blocks feed becomes
-    // current, as at the service.
+    // The last feed is not deleted. Where the current feed is, the first left
+    // becomes current, as at the service.
     const remove = useCallback((did: string) => {
         const now = view();
 
-        if (!now.feeds.some(each => each.did === did) || !deletable(now, did)) {
+        if (!now.feeds.some(each => each.did === did) || now.feeds.length === 1) {
             return;
         }
 
         const removed = (state: Feeds): Feeds => {
             const left = state.feeds.filter(each => each.did !== did);
 
-            return left.length === state.feeds.length || !deletable(state, did)
+            return left.length === state.feeds.length || left.length === 0
                 ? state
-                : { ...state, feeds: left, current: state.current === did ? left.find(each => each.did !== state.blocks)!.did : state.current };
+                : { feeds: left, current: state.current === did ? left[0].did : state.current };
         };
 
         pending(removed, write(async () => {
@@ -4633,7 +4520,6 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
     return {
         list: shown.feeds,
         current: shown.current,
-        blocks: shown.blocks,
         doc: currentFeed?.feed ?? undefined,
         revision,
         error,
@@ -4648,9 +4534,6 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
 }
 
 const titleOf = (held: { title: string | null; feed?: FeedDocument | null } | undefined) => (held?.feed?.title ?? held?.title)?.trim() || 'Untitled feed';
-
-// Whether a feed can be deleted: not the blocks feed, and not the last other feed.
-const deletable = (feeds: Feeds, did: string) => did !== feeds.blocks && feeds.feeds.some(each => each.did !== did && each.did !== feeds.blocks);
 
 // The feeds that a feed includes, transitively, each once and in the order the
 // service reads them. An included DID that is not one of the user's feeds is
@@ -4726,8 +4609,7 @@ function EntryList({ entries, onRemove, note }: { entries: Entry[]; onRemove: (d
 
 // The page of one of the user's feeds: what is in it, each entry of its own
 // removable, what the feeds it includes add, and the ways to rename, copy and
-// delete it, and to make a new one. The blocks feed's page lists only the
-// authors it blocks.
+// delete it, and to make a new one.
 function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
     did: string; feeds: FeedControl; siteLabellers: string[];
     // Makes a feed current and shows the timeline through it.
@@ -4744,8 +4626,7 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
     const [label, setLabel] = useState('');
     const [deleting, setDeleting] = useState(false);
     const [making, setMaking] = useState(false);
-    const blocks = did === feeds.blocks;
-    const included = blocks ? [] : includedBy(feeds.list, did);
+    const included = includedBy(feeds.list, did);
     // The documents of the feed and of the feeds it includes are read when its page is opened.
     const unread = [...(entry ? [entry] : []), ...included].filter(each => each.feed === undefined).map(each => each.did).join(' ');
 
@@ -4768,36 +4649,13 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
     const change = (changing: (doc: FeedDocument) => FeedDocument) => feeds.change(did, changing);
     const unhide = (author: string) => change(now => ({ ...now, hides: without(now.hides, author) }));
 
-    if (blocks) {
-        return (
-            <section className="feed-page">
-                <section className="card">
-                    <h2>{titleOf(entry)}</h2>
-                    <p className="muted">
-                        The authors blocked here are blocked in every feed that includes this one.
-                        This site keeps it for you and publishes it nowhere.
-                    </p>
-                </section>
-                <section className="card" aria-labelledby="feed-hides">
-                    <h2 id="feed-hides">Blocked</h2>
-                    {doc.hides.length === 0 && <p className="muted">Nobody. Block an author everywhere from their page.</p>}
-                    <EntryList entries={doc.hides.map(each => ({ did: each }))} onRemove={unhide} />
-                </section>
-            </section>
-        );
-    }
-
     const title = editing ?? doc.title;
     const renamed = feedTitle(title);
     const word = tagWord(label);
-    // A feed made here includes the blocks feed.
-    const withBlocks = (made: FeedDocument): FeedDocument => (feeds.blocks && !(made.includes ?? []).includes(feeds.blocks)
-        ? { ...made, includes: [...made.includes ?? [], feeds.blocks] }
-        : made);
     const make = async (made: FeedDocument) => {
         setMaking(true);
 
-        const created = await feeds.create(withBlocks(made));
+        const created = await feeds.create(made);
 
         setMaking(false);
         if (created) {
@@ -4835,7 +4693,7 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                 <p className="actions">
                     <button className="quiet" disabled={making} onClick={() => make({ ...doc, title: feedTitle(`${titleOf(entry)} (copy)`) })}>Copy</button>
                     <button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', siteLabellers))}>New feed</button>
-                    {feeds.list.some(each => each.did !== did && each.did !== feeds.blocks) && !deleting
+                    {feeds.list.length > 1 && !deleting
                         && <button className="quiet" onClick={() => setDeleting(true)}>Delete</button>}
                 </p>
                 {deleting && (
@@ -4899,10 +4757,9 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                 </form>
             </section>
 
-            <section className="card" aria-labelledby="feed-includes">
+            {(doc.includes ?? []).length > 0 && <section className="card" aria-labelledby="feed-includes">
                 <h2 id="feed-includes">Includes</h2>
                 <p className="muted">The lists of these feeds are added to this one's.</p>
-                {(doc.includes ?? []).length === 0 && <p className="muted">No other feeds.</p>}
                 {(doc.includes ?? []).map(each => {
                     const held = feeds.list.find(one => one.did === each);
 
@@ -4915,7 +4772,7 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                         </p>
                     );
                 })}
-            </section>
+            </section>}
         </section>
     );
 }
@@ -5029,18 +4886,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
         return route !== null && 'feed' in route ? route.feed : null;
     });
-    // Blocking an author adds them to the hides of the current feed, or of the
-    // blocks feed, which blocks them in every feed that includes it.
-    const { change: changeFeed, current: currentFeed, blocks: blocksFeed } = feeds;
-    const block = useCallback((did: string, scope: 'feed' | 'everywhere', on: boolean) => {
-        const target = scope === 'feed' ? currentFeed : blocksFeed;
-
-        if (target && FEED_DID.test(did) && did !== me.did) {
-            changeFeed(target, now => (on
+    // Blocking an author adds them to the current feed's hides.
+    const { change: changeFeed, current: currentFeed } = feeds;
+    const block = useCallback((did: string, on: boolean) => {
+        if (currentFeed && FEED_DID.test(did) && did !== me.did) {
+            changeFeed(currentFeed, now => (on
                 ? (now.hides.includes(did) ? now : { ...now, hides: [...now.hides, did] })
                 : { ...now, hides: without(now.hides, did) }));
         }
-    }, [changeFeed, currentFeed, blocksFeed, me.did]);
+    }, [changeFeed, currentFeed, me.did]);
     // The current feed and the feeds it includes, which is where an author is blocked.
     const currentHeld = feeds.list.filter(each => each.did === feeds.current);
     const blockedIn = (did: string) => [...currentHeld, ...(feeds.current ? includedBy(feeds.list, feeds.current) : [])]
@@ -5598,13 +5452,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         ? (author !== me.did ? [] : waiting.filter(each => belongs(each) === listing))
         : waiting.filter(each => !each.target);
     const currentHides = feeds.doc?.hides;
-    const blocksHides = feeds.list.find(each => each.did === feeds.blocks)?.feed?.hides;
     const blocking = useMemo<Blocking>(() => ({
         me: me.did,
-        ...(currentHides ? { feed: new Set(currentHides) } : {}),
-        ...(blocksHides ? { everywhere: new Set(blocksHides) } : {}),
+        ...(currentHides ? { hides: new Set(currentHides) } : {}),
         ...(visitor ? {} : { block }),
-    }), [me.did, currentHides, blocksHides, visitor, block]);
+    }), [me.did, currentHides, visitor, block]);
     // The feeds that block the author whose page is shown. Their publications
     // are not listed, from the moment the user blocks them.
     const blockers = author && author !== me.did ? blockedIn(author) : [];
@@ -5946,7 +5798,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             <label>
                                 Feed{' '}
                                 <select value={feeds.current ?? ''} onChange={event => readThrough(event.target.value)}>
-                                    {feeds.list.filter(each => each.did !== feeds.blocks).map(each => <option key={each.did} value={each.did}>{titleOf(each)}</option>)}
+                                    {feeds.list.map(each => <option key={each.did} value={each.did}>{titleOf(each)}</option>)}
                                 </select>
                             </label>
                             {feeds.current && <a className="own" href={pathOf({ feed: feeds.current })}>Edit feed</a>}
@@ -6038,11 +5890,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     {doc && author !== me.did && (follows.includes(author)
                                         ? <button className="quiet" onClick={() => unfollow(author)}>Unfollow</button>
                                         : <button className="quiet" onClick={() => follow(author)}>Follow</button>)}
-                                    {!visitor && author !== me.did && blocking.feed && !blocking.feed.has(author) && (
-                                        <button className="quiet" onClick={() => block(author, 'feed', true)}>Block in this feed</button>
-                                    )}
-                                    {!visitor && author !== me.did && blocking.everywhere && !blocking.everywhere.has(author) && (
-                                        <button className="quiet" onClick={() => block(author, 'everywhere', true)}>Block everywhere</button>
+                                    {!visitor && author !== me.did && blocking.hides && !blocking.hides.has(author) && (
+                                        <button className="quiet" onClick={() => block(author, true)}>Block</button>
                                     )}
                                     {doc && author !== me.did && (
                                         <button className="quiet" onClick={() => trustLabeller(author, !labellers.includes(author))}>

@@ -82,12 +82,10 @@ export interface ListedFeed {
     version: string | null;
 }
 
-// The user's feeds, the DID of the current one, and the DID of their blocks
-// feed, whose hides apply in every feed that includes it.
+// The user's feeds and the DID of the current one.
 export interface FeedList {
     feeds: ListedFeed[];
     current: string | null;
-    blocks: string | null;
 }
 
 // One feed's document and its version.
@@ -213,9 +211,6 @@ export interface Api {
     deleteFeed(did: string): Promise<void>;
     // Makes one of the user's feeds current.
     chooseFeed(did: string): Promise<void>;
-    // Makes one of the user's feeds their blocks feed, unless they already
-    // have one, and gives the DID of the blocks feed in effect.
-    claimBlocks(did: string): Promise<string>;
     // The user's seen state as the service keeps it.
     seen(): Promise<SeenState>;
     // Adds to the user's seen state at the service and gives the state as it
@@ -475,11 +470,7 @@ export function createApi(
         },
         labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding),
         through: did => createApi(bases, fetcher, [], [], did),
-        async feeds() {
-            const listed = await json(await call(bases.memepool, '/feeds')) as FeedList;
-
-            return { ...listed, blocks: listed.blocks ?? null };
-        },
+        feeds: async () => json(await call(bases.memepool, '/feeds')),
         feed: async did => json(await call(bases.memepool, `/feeds/${encodeURIComponent(did)}`)),
         async createFeed(doc) {
             const { did, version } = await json(await post('/feeds', doc));
@@ -510,11 +501,6 @@ export function createApi(
         },
         async chooseFeed(did) {
             await json(await post('/settings/current', { feed: did }, 'PUT'));
-        },
-        async claimBlocks(did) {
-            const { blocks } = await json(await post('/settings/blocks', { did }, 'PUT')) as { blocks: string };
-
-            return blocks;
         },
         seen: async () => json(await call(bases.memepool, '/settings/seen')),
         addSeen: async (added, leaving) => json(await call(bases.memepool, '/settings/seen', {

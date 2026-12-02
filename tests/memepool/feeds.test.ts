@@ -172,7 +172,7 @@ describe('a user\'s settings', () => {
     it('creates a user\'s settings vault the first time they ask for their feeds, and finds it again from another instance of the service', async () => {
         const agent = await signIn(alice);
 
-        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null, blocks: null });
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
 
         const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
 
@@ -189,7 +189,7 @@ describe('a user\'s settings', () => {
         await restarted.loadWallet();
         const elsewhere = await signIn(alice, serviceApp(restarted));
 
-        expect((await elsewhere.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [entry(did, feedOf([bobDid]))], current: did, blocks: null });
+        expect((await elsewhere.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [entry(did, feedOf([bobDid]))], current: did });
         expect(await restarted.getAlias(settingsAlias(aliceDid))).toBe(vault);
     }, 120_000);
 
@@ -220,7 +220,6 @@ describe('a user\'s feeds', () => {
         expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({
             feeds: [entry(home, feedOf([bobDid])), entry(other, feedOf([], { title: 'Quiet' }))],
             current: home,
-            blocks: null,
         });
         expect((await agent.put('/api/v1/settings/current').send({ feed: other })).body).toBe(true);
 
@@ -229,7 +228,7 @@ describe('a user\'s feeds', () => {
 
         // Deleting the current feed makes the one left current.
         expect((await agent.delete(`/api/v1/feeds/${other}`)).body).toBe(true);
-        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [entry(home, feedOf([], { title: 'Nobody' }))], current: home, blocks: null });
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [entry(home, feedOf([], { title: 'Nobody' }))], current: home });
         expect((await service.resolveDID(other)).didDocumentMetadata?.deactivated).toBe(true);
 
         const last = await agent.delete(`/api/v1/feeds/${home}`);
@@ -247,7 +246,6 @@ describe('a user\'s feeds', () => {
         expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({
             feeds: [{ did: home.did, title: 'Home', version: home.version }, { did: quiet.did, title: 'Quiet', version: quiet.version }],
             current: home.did,
-            blocks: null,
         });
     }, 120_000);
 
@@ -348,7 +346,6 @@ describe('a user\'s feeds', () => {
         expect((await one.get('/api/v1/feeds')).body).toStrictEqual({
             feeds: [entry(first.body.did, feedOf([], { title: 'Renamed' })), entry(second.body.did, feedOf([], { title: 'Second' }))],
             current: second.body.did,
-            blocks: null,
         });
     }, 120_000);
 
@@ -388,7 +385,7 @@ describe('a user\'s feeds', () => {
         ]) {
             expect([answer.status, answer.body]).toStrictEqual([403, { error: 'this site does not publish for you' }]);
         }
-        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null, blocks: null });
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
         expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
     }, 120_000);
 });
@@ -575,7 +572,6 @@ describe('a vault write that fails', () => {
         expect((await elsewhere.get('/api/v1/feeds')).body).toStrictEqual({
             feeds: [entry(home, feedOf([bobDid])), { did: broken, title: null, version: null }],
             current: home,
-            blocks: null,
         });
         expect((await elsewhere.get(`/api/v1/feeds/${broken}`)).status).toBe(502);
         expect((await elsewhere.get(`/api/v1/feeds/${home}`)).body).toStrictEqual({ feed: feedOf([bobDid]), version: versionFor(feedOf([bobDid])) });
@@ -763,30 +759,6 @@ describe('feeds that include other feeds', () => {
         expect((await aliceAgent.get(`/api/v1/timeline?feed=${following}&author=${bob.did}`)).body.publications).toStrictEqual([]);
     }, 240_000);
 
-    it('applies the blocks feed in every feed that includes it, and in none that does not', async () => {
-        const aliceAgent = await granted(alice);
-        const [bob, carol] = [await author('bob'), await author('carol')];
-
-        await anchor();
-
-        const blocks = (await aliceAgent.post('/api/v1/feeds').send(feedOf([], { title: 'My blocks', hides: [bob.did] }))).body.did;
-
-        expect((await aliceAgent.put('/api/v1/settings/blocks').send({ did: blocks })).body).toStrictEqual({ blocks });
-
-        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bob.did, carol.did], { includes: [blocks] }))).body.did;
-        const work = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bob.did], { title: 'Work', includes: [blocks] }))).body.did;
-        const open = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bob.did, carol.did], { title: 'Open' }))).body.did;
-
-        expect(await timeline(aliceAgent, home)).toStrictEqual([carol.post]);
-        expect(await timeline(aliceAgent, work)).toStrictEqual([]);
-        expect(await timeline(aliceAgent, open)).toStrictEqual([bob.post, carol.post].sort());
-
-        // Unblocking in the blocks feed applies in every feed that includes it.
-        await edit(aliceAgent, blocks, feedOf([], { title: 'My blocks' }));
-        expect(await timeline(aliceAgent, home)).toStrictEqual([bob.post, carol.post].sort());
-        expect(await timeline(aliceAgent, work)).toStrictEqual([bob.post]);
-    }, 240_000);
-
     it('reads through two feeds that include each other, each read once', async () => {
         const reads: string[] = [];
         const counting = serviceApp(service, vaultsWith({
@@ -845,83 +817,6 @@ describe('feeds that include other feeds', () => {
     }, 240_000);
 });
 
-describe('the blocks feed', () => {
-    it('keeps the first feed made the blocks feed, and answers each later claim with it', async () => {
-        const [one, other] = [await signIn(alice), await signIn(alice)];
-        const home = (await one.post('/api/v1/feeds').send(feedOf([]))).body.did;
-        const mine = (await one.post('/api/v1/feeds').send(feedOf([], { title: 'My blocks' }))).body.did;
-        const theirs = (await other.post('/api/v1/feeds').send(feedOf([], { title: 'My blocks' }))).body.did;
-        const [first, second] = await Promise.all([
-            one.put('/api/v1/settings/blocks').send({ did: mine }),
-            other.put('/api/v1/settings/blocks').send({ did: theirs }),
-        ]);
-        const kept = first.body.blocks;
-
-        expect([mine, theirs]).toContain(kept);
-        expect([first.status, first.body, second.status, second.body]).toStrictEqual([200, { blocks: kept }, 200, { blocks: kept }]);
-        expect((await one.get('/api/v1/feeds')).body).toMatchObject({ current: home, blocks: kept });
-        expect((await other.put('/api/v1/settings/blocks').send({ did: home })).body).toStrictEqual({ blocks: kept });
-
-        // Another instance of the service reads it from the settings vault.
-        expect((await (await signIn(alice, serviceApp(service))).get('/api/v1/feeds')).body.blocks).toBe(kept);
-    }, 120_000);
-
-    it('refuses a blocks feed that is not one of the user\'s feeds', async () => {
-        const agent = await signIn(alice);
-        const other = await signIn(bob);
-        const bobs = (await other.post('/api/v1/feeds').send(feedOf([]))).body.did;
-
-        await agent.post('/api/v1/feeds').send(feedOf([]));
-        for (const did of [bobs, bobDid, 'not a DID', undefined]) {
-            const answer = await agent.put('/api/v1/settings/blocks').send({ did });
-
-            expect([answer.status, answer.body]).toStrictEqual([404, { error: 'no feed of yours with that DID' }]);
-        }
-        expect((await agent.get('/api/v1/feeds')).body.blocks).toBeNull();
-    }, 120_000);
-
-    it('neither deletes the blocks feed nor makes it current, and keeps another feed to read through', async () => {
-        const agent = await signIn(alice);
-        const blocks = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'My blocks' }))).body.did;
-        const home = (await agent.post('/api/v1/feeds').send(feedOf([]))).body.did;
-
-        // The blocks feed was current, as the user's first feed, until it was claimed.
-        expect((await agent.get('/api/v1/feeds')).body.current).toBe(blocks);
-        await agent.put('/api/v1/settings/blocks').send({ did: blocks });
-        expect((await agent.get('/api/v1/feeds')).body).toMatchObject({ current: home, blocks });
-
-        const refused = { error: 'the blocks feed cannot be deleted or made current' };
-
-        for (const answer of [await agent.delete(`/api/v1/feeds/${blocks}`), await agent.put('/api/v1/settings/current').send({ feed: blocks })]) {
-            expect([answer.status, answer.body]).toStrictEqual([409, refused]);
-        }
-
-        // With the blocks feed and one other, the other is the last feed.
-        const last = await agent.delete(`/api/v1/feeds/${home}`);
-
-        expect([last.status, last.body]).toStrictEqual([409, { error: 'the last feed cannot be deleted' }]);
-
-        // Deleting the current feed makes another current, never the blocks feed.
-        const work = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Work' }))).body.did;
-
-        expect((await agent.delete(`/api/v1/feeds/${home}`)).body).toBe(true);
-        expect((await agent.get('/api/v1/feeds')).body).toMatchObject({ current: work, blocks });
-        expect((await agent.get(`/api/v1/feeds/${blocks}`)).status).toBe(200);
-    }, 120_000);
-
-    it('makes the next feed created current when the blocks feed is the user\'s only feed', async () => {
-        const agent = await signIn(alice);
-        const blocks = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'My blocks' }))).body.did;
-
-        await agent.put('/api/v1/settings/blocks').send({ did: blocks });
-        expect((await agent.get('/api/v1/feeds')).body).toMatchObject({ current: null, blocks });
-
-        const home = (await agent.post('/api/v1/feeds').send(feedOf([]))).body.did;
-
-        expect((await agent.get('/api/v1/feeds')).body).toMatchObject({ current: home, blocks });
-    }, 120_000);
-});
-
 describe('seen state', () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 10, 2, 0, minute)).toISOString();
     const entries = (from: number, count: number): [string, string][] =>
@@ -937,7 +832,7 @@ describe('seen state', () => {
         expect((await agent.post('/api/v1/settings/seen').send(sent)).body).toStrictEqual(sent);
         expect((await agent.get('/api/v1/settings/seen')).body).toStrictEqual(sent);
         // Nothing else in the settings changed.
-        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null, blocks: null });
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
     }, 120_000);
 
     it('merges what two browsers write at once, so that neither undoes the other', async () => {

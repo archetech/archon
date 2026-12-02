@@ -11,10 +11,9 @@ import type { IndexerClient } from '@didcid/memeplex/client';
 //
 // Each feed is a vault whose DID is the feed's DID, holding the feed document
 // as the item `feed`. Each user has one more vault, their settings, holding the
-// item `settings`: the DIDs of their feeds, which one is current, which one is
-// their blocks feed, and the seen state of their notifications and timeline.
-// The service finds a user's settings vault by an alias in its own wallet
-// (`settingsAlias`).
+// item `settings`: the DIDs of their feeds, which one is current, and the seen
+// state of their notifications and timeline. The service finds a user's
+// settings vault by an alias in its own wallet (`settingsAlias`).
 //
 // A feed may include other feeds of the user's. A read through a feed uses its
 // effective lists: its own and those of every feed it includes, transitively.
@@ -81,8 +80,6 @@ interface Settings {
     settings: 1;
     feeds: string[];
     current?: string;
-    // The feed that blocks authors in every feed that includes it.
-    blocks?: string;
     seen: { notifications: Seen; timeline: Seen };
     [field: string]: unknown;
 }
@@ -109,7 +106,6 @@ const isLabel = (value: unknown): value is string => typeof value === 'string' &
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const NOT_YOURS = { error: 'no feed of yours with that DID' };
-const BLOCKS_FEED = { error: 'the blocks feed cannot be deleted or made current' };
 // What the indexer answers for an object with no attributed publication.
 const NO_PUBLICATION = { error: 'no attributed publication', reason: 'no-publication' };
 
@@ -211,28 +207,17 @@ export function mergeSeen(current: Seen, added: Seen): Seen {
     return cutoff === undefined ? { seen } : { seen, cutoff };
 }
 
-// The feed that becomes current when `current` is not one the user can read
-// through: the first of their feeds that is not the blocks feed.
-const currentOf = (feeds: string[], blocks: string | undefined, current: unknown): string | undefined =>
-    typeof current === 'string' && current !== blocks && feeds.includes(current) ? current : feeds.find(did => did !== blocks);
-
-// Settings as stored, with each known field checked and the rest kept. The
-// blocks feed is never current.
+// Settings as stored, with each known field checked and the rest kept.
 function settingsFrom(value: unknown): Settings {
     const stored = isObject(value) ? value : {};
     const feeds = Array.isArray(stored.feeds) ? stored.feeds.filter(isDid) : [];
     const seen = isObject(stored.seen) ? stored.seen : {};
-    const blocks = typeof stored.blocks === 'string' && feeds.includes(stored.blocks) ? stored.blocks : undefined;
-    const rest = { ...stored };
-
-    delete rest.blocks;
 
     return {
-        ...rest,
+        ...stored,
         settings: 1,
         feeds,
-        current: currentOf(feeds, blocks, stored.current),
-        ...(blocks === undefined ? {} : { blocks }),
+        current: typeof stored.current === 'string' && feeds.includes(stored.current) ? stored.current : feeds[0],
         seen: { ...seen, notifications: storedSeen(seen.notifications), timeline: storedSeen(seen.timeline) },
     };
 }
@@ -431,22 +416,18 @@ export class FeedStore {
         return found;
     }
 
-    // A user's feeds, which one is current and which one is their blocks feed.
-    // The first time a user asks, the service creates their settings vault,
-    // with no feeds in it, unless told not to `create` one.
+    // A user's feeds and which one is current. The first time a user asks, the
+    // service creates their settings vault, with no feeds in it, unless told
+    // not to `create` one.
     //
     // Each feed is listed by its title and version, not its document: the
     // documents are read one at a time, so that a listing holds at most one.
-    list(user: string, create = true): Promise<{
-        feeds: { did: string; title: string | null; version: string | null }[];
-        current: string | null;
-        blocks: string | null;
-    }> {
+    list(user: string, create = true): Promise<{ feeds: { did: string; title: string | null; version: string | null }[]; current: string | null }> {
         return this.serial(user, async () => {
             const loaded = create ? await this.load(user, true) : await this.load(user, false);
 
             if (!loaded) {
-                return { feeds: [], current: null, blocks: null };
+                return { feeds: [], current: null };
             }
 
             const { settings } = loaded;
@@ -460,7 +441,7 @@ export class FeedStore {
                 feeds.push({ did, title: found?.feed.title ?? null, version: found?.version ?? null });
             }
 
-            return { feeds, current: settings.current ?? null, blocks: settings.blocks ?? null };
+            return { feeds, current: settings.current ?? null };
         });
     }
 
@@ -484,8 +465,7 @@ export class FeedStore {
         });
     }
 
-    // Creates a feed, which becomes current when the user has no other that
-    // can be current.
+    // Creates a feed, which becomes current when the user has no other.
     create(user: string, doc: FeedDocument): Promise<{ did: string; version: string }> {
         return this.serial(user, async () => {
             const { vault, settings } = await this.load(user, true);
@@ -527,29 +507,21 @@ export class FeedStore {
     }
 
     // Deletes a feed: it leaves the user's settings and its vault is revoked.
-    // Neither the blocks feed nor the user's last other feed is deleted. Other
-    // feeds that include the deleted one keep it in `includes`; resolving
-    // skips it.
-    remove(user: string, did: string): Promise<'deleted' | 'none' | 'last' | 'blocks'> {
+    // The user's last feed is not deleted.
+    remove(user: string, did: string): Promise<'deleted' | 'none' | 'last'> {
         return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
             if (!loaded?.settings.feeds.includes(did)) {
                 return 'none';
             }
-
-            const { settings } = loaded;
-
-            if (settings.blocks === did) {
-                return 'blocks';
-            }
-            if (!settings.feeds.some(each => each !== did && each !== settings.blocks)) {
+            if (loaded.settings.feeds.length === 1) {
                 return 'last';
             }
 
-            const feeds = settings.feeds.filter(each => each !== did);
+            const feeds = loaded.settings.feeds.filter(each => each !== did);
 
-            await this.save(user, loaded.vault, { ...settings, feeds, current: currentOf(feeds, settings.blocks, settings.current) });
+            await this.save(user, loaded.vault, { ...loaded.settings, feeds, current: loaded.settings.current === did ? feeds[0] : loaded.settings.current });
             this.cache.delete(feedKey(did));
             // The feed is already gone from the user's settings, which is what
             // makes it theirs, so a revocation that fails or is refused does not
@@ -561,45 +533,19 @@ export class FeedStore {
         });
     }
 
-    // Makes one of a user's feeds current. 'none' when the user has no such
-    // feed, and 'blocks' for their blocks feed, which is never current.
-    choose(user: string, did: string): Promise<'chosen' | 'none' | 'blocks'> {
+    // Makes one of a user's feeds current. False when the user has no such feed.
+    choose(user: string, did: string): Promise<boolean> {
         return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
             if (!loaded?.settings.feeds.includes(did)) {
-                return 'none';
-            }
-            if (loaded.settings.blocks === did) {
-                return 'blocks';
+                return false;
             }
             if (loaded.settings.current !== did) {
                 await this.save(user, loaded.vault, { ...loaded.settings, current: did });
             }
 
-            return 'chosen';
-        });
-    }
-
-    // Makes one of a user's feeds their blocks feed, unless they already have
-    // one, and gives the DID of the blocks feed in effect. 'none' when the user
-    // has no such feed. When the feed was current, another becomes current.
-    claimBlocks(user: string, did: string): Promise<string | 'none'> {
-        return this.serial(user, async () => {
-            const loaded = await this.load(user, false);
-
-            if (!loaded?.settings.feeds.includes(did)) {
-                return 'none';
-            }
-
-            const { settings } = loaded;
-
-            if (settings.blocks) {
-                return settings.blocks;
-            }
-            await this.save(user, loaded.vault, { ...settings, blocks: did, current: currentOf(settings.feeds, did, settings.current) });
-
-            return did;
+            return true;
         });
     }
 
@@ -796,40 +742,17 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
             res.status(409).json({ error: 'the last feed cannot be deleted' });
             return;
         }
-        if (outcome === 'blocks') {
-            res.status(409).json(BLOCKS_FEED);
-            return;
-        }
         res.json(true);
     }));
 
     router.put('/settings/current', guarded(async (req, res) => {
         const feed = isObject(req.body) ? req.body.feed : undefined;
-        const outcome = isDid(feed) ? await store.choose(userOf(req), feed) : 'none';
 
-        if (outcome === 'none') {
+        if (!isDid(feed) || !await store.choose(userOf(req), feed)) {
             res.status(404).json(NOT_YOURS);
-            return;
-        }
-        if (outcome === 'blocks') {
-            res.status(409).json(BLOCKS_FEED);
             return;
         }
         res.json(true);
-    }));
-
-    // Makes `{ did }`, one of the user's feeds, their blocks feed, unless they
-    // already have one. The answer is `{ blocks }`, the blocks feed in effect,
-    // so that of two browsers that each made one, both learn which was kept.
-    router.put('/settings/blocks', guarded(async (req, res) => {
-        const did = isObject(req.body) ? req.body.did : undefined;
-        const blocks = isDid(did) ? await store.claimBlocks(userOf(req), did) : 'none';
-
-        if (blocks === 'none') {
-            res.status(404).json(NOT_YOURS);
-            return;
-        }
-        res.json({ blocks });
     }));
 
     router.get('/settings/seen', guarded(async (req, res) => {

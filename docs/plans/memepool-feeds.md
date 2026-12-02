@@ -101,11 +101,9 @@ includes, and of the feeds those include:
 - a feed can only add. It cannot follow someone an included feed hides, or
   remove a labeller an included feed trusts.
 
-Including a feed is how feeds are combined. It is used for three things that
+Including a feed is how feeds are combined. It is used for two things that
 would otherwise each need a mechanism of their own:
 
-- **Blocking someone everywhere.** A user has a private feed, "My blocks", that
-  their other feeds include. There is no separate mute list.
 - **Subscribing to a published feed.** The user makes a feed of their own that
   includes it. They get its changes, and can add their own follows and blocks
   on top.
@@ -213,24 +211,19 @@ a boost list or a reaction badge.
 Reads that use no feed go from the page to the indexer through Drawbridge, as
 they do today.
 
-### 4. Blocking is one thing, with two scopes
+### 4. A user blocks an author in the current feed
 
-A user blocks an author either in the current feed or everywhere:
-
-- **In this feed** adds the author to the feed's `hides`.
-- **Everywhere** adds the author to the `hides` of the user's "My blocks" feed,
-  which their other feeds include.
-
-Both behave the same way: the indexer leaves the author's publications out, as
-it does for any hidden author.
+Blocking an author adds them to the current feed's `hides`, and unblocking
+removes them. The indexer leaves the author's publications out of every read
+through the feed, as it does for any hidden author.
 
 A blocked author's own page shows none of their publications either. It says
-which of the user's feeds block them, with a button to unblock in each.
+which feeds block them, the current feed and any feed it includes, with a
+button to unblock in each.
 
-This replaces the Mute added in #1920, which kept a separate list in the
+Block replaces the Mute added in #1920, which kept a separate list in the
 browser and collapsed a muted author's content behind a Show button in the
-pages. The existing mute list becomes the user's "My blocks" feed, the buttons
-are renamed, and the pages' own collapsing of muted authors is removed.
+pages.
 
 ### 5. Private feeds live in vaults
 
@@ -278,8 +271,6 @@ user is its only member. The vault's DID is the feed's DID.
 - On first use, the follows and labeller choices in the browser's
   `localStorage` become the user's first feed, "Home", and their seen state
   moves into their settings. `localStorage` is not used for them after that.
-  The mute list moves later, when blocking is built (decision 4): it becomes
-  "My blocks", which the user's feeds then include.
 
 The service can read every user's private feeds. That is the trust a user
 already gives it to publish in their name, and its indexer already sees their
@@ -357,11 +348,11 @@ before the user confirms.
 - A published feed has an address, `f/<DID>`. Opening it shows the timeline
   through that feed. A visitor can do this without signing in.
 - From a published feed, a signed-in user can **subscribe**, which makes a feed
-  of their own that includes it and their "My blocks", or **copy** it, which
+  of their own that includes it, or **copy** it, which
   makes a feed of their own with the same lists and no link to the original.
 - A feed shows which of its included feeds could not be applied.
 - Publishing a feed publishes all of its effective lists, including what its
-  included feeds contribute, such as the user's "My blocks". The pages show
+  included feeds contribute. The pages show
   those lists before the user confirms.
 - An author's published feeds are listed on their page, at `a/<DID>/feeds`.
 - The service answers `f/<DID>` with the page and a link preview: the feed's
@@ -390,9 +381,8 @@ it.
    in this step and works as it does today. This fixes #1728 for one site,
    except for the mute list.
 3. **Including feeds, and blocking.** The service resolves a feed with the
-   feeds it includes. The mute list becomes "My blocks"; blocking in a feed or
-   everywhere replaces the Mute from #1920; a feed's page lists the feeds it
-   includes.
+   feeds it includes. Blocking in the current feed replaces the Mute from
+   #1920; a feed's page lists the feeds it includes.
 4. **The `feed` kind in Memeplex** (decision 6): the reference, the schema, the
    verifier, the indexer, and the grant action.
 5. **Published feeds.** Publishing and editing through the
@@ -420,7 +410,7 @@ Steps 1 to 3 need nothing published and no change to Memeplex.
   same time, with neither losing the other's; the service refusing to resolve
   one user's private feed for another.
 - Including feeds: the union of each list; an author both followed and hidden
-  being hidden; "My blocks" applying in every feed that includes it; a blocked
+  being hidden; a blocked
   author's page saying which feeds block them, and unblocking there; two feeds
   that include each other; an included feed that is unavailable being left out
   and named; someone else's private feed not being resolved.
