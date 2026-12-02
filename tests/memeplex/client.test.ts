@@ -7,7 +7,7 @@ import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
 import { MemeplexIndex, grantLink, parseGrantLink, readGrantRequest, validateGrantRequest } from '@didcid/memeplex';
-import { IndexerClient, MemeplexClient, allows, liveGrants, usable } from '@didcid/memeplex/client';
+import { IndexerClient, IndexerError, MemeplexClient, allows, liveGrants, usable } from '@didcid/memeplex/client';
 import type { ClientGatekeeper } from '@didcid/memeplex/client';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
@@ -345,6 +345,25 @@ it('tells a missing publication from an indexer that is failing or is not one', 
     await expect(absent.thread('did:cid:any')).rejects.toThrow('the indexer answered 404');
     await expect(absent.activity('did:cid:any')).rejects.toThrow('the indexer answered 404');
     await expect(absent.feeds('did:cid:any')).rejects.toThrow('the indexer answered 404');
+    await expect(absent.boosts('did:cid:any')).rejects.toThrow('the indexer answered 404');
+    await expect(absent.tags('did:cid:any')).rejects.toThrow('the indexer answered 404');
+});
+
+it('gives the status and body of an answer that is not a success, and tells a missing version from a missing publication', async () => {
+    const failing = new IndexerClient('http://indexer.invalid', async () => Response.json({ error: 'the index is still being built' }, { status: 503 }));
+    const refused = await failing.timeline(['did:cid:any']).catch(error => error);
+
+    expect(refused).toBeInstanceOf(IndexerError);
+    expect(refused).toMatchObject({ status: 503, body: { error: 'the index is still being built' } });
+
+    for (const reader of [indexer, new IndexerClient(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, undefined, { post: true })]) {
+        expect(await reader.publication('did:cid:bagaaieranothing', { versionId: 'bagaaieranosuchversion' })).toBeUndefined();
+    }
+
+    const noRevision = { error: 'no such attributed version in the history', reason: 'no-revision' };
+    const revisions = new IndexerClient('http://indexer.invalid', async () => Response.json(noRevision, { status: 404 }));
+
+    await expect(revisions.publication('did:cid:any', { versionId: 'bagaaieranosuchversion' })).rejects.toMatchObject({ status: 404, body: noRevision });
 });
 
 it('asks for an author\'s feeds with the limit and offset given', async () => {

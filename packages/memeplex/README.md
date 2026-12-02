@@ -156,4 +156,4 @@ if (grant && allows(grant, 'post')) {
 
 The client that publishes an object [pins the content](../../docs/plans/memeplex-reference-1436.md#content-availability) the object references. `publish` and `edit` take a reference as given and do not pin it.
 
-`IndexerClient` reads an indexer over HTTP: whether it is `ready`, a `publication`, a `timeline` and a `thread`.
+`IndexerClient` reads an indexer over HTTP: whether it is `ready`, a `publication` (at a `versionId` when given), a `timeline`, `activity`, a `thread`, an object's `boosts` and `tags`, and an author's `feeds`. With `{ post: true }` it sends each read's lists in a POST body, which has no limit from the length of a URL. An answer that is not a success throws an `IndexerError` carrying the indexer's `status` and `body`; a `publication` with no attributed version is `undefined`.

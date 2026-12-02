@@ -401,7 +401,7 @@ These rules apply to coding agents working in this repository.
 
 ### The Memepool service
 
-- Memepool (`services/memepool`) is a Memeplex client run as a service. It holds the client's key. A user signs in by answering a wallet challenge and grants the service's DID, and the service finds that user's grant on the node by its creator, so it keeps no record of users or grants.
+- Memepool (`services/memepool`) is a Memeplex client run as a service. It holds the client's key. A user signs in by answering a wallet challenge and grants the service's DID, and the service finds that user's grant on the node by its creator, so it keeps no record of grants. The only per-user data it keeps is each user's feeds and settings, in vaults (see Feeds).
 - The user's key never leaves the wallet.
 - The service keeps its key in its own wallet (`data/memepool/wallet.json`, the `memepool` profile, port 4237), not in the node's Keymaster. A challenge is created, and its response read, as the wallet's current identity, and services sharing one Keymaster would change that identity under each other.
 - The Memepool service is built on Archon: do not reimplement in the service anything the node already does, such as serving IPFS content or limiting download size. A route here that served bodies only for content this instance had published made an article unreadable on every other node. This is not a rule against the service doing work that only it can do, with its key, its sessions, a vault it owns, or its internal connection to the indexer.
@@ -414,6 +414,19 @@ These rules apply to coding agents working in this repository.
 - The data shown alongside a publication can be read without signing in, just as the publication itself is read from the indexer: `GET /identities/:did`, `/avatars/:did` and `/images/:did`. This lets anyone read a link. Every other service endpoint requires a signed-in user.
 - An author's avatar is the image asset that the identity's document names as `avatar` (Herald reads the same field), served by the service at `/avatars/:did`. These bytes are chosen by an untrusted party, so the service serves only raster image types, never SVG, and reads no more than `AVATAR_LIMIT` whatever size the asset claims. The pages draw a placeholder figure when it returns 404.
 - An identity's `name` and `address` are also in its document (`/identities/:did`). The name is a claim: show it as text, always with the DID next to it. The address is passed on only when its domain confirms that it belongs to that DID (`addressOwner` in the service), because anyone can write someone else's address into their own document. `addressOwner` uses the public-HTTPS transport, with a deadline that ends the request and a cap on how much of the response it reads (`Keymaster.checkAddress` has neither), and accepts only ASCII addresses, since a confirmed address must read as what it is.
+
+### Feeds
+
+- A user's private feeds and settings are vaults that the service's own Keymaster creates and owns, with the user as the only member (`services/memepool/src/feeds.ts`). Only the service's key and the user's key can read them. This is consistent with the service being built on Archon: the node stores the vaults, and the service does only what needs its key and its sessions.
+- Each feed is a vault whose DID is the feed's DID, holding the feed document as the item `feed`. Each user has one settings vault, holding the item `settings`: the DIDs of their feeds, the current feed, and the seen state for notifications and the timeline.
+- Vaults are created on `hyperswarm` whatever registry the service's identity is on, like embedded images. They are not Memeplex objects. A vault write costs about 50 to 110 ms against an in-memory Gatekeeper.
+- The service finds a user's settings vault by the alias `settings-<22 characters of base64url of the SHA-256 of the user's DID>` in its own wallet, because Keymaster aliases are at most 32 characters and cannot hold a DID.
+- A feed document starts with `"feed": 1` and has `title`, `follows`, `hides`, `labellers` and `hideLabels`. The service checks only the shape of those fields, sets no size limit on the lists, and stores and returns every other field unchanged, so a field added later is not lost.
+- A user's vault reads and writes go through one queue per user (`FeedStore.serial`). A seen-state write is merged with what is stored, with the 500-entry cap and `cutoff` rule the pages use, so two browsers do not undo each other.
+- The service creates a user's settings vault the first time they ask for their feeds, with no feeds in it. It does not create a "Home" feed; the pages do that. It creates no vault for an author on the site's block lists.
+- A feed is the user's only if its DID is in the user's settings. Any other DID, a feed or not, gets the same 404, so a request does not reveal whether a DID is someone else's feed.
+- A read through a feed (`/timeline`, `/activity`, `/publications/:did`, `/threads/:did`, `/boosts/:did`, `/tags/:did`, each with `feed=<DID>`) asks the indexer by POST with the feed's lists and returns the indexer's status and body unchanged (`IndexerError` carries them). The timeline's authors are the signed-in user followed by the feed's `follows`; the user's own DID is not stored in `follows`.
+- The service keeps feed documents and settings in memory once read, and drops a feed document when it writes that feed.
 
 ### Moderation: block lists
 

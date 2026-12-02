@@ -234,6 +234,23 @@ describe('a started service', () => {
         expect(page.text).toContain('Alice A.');
     }, 60_000);
 
+    it('keeps a user\'s feeds in vaults of its own wallet, and reads through a feed by a POST to the indexer', async () => {
+        const wallet = await userWallet();
+        const indexer = await indexerSaying({ total: 0, publications: [] });
+        const { url } = await start({ indexerURL: indexer.url });
+        const agent = request.agent(url);
+        const { challenge } = (await agent.get('/api/v1/challenge')).body;
+
+        await agent.post('/api/v1/login').send({ response: await wallet.createResponse(challenge) });
+
+        const { did } = (await agent.post('/api/v1/feeds').send({ feed: 1, title: 'Home', follows: [], hides: [], labellers: [], hideLabels: [] })).body;
+
+        expect((await agent.get('/api/v1/feeds')).body.current).toBe(did);
+        expect((await (await connected()).resolveDID(did)).didDocumentRegistration?.registry).toBe('hyperswarm');
+        expect((await agent.get(`/api/v1/timeline?feed=${did}`)).body).toStrictEqual({ total: 0, publications: [] });
+        expect(indexer.asked).toStrictEqual(['/api/v1/timeline']);
+    }, 60_000);
+
     it('serves the page with nothing said of the publication where the node runs no indexer', async () => {
         const pages = dataDir();
         writeFileSync(join(pages, 'index.html'), '<!doctype html><html><head><title>Memepool</title></head><body></body></html>');

@@ -335,11 +335,33 @@ export interface ReadLists {
     hideLabels?: string[];
 }
 
+// One tag on an object, as the indexer's `/tags` view lists it: who applied it,
+// and each object that applies it with the version of the target it was put on.
+export interface AppliedTag {
+    tag: string;
+    authors: string[];
+    applied: { did?: string; author: string; grant: string; version: string }[];
+}
+
 export interface IndexerClientOptions {
     // Send each read as a POST with its lists in a JSON body, which has no
     // limit from the length of a URL. Drawbridge's public mount of an indexer
     // refuses a POST, so this is for an indexer reached directly.
     post?: boolean;
+}
+
+// An answer from the indexer that is not a success, with its status and body,
+// for a caller that passes the answer on.
+export class IndexerError extends Error {
+    readonly status: number;
+    readonly body: unknown;
+
+    constructor(status: number, body: unknown, path: string) {
+        super(`the indexer answered ${status} to ${path}`);
+        this.name = 'IndexerError';
+        this.status = status;
+        this.body = body;
+    }
 }
 
 // The parameters of one read.
@@ -348,6 +370,8 @@ interface ReadParams extends ReadLists {
     kinds?: string[];
     limit?: number;
     offset?: number;
+    titled?: boolean;
+    versionId?: string;
 }
 
 // A list in a query is one parameter of comma-separated entries, given only when
@@ -367,14 +391,18 @@ export class IndexerClient {
         this.post = options.post === true;
     }
 
+    // With `absent`, a 404 that says the object has no publication is
+    // undefined. A 404 for a version the history does not have is an error.
     private async get(path: string, absent = false, init?: RequestInit): Promise<unknown> {
         const response = await this.fetch(`${this.base}${path}`, init);
 
-        if (absent && response.status === 404) {
-            return undefined;
-        }
         if (!response.ok) {
-            throw new Error(`the indexer answered ${response.status} to ${path}`);
+            const body = await response.json().catch(() => undefined);
+
+            if (absent && response.status === 404 && (body as { reason?: unknown } | undefined)?.reason !== 'no-revision') {
+                return undefined;
+            }
+            throw new IndexerError(response.status, body, path);
         }
 
         return response.json();
@@ -394,6 +422,8 @@ export class IndexerClient {
             if (params.kinds && params.kinds.length > 0) body.kind = params.kinds;
             if (params.limit !== undefined) body.limit = params.limit;
             if (params.offset !== undefined) body.offset = params.offset;
+            if (params.titled !== undefined) body.titled = params.titled;
+            if (params.versionId !== undefined) body.versionId = params.versionId;
 
             return await this.get(path, absent, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         }
@@ -408,6 +438,8 @@ export class IndexerClient {
 
         if (params.limit !== undefined) query.set('limit', String(params.limit));
         if (params.offset !== undefined) query.set('offset', String(params.offset));
+        if (params.titled !== undefined) query.set('titled', String(params.titled));
+        if (params.versionId !== undefined) query.set('versionId', params.versionId);
 
         const text = String(query);
 
@@ -425,12 +457,21 @@ export class IndexerClient {
     // those DIDs applied to it (`labels`), as does every publication the other
     // views return; a label whose tag is in `hideLabels` is marked `hides: true`.
     // Every view leaves out the publications of the authors in `hides`.
-    async publication(did: string, options: ReadLists = {}): Promise<Labelled | undefined> {
+    //
+    // With `versionId`, the object as it was at that version. A version the
+    // object's history does not have is an IndexerError with the reason
+    // `no-revision`.
+    async publication(did: string, options: ReadLists & { versionId?: string } = {}): Promise<Labelled | undefined> {
         return await this.read(`/publications/${encodeURIComponent(did)}`, options, true) as Labelled | undefined;
     }
 
-    // The posts, papers and replies of some authors, newest first.
-    async timeline(authors: string[], page: { limit?: number; offset?: number } & ReadLists = {}): Promise<{ total: number; publications: Labelled[] }> {
+    // The posts, papers and replies of some authors, newest first. `kinds`
+    // limits the kinds returned, and `titled` gives only the posts that have a
+    // title, or only those that have none.
+    async timeline(
+        authors: string[],
+        page: { limit?: number; offset?: number; kinds?: string[]; titled?: boolean } & ReadLists = {},
+    ): Promise<{ total: number; publications: Labelled[] }> {
         return await this.read('/timeline', { ...page, authors }) as { total: number; publications: Labelled[] };
     }
 
@@ -453,5 +494,15 @@ export class IndexerClient {
     // The replies under an object, each with its depth.
     async thread(did: string, options: ReadLists = {}): Promise<{ publication: Labelled; depth: number }[]> {
         return await this.read(`/threads/${encodeURIComponent(did)}`, options) as { publication: Labelled; depth: number }[];
+    }
+
+    // The boosts of an object, leaving out those by the authors in `hides`.
+    async boosts(did: string, options: Pick<ReadLists, 'hides'> = {}): Promise<Publication[]> {
+        return await this.read(`/boosts/${encodeURIComponent(did)}`, { hides: options.hides }) as Publication[];
+    }
+
+    // The tags on an object, not counting those applied by the authors in `hides`.
+    async tags(did: string, options: Pick<ReadLists, 'hides'> = {}): Promise<AppliedTag[]> {
+        return await this.read(`/tags/${encodeURIComponent(did)}`, { hides: options.hides }) as AppliedTag[];
     }
 }

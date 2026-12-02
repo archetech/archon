@@ -103,6 +103,9 @@ export async function addressOwner(address: string, signal: AbortSignal, fetcher
 
 // Milliseconds the indexer is given to say what a publication is.
 const INDEXER_WAIT = 3000;
+// Milliseconds the indexer is given to answer a read through a feed, whose
+// lists can name thousands of authors.
+const FEED_READ_WAIT = 10_000;
 
 // Milliseconds between reads of the block lists.
 export const BLOCKLIST_REFRESH = 60_000;
@@ -227,6 +230,17 @@ export async function startMemepool(
             },
         },
         blocked: did => blocklists.has(did),
+        // A user's feeds and settings are vaults on hyperswarm, as embedded
+        // images are assets there, whatever registry the service's identity is
+        // on. A read through a feed is a POST, so that the lists are not bound
+        // by the length of a URL.
+        feeds: {
+            keymaster,
+            registry: 'hyperswarm',
+            indexer: settings.indexerURL
+                ? new IndexerClient(settings.indexerURL, (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(FEED_READ_WAIT) }), { post: true })
+                : undefined,
+        },
         version,
         challengesPerMinute: settings.challengesPerMinute,
         sessionLifetime: settings.sessionHours * 60 * 60_000,

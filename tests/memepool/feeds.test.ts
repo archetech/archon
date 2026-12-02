@@ -1,0 +1,727 @@
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import request from 'supertest';
+import Gatekeeper from '@didcid/gatekeeper';
+import Keymaster from '@didcid/keymaster';
+import CipherNode from '@didcid/cipher/node';
+import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
+import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
+import MemoryClient from '@didcid/ipfs/memory';
+import { MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
+import { IndexerClient, MemeplexClient } from '@didcid/memeplex/client';
+import { createMemepoolApp } from '../../services/memepool/src/api.ts';
+import { FeedCache, SEEN_LIMIT, settingsAlias, versionOf } from '../../services/memepool/src/feeds.ts';
+import type { FeedKeymaster } from '../../services/memepool/src/feeds.ts';
+import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
+import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
+
+// A user's private feeds and settings in the Memepool service, kept in vaults
+// the service owns, and the indexer's reads through a feed. The Gatekeeper, the
+// Keymasters, the indexer and its server are the real ones; the test anchors
+// what is queued, as a mediator does.
+
+const REGISTRY = 'BTC:mainnet';
+const blockTime = (block: number) => new Date(Date.UTC(2026, 10, 2, 0, block)).toISOString();
+
+let gatekeeper: Gatekeeper;
+let serviceWallet: WalletJsonMemory;
+let service: Keymaster;
+let alice: Keymaster;
+let aliceDid: string;
+let bob: Keymaster;
+let bobDid: string;
+let sync: Sync;
+let indexerServer: Server;
+let indexerURL: string;
+let app: ReturnType<typeof createMemepoolApp>;
+let blockedDids: Set<string>;
+let block: number;
+
+async function anchor() {
+    const operations = await gatekeeper.getQueue(REGISTRY);
+
+    block += 100;
+    await gatekeeper.addBlock(REGISTRY, { height: block, hash: `block-${block}`, time: Date.parse(blockTime(block)) / 1000 });
+    await gatekeeper.importBatch(operations.map((operation, position) => ({
+        registry: REGISTRY,
+        time: blockTime(block),
+        ordinal: [block, 0, position],
+        registration: { height: block, index: 0, txid: `tx-${block}`, batch: `did:cid:batch-${block}`, opidx: position },
+        operation,
+    })) as never);
+    await gatekeeper.processEvents();
+    await gatekeeper.clearQueue(REGISTRY, operations);
+    await sync.poll();
+}
+
+async function keymasterFor(name: string, registry = 'hyperswarm', wallet = new WalletJsonMemory()) {
+    const made = new Keymaster({ gatekeeper, wallet, cipher: new CipherNode(), passphrase: name });
+
+    await made.loadOrCreateWallet();
+
+    return { keymaster: made, did: await made.createId(name, { registry }) };
+}
+
+// The service as the service starts it, with its key in `keymaster`.
+function serviceApp(keymaster: Keymaster, vaults: FeedKeymaster = keymaster) {
+    return createMemepoolApp({
+        client: new MemeplexClient({ keymaster, gatekeeper, identity: 'memepool' }),
+        keymaster,
+        name: 'Memepool',
+        version: { version: 'test', commit: 'test' },
+        registries: [REGISTRY],
+        blocked: did => blockedDids.has(did),
+        feeds: { keymaster: vaults, indexer: new IndexerClient(indexerURL, undefined, { post: true }) },
+    });
+}
+
+// The service's Keymaster for vaults, with some of its methods replaced.
+function vaultsWith(changed: Partial<FeedKeymaster>): FeedKeymaster {
+    return {
+        createVault: options => service.createVault(options),
+        addVaultMember: (vault, member) => service.addVaultMember(vault, member),
+        addVaultItem: (vault, name, buffer) => service.addVaultItem(vault, name, buffer),
+        getVaultItem: (vault, name) => service.getVaultItem(vault, name),
+        revokeDID: did => service.revokeDID(did),
+        getAlias: alias => service.getAlias(alias),
+        addAlias: (alias, did) => service.addAlias(alias, did),
+        ...changed,
+    };
+}
+
+async function signIn(wallet: Keymaster, to = app) {
+    const agent = request.agent(to);
+    const { challenge } = (await agent.get('/api/v1/challenge')).body;
+
+    expect((await agent.post('/api/v1/login').send({ response: await wallet.createResponse(challenge) })).status).toBe(200);
+
+    return agent;
+}
+
+// Signs a user in and grants the service from their wallet.
+async function granted(wallet: Keymaster) {
+    const agent = await signIn(wallet);
+    const read = readGrantRequest(await wallet.resolveDID(parseGrantLink((await agent.get('/api/v1/me')).body.link)!) as never);
+
+    if ('error' in read) {
+        throw new Error(read.error);
+    }
+    await wallet.createAsset({ memeplexGrant: { v: 1, client: read.client, request: read.did } }, { registry: REGISTRY });
+    await anchor();
+
+    return agent;
+}
+
+// A feed as the service lists it: its title and the version of the stored document.
+const versionFor = (doc: unknown) => versionOf(Buffer.from(JSON.stringify(doc)));
+const entry = (did: string, feed: { title: string }) => ({ did, title: feed.title, version: versionFor(feed) });
+
+// Replaces a feed's document, from the version the service lists now.
+async function edit(agent: ReturnType<typeof request.agent>, did: string, feed: unknown) {
+    const { version } = (await agent.get(`/api/v1/feeds/${did}`)).body as { version: string };
+
+    return agent.put(`/api/v1/feeds/${did}`).send({ version, feed });
+}
+
+const feedOf = (follows: string[], more: Record<string, unknown> = {}) => ({
+    feed: 1, title: 'Home', follows, hides: [], labellers: [], hideLabels: ['spam', 'nsfw'], ...more,
+});
+
+beforeEach(async () => {
+    block = 0;
+    blockedDids = new Set();
+    gatekeeper = new Gatekeeper({
+        db: new DbJsonMemory('memepool-feeds'), ipfs: new MemoryClient(), registries: ['hyperswarm', REGISTRY],
+        console: { log: () => undefined, error: () => undefined, time: () => undefined, timeEnd: () => undefined } as never,
+    });
+
+    const index = new MemeplexIndex();
+
+    sync = new Sync({
+        index,
+        gatekeeper: {
+            getDIDs: () => gatekeeper.getDIDs() as Promise<string[]>,
+            listChanges: options => gatekeeper.listChanges(options),
+            resolveVersions: async dids => JSON.parse(JSON.stringify(await gatekeeper.resolveVersions(dids))),
+        },
+    });
+    await sync.poll();
+
+    const indexer = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version: { version: 'test', commit: 'test' } });
+
+    indexerServer = await new Promise<Server>(resolve => { const listening = indexer.listen(0, '127.0.0.1', () => resolve(listening)); });
+    indexerURL = `http://127.0.0.1:${(indexerServer.address() as AddressInfo).port}`;
+
+    // The service's identity is on a chain, and its vaults are not.
+    serviceWallet = new WalletJsonMemory();
+    ({ keymaster: service } = await keymasterFor('memepool', REGISTRY, serviceWallet));
+    await anchor();
+    ({ keymaster: alice, did: aliceDid } = await keymasterFor('alice'));
+    ({ keymaster: bob, did: bobDid } = await keymasterFor('bob'));
+    app = serviceApp(service);
+});
+
+afterEach(async () => {
+    await new Promise(resolve => indexerServer.close(resolve));
+});
+
+describe('a user\'s settings', () => {
+    it('creates a user\'s settings vault the first time they ask for their feeds, and finds it again from another instance of the service', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        expect(vault).toMatch(/^did:cid:/);
+        // The user is a member, and can read their settings with their own wallet.
+        expect(JSON.parse((await alice.getVaultItem(vault, 'settings'))!.toString())).toMatchObject({ settings: 1, feeds: [] });
+        expect(await bob.getVaultItem(vault, 'settings').catch(() => 'refused')).toBe('refused');
+
+        const { did } = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
+
+        // Another instance of the service, with the same wallet and node.
+        const restarted = new Keymaster({ gatekeeper, wallet: serviceWallet, cipher: new CipherNode(), passphrase: 'memepool' });
+
+        await restarted.loadWallet();
+        const elsewhere = await signIn(alice, serviceApp(restarted));
+
+        expect((await elsewhere.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [entry(did, feedOf([bobDid]))], current: did });
+        expect(await restarted.getAlias(settingsAlias(aliceDid))).toBe(vault);
+    }, 120_000);
+
+    it('names each user\'s settings vault by an alias the service\'s wallet accepts', async () => {
+        expect(settingsAlias(aliceDid)).toMatch(/^settings-[A-Za-z0-9_-]{22}$/);
+        expect(settingsAlias(bobDid)).not.toBe(settingsAlias(aliceDid));
+    });
+
+    it('creates every vault on hyperswarm when the service\'s identity is on another registry', async () => {
+        const agent = await signIn(alice);
+        const { did } = (await agent.post('/api/v1/feeds').send(feedOf([]))).body;
+        const settings = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        expect((await service.resolveDID('memepool')).didDocumentRegistration?.registry).toBe(REGISTRY);
+        expect((await service.resolveDID(did)).didDocumentRegistration?.registry).toBe('hyperswarm');
+        expect((await service.resolveDID(settings)).didDocumentRegistration?.registry).toBe('hyperswarm');
+        expect(await gatekeeper.getQueue(REGISTRY)).toStrictEqual([]);
+    }, 120_000);
+});
+
+describe('a user\'s feeds', () => {
+    it('creates, reads, replaces and deletes a feed, and keeps the last one', async () => {
+        const agent = await signIn(alice);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const other = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Quiet' }))).body.did;
+
+        // The first feed is current until the user chooses another.
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({
+            feeds: [entry(home, feedOf([bobDid])), entry(other, feedOf([], { title: 'Quiet' }))],
+            current: home,
+        });
+        expect((await agent.put('/api/v1/settings/current').send({ feed: other })).body).toBe(true);
+
+        expect((await edit(agent, home, feedOf([], { title: 'Nobody' }))).body).toStrictEqual({ version: versionFor(feedOf([], { title: 'Nobody' })) });
+        expect((await agent.get('/api/v1/feeds')).body.feeds[0]).toStrictEqual(entry(home, feedOf([], { title: 'Nobody' })));
+
+        // Deleting the current feed makes the one left current.
+        expect((await agent.delete(`/api/v1/feeds/${other}`)).body).toBe(true);
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [entry(home, feedOf([], { title: 'Nobody' }))], current: home });
+        expect((await service.resolveDID(other)).didDocumentMetadata?.deactivated).toBe(true);
+
+        const last = await agent.delete(`/api/v1/feeds/${home}`);
+
+        expect(last.status).toBe(409);
+        expect(last.body).toStrictEqual({ error: 'the last feed cannot be deleted' });
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toHaveLength(1);
+    }, 120_000);
+
+    it('lists each feed by its title and version, without its document', async () => {
+        const agent = await signIn(alice);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
+        const quiet = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Quiet' }))).body;
+
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({
+            feeds: [{ did: home.did, title: 'Home', version: home.version }, { did: quiet.did, title: 'Quiet', version: quiet.version }],
+            current: home.did,
+        });
+    }, 120_000);
+
+    it('reads one feed with its version, which is the version a write from it is accepted from', async () => {
+        const agent = await signIn(alice);
+        const { did } = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
+        const read = (await agent.get(`/api/v1/feeds/${did}`)).body;
+
+        expect(read).toStrictEqual({ feed: feedOf([bobDid]), version: versionFor(feedOf([bobDid])) });
+        expect((await agent.put(`/api/v1/feeds/${did}`).send({ version: read.version, feed: feedOf([]) })).status).toBe(200);
+
+        // Another user's feed, and a DID that is no feed, are refused alike.
+        const other = await signIn(bob);
+
+        await other.post('/api/v1/feeds').send(feedOf([]));
+        for (const target of [did, bobDid]) {
+            const answer = await other.get(`/api/v1/feeds/${target}`);
+
+            expect([answer.status, answer.body]).toStrictEqual([404, { error: 'no feed of yours with that DID' }]);
+        }
+    }, 120_000);
+
+    it('keeps the fields of a feed document it does not know across a write', async () => {
+        const agent = await signIn(alice);
+        const rated = feedOf([bobDid], { ratings: { at: 3, of: 5 }, includes: [] });
+        const { did } = (await agent.post('/api/v1/feeds').send(rated)).body;
+
+        expect((await agent.get(`/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: rated, version: versionFor(rated) });
+
+        const changed = { ...rated, follows: [] };
+
+        expect((await edit(agent, did, changed)).status).toBe(200);
+        expect((await agent.get(`/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: changed, version: versionFor(changed) });
+    }, 120_000);
+
+    it('refuses a feed document of the wrong shape', async () => {
+        const agent = await signIn(alice);
+
+        for (const [doc, error] of [
+            [feedOf([], { feed: 2 }), '`feed` is the version of the document, 1'],
+            [feedOf([], { title: 'x'.repeat(301) }), '`title` is a string of at most 300 characters'],
+            [feedOf(['alice']), '`follows` is a list of DIDs'],
+            [feedOf([], { hides: undefined }), '`hides` is a list of DIDs'],
+            [feedOf([], { labellers: [7] }), '`labellers` is a list of DIDs'],
+            [feedOf([], { hideLabels: [''] }), '`hideLabels` is a list of non-empty strings'],
+            [[feedOf([])], 'a feed is a JSON object'],
+        ] as const) {
+            const answer = await agent.post('/api/v1/feeds').send(doc as object);
+
+            expect([answer.status, answer.body]).toStrictEqual([400, { error }]);
+        }
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([]);
+    }, 120_000);
+
+    it('takes a feed with several thousand follows', async () => {
+        const agent = await granted(alice);
+        const bobAgent = await granted(bob);
+        const post = (await bobAgent.post('/api/v1/objects').send({ kind: 'post', text: 'Followed among thousands.' })).body.did;
+
+        await anchor();
+
+        const follows = [...Array.from({ length: 5000 }, (_, index) => `did:cid:bagaaiera${String(index).padStart(52, '0')}`), bobDid];
+        const { did } = (await agent.post('/api/v1/feeds').send(feedOf(follows))).body;
+
+        expect((await agent.get(`/api/v1/feeds/${did}`)).body.feed.follows).toHaveLength(5001);
+
+        const served = await agent.get(`/api/v1/timeline?feed=${did}`);
+        const direct = await fetch(`${indexerURL}/api/v1/timeline`, {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ authors: [aliceDid, ...follows], hideLabels: ['spam', 'nsfw'] }),
+        });
+
+        expect(served.status).toBe(200);
+        expect(served.body.publications.map((each: { did: string }) => each.did)).toStrictEqual([post]);
+        expect(served.body).toEqual(await direct.json());
+    }, 120_000);
+
+    it('makes one user\'s concurrent writes one at a time, so that each takes effect', async () => {
+        const [one, other] = [await signIn(alice), await signIn(alice)];
+        const [first, second] = await Promise.all([
+            one.post('/api/v1/feeds').send(feedOf([bobDid])),
+            other.post('/api/v1/feeds').send(feedOf([], { title: 'Second' })),
+        ]);
+
+        expect((await one.get('/api/v1/feeds')).body.feeds.map((each: { did: string }) => each.did).sort())
+            .toStrictEqual([first.body.did, second.body.did].sort());
+        // One settings vault, made by whichever came first, which the other found.
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        expect(JSON.parse((await service.getVaultItem(vault, 'settings'))!.toString()).feeds).toHaveLength(2);
+
+        await Promise.all([
+            one.put(`/api/v1/feeds/${first.body.did}`).send({ version: first.body.version, feed: feedOf([], { title: 'Renamed' }) }),
+            other.put('/api/v1/settings/current').send({ feed: second.body.did }),
+        ]);
+        expect((await one.get('/api/v1/feeds')).body).toStrictEqual({
+            feeds: [entry(first.body.did, feedOf([], { title: 'Renamed' })), entry(second.body.did, feedOf([], { title: 'Second' }))],
+            current: second.body.did,
+        });
+    }, 120_000);
+
+    it('lets no user read, change or read through another user\'s feed, and does not say whether a DID is a feed', async () => {
+        const agent = await signIn(alice);
+        const { did } = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
+        const other = await signIn(bob);
+        const notYours = { error: 'no feed of yours with that DID' };
+
+        await other.post('/api/v1/feeds').send(feedOf([]));
+        for (const target of [did, bobDid]) {
+            for (const answer of [
+                await other.put(`/api/v1/feeds/${target}`).send({ version: versionFor(feedOf([bobDid])), feed: feedOf([]) }),
+                await other.delete(`/api/v1/feeds/${target}`),
+                await other.put('/api/v1/settings/current').send({ feed: target }),
+                await other.get(`/api/v1/timeline?feed=${target}`),
+                await other.get(`/api/v1/threads/${bobDid}?feed=${target}`),
+            ]) {
+                expect([answer.status, answer.body]).toStrictEqual([404, notYours]);
+            }
+        }
+        expect((await other.get('/api/v1/feeds')).body.feeds.map((each: { did: string }) => each.did)).not.toContain(did);
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([entry(did, feedOf([bobDid]))]);
+        expect((await request(app).get(`/api/v1/timeline?feed=${did}`)).status).toBe(401);
+    }, 120_000);
+
+    it('refuses every write to feeds and settings from an author on the site\'s block lists, and creates no vault for them', async () => {
+        const agent = await signIn(alice);
+
+        blockedDids.add(aliceDid);
+        for (const answer of [
+            await agent.post('/api/v1/feeds').send(feedOf([])),
+            await agent.put(`/api/v1/feeds/${bobDid}`).send({ version: 'any', feed: feedOf([]) }),
+            await agent.delete(`/api/v1/feeds/${bobDid}`),
+            await agent.put('/api/v1/settings/current').send({ feed: bobDid }),
+            await agent.post('/api/v1/settings/seen').send({ timeline: { seen: [] } }),
+        ]) {
+            expect([answer.status, answer.body]).toStrictEqual([403, { error: 'this site does not publish for you' }]);
+        }
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+    }, 120_000);
+});
+
+describe('the version of a feed', () => {
+    it('replaces a feed written from its current version, and gives the new version', async () => {
+        const agent = await signIn(alice);
+        const created = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
+
+        expect(created).toStrictEqual({ did: expect.any(String), version: versionFor(feedOf([bobDid])) });
+
+        const renamed = feedOf([bobDid], { title: 'Renamed' });
+        const answer = await agent.put(`/api/v1/feeds/${created.did}`).send({ version: created.version, feed: renamed });
+
+        expect([answer.status, answer.body]).toStrictEqual([200, { version: versionFor(renamed) }]);
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([entry(created.did, renamed)]);
+    }, 120_000);
+
+    it('refuses a feed written from a version that is no longer stored, answers with the feed as it is, and changes nothing', async () => {
+        const agent = await signIn(alice);
+        const created = (await agent.post('/api/v1/feeds').send(feedOf([]))).body;
+        const followed = feedOf([bobDid]);
+
+        await agent.put(`/api/v1/feeds/${created.did}`).send({ version: created.version, feed: followed });
+
+        // A second browser still holding the first version changes a labeller.
+        const stale = await agent.put(`/api/v1/feeds/${created.did}`).send({ version: created.version, feed: feedOf([], { labellers: [bobDid] }) });
+
+        expect([stale.status, stale.body]).toStrictEqual([409, { error: 'the feed has changed since that version', feed: followed, version: versionFor(followed) }]);
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([entry(created.did, followed)]);
+    }, 120_000);
+
+    it('takes exactly one of two writes made at once from the same version', async () => {
+        const [one, other] = [await signIn(alice), await signIn(alice)];
+        const created = (await one.post('/api/v1/feeds').send(feedOf([]))).body;
+        const [first, second] = await Promise.all([
+            one.put(`/api/v1/feeds/${created.did}`).send({ version: created.version, feed: feedOf([bobDid]) }),
+            other.put(`/api/v1/feeds/${created.did}`).send({ version: created.version, feed: feedOf([], { labellers: [bobDid] }) }),
+        ]);
+
+        expect([first.status, second.status].sort()).toStrictEqual([200, 409]);
+
+        const kept = first.status === 200 ? feedOf([bobDid]) : feedOf([], { labellers: [bobDid] });
+
+        expect((first.status === 409 ? first : second).body).toMatchObject({ feed: kept, version: versionFor(kept) });
+        expect((await one.get('/api/v1/feeds')).body.feeds).toStrictEqual([entry(created.did, kept)]);
+    }, 120_000);
+
+    it('refuses a write that does not say which version it was made from', async () => {
+        const agent = await signIn(alice);
+        const { did } = (await agent.post('/api/v1/feeds').send(feedOf([]))).body;
+
+        for (const sent of [feedOf([bobDid]), { feed: feedOf([bobDid]) }, { version: '', feed: feedOf([bobDid]) }]) {
+            expect((await agent.put(`/api/v1/feeds/${did}`).send(sent)).status).toBe(400);
+        }
+        expect((await agent.put(`/api/v1/feeds/${did}`).send({ version: versionFor(feedOf([])), feed: feedOf(['alice']) })).status).toBe(400);
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([entry(did, feedOf([]))]);
+    }, 120_000);
+});
+
+describe('the cache of feeds', () => {
+    it('drops the oldest entries once their bytes pass the budget, and keeps no entry larger than its limit', () => {
+        const cache = new FeedCache(100, 60);
+
+        cache.set('a', 'first', 40);
+        cache.set('b', 'second', 40);
+        expect(cache.bytes).toBe(80);
+        cache.set('c', 'third', 40);
+        expect([cache.has('a'), cache.has('b'), cache.has('c'), cache.bytes]).toStrictEqual([false, true, true, 80]);
+        cache.set('d', 'too large', 61);
+        expect([cache.has('d'), cache.has('b'), cache.has('c'), cache.bytes]).toStrictEqual([false, true, true, 80]);
+        // Replacing an entry with one too large to keep drops it.
+        cache.set('b', 'too large', 61);
+        expect([cache.has('b'), cache.bytes]).toStrictEqual([false, 40]);
+        cache.delete('c');
+        expect(cache.bytes).toBe(0);
+    });
+
+    it('serves a feed too large to keep in memory from its vault each time, and keeps the smaller ones', async () => {
+        const reads: string[] = [];
+        const cached = createMemepoolApp({
+            client: new MemeplexClient({ keymaster: service, gatekeeper, identity: 'memepool' }),
+            keymaster: service,
+            name: 'Memepool',
+            version: { version: 'test', commit: 'test' },
+            registries: [REGISTRY],
+            feeds: {
+                keymaster: vaultsWith({
+                    getVaultItem: (vault, name) => {
+                        reads.push(`${name} ${vault}`);
+                        return service.getVaultItem(vault, name);
+                    },
+                }),
+                cache: new FeedCache(1_000_000, 2_000),
+            },
+        });
+        const agent = await signIn(alice, cached);
+        const large = feedOf(Array.from({ length: 100 }, (_, index) => `did:cid:bagaaiera${String(index).padStart(52, '0')}`));
+        const small = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const big = (await agent.post('/api/v1/feeds').send(large)).body.did;
+
+        expect(JSON.stringify(large).length).toBeGreaterThan(2_000);
+        for (let read = 0; read < 3; read += 1) {
+            expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([entry(small, feedOf([bobDid])), entry(big, large)]);
+        }
+        expect(reads.filter(each => each === `feed ${small}`)).toHaveLength(1);
+        expect(reads.filter(each => each === `feed ${big}`)).toHaveLength(3);
+    }, 120_000);
+});
+
+describe('a vault write that fails', () => {
+    it('fails a request whose vault write the node did not accept, and keeps showing what is stored', async () => {
+        let refuse = false;
+        const failing = serviceApp(service, vaultsWith({
+            addVaultItem: async (vault, name, buffer) => (refuse ? false : service.addVaultItem(vault, name, buffer)),
+        }));
+        const agent = await signIn(alice, failing);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const other = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Quiet' }))).body.did;
+        const before = (await agent.get('/api/v1/feeds')).body;
+
+        refuse = true;
+        for (const answer of [
+            await agent.post('/api/v1/feeds').send(feedOf([])),
+            await agent.put(`/api/v1/feeds/${home}`).send({ version: versionFor(feedOf([bobDid])), feed: feedOf([], { title: 'Nobody' }) }),
+            await agent.put('/api/v1/settings/current').send({ feed: other }),
+            await agent.delete(`/api/v1/feeds/${other}`),
+            await agent.post('/api/v1/settings/seen').send({ timeline: { seen: [[bobDid, '2026-11-02T00:00:00.000Z']] } }),
+        ]) {
+            expect([answer.status, answer.body]).toStrictEqual([502, { error: 'the node did not answer' }]);
+        }
+
+        // Neither this instance nor another one with the same wallet shows any of those changes.
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual(before);
+        expect((await agent.get('/api/v1/settings/seen')).body).toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [] } });
+        expect((await service.resolveDID(other)).didDocumentMetadata?.deactivated).toBeFalsy();
+        expect((await (await signIn(alice, serviceApp(service))).get('/api/v1/feeds')).body).toStrictEqual(before);
+    }, 120_000);
+
+    it('fails creating a settings vault whose member or alias the node did not accept, and names no vault', async () => {
+        for (const changed of [{ addVaultMember: async () => false }, { addAlias: async () => false }]) {
+            const agent = await signIn(alice, serviceApp(service, vaultsWith(changed)));
+
+            expect((await agent.get('/api/v1/feeds')).status).toBe(502);
+            expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+        }
+    }, 120_000);
+
+    it('reads the stored document after a feed write that failed once the node had taken it', async () => {
+        let lose = false;
+        const losing = serviceApp(service, vaultsWith({
+            addVaultItem: async (vault, name, buffer) => {
+                const done = await service.addVaultItem(vault, name, buffer);
+
+                if (lose) {
+                    throw new Error('the response was lost');
+                }
+                return done;
+            },
+        }));
+        const agent = await signIn(alice, losing);
+        const { did } = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
+
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([entry(did, feedOf([bobDid]))]);
+
+        lose = true;
+        expect((await agent.put(`/api/v1/feeds/${did}`).send({ version: versionFor(feedOf([bobDid])), feed: feedOf([], { title: 'Nobody' }) })).status).toBe(502);
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([entry(did, feedOf([], { title: 'Nobody' }))]);
+    }, 120_000);
+
+    it('lists a feed whose document cannot be read with none, and the user\'s other feeds as they are', async () => {
+        const agent = await signIn(alice);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const broken = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Broken' }))).body.did;
+        const elsewhere = await signIn(alice, serviceApp(service, vaultsWith({
+            getVaultItem: async (vault, name) => {
+                if (vault === broken) {
+                    throw new Error('the content cannot be fetched');
+                }
+                return service.getVaultItem(vault, name);
+            },
+        })));
+
+        expect((await elsewhere.get('/api/v1/feeds')).body).toStrictEqual({
+            feeds: [entry(home, feedOf([bobDid])), { did: broken, title: null, version: null }],
+            current: home,
+        });
+        expect((await elsewhere.get(`/api/v1/feeds/${broken}`)).status).toBe(502);
+        expect((await elsewhere.get(`/api/v1/feeds/${home}`)).body).toStrictEqual({ feed: feedOf([bobDid]), version: versionFor(feedOf([bobDid])) });
+    }, 120_000);
+});
+
+describe('reading through a feed', () => {
+    it('gives the same answer as the indexer asked directly with the feed\'s lists, with a hidden author left out and a hiding label marked', async () => {
+        const [aliceAgent, bobAgent] = [await granted(alice), await granted(bob)];
+        const { keymaster: carol, did: carolDid } = await keymasterFor('carol');
+        const carolAgent = await granted(carol);
+        const post = (await aliceAgent.post('/api/v1/objects').send({ kind: 'post', text: 'A post to respond to.' })).body.did;
+
+        await anchor();
+        const about = { target: post, targetVersion: (await new IndexerClient(indexerURL).publication(post))!.versions[0].opid };
+        const bobPost = (await bobAgent.post('/api/v1/objects').send({ kind: 'post', text: 'Bob, followed.' })).body.did;
+        const carolPost = (await carolAgent.post('/api/v1/objects').send({ kind: 'post', text: 'Carol, followed and hidden.' })).body.did;
+        const bobReply = (await bobAgent.post('/api/v1/objects').send({ kind: 'reply', ...about, text: 'From Bob.' })).body.did;
+        const carolReply = (await carolAgent.post('/api/v1/objects').send({ kind: 'reply', ...about, text: 'From Carol.' })).body.did;
+
+        await bobAgent.post('/api/v1/objects').send({ kind: 'post', ...about });
+        await carolAgent.post('/api/v1/objects').send({ kind: 'post', ...about });
+        await bobAgent.post('/api/v1/objects').send({ kind: 'tag', ...about, tag: 'spam' });
+        await carolAgent.post('/api/v1/objects').send({ kind: 'tag', ...about, tag: '❤️' });
+        await anchor();
+
+        const lists = { hides: [carolDid], labellers: [bobDid], hideLabels: ['spam'] };
+        const { did: feed } = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid, carolDid], lists))).body;
+        const query = (more: [string, string][] = []) => new URLSearchParams([
+            ...more, ['hides', lists.hides.join(',')], ['labellers', lists.labellers.join(',')], ['hideLabels', lists.hideLabels.join(',')],
+        ]);
+        const compare = async (path: string, service: [string, string][], indexer: [string, string][] = service) => {
+            const served = await aliceAgent.get(`/api/v1${path}?${new URLSearchParams([...service, ['feed', feed]])}`);
+            const direct = await fetch(`${indexerURL}/api/v1${path}?${query(indexer)}`);
+
+            // A body read by fetch is made in another realm, so it is compared by value.
+            expect([path, served.status, served.body]).toEqual([path, direct.status, await direct.json()]);
+
+            return served;
+        };
+
+        // The user's own posts are in the timeline with those of the authors they follow.
+        const timeline = await compare('/timeline', [], [['author', aliceDid], ['author', bobDid], ['author', carolDid]]);
+
+        expect(timeline.body.publications.map((each: { did: string }) => each.did)).toEqual(expect.arrayContaining([post, bobPost, bobReply]));
+        expect(timeline.body.publications.map((each: { did: string }) => each.did)).not.toEqual(expect.arrayContaining([carolPost]));
+        await compare('/timeline', [['kind', 'post'], ['titled', 'false'], ['limit', '2'], ['offset', '1']],
+            [['author', aliceDid], ['author', bobDid], ['author', carolDid], ['kind', 'post'], ['titled', 'false'], ['limit', '2'], ['offset', '1']]);
+
+        const publication = await compare(`/publications/${post}`, []);
+
+        expect(publication.body.labels).toStrictEqual([{ tag: 'spam', author: bobDid, hides: true }]);
+        await compare(`/publications/${post}`, [['versionId', about.targetVersion!]]);
+        expect((await compare(`/publications/${post}`, [['versionId', 'bagaaieranosuchversion']])).body.reason).toBe('no-revision');
+        expect((await compare(`/publications/${carolReply}`, [])).body.reason).toBe('no-publication');
+
+        const thread = await compare(`/threads/${post}`, []);
+
+        expect(thread.body.map((each: { publication: { did: string } }) => each.publication.did)).toStrictEqual([bobReply]);
+        expect((await compare('/activity', [], [['author', aliceDid]])).body.total).toBeGreaterThan(0);
+        await compare('/activity', [['author', bobDid], ['kind', 'reply']], [['author', bobDid], ['kind', 'reply']]);
+
+        // Boosts and tags take only the hidden authors.
+        const boosts = await aliceAgent.get(`/api/v1/boosts/${post}?feed=${feed}`);
+        const tags = await aliceAgent.get(`/api/v1/tags/${post}?feed=${feed}`);
+
+        expect(boosts.body).toEqual(await (await fetch(`${indexerURL}/api/v1/boosts/${post}?hides=${carolDid}`)).json());
+        expect(boosts.body.map((each: { memeplex: { author: string } }) => each.memeplex.author)).toStrictEqual([bobDid]);
+        expect(tags.body).toEqual(await (await fetch(`${indexerURL}/api/v1/tags/${post}?hides=${carolDid}`)).json());
+        expect(tags.body.map((each: { tag: string }) => each.tag)).toStrictEqual(['spam']);
+
+        // The indexer's refusal of a read is passed on as it is.
+        await compare('/timeline', [['kind', 'tag']], [['author', aliceDid], ['author', bobDid], ['author', carolDid], ['kind', 'tag']]);
+    }, 180_000);
+
+    it('reads through a feed that was changed, as it is after the change', async () => {
+        const [aliceAgent, bobAgent] = [await granted(alice), await granted(bob)];
+        const bobPost = (await bobAgent.post('/api/v1/objects').send({ kind: 'post', text: 'From Bob.' })).body.did;
+
+        await anchor();
+
+        const { did: feed } = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
+        const dids = async () => (await aliceAgent.get(`/api/v1/timeline?feed=${feed}`)).body.publications.map((each: { did: string }) => each.did);
+
+        expect(await dids()).toStrictEqual([bobPost]);
+        await edit(aliceAgent, feed, feedOf([bobDid], { hides: [bobDid] }));
+        expect(await dids()).toStrictEqual([]);
+    }, 120_000);
+
+    it('asks for a feed by name, and with paging it can read', async () => {
+        const agent = await signIn(alice);
+        const { did: feed } = (await agent.post('/api/v1/feeds').send(feedOf([]))).body;
+
+        expect((await agent.get('/api/v1/timeline')).status).toBe(400);
+        expect((await agent.get(`/api/v1/timeline?feed=${feed}&limit=many`)).status).toBe(400);
+        expect((await agent.get(`/api/v1/timeline?feed=${feed}&titled=maybe`)).status).toBe(400);
+        expect((await agent.get(`/api/v1/activity?feed=${feed}&author=alice`)).status).toBe(400);
+        expect((await agent.get(`/api/v1/timeline?feed=${feed}`)).body).toStrictEqual({ total: 0, publications: [] });
+    }, 120_000);
+});
+
+describe('seen state', () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 10, 2, 0, minute)).toISOString();
+    const entries = (from: number, count: number): [string, string][] =>
+        Array.from({ length: count }, (_, index) => [`did:cid:bagaaieraseen${from + index}`, at(from + index)]);
+
+    it('takes seen state in bulk and gives it back', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.get('/api/v1/settings/seen')).body).toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [] } });
+
+        const sent = { notifications: { seen: entries(0, 300), cutoff: at(-5) }, timeline: { seen: entries(1000, 200) } };
+
+        expect((await agent.post('/api/v1/settings/seen').send(sent)).body).toStrictEqual(sent);
+        expect((await agent.get('/api/v1/settings/seen')).body).toStrictEqual(sent);
+        // Nothing else in the settings changed.
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+    }, 120_000);
+
+    it('merges what two browsers write at once, so that neither undoes the other', async () => {
+        const [one, other] = [await signIn(alice), await signIn(alice)];
+
+        await Promise.all([
+            one.post('/api/v1/settings/seen').send({ notifications: { seen: entries(0, 3) } }),
+            other.post('/api/v1/settings/seen').send({ notifications: { seen: entries(2, 3) }, timeline: { seen: entries(10, 1), cutoff: at(-1) } }),
+        ]);
+
+        const { body } = await one.get('/api/v1/settings/seen');
+
+        expect(body.notifications.seen.map(([did]: [string]) => did).sort()).toStrictEqual(entries(0, 5).map(([did]) => did).sort());
+        expect(body.timeline).toStrictEqual({ seen: entries(10, 1), cutoff: at(-1) });
+
+        // The later cutoff wins.
+        await other.post('/api/v1/settings/seen').send({ timeline: { seen: [], cutoff: at(-3) } });
+        expect((await one.get('/api/v1/settings/seen')).body.timeline.cutoff).toBe(at(-1));
+    }, 120_000);
+
+    it(`keeps the newest ${SEEN_LIMIT} entries, and counts everything up to the newest one dropped as seen`, async () => {
+        const agent = await signIn(alice);
+
+        await agent.post('/api/v1/settings/seen').send({ notifications: { seen: entries(0, 450) } });
+
+        const { body } = await agent.post('/api/v1/settings/seen').send({ notifications: { seen: entries(450, 100) } });
+
+        expect(body.notifications.seen).toHaveLength(SEEN_LIMIT);
+        expect(body.notifications.cutoff).toBe(at(49));
+        expect(new Set(body.notifications.seen.map(([did]: [string]) => did))).toStrictEqual(new Set(entries(50, 500).map(([did]) => did)));
+        expect((await agent.get('/api/v1/settings/seen')).body).toStrictEqual(body);
+    }, 120_000);
+
+    it('refuses seen state of the wrong shape', async () => {
+        const agent = await signIn(alice);
+
+        for (const sent of [{ notifications: [] }, { timeline: { seen: [['not a DID', at(0)]] } }, { timeline: { seen: [], cutoff: 5 } }]) {
+            expect((await agent.post('/api/v1/settings/seen').send(sent)).status).toBe(400);
+        }
+    }, 120_000);
+});
