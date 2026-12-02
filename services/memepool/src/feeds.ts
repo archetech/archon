@@ -401,7 +401,10 @@ export class FeedStore {
     // A user's feeds and which one is current. The first time a user asks, the
     // service creates their settings vault, with no feeds in it, unless told
     // not to `create` one.
-    list(user: string, create = true): Promise<{ feeds: { did: string; feed: FeedDocument | null; version: string | null }[]; current: string | null }> {
+    //
+    // Each feed is listed by its title and version, not its document: the
+    // documents are read one at a time, so that a listing holds at most one.
+    list(user: string, create = true): Promise<{ feeds: { did: string; title: string | null; version: string | null }[]; current: string | null }> {
         return this.serial(user, async () => {
             const loaded = create ? await this.load(user, true) : await this.load(user, false);
 
@@ -417,10 +420,30 @@ export class FeedStore {
             for (const did of settings.feeds) {
                 const found = await this.document(did).catch(() => undefined);
 
-                feeds.push({ did, feed: found?.feed ?? null, version: found?.version ?? null });
+                feeds.push({ did, title: found?.feed.title ?? null, version: found?.version ?? null });
             }
 
             return { feeds, current: settings.current ?? null };
+        });
+    }
+
+    // One of a user's feeds as stored, with its version. 'none' when the user
+    // has no such feed. Throws when its document cannot be read.
+    read(user: string, did: string): Promise<StoredFeed | 'none'> {
+        return this.serial(user, async () => {
+            const loaded = await this.load(user, false);
+
+            if (!loaded?.settings.feeds.includes(did)) {
+                return 'none';
+            }
+
+            const found = await this.document(did);
+
+            if (!found) {
+                throw new Error(`the document of the feed ${did} cannot be read`);
+            }
+
+            return found;
         });
     }
 
@@ -601,6 +624,16 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
     // A listed author is shown what they have and given no new vault.
     router.get('/feeds', guarded(async (req, res) => {
         res.json(await store.list(userOf(req), !blocked(userOf(req))));
+    }));
+
+    router.get('/feeds/:did', guarded(async (req, res) => {
+        const found = await store.read(userOf(req), String(req.params.did));
+
+        if (found === 'none') {
+            res.status(404).json(NOT_YOURS);
+            return;
+        }
+        res.json(found);
     }));
 
     router.post('/feeds', body, guarded(async (req, res) => {

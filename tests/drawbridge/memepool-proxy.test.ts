@@ -127,7 +127,8 @@ it('lets a signed-in user keep feeds and settings through the mount, by each met
     expect((await browser.post('/memepool/api/v1/settings/seen').send({ timeline: { seen: [[walletDid, '2026-11-02T00:00:00.000Z']] } })).body)
         .toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [[walletDid, '2026-11-02T00:00:00.000Z']] } });
     expect((await browser.delete(`/memepool/api/v1/feeds/${did}`)).status).toBe(409);
-    expect((await browser.get('/memepool/api/v1/feeds')).body).toStrictEqual({ feeds: [{ did, feed: renamed, version: expect.any(String) }], current: did });
+    expect((await browser.get('/memepool/api/v1/feeds')).body).toStrictEqual({ feeds: [{ did, title: 'Everyone', version: expect.any(String) }], current: did });
+    expect((await browser.get(`/memepool/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: renamed, version: expect.any(String) });
 }, 60_000);
 
 it('passes the service\'s own refusals through', async () => {
