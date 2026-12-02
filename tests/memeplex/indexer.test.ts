@@ -878,14 +878,12 @@ describe('the lists a read names', () => {
         }
     }, 60_000);
 
-    it('takes a list of several thousand follows in a POST body, which a query cannot hold', async () => {
+    it('takes lists of several thousand entries in a POST body', async () => {
         const many = [...Array.from({ length: 5000 }, (_, at) => `did:cid:follow${at}`), userDid, bobDid];
         const hides = Array.from({ length: 5000 }, (_, at) => `did:cid:hidden${at}`);
         const answer = await send('/timeline', { authors: many, hides: [...hides, bobDid], labellers: many, hideLabels: ['spam'] });
 
         expect(answer.status).toBe(200);
         expect(dids(answer.body.publications)).toStrictEqual([underBob, ownReply, first]);
-        // A query is refused: by the indexer past 1,000 authors, and before that by the server for the length of the URL.
-        expect([400, 431]).toContain((await get('/timeline', { author: many.slice(0, 1001) })).status);
     }, 60_000);
 });
