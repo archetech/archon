@@ -37,6 +37,9 @@ export interface FeedOptions {
     // The registry the vaults are created on. They are not Memeplex objects,
     // so they go where a change is fast and costs nothing.
     registry?: string;
+    // Where settings and feed documents are kept in memory. A new cache with
+    // the default bounds when not given.
+    cache?: FeedCache;
 }
 
 // A feed document, version 1. Fields that this service does not know are kept
@@ -73,8 +76,14 @@ export const SEEN_LIMIT = 500;
 const FEED_REQUEST_LIMIT = '10mb';
 // The longest title, in code points, as for a post's title.
 const TITLE_LIMIT = 300;
-// How many users' settings and how many feed documents are kept in memory.
+// How many entries the cache of settings and feed documents holds.
 const MAX_HELD = 10_000;
+// How many bytes of settings and feed documents the service keeps in memory
+// in all, and the largest one it keeps. They bound the service's memory, not
+// what a user may store: a document that is not kept is read from its vault
+// each time it is needed.
+export const CACHE_BUDGET = 64 * 1024 * 1024;
+export const CACHE_ENTRY_LIMIT = 1024 * 1024;
 
 const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
 const isDid = (value: unknown): value is string => typeof value === 'string' && DID.test(value);
@@ -195,26 +204,68 @@ function settingsFrom(value: unknown): Settings {
     };
 }
 
-// A map that holds at most a number of entries, dropping the oldest set.
-class Held<V> {
-    private readonly held = new Map<string, V>();
+// The settings and feed documents kept in memory, bounded by their size in
+// bytes. The oldest entries set are dropped first, and an entry larger than
+// `entryLimit` is not kept at all.
+export class FeedCache {
+    private readonly held = new Map<string, { value: unknown; bytes: number }>();
+    private used = 0;
+    readonly budget: number;
+    readonly entryLimit: number;
 
-    get(key: string): V | undefined {
-        return this.held.get(key);
+    constructor(budget = CACHE_BUDGET, entryLimit = CACHE_ENTRY_LIMIT) {
+        this.budget = budget;
+        this.entryLimit = entryLimit;
     }
 
-    set(key: string, value: V): void {
-        this.held.delete(key);
-        if (this.held.size >= MAX_HELD) {
-            this.held.delete(this.held.keys().next().value as string);
+    // How many bytes the kept entries take.
+    get bytes(): number {
+        return this.used;
+    }
+
+    has(key: string): boolean {
+        return this.held.has(key);
+    }
+
+    get<V>(key: string): V | undefined {
+        return this.held.get(key)?.value as V | undefined;
+    }
+
+    set(key: string, value: unknown, bytes: number): void {
+        this.delete(key);
+        if (bytes > this.entryLimit) {
+            return;
         }
-        this.held.set(key, value);
+        this.held.set(key, { value, bytes });
+        this.used += bytes;
+        while (this.used > this.budget || this.held.size > MAX_HELD) {
+            this.delete(this.held.keys().next().value as string);
+        }
     }
 
     delete(key: string): void {
-        this.held.delete(key);
+        const entry = this.held.get(key);
+
+        if (entry) {
+            this.used -= entry.bytes;
+            this.held.delete(key);
+        }
     }
 }
+
+// A feed document as stored, and its version: the SHA-256 of the stored bytes,
+// in base64url. A write names the version it was made from.
+export interface StoredFeed {
+    feed: FeedDocument;
+    version: string;
+}
+
+export const versionOf = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('base64url');
+
+type Loaded = { vault: string; settings: Settings };
+
+const settingsKey = (user: string) => `settings ${user}`;
+const feedKey = (did: string) => `feed ${did}`;
 
 const json = (value: unknown) => Buffer.from(JSON.stringify(value), 'utf8');
 
@@ -228,19 +279,19 @@ const accepted = (done: boolean, what: string): void => {
 // The vaults of every user, with each user's reads of a vault and writes made
 // one at a time, so that two browsers of one user do not undo each other.
 //
-// Settings and feed documents are kept in memory once read. A feed's document
-// is dropped when the service writes the feed, and a user's settings are
-// replaced when it writes them.
+// Settings and feed documents are kept in memory once read, within the bounds
+// of the cache. A feed's document is dropped when the service writes the feed,
+// and a user's settings are replaced when it writes them.
 export class FeedStore {
     private readonly keymaster: FeedKeymaster;
     private readonly registry: string;
-    private readonly settings = new Held<{ vault: string; settings: Settings }>();
-    private readonly documents = new Held<FeedDocument>();
+    private readonly cache: FeedCache;
     private readonly queues = new Map<string, Promise<void>>();
 
-    constructor(keymaster: FeedKeymaster, registry = 'hyperswarm') {
+    constructor(keymaster: FeedKeymaster, registry = 'hyperswarm', cache = new FeedCache()) {
         this.keymaster = keymaster;
         this.registry = registry;
+        this.cache = cache;
     }
 
     // Runs `work` after every earlier piece of work for the same user.
@@ -271,10 +322,10 @@ export class FeedStore {
 
     // A user's settings. With `create`, a user who has none is given an empty
     // settings vault; without it, they have none. Called inside `serial`.
-    private async load(user: string, create: true): Promise<{ vault: string; settings: Settings }>;
-    private async load(user: string, create: false): Promise<{ vault: string; settings: Settings } | undefined>;
-    private async load(user: string, create: boolean): Promise<{ vault: string; settings: Settings } | undefined> {
-        const held = this.settings.get(user);
+    private async load(user: string, create: true): Promise<Loaded>;
+    private async load(user: string, create: false): Promise<Loaded | undefined>;
+    private async load(user: string, create: boolean): Promise<Loaded | undefined> {
+        const held = this.cache.get<Loaded>(settingsKey(user));
 
         if (held) {
             return held;
@@ -283,17 +334,20 @@ export class FeedStore {
         const alias = settingsAlias(user);
         let vault = await this.keymaster.getAlias(alias);
         let settings: Settings;
+        let bytes: number;
 
         if (vault) {
             const stored = await this.keymaster.getVaultItem(vault, 'settings');
 
             settings = settingsFrom(stored ? JSON.parse(stored.toString('utf8')) : undefined);
+            bytes = stored?.length ?? 0;
         }
         else if (create) {
             settings = settingsFrom(undefined);
             vault = await this.vault(user, 'settings', settings);
             // Named last, so that a vault left unfinished by a failure is never found.
             accepted(await this.keymaster.addAlias(alias, vault), 'the settings alias');
+            bytes = json(settings).length;
         }
         else {
             return undefined;
@@ -301,21 +355,24 @@ export class FeedStore {
 
         const loaded = { vault, settings };
 
-        this.settings.set(user, loaded);
+        this.cache.set(settingsKey(user), loaded, bytes);
 
         return loaded;
     }
 
     // Writes a user's settings. Called inside `serial`.
     private async save(user: string, vault: string, settings: Settings): Promise<void> {
-        this.settings.delete(user);
-        accepted(await this.keymaster.addVaultItem(vault, 'settings', json(settings)), 'the settings');
-        this.settings.set(user, { vault, settings });
+        const bytes = json(settings);
+
+        this.cache.delete(settingsKey(user));
+        accepted(await this.keymaster.addVaultItem(vault, 'settings', bytes), 'the settings');
+        this.cache.set(settingsKey(user), { vault, settings }, bytes.length);
     }
 
-    // A feed's document as stored, or undefined when it is not a valid one.
-    private async document(did: string): Promise<FeedDocument | undefined> {
-        const held = this.documents.get(did);
+    // A feed's document as stored, with its version, or undefined when it is
+    // not a valid one.
+    private async document(did: string): Promise<StoredFeed | undefined> {
+        const held = this.cache.get<StoredFeed>(feedKey(did));
 
         if (held) {
             return held;
@@ -330,18 +387,21 @@ export class FeedStore {
         catch {
             return undefined;
         }
-        if (feedProblem(doc) !== undefined) {
+        if (!stored || feedProblem(doc) !== undefined) {
             return undefined;
         }
-        this.documents.set(did, doc as FeedDocument);
 
-        return doc as FeedDocument;
+        const found = { feed: doc as FeedDocument, version: versionOf(stored) };
+
+        this.cache.set(feedKey(did), found, stored.length);
+
+        return found;
     }
 
     // A user's feeds and which one is current. The first time a user asks, the
     // service creates their settings vault, with no feeds in it, unless told
     // not to `create` one.
-    list(user: string, create = true): Promise<{ feeds: { did: string; feed: FeedDocument | null }[]; current: string | null }> {
+    list(user: string, create = true): Promise<{ feeds: { did: string; feed: FeedDocument | null; version: string | null }[]; current: string | null }> {
         return this.serial(user, async () => {
             const loaded = create ? await this.load(user, true) : await this.load(user, false);
 
@@ -355,7 +415,9 @@ export class FeedStore {
             // A feed whose document cannot be read is listed with none, so
             // that it does not hide the others.
             for (const did of settings.feeds) {
-                feeds.push({ did, feed: await this.document(did).catch(() => undefined) ?? null });
+                const found = await this.document(did).catch(() => undefined);
+
+                feeds.push({ did, feed: found?.feed ?? null, version: found?.version ?? null });
             }
 
             return { feeds, current: settings.current ?? null };
@@ -363,32 +425,43 @@ export class FeedStore {
     }
 
     // Creates a feed, which becomes current when the user has no other.
-    create(user: string, doc: FeedDocument): Promise<string> {
+    create(user: string, doc: FeedDocument): Promise<{ did: string; version: string }> {
         return this.serial(user, async () => {
             const { vault, settings } = await this.load(user, true);
             const did = await this.vault(user, 'feed', doc);
 
             await this.save(user, vault, { ...settings, feeds: [...settings.feeds, did], current: settings.current ?? did });
 
-            return did;
+            return { did, version: versionOf(json(doc)) };
         });
     }
 
-    // Replaces a feed's document. False when the user has no such feed.
-    replace(user: string, did: string, doc: FeedDocument): Promise<boolean> {
+    // Replaces a feed's document, if it is still at the version the new one
+    // was made from (`from`). Otherwise nothing is written, and the answer is
+    // the document as it is now, or null when it cannot be read. 'none' when
+    // the user has no such feed.
+    replace(user: string, did: string, doc: FeedDocument, from: string): Promise<'none' | { version: string } | { conflict: StoredFeed | null }> {
         return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
             if (!loaded?.settings.feeds.includes(did)) {
-                return false;
+                return 'none';
             }
+
+            const current = await this.document(did);
+
+            if (current?.version !== from) {
+                return { conflict: current ?? null };
+            }
+
+            const bytes = json(doc);
 
             // Dropped first: a write that fails may still have been stored, so
             // the next read loads what the vault holds.
-            this.documents.delete(did);
-            accepted(await this.keymaster.addVaultItem(did, 'feed', json(doc)), 'the feed');
+            this.cache.delete(feedKey(did));
+            accepted(await this.keymaster.addVaultItem(did, 'feed', bytes), 'the feed');
 
-            return true;
+            return { version: versionOf(bytes) };
         });
     }
 
@@ -408,7 +481,7 @@ export class FeedStore {
             const feeds = loaded.settings.feeds.filter(each => each !== did);
 
             await this.save(user, loaded.vault, { ...loaded.settings, feeds, current: loaded.settings.current === did ? feeds[0] : loaded.settings.current });
-            this.documents.delete(did);
+            this.cache.delete(feedKey(did));
             // The feed is already gone from the user's settings, which is what
             // makes it theirs, so a revocation that fails or is refused does not
             // fail the delete. A vault that was not revoked is still readable
@@ -464,14 +537,14 @@ export class FeedStore {
     // One of a user's feeds, or undefined when the DID is not one of the
     // user's feeds or not a feed at all.
     async feedOf(user: string, did: string): Promise<FeedDocument | undefined> {
-        const held = this.settings.get(user);
+        const held = this.cache.get<Loaded>(settingsKey(user));
         const settings = held ? held.settings : (await this.serial(user, () => this.load(user, false)))?.settings;
 
         if (!settings?.feeds.includes(did)) {
             return undefined;
         }
 
-        return this.documents.get(did) ?? await this.serial(user, () => this.document(did));
+        return (this.cache.get<StoredFeed>(feedKey(did)) ?? await this.serial(user, () => this.document(did)))?.feed;
     }
 }
 
@@ -500,7 +573,7 @@ const strings = (value: unknown): string[] | undefined => {
 // request but a GET from an author on the site's block lists (`blocked`).
 export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: string) => boolean = () => false): void {
     const { indexer } = options;
-    const store = new FeedStore(options.keymaster, options.registry);
+    const store = new FeedStore(options.keymaster, options.registry, options.cache);
     const body = express.json({ limit: FEED_REQUEST_LIMIT });
 
     // A route whose failures to reach the node answer 502.
@@ -514,15 +587,15 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
     };
 
     // The feed document in a request, or undefined after answering 400.
-    const documentIn = (req: Request, res: Response): FeedDocument | undefined => {
-        const problem = feedProblem(req.body);
+    const documentIn = (doc: unknown, res: Response): FeedDocument | undefined => {
+        const problem = feedProblem(doc);
 
         if (problem) {
             res.status(400).json({ error: problem });
             return undefined;
         }
 
-        return req.body as FeedDocument;
+        return doc as FeedDocument;
     };
 
     // A listed author is shown what they have and given no new vault.
@@ -531,24 +604,47 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
     }));
 
     router.post('/feeds', body, guarded(async (req, res) => {
-        const doc = documentIn(req, res);
+        const doc = documentIn(req.body, res);
 
         if (doc) {
-            res.json({ did: await store.create(userOf(req), doc) });
+            res.json(await store.create(userOf(req), doc));
         }
     }));
 
+    // Replaces a feed's document. The body is `{ version, feed }`: the version
+    // the new document was made from, as the service gave it, and the
+    // document. When the feed is no longer at that version, nothing is written
+    // and the answer is 409 with the feed as it is now, so that one browser
+    // does not silently undo another's change.
     router.put('/feeds/:did', body, guarded(async (req, res) => {
-        const doc = documentIn(req, res);
+        const sent = isObject(req.body) ? req.body : {};
+
+        if (typeof sent.version !== 'string' || sent.version === '') {
+            res.status(400).json({ error: 'say which version of the feed this was made from with `version`, beside the document as `feed`' });
+            return;
+        }
+
+        const doc = documentIn(sent.feed, res);
 
         if (!doc) {
             return;
         }
-        if (!await store.replace(userOf(req), String(req.params.did), doc)) {
+
+        const outcome = await store.replace(userOf(req), String(req.params.did), doc, sent.version);
+
+        if (outcome === 'none') {
             res.status(404).json(NOT_YOURS);
             return;
         }
-        res.json(true);
+        if ('conflict' in outcome) {
+            res.status(409).json({
+                error: 'the feed has changed since that version',
+                feed: outcome.conflict?.feed ?? null,
+                version: outcome.conflict?.version ?? null,
+            });
+            return;
+        }
+        res.json(outcome);
     }));
 
     router.delete('/feeds/:did', guarded(async (req, res) => {
