@@ -68,6 +68,7 @@ beforeAll(async () => {
         version: { version: 'test', commit: 'test' },
         registries: ['BTC:mainnet'],
         pagesDir: pages,
+        feeds: { keymaster: service.keymaster },
     }));
     memepoolURL = `http://127.0.0.1:${(memepool.address() as AddressInfo).port}`;
 });
@@ -109,10 +110,33 @@ it('signs a user in through the mount, with cookies kept to the mount', async ()
     expect((await browser.get('/memepool/api/v1/me')).status).toBe(401);
 });
 
+it('lets a signed-in user keep feeds and settings through the mount, by each method the service uses', async () => {
+    const browser = request.agent(drawbridge());
+    const { challenge } = (await browser.get('/memepool/api/v1/challenge')).body;
+
+    await browser.post('/memepool/api/v1/login').send({ response: await wallet.createResponse(challenge) });
+
+    expect((await browser.get('/memepool/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+
+    const home = { feed: 1, title: 'Home', follows: [walletDid], hides: [], labellers: [], hideLabels: ['spam', 'nsfw'] };
+    const { did } = (await browser.post('/memepool/api/v1/feeds').send(home)).body;
+    const renamed = { ...home, title: 'Everyone' };
+
+    expect((await browser.put(`/memepool/api/v1/feeds/${did}`).send(renamed)).body).toBe(true);
+    expect((await browser.put('/memepool/api/v1/settings/current').send({ feed: did })).body).toBe(true);
+    expect((await browser.post('/memepool/api/v1/settings/seen').send({ timeline: { seen: [[walletDid, '2026-11-02T00:00:00.000Z']] } })).body)
+        .toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [[walletDid, '2026-11-02T00:00:00.000Z']] } });
+    expect((await browser.delete(`/memepool/api/v1/feeds/${did}`)).status).toBe(409);
+    expect((await browser.get('/memepool/api/v1/feeds')).body).toStrictEqual({ feeds: [{ did, feed: renamed }], current: did });
+}, 60_000);
+
 it('passes the service\'s own refusals through', async () => {
     expect((await request(drawbridge()).get('/memepool/api/v1/me')).status).toBe(401);
     expect((await request(drawbridge()).put('/memepool/api/v1/objects/did:cid:any').send({ kind: 'post', text: 'x' })).status).toBe(401);
     expect((await request(drawbridge()).delete('/memepool/api/v1/objects/did:cid:any')).status).toBe(401);
+    expect((await request(drawbridge()).put('/memepool/api/v1/feeds/did:cid:any').send({ feed: 1 })).status).toBe(401);
+    expect((await request(drawbridge()).delete('/memepool/api/v1/feeds/did:cid:any')).status).toBe(401);
+    expect((await request(drawbridge()).get('/memepool/api/v1/timeline?feed=did:cid:any')).status).toBe(401);
 });
 
 it('serves the pages at the mount, and their files beside them', async () => {

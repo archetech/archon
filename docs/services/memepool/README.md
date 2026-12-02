@@ -24,8 +24,11 @@ From then on the service publishes what the user writes, as objects it creates o
 the grant's registry, naming the user as author. The user ends this at any time by
 revoking the grant in the wallet.
 
-The service also serves Memepool's pages, as files, beside its API. Reading is not this service's job. Timelines and threads come from the
-[indexer](../memeplex-indexer/README.md).
+The service also serves Memepool's pages, as files, beside its API. It keeps each
+user's private feeds and settings in vaults it owns, and reads through a feed by
+asking the [indexer](../memeplex-indexer/README.md) with the feed's lists (see
+[Feeds and settings](#feeds-and-settings)). Every other read of timelines and
+threads goes from the pages to the indexer directly.
 
 The rules are in [the Memeplex plan](../../plans/memeplex-1436.md) and its
 [reference](../../plans/memeplex-reference-1436.md).
@@ -53,6 +56,18 @@ All routes are under `/api/v1`. Those after the sign-in routes need a session.
 | `POST /files?kind=pdf\|source` | Stores a paper's PDF or its source, sent as `application/octet-stream`, 10 MB at most, and returns the reference `{ cid, type, bytes }` that a paper of the user's may carry within the hour. What it is comes from its bytes: a PDF, a gzip archive, or LaTeX as text. Counted with the user's images in the hour |
 | `GET /images/:did?versionId=` | An image asset at a version, as the image it is, for text that embeds it; 404 for anything else |
 | `GET /avatars/:did` | An identity's avatar, as the image it is, or 404 when it has none the service serves |
+| `GET /feeds` | The user's feeds, as `{ feeds: [{ did, feed }], current }`, where `feed` is the feed document (`null` if it cannot be read) and `current` the DID of the current feed or `null`. Creates the user's settings vault on first use |
+| `POST /feeds` | Creates a feed from a feed document and returns its `did`. A user's first feed becomes current |
+| `PUT /feeds/:did` | Replaces one of the user's feeds with a new document |
+| `DELETE /feeds/:did` | Deletes one of the user's feeds and revokes its vault. `409` for the user's last feed. When the current feed is deleted, the first remaining feed becomes current |
+| `PUT /settings/current` | Makes `{ "feed": "did:cid:…" }`, one of the user's feeds, the current feed |
+| `GET /settings/seen` | The user's seen state, `{ notifications, timeline }`, each `{ seen: [did, time][], cutoff? }` |
+| `POST /settings/seen` | Adds to the seen state. Takes either or both of `notifications` and `timeline`, merges them with what is stored, and returns the result |
+| `GET /timeline?feed=` | The indexer's timeline for the user and the feed's `follows`, with the feed's lists. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
+| `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. Takes `kind`, `limit` and `offset` |
+| `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
+| `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
+| `GET /boosts/:did?feed=`, `GET /tags/:did?feed=` | The indexer's boosts and tags, leaving out the feed's `hides` |
 
 The service states an object's `v`, `author` and `grant` itself, from the session
 and the grant, whatever the request carries.
@@ -177,6 +192,50 @@ A paper's PDF and source are files, which the service does not take yet.
 | 429 | The service has issued as many challenges this minute as it is set to |
 | 502 | The node did not accept the operation |
 
+## Feeds and settings
+
+A feed is a named way of reading: who to follow, who to hide, whose labels to
+trust and which labels hide a post ([the plan](../../plans/memepool-feeds.md)).
+A user's feeds are private, and the service keeps them on the node, so they are
+the same in every browser the user signs in from.
+
+- **Each feed is a vault** that the service's own Keymaster creates and owns, with
+  the user as its only member. The vault's DID is the feed's DID. The feed
+  document is the vault's item `feed`:
+
+  ```json
+  { "feed": 1, "title": "Home", "follows": [], "hides": [], "labellers": [], "hideLabels": ["spam", "nsfw"] }
+  ```
+
+  `feed` is the document's version. `title` is at most 300 characters, as a
+  post's title is; `follows`, `hides` and `labellers` are lists of DIDs and
+  `hideLabels` a list of non-empty strings. The lists have no size limit, and
+  every other field is stored and returned unchanged.
+- **Each user has one settings vault**, with the item `settings`: the DIDs of
+  their feeds, the current feed, and the seen state for notifications and for the
+  timeline, each in the form the pages keep (`{ seen: [did, time][], cutoff? }`,
+  the 500 newest entries). The service finds it by an alias in its own wallet,
+  `settings-` followed by 22 characters of the base64url SHA-256 of the user's
+  DID, since an alias is at most 32 characters. It creates the vault the first
+  time the user asks for their feeds, with no feeds in it, and creates none for an
+  author on the site's block lists.
+- **Vaults are on `hyperswarm`**, as embedded images are, whatever registry the
+  service's identity is on. They are not Memeplex objects, so a change is fast and
+  costs nothing to anchor. Their contents are encrypted to the service and to the
+  user; anyone can see that the vaults exist and when they change.
+- **A user's writes are made one at a time**, and seen state is merged with what
+  is stored rather than replacing it, so two browsers do not undo each other.
+  The pages are expected to send seen state in batches, not on every page view.
+- **A read through a feed** names the feed with `feed=<DID>`. The service checks
+  that the DID is one of the signed-in user's feeds, asks the indexer by POST
+  with the feed's `follows` (as `authors`, after the user's own DID), `hides`,
+  `labellers` and `hideLabels`, and returns the indexer's status and body
+  unchanged. A DID that is not one of the user's feeds gets `404` whether or not
+  it is someone else's feed. The service keeps each feed document in memory once
+  read and drops it when it writes that feed.
+
+Publishing a feed, and feeds that include other feeds, are not built yet.
+
 ## Sessions
 
 A session is a random token in a cookie that scripts cannot read and that is sent
@@ -246,8 +305,9 @@ minute; a list that cannot be read blocks nothing until it can, and is logged.
 For a DID on any list, the service:
 
 - answers 403 to every request from a listed author that publishes or stores
-  something (`POST`, `PUT` and `DELETE` on `/objects`, `POST /images` and
-  `POST /files`), so the site does not pay to anchor their objects;
+  something (`POST`, `PUT` and `DELETE` on `/objects`, `POST /images`,
+  `POST /files`, and every write to `/feeds` and `/settings`), so the site does
+  not pay to anchor or store anything of theirs;
 - answers 404 from `GET /identities/:did`, `GET /avatars/:did` and
   `GET /images/:did`. An image is an asset of the service that stored it, not of
   the post's author, so an image is blocked by listing the image's own DID.

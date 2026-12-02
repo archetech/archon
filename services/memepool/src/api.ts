@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import express from 'express';
+import { feedRoutes } from './feeds.js';
+import type { FeedOptions } from './feeds.js';
 import { pageRoutes } from './pages.js';
 import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
@@ -13,7 +15,9 @@ import type { FoundGrant, MemeplexClient, ObjectFields, UsableGrant } from '@did
 // their wallet, grants the service's DID from that wallet, and the service then
 // publishes what the user writes, under the user's grant.
 //
-// Reading is not here. A reader's timelines and threads come from the indexer.
+// A user's private feeds and settings are kept in vaults the service owns
+// (feeds.ts), and the service reads through a feed by asking the indexer with
+// the feed's lists. Other reads come from the indexer directly.
 
 // The part of a Keymaster that signs a user in.
 export interface LoginKeymaster {
@@ -116,6 +120,9 @@ export interface MemepoolOptions {
     // publish for a listed author, and does not serve a listed identity's
     // name or avatar or a listed image. Without it nothing is blocked.
     blocked?: (did: string) => boolean;
+    // Where users' feeds and settings are kept, and the indexer that is read
+    // through a feed. Without it the service keeps no feeds.
+    feeds?: FeedOptions;
     // Milliseconds a challenge may wait for its answer, and a session lasts.
     challengeLifetime?: number;
     sessionLifetime?: number;
@@ -321,12 +328,20 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     const sessions = new Expiring<string>(options.sessionLifetime ?? 24 * 60 * 60_000, now);
     const router = express.Router();
 
-    // An object may carry an article's body. Nothing else the service is sent
-    // is large.
+    // An object may carry an article's body, and a feed's lists have no limit
+    // of their own. Nothing else the service is sent is large. A feed's body is
+    // read by its own routes, once the user is signed in.
     const small = express.json({ limit: '256kb' });
     const large = express.json({ limit: OBJECT_REQUEST_LIMIT });
+    const under = (req: Request, path: string) => req.path === path || req.path.startsWith(`${path}/`);
 
-    router.use((req, res, next) => (req.path === '/objects' || req.path.startsWith('/objects/') ? large : small)(req, res, next));
+    router.use((req, res, next) => {
+        if (under(req, '/feeds')) {
+            next();
+            return;
+        }
+        (under(req, '/objects') ? large : small)(req, res, next);
+    });
 
     router.get('/ready', (_req, res) => {
         res.json(true);
@@ -1222,6 +1237,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         await client.withdraw(String(req.params.did), grant);
         return true;
     }, req => String(req.params.did)));
+
+    if (options.feeds) {
+        feedRoutes(router, options.feeds, blocked);
+    }
 
     return router;
 }
