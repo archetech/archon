@@ -218,6 +218,13 @@ class Held<V> {
 
 const json = (value: unknown) => Buffer.from(JSON.stringify(value), 'utf8');
 
+// Throws when the Keymaster reports that a vault write was not accepted.
+const accepted = (done: boolean, what: string): void => {
+    if (!done) {
+        throw new Error(`the node did not accept ${what}`);
+    }
+};
+
 // The vaults of every user, with each user's reads of a vault and writes made
 // one at a time, so that two browsers of one user do not undo each other.
 //
@@ -256,8 +263,8 @@ export class FeedStore {
     private async vault(user: string, item: string, contents: unknown): Promise<string> {
         const did = await this.keymaster.createVault({ registry: this.registry });
 
-        await this.keymaster.addVaultMember(did, user);
-        await this.keymaster.addVaultItem(did, item, json(contents));
+        accepted(await this.keymaster.addVaultMember(did, user), 'the vault member');
+        accepted(await this.keymaster.addVaultItem(did, item, json(contents)), `the vault item ${item}`);
 
         return did;
     }
@@ -286,7 +293,7 @@ export class FeedStore {
             settings = settingsFrom(undefined);
             vault = await this.vault(user, 'settings', settings);
             // Named last, so that a vault left unfinished by a failure is never found.
-            await this.keymaster.addAlias(alias, vault);
+            accepted(await this.keymaster.addAlias(alias, vault), 'the settings alias');
         }
         else {
             return undefined;
@@ -302,7 +309,7 @@ export class FeedStore {
     // Writes a user's settings. Called inside `serial`.
     private async save(user: string, vault: string, settings: Settings): Promise<void> {
         this.settings.delete(user);
-        await this.keymaster.addVaultItem(vault, 'settings', json(settings));
+        accepted(await this.keymaster.addVaultItem(vault, 'settings', json(settings)), 'the settings');
         this.settings.set(user, { vault, settings });
     }
 
@@ -345,8 +352,10 @@ export class FeedStore {
             const { settings } = loaded;
             const feeds = [];
 
+            // A feed whose document cannot be read is listed with none, so
+            // that it does not hide the others.
             for (const did of settings.feeds) {
-                feeds.push({ did, feed: await this.document(did) ?? null });
+                feeds.push({ did, feed: await this.document(did).catch(() => undefined) ?? null });
             }
 
             return { feeds, current: settings.current ?? null };
@@ -374,8 +383,10 @@ export class FeedStore {
                 return false;
             }
 
-            await this.keymaster.addVaultItem(did, 'feed', json(doc));
+            // Dropped first: a write that fails may still have been stored, so
+            // the next read loads what the vault holds.
             this.documents.delete(did);
+            accepted(await this.keymaster.addVaultItem(did, 'feed', json(doc)), 'the feed');
 
             return true;
         });
@@ -399,8 +410,9 @@ export class FeedStore {
             await this.save(user, loaded.vault, { ...loaded.settings, feeds, current: loaded.settings.current === did ? feeds[0] : loaded.settings.current });
             this.documents.delete(did);
             // The feed is already gone from the user's settings, which is what
-            // makes it theirs. A vault that could not be revoked is still
-            // readable only by the service and the user.
+            // makes it theirs, so a revocation that fails or is refused does not
+            // fail the delete. A vault that was not revoked is still readable
+            // only by the service and the user.
             await this.keymaster.revokeDID(did).catch(() => false);
 
             return 'deleted';

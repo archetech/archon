@@ -11,6 +11,7 @@ import { MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeple
 import { IndexerClient, MemeplexClient } from '@didcid/memeplex/client';
 import { createMemepoolApp } from '../../services/memepool/src/api.ts';
 import { SEEN_LIMIT, settingsAlias } from '../../services/memepool/src/feeds.ts';
+import type { FeedKeymaster } from '../../services/memepool/src/feeds.ts';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
 
@@ -62,7 +63,7 @@ async function keymasterFor(name: string, registry = 'hyperswarm', wallet = new 
 }
 
 // The service as the service starts it, with its key in `keymaster`.
-function serviceApp(keymaster: Keymaster) {
+function serviceApp(keymaster: Keymaster, vaults: FeedKeymaster = keymaster) {
     return createMemepoolApp({
         client: new MemeplexClient({ keymaster, gatekeeper, identity: 'memepool' }),
         keymaster,
@@ -70,8 +71,22 @@ function serviceApp(keymaster: Keymaster) {
         version: { version: 'test', commit: 'test' },
         registries: [REGISTRY],
         blocked: did => blockedDids.has(did),
-        feeds: { keymaster, indexer: new IndexerClient(indexerURL, undefined, { post: true }) },
+        feeds: { keymaster: vaults, indexer: new IndexerClient(indexerURL, undefined, { post: true }) },
     });
+}
+
+// The service's Keymaster for vaults, with some of its methods replaced.
+function vaultsWith(changed: Partial<FeedKeymaster>): FeedKeymaster {
+    return {
+        createVault: options => service.createVault(options),
+        addVaultMember: (vault, member) => service.addVaultMember(vault, member),
+        addVaultItem: (vault, name, buffer) => service.addVaultItem(vault, name, buffer),
+        getVaultItem: (vault, name) => service.getVaultItem(vault, name),
+        revokeDID: did => service.revokeDID(did),
+        getAlias: alias => service.getAlias(alias),
+        addAlias: (alias, did) => service.addAlias(alias, did),
+        ...changed,
+    };
 }
 
 async function signIn(wallet: Keymaster, to = app) {
@@ -326,6 +341,86 @@ describe('a user\'s feeds', () => {
         }
         expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
         expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+    }, 120_000);
+});
+
+describe('a vault write that fails', () => {
+    it('fails a request whose vault write the node did not accept, and keeps showing what is stored', async () => {
+        let refuse = false;
+        const failing = serviceApp(service, vaultsWith({
+            addVaultItem: async (vault, name, buffer) => (refuse ? false : service.addVaultItem(vault, name, buffer)),
+        }));
+        const agent = await signIn(alice, failing);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const other = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Quiet' }))).body.did;
+        const before = (await agent.get('/api/v1/feeds')).body;
+
+        refuse = true;
+        for (const answer of [
+            await agent.post('/api/v1/feeds').send(feedOf([])),
+            await agent.put(`/api/v1/feeds/${home}`).send(feedOf([], { title: 'Nobody' })),
+            await agent.put('/api/v1/settings/current').send({ feed: other }),
+            await agent.delete(`/api/v1/feeds/${other}`),
+            await agent.post('/api/v1/settings/seen').send({ timeline: { seen: [[bobDid, '2026-11-02T00:00:00.000Z']] } }),
+        ]) {
+            expect([answer.status, answer.body]).toStrictEqual([502, { error: 'the node did not answer' }]);
+        }
+
+        // Neither this instance nor another one with the same wallet shows any of those changes.
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual(before);
+        expect((await agent.get('/api/v1/settings/seen')).body).toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [] } });
+        expect((await service.resolveDID(other)).didDocumentMetadata?.deactivated).toBeFalsy();
+        expect((await (await signIn(alice, serviceApp(service))).get('/api/v1/feeds')).body).toStrictEqual(before);
+    }, 120_000);
+
+    it('fails creating a settings vault whose member or alias the node did not accept, and names no vault', async () => {
+        for (const changed of [{ addVaultMember: async () => false }, { addAlias: async () => false }]) {
+            const agent = await signIn(alice, serviceApp(service, vaultsWith(changed)));
+
+            expect((await agent.get('/api/v1/feeds')).status).toBe(502);
+            expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+        }
+    }, 120_000);
+
+    it('reads the stored document after a feed write that failed once the node had taken it', async () => {
+        let lose = false;
+        const losing = serviceApp(service, vaultsWith({
+            addVaultItem: async (vault, name, buffer) => {
+                const done = await service.addVaultItem(vault, name, buffer);
+
+                if (lose) {
+                    throw new Error('the response was lost');
+                }
+                return done;
+            },
+        }));
+        const agent = await signIn(alice, losing);
+        const { did } = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
+
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([{ did, feed: feedOf([bobDid]) }]);
+
+        lose = true;
+        expect((await agent.put(`/api/v1/feeds/${did}`).send(feedOf([], { title: 'Nobody' }))).status).toBe(502);
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([{ did, feed: feedOf([], { title: 'Nobody' }) }]);
+    }, 120_000);
+
+    it('lists a feed whose document cannot be read with none, and the user\'s other feeds as they are', async () => {
+        const agent = await signIn(alice);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const broken = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Broken' }))).body.did;
+        const elsewhere = await signIn(alice, serviceApp(service, vaultsWith({
+            getVaultItem: async (vault, name) => {
+                if (vault === broken) {
+                    throw new Error('the content cannot be fetched');
+                }
+                return service.getVaultItem(vault, name);
+            },
+        })));
+
+        expect((await elsewhere.get('/api/v1/feeds')).body).toStrictEqual({
+            feeds: [{ did: home, feed: feedOf([bobDid]) }, { did: broken, feed: null }],
+            current: home,
+        });
     }, 120_000);
 });
 
