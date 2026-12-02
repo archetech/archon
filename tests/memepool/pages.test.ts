@@ -439,6 +439,26 @@ describe('the notifications page', () => {
     });
 });
 
+describe('the page of a user\'s feed', () => {
+    it('is served with a title and description that say nothing about the feed, and nothing under it is a page', async () => {
+        const answer = await request(app({ publicURL: 'https://node.example/memepool', previews })).get('/feeds/did:cid:bagaaierafeed');
+
+        expect(answer.status).toBe(200);
+        expect(answer.headers['content-type']).toContain('text/html');
+        expect(answer.text).toContain('<title>Feed</title>');
+        expect(tag(answer.text, 'og:title')).toBe('Feed');
+        expect(tag(answer.text, 'description')).toBe('Who a feed follows, whose labels it uses, and which labels hide a post.');
+        expect(tag(answer.text, 'og:url')).toBe('https://node.example/memepool/feeds/did:cid:bagaaierafeed');
+        expect(answer.text).toContain('src="../assets/index-abc.js"');
+        expect(answer.text).toContain('href="../assets/index-abc.css"');
+        // A feed is private: nothing is read to describe it.
+        expect(asked).toStrictEqual([]);
+        expect((await request(app()).get('/feeds/did:cid:bagaaierafeed/')).status).toBe(404);
+        expect((await request(app()).get('/feeds/did:cid:bagaaierafeed/more')).status).toBe(404);
+        expect((await request(app()).get('/feeds')).status).toBe(404);
+    });
+});
+
 describe('the web wallet a page names', () => {
     const WALLET = 'https://wallet.example/open?from=memepool&say="hi"';
 
