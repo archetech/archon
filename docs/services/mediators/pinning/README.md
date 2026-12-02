@@ -41,9 +41,15 @@ each tick:
    - If the state already has a provider `requestid` for this
      fingerprint (status `queued` or `pinning`), poll
      `GET ${apiUrl}/pins/<requestid>` for the latest status. If the
-     provider refuses that request (a 4xx response, for example because
-     it no longer has the request), the stored `requestid` is dropped
-     and the pin is submitted again in the same tick.
+     provider refuses that request (a 4xx response other than 429, for
+     example because it no longer has the request), the stored
+     `requestid` is dropped and the pin is submitted again in the same
+     tick.
+   - If the provider refuses the submission, look for its own pin of
+     that CID (`GET ${apiUrl}/pins?cid=<cid>`) and, if there is one,
+     adopt its `requestid` and status. A provider can replace one
+     request with another, after which the first `requestid` is unknown
+     and a new pin of the same CID is refused as a duplicate.
    - Otherwise pin the operation: compute its IPFS CID
      (`gatekeeper.addJSON(canonicalize(operation))`) and call
      `POST ${apiUrl}/pins` with the PSA payload (§2.2).
@@ -51,11 +57,11 @@ each tick:
      `failed`) in the local state and, if `pinned`, mark the operation
      as completed.
    - On a `failed` status, or when the provider refuses the operation
-     (a 4xx response), leave that operation queued and **go on to the
-     next one**. One operation the provider will not take does not hold
+     (a 4xx response other than 429), leave that operation queued and
+     **go on to the next one**. One operation the provider will not take does not hold
      up the rest.
-   - On any other error (the provider did not answer, or answered with
-     a 5xx), **stop processing further operations** and leave the rest
+   - On any other error (the provider did not answer, answered with a 5xx,
+     or is rate limiting with a 429), **stop processing further operations** and leave the rest
      queued for the next tick.
 3. `gatekeeper.clearQueue('pin', completed)` — remove the completed
    operations from the queue.

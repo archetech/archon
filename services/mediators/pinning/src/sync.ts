@@ -34,11 +34,12 @@ export async function operationCid(gatekeeper: PinningGatekeeper, cipher: Cipher
 
 // Whether the provider answered and refused the request (a 4xx response), as
 // opposed to not answering or failing itself. A refusal is about one request,
-// so the rest of the queue is still worth trying.
+// so the rest of the queue is still worth trying. Rate limiting (429) is not a
+// refusal: it applies to every request, so the run stops.
 function refusedByProvider(error: any): boolean {
     const status = error?.response?.status;
 
-    return typeof status === 'number' && status >= 400 && status < 500;
+    return typeof status === 'number' && status >= 400 && status < 500 && status !== 429;
 }
 
 function pinName(fingerprint: string): string {
@@ -92,15 +93,30 @@ export async function processPinningQueue(
                 }
             }
 
-            status ??= await provider.pin({
-                cid,
-                name: pinName(fingerprint),
-                origins,
-                meta: {
-                    archonFingerprint: fingerprint,
-                    archonCid: cid,
-                },
-            });
+            if (!status) {
+                try {
+                    status = await provider.pin({
+                        cid,
+                        name: pinName(fingerprint),
+                        origins,
+                        meta: {
+                            archonFingerprint: fingerprint,
+                            archonCid: cid,
+                        },
+                    });
+                } catch (error: any) {
+                    if (!refusedByProvider(error)) {
+                        throw error;
+                    }
+                    // A provider refuses a second pin of a CID it already has.
+                    // Its own record of that pin is used in place of a new one.
+                    const found = await provider.find(cid);
+                    if (!found) {
+                        throw error;
+                    }
+                    status = found;
+                }
+            }
 
             if (requestid) {
                 await store.recordStatus(fingerprint, status.status, status.response);

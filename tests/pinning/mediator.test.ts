@@ -67,6 +67,13 @@ class FakeProvider {
     async getStatus(requestid: string): Promise<any> {
         return this.statuses.get(requestid) || { requestid, status: 'pinning', response: { status: 'pinning' } };
     }
+
+    // The provider's own record of a pin of a CID, where it has one.
+    found = new Map<string, any>();
+
+    async find(cid: string): Promise<any> {
+        return this.found.get(cid);
+    }
 }
 
 async function withStore(fn: (store: JsonPinStore) => Promise<void>): Promise<void> {
@@ -304,6 +311,49 @@ describe('pinning mediator queue processing', () => {
             expect(provider.pins).toBe(2);
             expect(gatekeeper.cleared).toHaveLength(1);
             expect(store.get(fingerprintOperation(new CipherNode(), op('one')))).toMatchObject({ status: 'pinned', requestid: 'request-2' });
+        });
+    });
+
+    it('adopts the provider\'s own pin of a CID when it replaced the request and refuses a new pin', async () => {
+        await withStore(async store => {
+            const gatekeeper = new FakeGatekeeper([op('one')]);
+            const provider = new FakeProvider();
+            provider.pin = async () => {
+                provider.pins += 1;
+                if (provider.pins > 1) {
+                    throw answered(400, 'Object already pinned to pinata. Please remove or replace existing pin object.');
+                }
+                return { requestid: 'request-1', status: 'pinning', response: { status: 'pinning' } };
+            };
+            await run(gatekeeper, store, provider);
+
+            const record = store.get(fingerprintOperation(new CipherNode(), op('one')))!;
+            provider.getStatus = async () => { throw answered(404, 'Your account does not currently have any record associated with this ID'); };
+            provider.found.set(record.cid, { requestid: 'replacement', status: 'pinned', response: { status: 'pinned' } });
+            const result = await run(gatekeeper, store, provider);
+
+            expect(result).toMatchObject({ pinned: 1, failed: 0 });
+            expect(gatekeeper.cleared).toHaveLength(1);
+            expect(store.get(record.fingerprint)).toMatchObject({ status: 'pinned', requestid: 'replacement' });
+        });
+    });
+
+    it('stops the run and keeps the request when the provider is rate limiting', async () => {
+        await withStore(async store => {
+            const gatekeeper = new FakeGatekeeper([op('one'), op('two')]);
+            const provider = new FakeProvider();
+            provider.pin = async () => {
+                provider.pins += 1;
+                return { requestid: `request-${provider.pins}`, status: 'pinning', response: { status: 'pinning' } };
+            };
+            await run(gatekeeper, store, provider);
+
+            provider.getStatus = async () => { throw answered(429, 'Too many requests'); };
+            const result = await run(gatekeeper, store, provider);
+
+            expect(result).toMatchObject({ pinned: 0, failed: 1 });
+            expect(provider.pins).toBe(2);
+            expect(store.get(fingerprintOperation(new CipherNode(), op('one')))).toMatchObject({ requestid: 'request-1' });
         });
     });
 
