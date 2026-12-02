@@ -3629,6 +3629,12 @@ function mergeSeen(current: Seen, added: Seen): Seen {
     return cutoff === undefined ? { seen: kept } : { seen: kept, cutoff };
 }
 
+// Two batches of seen state taken together.
+const joinSeen = (one: Partial<SeenState>, other: Partial<SeenState>): Partial<SeenState> => ({
+    ...(one.notifications || other.notifications ? { notifications: mergeSeen(one.notifications ?? { seen: [] }, other.notifications ?? { seen: [] }) } : {}),
+    ...(one.timeline || other.timeline ? { timeline: mergeSeen(one.timeline ?? { seen: [] }, other.timeline ?? { seen: [] }) } : {}),
+});
+
 // Adds entries to the seen state, by the block time each was created at.
 const addSeen = (current: Seen, entries: Publication[]): Seen =>
     mergeSeen(current, { seen: entries.filter(each => each.did).map(each => [each.did!, createdAt(each)]) });
@@ -3880,26 +3886,32 @@ function useSeen(api: Api, kept: SeenState | undefined, reader: string) {
         }
     }, []);
 
+    // The batches sent and not yet answered. One is dropped only when the
+    // service has answered it, so a send as the page closes includes them:
+    // a request still running then may be cancelled. Sending a batch twice
+    // changes nothing, since the service merges what it is sent.
+    const inFlight = useRef(new Map<Partial<SeenState>, Promise<void>>());
+
     const send = useCallback((leaving = false) => {
         clearTimeout(timer.current);
         timer.current = undefined;
 
-        const added = unsent.current;
+        const added = leaving ? [...inFlight.current.keys()].reduce(joinSeen, unsent.current) : unsent.current;
 
         if (!added.notifications && !added.timeline) {
-            return Promise.resolve();
+            return Promise.all(inFlight.current.values()).then(() => undefined);
         }
         unsent.current = {};
 
-        return api.addSeen(added, leaving).then(take, () => {
+        const sent = api.addSeen(added, leaving).then(take, () => {
             // Sent again with what is added next.
-            const later = unsent.current;
+            unsent.current = joinSeen(added, unsent.current);
+        }).finally(() => inFlight.current.delete(added));
 
-            unsent.current = {
-                ...(added.notifications || later.notifications ? { notifications: mergeSeen(added.notifications ?? { seen: [] }, later.notifications ?? { seen: [] }) } : {}),
-                ...(added.timeline || later.timeline ? { timeline: mergeSeen(added.timeline ?? { seen: [] }, later.timeline ?? { seen: [] }) } : {}),
-            };
-        });
+        inFlight.current.set(added, sent);
+
+        // Waits for every batch sent so far.
+        return Promise.all(inFlight.current.values()).then(() => undefined);
     }, [api, take]);
 
     const queue = useCallback((list: keyof SeenState, entries: Publication[]) => {
@@ -4220,9 +4232,17 @@ function Notifications({ api, me, seen, onShown, onBack }: {
     );
 }
 
-// The user's feeds as the page shows them, and the ways to change them. Each
-// change is shown at once and written to the service in the background. The
-// writes are made one at a time, in the order the user made them.
+// The user's feeds as the page shows them, and the ways to change them.
+//
+// Two rules keep what is shown in step with the service:
+// - Everything that talks to the service runs in one queue, one at a time:
+//   each write, each listing, and each read of a feed's document (`readFeed`
+//   is the only reader). So no answer is applied after a later write's.
+// - An edit, a choice of feed and a delete are shown at once, as an overlay
+//   applied to whatever the service last gave, until their write finishes.
+//   A write that succeeds applies its result to the latest state the service
+//   gave. A new feed is shown once the service has made it, since only then
+//   has it a DID.
 //
 // A change to a feed's document is a function applied to the document, not
 // the document itself. It is written as applied to the version the service
@@ -4255,79 +4275,76 @@ interface FeedControl {
 }
 
 type Change = (doc: FeedDocument) => FeedDocument;
+// An action of the user's as it changes the feeds shown.
+type Overlay = (feeds: Feeds) => Feeds;
 
 function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
-    // The feeds as the service last had them, and the current one as the page shows it.
-    const [feeds, setFeeds] = useState<Feeds>(kept ?? { feeds: [], current: null });
-    const latest = useRef(feeds);
-    // The changes to each feed's document not yet written, in order.
-    const unwritten = useRef(new Map<string, Change[]>());
-    const [, setUnwritten] = useState(0);
+    // The feeds as the service last gave them. Only work run in `queue`
+    // changes it, so an answer from the service is never applied after a
+    // later write's.
+    const latest = useRef<Feeds>(kept ?? { feeds: [], current: null });
+    // The user's actions that are shown before the service has them, in the
+    // order they were taken. Each is applied again to whatever the service
+    // gives until its write has finished.
+    const pendings = useRef<Overlay[]>([]);
+    const [, setShown] = useState(0);
     const [revision, setRevision] = useState(0);
     const [error, setError] = useState('');
     const queue = useRef<Promise<void>>(Promise.resolve());
 
+    const rerender = useCallback(() => setShown(count => count + 1), []);
+    // What the page shows: the service's feeds with the pending actions applied.
+    const view = useCallback(() => pendings.current.reduce((now, overlay) => overlay(now), latest.current), []);
     const show = useCallback((next: Feeds) => {
         latest.current = next;
-        setFeeds(next);
-    }, []);
+        rerender();
+    }, [rerender]);
     const stored = useCallback((did: string, feed: FeedDocument | null | undefined, version: string | null) => {
         const now = latest.current;
 
         show({ ...now, feeds: now.feeds.map(each => (each.did === did ? { did, title: feed?.title ?? each.title, version, feed } : each)) });
     }, [show]);
-    // The feeds whose documents are being read.
-    const loading = useRef(new Set<string>());
-    // The feed chosen here whose choice the service has not been told of yet.
-    const chosen = useRef<string | null>(null);
-    const load = useCallback((did: string) => {
-        if (loading.current.has(did) || latest.current.feeds.find(each => each.did === did)?.feed !== undefined) {
+    // Shows an action until `done` settles.
+    const pending = useCallback(<T,>(overlay: Overlay, done: Promise<T>) => {
+        pendings.current = [...pendings.current, overlay];
+        rerender();
+        done.finally(() => {
+            pendings.current = pendings.current.filter(each => each !== overlay);
+            rerender();
+        });
+
+        return done;
+    }, [rerender]);
+
+    // Reads a feed's document where it is not held, or could not be read
+    // before. Run only in `queue`.
+    const readFeed = useCallback(async (did: string) => {
+        const at = latest.current.feeds.find(each => each.did === did);
+
+        if (!at || at.feed) {
             return;
         }
-        loading.current.add(did);
-        api.feed(did).then(
-            at => stored(did, at.feed, at.version),
-            () => {
-                const now = latest.current;
+        try {
+            const read = await api.feed(did);
 
-                show({ ...now, feeds: now.feeds.map(each => (each.did === did ? { ...each, feed: null } : each)) });
-            },
-        ).finally(() => loading.current.delete(did));
-    }, [api, show, stored]);
+            stored(did, read.feed, read.version);
+        }
+        catch {
+            stored(did, null, at.version);
+        }
+    }, [api, stored]);
 
     // Lists the feeds again. A document whose version is unchanged is kept;
-    // the current feed's is read again where it changed.
+    // the current feed's is read again where it changed. Run only in `queue`.
     const relist = useCallback(async () => {
-        const next = heldFrom(await api.feeds(), latest.current.feeds);
+        show(heldFrom(await api.feeds(), latest.current.feeds));
 
-        // A feed chosen here and not yet written stays current.
-        if (chosen.current && next.feeds.some(each => each.did === chosen.current)) {
-            next.current = chosen.current;
+        const current = view().current;
+
+        if (current) {
+            await readFeed(current);
         }
-        const current = next.feeds.find(each => each.did === next.current);
-
-        show(next);
-        if (current && current.feed === undefined && current.version !== null) {
-            const read = await api.feed(current.did).catch(() => undefined);
-
-            if (read) {
-                stored(current.did, read.feed, read.version);
-            }
-        }
-    }, [api, show, stored]);
-
-    // The current feed's document is read whenever it is not held.
-    const currentFeed = feeds.feeds.find(each => each.did === feeds.current);
-
-    useEffect(() => {
-        if (currentFeed && currentFeed.feed === undefined) {
-            load(currentFeed.did);
-        }
-    }, [currentFeed, load]);
-    const pending = useCallback((did: string, changing: (all: Change[]) => Change[]) => {
-        unwritten.current.set(did, changing(unwritten.current.get(did) ?? []));
-        setUnwritten(count => count + 1);
-    }, []);
+    }, [api, show, view, readFeed]);
 
     const write = useCallback(<T,>(work: () => Promise<T>, reread: boolean): Promise<T | undefined> => {
         const run = queue.current.then(work);
@@ -4350,7 +4367,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
                     return;
                 }
                 // A document whose version is unchanged is kept; another is
-                // read again before the next write is taken.
+                // read again before the next work is taken.
                 try {
                     await relist();
                 }
@@ -4364,23 +4381,45 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         return run.catch(() => undefined);
     }, [relist]);
 
-    const change = useCallback((did: string, changing: Change) => {
-        if (!latest.current.feeds.find(each => each.did === did)?.feed) {
+    // The one way a feed's document is read: in `queue`, once at a time.
+    const loading = useRef(new Set<string>());
+    const load = useCallback((did: string) => {
+        if (loading.current.has(did)) {
             return;
         }
-        pending(did, all => [...all, changing]);
+        loading.current.add(did);
         write(async () => {
-            let at = latest.current.feeds.find(each => each.did === did);
+            await readFeed(did);
 
+            return false;
+        }, false).finally(() => loading.current.delete(did));
+    }, [readFeed, write]);
+
+    const shown = view();
+    // The current feed's document is read whenever it is not held.
+    const currentFeed = shown.feeds.find(each => each.did === shown.current);
+
+    useEffect(() => {
+        if (currentFeed && currentFeed.feed === undefined) {
+            load(currentFeed.did);
+        }
+    }, [currentFeed, load]);
+
+    const change = useCallback((did: string, changing: Change) => {
+        if (!view().feeds.find(each => each.did === did)?.feed) {
+            return;
+        }
+        pending(now => ({ ...now, feeds: now.feeds.map(each => (each.did === did && each.feed ? { ...each, feed: changing(each.feed) } : each)) }), write(async () => {
             // A document dropped since the change was made is read again first.
-            if (at && !at.feed) {
-                const read = await api.feed(did);
+            await readFeed(did);
 
-                stored(did, read.feed, read.version);
-                at = latest.current.feeds.find(each => each.did === did);
-            }
-            if (!at?.feed) {
+            const at = latest.current.feeds.find(each => each.did === did);
+
+            if (!at) {
                 throw new Error('the feed is no longer yours');
+            }
+            if (!at.feed) {
+                throw new Error('the feed could not be read');
             }
 
             let next = changing(at.feed);
@@ -4417,24 +4456,26 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
             stored(did, next, version);
 
             return true;
-        }, false).finally(() => pending(did, all => all.slice(1)));
-    }, [api, pending, stored, write]);
+        }, false));
+    }, [api, pending, readFeed, stored, view, write]);
 
+    // Shown current at once; made current in what the service gave when the service has it.
     const choose = useCallback((did: string) => {
-        const now = latest.current;
+        const now = view();
 
         if (now.current === did || !now.feeds.some(each => each.did === did)) {
             return;
         }
-        chosen.current = did;
-        show({ ...now, current: did });
-        write(() => api.chooseFeed(did), false).finally(() => {
-            if (chosen.current === did) {
-                chosen.current = null;
-            }
-        });
-    }, [api, show, write]);
 
+        const chosen = (state: Feeds): Feeds => (state.feeds.some(each => each.did === did) ? { ...state, current: did } : state);
+
+        pending(chosen, write(async () => {
+            await api.chooseFeed(did);
+            show(chosen(latest.current));
+        }, false));
+    }, [api, pending, show, view, write]);
+
+    // A new feed is shown once the service has made it, since only then has it a DID.
     const create = useCallback((doc: FeedDocument) => write(async () => {
         const { did, version } = await api.createFeed(doc);
         const now = latest.current;
@@ -4444,7 +4485,6 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         return did;
     }, false), [api, show, write]);
 
-    // The last feed is not deleted. Where the current feed is, the first left becomes current, as at the service.
     // Takes up what another browser changed: the list, the current feed and
     // its document. It waits for the changes this page has queued.
     const refresh = useCallback(() => {
@@ -4457,28 +4497,33 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
 
     const flush = useCallback(() => queue.current, []);
 
+    // The last feed is not deleted. Where the current feed is, the first left
+    // becomes current, as at the service.
     const remove = useCallback((did: string) => {
-        const now = latest.current;
-        const left = now.feeds.filter(each => each.did !== did);
+        const now = view();
 
-        if (left.length === now.feeds.length || left.length === 0) {
+        if (!now.feeds.some(each => each.did === did) || now.feeds.length === 1) {
             return;
         }
-        show({ feeds: left, current: now.current === did ? left[0].did : now.current });
-        write(() => api.deleteFeed(did), false);
-    }, [api, show, write]);
 
-    // What is shown: each feed as the service has it, with the changes not yet written applied.
-    const list = feeds.feeds.map(each => {
-        const changes = unwritten.current.get(each.did) ?? [];
+        const removed = (state: Feeds): Feeds => {
+            const left = state.feeds.filter(each => each.did !== did);
 
-        return each.feed && changes.length > 0 ? { ...each, feed: changes.reduce((doc, changing) => changing(doc), each.feed) } : each;
-    });
+            return left.length === state.feeds.length || left.length === 0
+                ? state
+                : { feeds: left, current: state.current === did ? left[0].did : state.current };
+        };
+
+        pending(removed, write(async () => {
+            await api.deleteFeed(did);
+            show(removed(latest.current));
+        }, false));
+    }, [api, pending, show, view, write]);
 
     return {
-        list,
-        current: feeds.current,
-        doc: list.find(each => each.did === feeds.current)?.feed ?? undefined,
+        list: shown.feeds,
+        current: shown.current,
+        doc: currentFeed?.feed ?? undefined,
         revision,
         error,
         change,

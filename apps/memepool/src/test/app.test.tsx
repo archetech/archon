@@ -9675,4 +9675,90 @@ describe('feeds', () => {
         expect(vi.mocked(api.saveFeed).mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(api.logout).mock.invocationCallOrder[0]);
         expect(state.feeds[0].feed).toStrictEqual(homeOf([BOB], { labellers: [BOB] }));
     });
+
+    it('keeps an edit when a slower read of the feed it was made from comes back after it', async () => {
+        const { api, state } = keeping([[HOME, homeOf()]]);
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        expect(await screen.findByRole('button', { name: 'Follow' })).toBeTruthy();
+        // Another browser follows Carol; each read of the feed now waits to be answered.
+        state.feeds = [{ did: HOME, feed: homeOf([CAROL]), version: 'v5' }];
+        const answers: (() => void)[] = [];
+        vi.mocked(api.feed).mockImplementation(async () => {
+            const read = { feed: state.feeds[0].feed!, version: state.feeds[0].version! };
+
+            await new Promise<void>(resolve => { answers.push(resolve); });
+
+            return read;
+        });
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        await waitFor(() => expect(answers.length).toBeGreaterThan(0));
+        await act(async () => { answers.shift()!(); });
+
+        await user.click(await screen.findByRole('button', { name: 'Follow' }));
+        await waitFor(() => expect(state.feeds[0].feed!.follows).toStrictEqual([CAROL, BOB]));
+        // Any other read of the old version comes back now.
+        await act(async () => { answers.splice(0).forEach(answer => answer()); });
+        await act(async () => { await new Promise(wait => setTimeout(wait, 20)); });
+
+        expect(screen.getByRole('button', { name: 'Unfollow' })).toBeTruthy();
+    });
+
+    it('does not bring back a feed deleted while the feeds were being read again', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])], [WORK, homeOf([CAROL], { title: 'Work' })]]);
+        window.history.replaceState(null, '', `/feeds/${HOME}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: 'Home' });
+        await screen.findByRole('button', { name: 'Delete' });
+        // A refresh starts, and its answer, from before the delete, arrives after it.
+        let answer!: () => void;
+        vi.mocked(api.feeds).mockImplementationOnce(async () => {
+            const listed = { feeds: state.feeds.map(each => ({ did: each.did, title: each.feed!.title, version: each.version! })), current: HOME };
+
+            await new Promise<void>(resolve => { answer = resolve; });
+
+            return listed;
+        });
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        await waitFor(() => expect(answer).toBeDefined());
+        await user.click(screen.getByRole('button', { name: 'Delete' }));
+        await user.click(screen.getByRole('button', { name: 'Delete feed' }));
+        await act(async () => { answer(); });
+
+        await waitFor(() => expect(api.deleteFeed).toHaveBeenCalledWith(HOME));
+        await act(async () => { await new Promise(wait => setTimeout(wait, 20)); });
+        expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Work']);
+        expect((await switcher()).value).toBe(WORK);
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+    });
+
+    it('sends a batch of seen state still being sent again when the page closes', async () => {
+        const timers = vi.spyOn(globalThis, 'setTimeout');
+        const { api } = keeping([[HOME, homeOf([BOB])]]);
+
+        try {
+            render(<App api={api} />);
+            expect(await screen.findByText('From Bob.')).toBeTruthy();
+
+            // The batch is sent, and its request has no answer yet.
+            vi.mocked(api.addSeen).mockImplementationOnce(() => new Promise(() => undefined));
+            const write = timers.mock.calls.filter(([, ms]) => ms === SEEN_WRITE_MS).pop()![0] as () => unknown;
+            act(() => { write(); });
+            expect(api.addSeen).toHaveBeenCalledTimes(1);
+
+            fireEvent(window, new Event('pagehide'));
+            expect(api.addSeen).toHaveBeenCalledTimes(2);
+            const [sent, leaving] = vi.mocked(api.addSeen).mock.calls[1];
+            expect(leaving).toBe(true);
+            expect(sent.timeline!.seen.map(([did]) => did)).toStrictEqual(['did:cid:b1', 'did:cid:a1']);
+        }
+        finally {
+            timers.mockRestore();
+        }
+    });
 });
