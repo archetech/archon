@@ -57,7 +57,8 @@ All routes are under `/api/v1`. Those after the sign-in routes need a session.
 | `POST /files?kind=pdf\|source` | Stores a paper's PDF or its source, sent as `application/octet-stream`, 10 MB at most, and returns the reference `{ cid, type, bytes }` that a paper of the user's may carry within the hour. What it is comes from its bytes: a PDF, a gzip archive, or LaTeX as text. Counted with the user's images in the hour |
 | `GET /images/:did?versionId=` | An image asset at a version, as the image it is, for text that embeds it; 404 for anything else |
 | `GET /avatars/:did` | An identity's avatar, as the image it is, or 404 when it has none the service serves |
-| `GET /feeds` | The user's feeds, as `{ feeds: [{ did, feed, version }], current }`, where `feed` is the feed document and `version` its version (both `null` if it cannot be read), and `current` the DID of the current feed or `null`. Creates the user's settings vault on first use |
+| `GET /feeds` | The user's feeds, as `{ feeds: [{ did, title, version }], current }`: each feed's title and version, without its document (both `null` if the document cannot be read), and `current`, the DID of the current feed or `null`. Creates the user's settings vault on first use |
+| `GET /feeds/:did` | One of the user's feeds, as `{ feed, version }`. `404` when the DID is not one of the user's feeds, and `502` when its document cannot be read |
 | `POST /feeds` | Creates a feed from a feed document, sent as the body, and returns `{ did, version }`. A user's first feed becomes current |
 | `PUT /feeds/:did` | Replaces one of the user's feeds. The body is `{ version, feed }`: the version the new document was made from and the document. Returns `{ version }`, the new version. `409` with `{ error, feed, version }`, the feed as it is now, when the feed is no longer at that version, and nothing is changed; `400` without a `version` |
 | `DELETE /feeds/:did` | Deletes one of the user's feeds and revokes its vault. `409` for the user's last feed. When the current feed is deleted, the first remaining feed becomes current |
@@ -234,7 +235,7 @@ the same in every browser the user signs in from.
   unchanged. A DID that is not one of the user's feeds gets `404` whether or not
   it is someone else's feed.
 - **Every feed has a version**: the SHA-256 of its stored document, in
-  base64url. `GET /feeds`, `POST /feeds` and `PUT /feeds/:did` give it, and a
+  base64url. `GET /feeds`, `GET /feeds/:did`, `POST /feeds` and `PUT /feeds/:did` give it, and a
   `PUT` must name the version it was made from. A `PUT` from any other version
   is refused with `409` and the feed as it is now, so a browser holding an
   older copy cannot silently undo a change made in another. The page applies
@@ -244,7 +245,9 @@ the same in every browser the user signs in from.
   and a document over 1 MB is not cached. These bound the service's memory, not
   what a user may store: a document that is not cached is read from its vault
   each time. A feed's cached document is dropped when the service writes that
-  feed.
+  feed. `GET /feeds` lists titles and versions, reading the documents one at a
+  time, so a listing holds at most one document in memory; a page reads a
+  document with `GET /feeds/:did`.
 
 Publishing a feed, and feeds that include other feeds, are not built yet.
 
