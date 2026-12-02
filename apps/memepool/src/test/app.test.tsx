@@ -9597,4 +9597,82 @@ describe('feeds', () => {
         expect(screen.getByText('From Bob.')).toBeTruthy();
         expect(window.location.pathname).toBe('/p/did:cid:b1');
     });
+
+    it('keeps a feed chosen while the feeds are being read again', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])], [WORK, homeOf([CAROL], { title: 'Work' })]]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        // A refresh starts, and its answer, from before the choice, arrives after it.
+        let answer!: () => void;
+        vi.mocked(api.feeds).mockImplementationOnce(async () => {
+            const listed = { feeds: state.feeds.map(each => ({ did: each.did, title: each.feed!.title, version: each.version! })), current: HOME };
+
+            await new Promise<void>(resolve => { answer = resolve; });
+
+            return listed;
+        });
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        await waitFor(() => expect(answer).toBeDefined());
+        await user.selectOptions(await switcher(), WORK);
+        answer();
+
+        await waitFor(() => expect(api.chooseFeed).toHaveBeenCalledWith(WORK));
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+        expect((await switcher()).value).toBe(WORK);
+        expect(screen.queryByText('From Bob.')).toBeNull();
+    });
+
+    it('reads the timeline again when another browser changes the current feed', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(screen.queryByText('From Carol.')).toBeNull();
+        state.feeds = [{ did: HOME, feed: homeOf([BOB, CAROL]), version: 'v5' }];
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+    });
+
+    it('reads a feed\'s document again after a read of it failed', async () => {
+        const { api } = keeping([[HOME, homeOf()]]);
+        vi.mocked(api.feed).mockRejectedValueOnce(new ApiError(502, 'the feed could not be read'))
+            .mockRejectedValueOnce(new ApiError(502, 'the feed could not be read'));
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        await waitFor(() => expect(api.feed).toHaveBeenCalledTimes(2));
+        expect(screen.queryByRole('button', { name: 'Follow' })).toBeNull();
+
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+        expect(await screen.findByRole('button', { name: 'Follow' })).toBeTruthy();
+    });
+
+    it('writes the queued changes to a feed before signing out', async () => {
+        const { api, state } = keeping([[HOME, homeOf()]]);
+        let finish!: () => void;
+        vi.mocked(api.saveFeed).mockImplementationOnce(async (did, feed) => {
+            await new Promise<void>(resolve => { finish = resolve; });
+            state.feeds = [{ did, feed, version: 'v1' }];
+
+            return 'v1';
+        });
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        await user.click(await screen.findByRole('button', { name: 'Follow' }));
+        await user.click(screen.getByRole('button', { name: 'Use their labels' }));
+        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        finish();
+
+        await waitFor(() => expect(api.logout).toHaveBeenCalled());
+        expect(api.saveFeed).toHaveBeenCalledTimes(2);
+        expect(vi.mocked(api.saveFeed).mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(api.logout).mock.invocationCallOrder[0]);
+        expect(state.feeds[0].feed).toStrictEqual(homeOf([BOB], { labellers: [BOB] }));
+    });
 });

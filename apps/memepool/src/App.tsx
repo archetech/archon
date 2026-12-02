@@ -3799,7 +3799,8 @@ const heldFrom = (list: FeedList, held: HeldFeed[] = []): Feeds => ({
     feeds: list.feeds.map(each => {
         const known = held.find(one => one.did === each.did);
 
-        return known && known.version === each.version ? { ...each, feed: known.feed } : { ...each };
+        // A document that could not be read is read again.
+        return known && known.version === each.version && known.feed !== null ? { ...each, feed: known.feed } : { ...each };
     }),
 });
 
@@ -4231,8 +4232,10 @@ function Notifications({ api, me, seen, onShown, onBack }: {
 // the write fails some other way, the user is told, and the feed is shown as
 // the service has it.
 //
-// `revision` counts the writes of a feed's document the service has made,
-// so that what is read through the feed is read again after each.
+// `revision` counts the failed writes, after which the feeds are shown as the
+// service has them, so that what is read through a feed is read again. A
+// successful write, here or elsewhere, gives the feed a new version, which
+// does the same.
 interface FeedControl {
     list: Feeds['feeds'];
     current: string | null;
@@ -4247,6 +4250,8 @@ interface FeedControl {
     load: (did: string) => void;
     // Reads the list, the current feed and its document again.
     refresh: () => void;
+    // Waits for every write made so far.
+    flush: () => Promise<void>;
 }
 
 type Change = (doc: FeedDocument) => FeedDocument;
@@ -4273,6 +4278,8 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
     }, [show]);
     // The feeds whose documents are being read.
     const loading = useRef(new Set<string>());
+    // The feed chosen here whose choice the service has not been told of yet.
+    const chosen = useRef<string | null>(null);
     const load = useCallback((did: string) => {
         if (loading.current.has(did) || latest.current.feeds.find(each => each.did === did)?.feed !== undefined) {
             return;
@@ -4292,6 +4299,11 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
     // the current feed's is read again where it changed.
     const relist = useCallback(async () => {
         const next = heldFrom(await api.feeds(), latest.current.feeds);
+
+        // A feed chosen here and not yet written stays current.
+        if (chosen.current && next.feeds.some(each => each.did === chosen.current)) {
+            next.current = chosen.current;
+        }
         const current = next.feeds.find(each => each.did === next.current);
 
         show(next);
@@ -4405,7 +4417,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
             stored(did, next, version);
 
             return true;
-        }, true).finally(() => pending(did, all => all.slice(1)));
+        }, false).finally(() => pending(did, all => all.slice(1)));
     }, [api, pending, stored, write]);
 
     const choose = useCallback((did: string) => {
@@ -4414,8 +4426,13 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         if (now.current === did || !now.feeds.some(each => each.did === did)) {
             return;
         }
+        chosen.current = did;
         show({ ...now, current: did });
-        write(() => api.chooseFeed(did), false);
+        write(() => api.chooseFeed(did), false).finally(() => {
+            if (chosen.current === did) {
+                chosen.current = null;
+            }
+        });
     }, [api, show, write]);
 
     const create = useCallback((doc: FeedDocument) => write(async () => {
@@ -4437,6 +4454,8 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
             return false;
         }, false);
     }, [relist, write]);
+
+    const flush = useCallback(() => queue.current, []);
 
     const remove = useCallback((did: string) => {
         const now = latest.current;
@@ -4468,6 +4487,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         remove,
         load,
         refresh,
+        flush,
     };
 }
 
@@ -4679,9 +4699,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         () => (feeds.current
             ? base.through(feeds.current)
             : siteLabellers.length > 0 ? base.labelledBy(siteLabellers, DEFAULT_HIDE_LABELS) : base),
-        // `revision` is not read here, but each write of the feed makes a new `api`, so what is shown is read again.
+        // `revision` and the current feed's version are not read here, but each
+        // change to the feed makes a new `api`, so what is shown is read again.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [base, feeds.current, feeds.revision, siteLabellers],
+        [base, feeds.current, feeds.revision, feeds.list.find(each => each.did === feeds.current)?.version, siteLabellers],
     );
     const follows = doc?.follows ?? [];
     // The feed the user reads through, if any.
@@ -5603,8 +5624,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Signed out only when the service says so: the session is a cookie the
     // page cannot remove, and a reader who is told they are signed out must be.
     const signOut = async () => {
-        // What is seen is sent while the session still exists.
-        await flushSeen();
+        // What is seen, and the changes to the feeds, are sent while the session still exists.
+        await Promise.all([flushSeen(), feeds.flush()]);
         try {
             await api.logout();
         }
