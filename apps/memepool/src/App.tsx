@@ -4514,6 +4514,9 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         pending(removed, write(async () => {
             await api.deleteFeed(did);
             show(removed(latest.current));
+            // Another feed may have included this one, and what was read
+            // through it while the service still had this one is read again.
+            setRevision(count => count + 1);
         }));
     }, [api, pending, show, view, write]);
 
@@ -4562,7 +4565,8 @@ function includedBy(list: HeldFeed[], did: string): HeldFeed[] {
 const without = (list: string[], item: string) => list.filter(each => each !== item);
 
 // One entry of a list on a feed's page: the feed's own, which can be removed
-// there, or one that a feed it includes adds, with that feed (`from`).
+// there, or one that a feed it includes adds, with that feed (`from`). `did`
+// is the entry itself: an author's DID, or a label.
 interface Entry {
     did: string;
     from?: HeldFeed;
@@ -4570,7 +4574,7 @@ interface Entry {
 
 // The entries of one list of a feed: its own first, then what the feeds it
 // includes add, each once, with the first feed that adds it.
-function entriesOf(doc: FeedDocument, included: HeldFeed[], list: 'follows' | 'hides' | 'labellers'): Entry[] {
+function entriesOf(doc: FeedDocument, included: HeldFeed[], list: 'follows' | 'hides' | 'labellers' | 'hideLabels'): Entry[] {
     const listed = new Set(doc[list]);
     const added: Entry[] = [];
 
@@ -4665,6 +4669,7 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
     const follows = entriesOf(doc, included, 'follows');
     const hides = entriesOf(doc, included, 'hides');
     const labellers = entriesOf(doc, included, 'labellers');
+    const hideLabels = entriesOf(doc, included, 'hideLabels');
 
     return (
         <section className="feed-page">
@@ -4731,12 +4736,14 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
 
             <section className="card" aria-labelledby="feed-labels">
                 <h2 id="feed-labels">Labels that hide a post</h2>
-                {doc.hideLabels.length === 0 && <p className="muted">None. No label collapses a post.</p>}
+                {hideLabels.length === 0 && <p className="muted">None. No label collapses a post.</p>}
                 <p className="labels-list">
-                    {doc.hideLabels.map(each => (
+                    {hideLabels.map(({ did: each, from }) => (
                         <span key={each} className="label">
                             <span className="tag">{each}</span>
-                            <button className="quiet" aria-label={`Remove ${each}`} onClick={() => change(now => ({ ...now, hideLabels: without(now.hideLabels, each) }))}>×</button>
+                            {from
+                                ? <span className="muted"> from <FeedLink feed={from} /></span>
+                                : <button className="quiet" aria-label={`Remove ${each}`} onClick={() => change(now => ({ ...now, hideLabels: without(now.hideLabels, each) }))}>×</button>}
                         </span>
                     ))}
                 </p>

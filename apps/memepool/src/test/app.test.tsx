@@ -9486,7 +9486,7 @@ describe('feeds', () => {
         const GONE = 'did:cid:bagaaieragonegonegonegonegone';
         const { api, state } = keeping([
             [HOME, homeOf([BOB], { hides: [CAROL], labellers: [DAVE], includes: [WORK, GONE] })],
-            [WORK, homeOf([CAROL, DAVE], { title: 'Work', hides: [DAVE, BOB], labellers: [BOB] })],
+            [WORK, homeOf([CAROL, DAVE], { title: 'Work', hides: [DAVE, BOB], labellers: [BOB], hideLabels: ['spam', 'gore'] })],
         ]);
         window.history.replaceState(null, '', `/feeds/${HOME}`);
         render(<App api={api} />);
@@ -9499,6 +9499,9 @@ describe('feeds', () => {
         await waitFor(() => expect(rows('Following')).toStrictEqual([['Remove', null], [null, 'Work'], [null, 'Work']]));
         expect(rows('Blocked')).toStrictEqual([['Remove', null], [null, 'Work'], [null, 'Work']]);
         expect(rows('Labellers')).toStrictEqual([['Remove', null], [null, 'Work']]);
+        // A label that an included feed hides is listed with that feed, and is not removed here.
+        expect([...section('Labels that hide a post').querySelectorAll('.label')].map(each => each.textContent))
+            .toStrictEqual(['spam×', 'nsfw×', 'gore from Work']);
         expect([...section('Includes').querySelectorAll('p')].filter(row => row.querySelector('button')).map(row => row.textContent))
             .toStrictEqual(['Work Remove', `Unavailable feed ${short(GONE)} Remove`]);
 
@@ -9872,6 +9875,35 @@ describe('feeds', () => {
         expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Work']);
         expect((await switcher()).value).toBe(WORK);
         expect(await screen.findByText('From Carol.')).toBeTruthy();
+    });
+
+    it('reads again through the feed when a feed it includes has been deleted at the service', async () => {
+        const { api } = keeping([
+            [HOME, homeOf([BOB], { includes: [WORK] })],
+            [WORK, homeOf([CAROL], { title: 'Work' })],
+        ]);
+        let deleted!: () => void;
+        const deleting = vi.mocked(api.deleteFeed).getMockImplementation()!;
+        vi.mocked(api.deleteFeed).mockImplementationOnce(async did => {
+            await new Promise<void>(resolve => { deleted = resolve; });
+
+            return deleting(did);
+        });
+        window.history.replaceState(null, '', `/feeds/${WORK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: 'Work' });
+        await user.click(await screen.findByRole('button', { name: 'Delete' }));
+        await user.click(screen.getByRole('button', { name: 'Delete feed' }));
+        await waitFor(() => expect(deleted).toBeDefined());
+        await act(async () => { await new Promise(wait => setTimeout(wait, 20)); });
+
+        // What was read while the service still had the feed is read again once it has not.
+        const before = vi.mocked(api.through).mock.calls.length;
+
+        await act(async () => { deleted(); });
+        await waitFor(() => expect(vi.mocked(api.through).mock.calls.length).toBeGreaterThan(before));
     });
 
     it('sends a batch of seen state still being sent again when the page closes', async () => {
