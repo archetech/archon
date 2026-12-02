@@ -175,9 +175,18 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         // The indexer gives each publication the labels the named labellers
         // applied, and marks those whose tag is in `hideLabels`.
         feeds: vi.fn(async () => ({
-            feeds: state.feeds.map(each => ({ ...each })),
+            feeds: state.feeds.map(each => ({ did: each.did, title: each.feed?.title ?? null, version: each.feed ? each.version ?? null : null })),
             current: state.current ?? state.feeds[0]?.did ?? null,
         })),
+        feed: vi.fn(async (did: string) => {
+            const found = state.feeds.find(each => each.did === did);
+
+            if (!found?.feed) {
+                throw new ApiError(found ? 502 : 404, found ? 'the feed could not be read' : 'no feed of yours with that DID');
+            }
+
+            return { feed: found.feed, version: found.version! };
+        }),
         createFeed: vi.fn(async (feed: FeedDocument) => {
             state.made += 1;
             const did = `did:cid:bagaaierafeed${state.made}`;
@@ -7836,7 +7845,8 @@ describe('the services\' client', () => {
     it('keeps the user\'s feeds and seen state at the Memepool service', async () => {
         const doc = { feed: 1 as const, title: 'Home', follows: [BOB], hides: [], labellers: [], hideLabels: ['spam'] };
         const { api, asked } = answering({
-            'GET /memepool/api/v1/feeds': { status: 200, body: { feeds: [{ did: 'did:cid:f1', feed: doc, version: 'h1' }], current: 'did:cid:f1' } },
+            'GET /memepool/api/v1/feeds': { status: 200, body: { feeds: [{ did: 'did:cid:f1', title: 'Home', version: 'h1' }], current: 'did:cid:f1' } },
+            'GET /memepool/api/v1/feeds/did%3Acid%3Af1': { status: 200, body: { feed: doc, version: 'h1' } },
             'POST /memepool/api/v1/feeds': { status: 200, body: { did: 'did:cid:f2', version: 'h2' } },
             'PUT /memepool/api/v1/feeds/did%3Acid%3Af1': { status: 200, body: { feed: doc, version: 'h3' } },
             'PUT /memepool/api/v1/feeds/did%3Acid%3Af2': { status: 409, body: { error: 'the feed was changed', feed: doc, version: 'h4' } },
@@ -7846,7 +7856,8 @@ describe('the services\' client', () => {
             'POST /memepool/api/v1/settings/seen': { status: 200, body: { notifications: { seen: [['did:cid:a', 'x']] }, timeline: { seen: [] } } },
         });
 
-        expect(await api.feeds()).toStrictEqual({ feeds: [{ did: 'did:cid:f1', feed: doc, version: 'h1' }], current: 'did:cid:f1' });
+        expect(await api.feeds()).toStrictEqual({ feeds: [{ did: 'did:cid:f1', title: 'Home', version: 'h1' }], current: 'did:cid:f1' });
+        expect(await api.feed('did:cid:f1')).toStrictEqual({ feed: doc, version: 'h1' });
         expect(await api.createFeed(doc)).toStrictEqual({ did: 'did:cid:f2', version: 'h2' });
         expect(await api.saveFeed('did:cid:f1', doc, 'h1')).toBe('h3');
         // A write from a version the service no longer has gives the feed as the service has it.
@@ -7860,6 +7871,7 @@ describe('the services\' client', () => {
 
         expect(asked.map(each => [each.init?.method ?? 'GET', each.url, each.init?.body])).toStrictEqual([
             ['GET', '/memepool/api/v1/feeds', undefined],
+            ['GET', '/memepool/api/v1/feeds/did%3Acid%3Af1', undefined],
             ['POST', '/memepool/api/v1/feeds', JSON.stringify(doc)],
             ['PUT', '/memepool/api/v1/feeds/did%3Acid%3Af1', JSON.stringify({ feed: doc, version: 'h1' })],
             ['PUT', '/memepool/api/v1/feeds/did%3Acid%3Af2', JSON.stringify({ feed: doc, version: 'h2' })],
@@ -9082,6 +9094,8 @@ describe('feeds', () => {
         expect(api.addSeen).not.toHaveBeenCalled();
         expect((await switcher()).value).toBe(WORK);
         expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Home', 'Work']);
+        // Only the current feed's document is read; the switcher lists the others by title.
+        expect(vi.mocked(api.feed).mock.calls).toStrictEqual([[WORK]]);
         // Every read goes through the feed, and none asks the indexer with lists of its own.
         expect(state.feedReads.length).toBeGreaterThan(0);
         expect(new Set(state.feedReads)).toStrictEqual(new Set([WORK]));
@@ -9251,6 +9265,7 @@ describe('feeds', () => {
         const user = userEvent.setup();
 
         await screen.findByRole('heading', { name: /^Posts/ });
+        expect(vi.mocked(api.feed).mock.calls).toStrictEqual([[HOME]]);
         await user.selectOptions(await switcher(), WORK);
 
         // The timeline is shown, through the feed chosen.
@@ -9259,6 +9274,8 @@ describe('feeds', () => {
         expect(window.location.pathname).toBe('/');
         expect(api.chooseFeed).toHaveBeenCalledWith(WORK);
         expect(state.current).toBe(WORK);
+        // The feed chosen is now current, so its document is read.
+        expect(vi.mocked(api.feed).mock.calls).toStrictEqual([[HOME], [WORK]]);
         cleanup();
 
         render(<App api={api} />);
@@ -9315,6 +9332,24 @@ describe('feeds', () => {
         go(`/feeds/${HOME}`);
         await screen.findByRole('heading', { name: 'Everyone' });
         expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    });
+
+    it('reads another feed\'s document only when its page is opened, and says when it cannot be read', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])], [WORK, homeOf([CAROL], { title: 'Work' })], ['did:cid:bagaaierabroken', null as unknown as FeedDocument]]);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(vi.mocked(api.feed).mock.calls).toStrictEqual([[HOME]]);
+        expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Home', 'Work', 'Untitled feed']);
+
+        go(`/feeds/${WORK}`);
+        expect(await screen.findByRole('heading', { name: 'Work' })).toBeTruthy();
+        await waitFor(() => expect(within(section('Following')).getAllByRole('button', { name: 'Remove' })).toHaveLength(1));
+        expect(vi.mocked(api.feed).mock.calls).toStrictEqual([[HOME], [WORK]]);
+        expect(state.current).toBe(HOME);
+
+        go('/feeds/did:cid:bagaaierabroken');
+        expect(await screen.findByText('This feed could not be read.')).toBeTruthy();
     });
 
     it('lists what is in a feed on its page, and removes an entry there', async () => {

@@ -4,7 +4,7 @@ import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { FeedConflict } from './api';
-import type { Api, Coauthor, FeedDocument, Feeds, FileRef, Label, Me, Person, Publication, Reply, Responses, Seen, SeenState } from './api';
+import type { Api, Coauthor, FeedDocument, FeedList, FileRef, Label, Me, Person, Publication, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
@@ -3778,6 +3778,31 @@ function freshIn(before: Seen | null, reader: string, posts: Publication[], full
     };
 }
 
+// One of the user's feeds as the page holds it: as the service lists it, and
+// its document once read. `feed` is undefined until the document is read, and
+// null where it could not be.
+interface HeldFeed {
+    did: string;
+    title: string | null;
+    version: string | null;
+    feed?: FeedDocument | null;
+}
+
+interface Feeds {
+    feeds: HeldFeed[];
+    current: string | null;
+}
+
+// The listed feeds, with the documents already read kept.
+const heldFrom = (list: FeedList, held: HeldFeed[] = []): Feeds => ({
+    current: list.current,
+    feeds: list.feeds.map(each => {
+        const known = held.find(one => one.did === each.did);
+
+        return known && known.version === each.version ? { ...each, feed: known.feed } : { ...each };
+    }),
+});
+
 // What the pages keep of a signed-in user at the service, read before their
 // pages are shown: their feeds and their seen state.
 interface Kept {
@@ -3793,7 +3818,7 @@ async function keptFor(api: Api, reader: string, siteLabellers: string[]): Promi
     let feeds = await api.feeds();
 
     if (feeds.feeds.length > 0) {
-        return { feeds, seen: await api.seen() };
+        return { feeds: await withCurrent(api, feeds), seen: await api.seen() };
     }
 
     const { did: made } = await api.createFeed(homeFeed(reader, siteLabellers));
@@ -3813,11 +3838,24 @@ async function keptFor(api: Api, reader: string, siteLabellers: string[]): Promi
     const notifications = storedSeen(SEEN + reader);
     const timeline = storedSeen(SEEN_TIMELINE + reader);
 
+    const held = await withCurrent(api, feeds);
+
     if (!notifications && !timeline) {
-        return { feeds, seen: await api.seen() };
+        return { feeds: held, seen: await api.seen() };
     }
 
-    return { feeds, seen: await api.addSeen({ ...(notifications ? { notifications } : {}), ...(timeline ? { timeline } : {}) }) };
+    return { feeds: held, seen: await api.addSeen({ ...(notifications ? { notifications } : {}), ...(timeline ? { timeline } : {}) }) };
+}
+
+// The listed feeds with the current one's document. Where it cannot be read
+// now, it is read again when the page needs it.
+async function withCurrent(api: Api, list: FeedList): Promise<Feeds> {
+    const feeds = heldFrom(list);
+    const at = list.current ? await api.feed(list.current).catch(() => undefined) : undefined;
+
+    return at
+        ? { ...feeds, feeds: feeds.feeds.map(each => (each.did === list.current ? { ...each, feed: at.feed, version: at.version } : each)) }
+        : feeds;
 }
 
 // The seen state for notifications and for the timeline. Changes are shown at
@@ -4203,6 +4241,8 @@ interface FeedControl {
     choose: (did: string) => void;
     create: (doc: FeedDocument) => Promise<string | undefined>;
     remove: (did: string) => void;
+    // Reads a feed's document, where it has not been read.
+    load: (did: string) => void;
 }
 
 type Change = (doc: FeedDocument) => FeedDocument;
@@ -4222,11 +4262,36 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         latest.current = next;
         setFeeds(next);
     }, []);
-    const stored = useCallback((did: string, feed: FeedDocument, version: string | undefined) => {
+    const stored = useCallback((did: string, feed: FeedDocument | null | undefined, version: string | null) => {
         const now = latest.current;
 
-        show({ ...now, feeds: now.feeds.map(each => (each.did === did ? { did, feed, version } : each)) });
+        show({ ...now, feeds: now.feeds.map(each => (each.did === did ? { did, title: feed?.title ?? each.title, version, feed } : each)) });
     }, [show]);
+    // The feeds whose documents are being read.
+    const loading = useRef(new Set<string>());
+    const load = useCallback((did: string) => {
+        if (loading.current.has(did) || latest.current.feeds.find(each => each.did === did)?.feed !== undefined) {
+            return;
+        }
+        loading.current.add(did);
+        api.feed(did).then(
+            at => stored(did, at.feed, at.version),
+            () => {
+                const now = latest.current;
+
+                show({ ...now, feeds: now.feeds.map(each => (each.did === did ? { ...each, feed: null } : each)) });
+            },
+        ).finally(() => loading.current.delete(did));
+    }, [api, show, stored]);
+
+    // The current feed's document is read whenever it is not held.
+    const currentFeed = feeds.feeds.find(each => each.did === feeds.current);
+
+    useEffect(() => {
+        if (currentFeed && currentFeed.feed === undefined) {
+            load(currentFeed.did);
+        }
+    }, [currentFeed, load]);
     const pending = useCallback((did: string, changing: (all: Change[]) => Change[]) => {
         unwritten.current.set(did, changing(unwritten.current.get(did) ?? []));
         setUnwritten(count => count + 1);
@@ -4248,8 +4313,9 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
                     setRevision(count => count + 1);
                     return;
                 }
+                // The documents are read again as they are needed.
                 try {
-                    show(await api.feeds());
+                    show(heldFrom(await api.feeds()));
                 }
                 catch {
                     // What is shown stays until the next change.
@@ -4279,10 +4345,10 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
                 return;
             }
 
-            let version: string | undefined;
+            let version: string | null;
 
             try {
-                version = await api.saveFeed(did, next, at.version);
+                version = await api.saveFeed(did, next, at.version) ?? null;
             }
             catch (failure) {
                 if (!(failure instanceof FeedConflict)) {
@@ -4295,7 +4361,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
                     return;
                 }
                 try {
-                    version = await api.saveFeed(did, next, failure.version);
+                    version = await api.saveFeed(did, next, failure.version) ?? null;
                 }
                 catch (again) {
                     if (again instanceof FeedConflict) {
@@ -4322,7 +4388,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         const { did, version } = await api.createFeed(doc);
         const now = latest.current;
 
-        show({ feeds: [...now.feeds, { did, feed: doc, version }], current: now.current ?? did });
+        show({ feeds: [...now.feeds, { did, title: doc.title, feed: doc, version: version ?? null }], current: now.current ?? did });
 
         return did;
     }, false), [api, show, write]);
@@ -4356,10 +4422,11 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         choose,
         create,
         remove,
+        load,
     };
 }
 
-const titleOf = (doc: FeedDocument | null | undefined) => doc?.title.trim() || 'Untitled feed';
+const titleOf = (held: { title: string | null; feed?: FeedDocument | null } | undefined) => (held?.feed?.title ?? held?.title)?.trim() || 'Untitled feed';
 
 const without = (list: string[], item: string) => list.filter(each => each !== item);
 
@@ -4375,18 +4442,32 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
 }) {
     const entry = feeds.list.find(each => each.did === did);
     const doc = entry?.feed ?? undefined;
-    const [title, setTitle] = useState(doc?.title ?? '');
+    const { load } = feeds;
+    // The name as the user is editing it, until they edit it the feed's own.
+    const [editing, setTitle] = useState<string | null>(null);
     const [label, setLabel] = useState('');
     const [deleting, setDeleting] = useState(false);
     const [making, setMaking] = useState(false);
+    const unread = entry !== undefined && entry.feed === undefined;
+
+    // The feed's document is read when its page is opened.
+    useEffect(() => {
+        if (unread) {
+            load(did);
+        }
+    }, [unread, did, load]);
 
     if (!entry) {
         return <section className="card"><h2>Feed</h2><p className="muted">You have no feed at this address.</p></section>;
     }
+    if (entry.feed === undefined) {
+        return <section className="card"><h2>{titleOf(entry)}</h2><p className="muted">Loading…</p></section>;
+    }
     if (!doc) {
-        return <section className="card"><h2>Feed</h2><p className="muted">This feed could not be read.</p></section>;
+        return <section className="card"><h2>{titleOf(entry)}</h2><p className="muted">This feed could not be read.</p></section>;
     }
 
+    const title = editing ?? doc.title;
     const change = (changing: (doc: FeedDocument) => FeedDocument) => feeds.change(did, changing);
     const renamed = feedTitle(title);
     const word = tagWord(label);
@@ -4404,7 +4485,7 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
     return (
         <section className="feed-page">
             <section className="card">
-                <h2>{titleOf(doc)}</h2>
+                <h2>{titleOf(entry)}</h2>
                 <p className="muted">
                     {feeds.current === did ? 'Your current feed. ' : ''}
                     This site keeps it for you and publishes it nowhere.
@@ -4426,13 +4507,13 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                     <button disabled={!renamed || renamed === doc.title}>Rename</button>
                 </form>
                 <p className="actions">
-                    <button className="quiet" disabled={making} onClick={() => make({ ...doc, title: feedTitle(`${titleOf(doc)} (copy)`) })}>Copy</button>
+                    <button className="quiet" disabled={making} onClick={() => make({ ...doc, title: feedTitle(`${titleOf(entry)} (copy)`) })}>Copy</button>
                     <button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', siteLabellers))}>New feed</button>
                     {feeds.list.length > 1 && !deleting && <button className="quiet" onClick={() => setDeleting(true)}>Delete</button>}
                 </p>
                 {deleting && (
                     <p role="group" aria-label="Delete this feed">
-                        Delete {titleOf(doc)}? This cannot be undone.{' '}
+                        Delete {titleOf(entry)}? This cannot be undone.{' '}
                         <button onClick={() => { feeds.remove(did); setDeleting(false); onDeleted(); }}>Delete feed</button>{' '}
                         <button className="quiet" onClick={() => setDeleting(false)}>Cancel</button>
                     </p>
@@ -5514,7 +5595,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             <label>
                                 Feed{' '}
                                 <select value={feeds.current ?? ''} onChange={event => readThrough(event.target.value)}>
-                                    {feeds.list.map(each => <option key={each.did} value={each.did}>{titleOf(each.feed)}</option>)}
+                                    {feeds.list.map(each => <option key={each.did} value={each.did}>{titleOf(each)}</option>)}
                                 </select>
                             </label>
                             {feeds.current && <a className="own" href={pathOf({ feed: feeds.current })}>Edit feed</a>}
@@ -5710,7 +5791,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         {!author && doc && <section className="card">
                             <h2>Following</h2>
                             <p className="muted">
-                                In your feed <a className="own" href={pathOf({ feed: feeds.current! })}>{titleOf(doc)}</a>, which
+                                In your feed <a className="own" href={pathOf({ feed: feeds.current! })}>{titleOf(feeds.list.find(each => each.did === feeds.current))}</a>, which
                                 this site keeps for you and publishes nowhere.
                             </p>
                             {follows.map(did => (

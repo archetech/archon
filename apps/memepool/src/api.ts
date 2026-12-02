@@ -70,19 +70,26 @@ export interface FeedDocument {
     [field: string]: unknown;
 }
 
-// One of the user's feeds: its document, null where the service could not
-// read it, and the version of the document the service has, which a write
-// names so that it does not undo a change made elsewhere.
-export interface KeptFeed {
+// One of the user's feeds as the service lists it: its title, and the version
+// of its document the service has, which a write names so that it does not
+// undo a change made elsewhere. Both are null where the service could not read
+// the feed.
+export interface ListedFeed {
     did: string;
-    feed: FeedDocument | null;
-    version?: string | null;
+    title: string | null;
+    version: string | null;
 }
 
 // The user's feeds and the DID of the current one.
-export interface Feeds {
-    feeds: KeptFeed[];
+export interface FeedList {
+    feeds: ListedFeed[];
     current: string | null;
+}
+
+// One feed's document and its version.
+export interface FeedAt {
+    feed: FeedDocument;
+    version: string;
 }
 
 // The service refused a write of a feed because the feed changed since the
@@ -188,8 +195,10 @@ export interface Api {
     // responses) made through the user's feed with this DID. The service
     // applies the feed's lists, so the reads carry no lists of their own.
     through(feed: string): Api;
-    // The user's feeds, and which one is current.
-    feeds(): Promise<Feeds>;
+    // The user's feeds, by title, and which one is current.
+    feeds(): Promise<FeedList>;
+    // One of the user's feeds, with its document.
+    feed(did: string): Promise<FeedAt>;
     // Creates a feed and gives its DID and version.
     createFeed(feed: FeedDocument): Promise<{ did: string; version?: string }>;
     // Replaces one of the user's feeds, made from the version given, and
@@ -460,6 +469,7 @@ export function createApi(
         labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding),
         through: did => createApi(bases, fetcher, [], [], did),
         feeds: async () => json(await call(bases.memepool, '/feeds')),
+        feed: async did => json(await call(bases.memepool, `/feeds/${encodeURIComponent(did)}`)),
         async createFeed(doc) {
             const { did, version } = await json(await post('/feeds', doc));
 
