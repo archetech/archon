@@ -436,6 +436,8 @@ Steps 1 to 3 need nothing published and no change to Memeplex.
   labeller it trusts.
 - A published feed that stays in step with another published feed.
 - Publishing only selected parts of a feed. For now a feed is published whole.
+- Blocking an author in all of a user's feeds at once. A block applies to the
+  feed it is made in. To revisit after some use.
 - A feed that points at a group.
 - Discovering feeds: search, popularity, or recommendations.
 - Ranking. A feed chooses what is shown, not its order.
