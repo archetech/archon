@@ -21,7 +21,7 @@ name: archon-gatekeeper-parity
 
 services:
   ipfs:
-    image: ipfs/kubo:v0.43.1
+    image: ipfs/kubo:v0.43.2
     volumes:
       - parity-ipfs:/data/ipfs
     healthcheck:
