@@ -72,14 +72,15 @@ and block lists (`ARCHON_MEMEPLEX_BLOCKLISTS`).
 | `hides` | authors whose content is hidden in this view |
 | `labellers` | the DIDs whose labels count in this view |
 | `hideLabels` | the labels that collapse a post; default `spam`, `nsfw` |
-| `includes` | other views, by DID, whose lists are added to this one's |
+| `includes` | in a private view only: other views, by DID, whose lists are added to this one's |
 
 The lists have no limits of their own. A view's lists are stored as content,
 not inside an operation, so the only bounds are the ones the node already
 applies to any stored content.
 
-**A view can include other views.** Its effective lists are its own plus those
-of every view it includes, and of the views those include:
+**A private view can include other views:** the user's own private views, and
+published views. Its effective lists are its own plus those of every view it
+includes, and of the views those include:
 
 - each of the four lists is the union;
 - an author who ends up both followed and hidden is hidden;
@@ -96,6 +97,13 @@ would otherwise each need a mechanism of their own:
   on top.
 - **A site's defaults.** A new user's first view includes the site's default
   view (decision 9).
+
+**A published view is flat.** It has the four lists and no `includes`.
+Publishing a view writes out its effective lists as they are at that moment,
+including what came from the views it includes. So a published view is one
+document to read, and reading through one never expands anything. A published
+view that was built from someone else's does not pick up their later changes;
+its author publishes it again to take them in.
 
 A view does not point at a group.
 
@@ -147,8 +155,9 @@ publication) with a `view=<DID>` parameter:
 - The lists never go to the browser and back.
 - The service keeps a view's lists in memory and reads them again when the
   view, or a view it includes, changes.
-- A view can include a view that includes it back. The service follows each
-  view once and goes no further.
+- Only a private view has includes to resolve, and only its owner can read
+  through it. Two of a user's own views can include each other; the service
+  follows each view once and goes no further.
 - An included view that cannot be read, is withdrawn, is blocked by the site,
   or is someone else's private view is left out, and the answer names it so
   that the page can say so.
@@ -238,8 +247,8 @@ a Memeplex object of an extension kind, published under the user's grant:
                 "content": { "cid": "bafy…", "type": "application/json", "bytes": 5120 } } }
 ```
 
-- The lists (`follows`, `hides`, `labellers`, `hideLabels`) and `includes` are
-  a JSON document that the object refers to by `content`, the way an article refers to its
+- The lists (`follows`, `hides`, `labellers`, `hideLabels`) are a JSON document
+  that the object refers to by `content`, the way an article refers to its
   body. The service stores and pins it, as it does an article's body.
 - It is attributed to its author by the same rules as every other object, so
   "whose view is this" has a verifiable answer. The indexer indexes it like any
@@ -278,9 +287,9 @@ owned by the service, which shows nothing about whose view it is.
   of their own that includes it and their "My blocks", or **copy** it, which
   makes a view of their own with the same lists and no link to the original.
 - A view shows which of its included views could not be applied.
-- A published view can include only published views, because nobody else could
-  resolve a private one. Publishing a view that includes a private view offers
-  to copy that view's lists into it.
+- Publishing a view shows the effective lists that will be published, which
+  include what its included views contribute, such as the user's "My blocks".
+  The user can take entries out before confirming.
 - An author's published views are listed on their page, at `a/<DID>/views`.
 - The service answers `v/<DID>` with the page and a link preview: the view's
   title and its author.
@@ -338,14 +347,16 @@ Steps 1 to 3 need nothing published and no change to the verifier.
   URL; a grant with no `actions` does not permit it; a core kind is unaffected.
 - Published views: reading through a published view giving the same result as
   the same lists in a private view; a visitor reading through one; a pending
-  edit; subscribe following an edit and copy not following it; a published
-  view that includes another; a withdrawn view; a view whose content cannot be
+  edit; subscribe following an edit and copy not following it; publishing a view
+  that includes others writing out its effective lists, and not changing when
+  an included view changes later; a withdrawn view; a view whose content cannot be
   read or is not a valid view; `v/<DID>` and its page head.
 
 ## Not in this plan
 
 - Subtracting from an included view: following someone it hides, or dropping a
   labeller it trusts.
+- A published view that stays in step with another published view.
 - A view that points at a group.
 - Discovering views: search, popularity, or recommendations.
 - Ranking. A view chooses what is shown, not its order.
