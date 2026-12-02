@@ -39,7 +39,8 @@
                         "memeplex:post",
                         "memeplex:reply",
                         "memeplex:rate",
-                        "memeplex:tag"
+                        "memeplex:tag",
+                        "memeplex:feed"
                     ]
                 },
                 {

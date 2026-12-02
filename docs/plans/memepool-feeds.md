@@ -2,7 +2,7 @@
 
 Status: plan; not implemented.
 
-Step 1 is implemented.
+Steps 1 and 4 are implemented.
 
 A feed is a named way of reading Memepool: who to show, who to hide, whose
 labels to trust, and which labels hide a post. A user can keep several feeds

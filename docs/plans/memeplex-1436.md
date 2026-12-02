@@ -45,7 +45,7 @@ presentation, ranking and moderation.
 ## A small vocabulary
 
 Every object carries `didDocumentData.memeplex`, including `v: 1`, `kind`,
-`author` and `grant`. Five kinds describe what the author is doing:
+`author` and `grant`. Six kinds describe what the author is doing:
 
 | Kind | Meaning | Variations |
 |---|---|---|
@@ -54,9 +54,10 @@ Every object carries `didDocumentData.memeplex`, including `v: 1`, `kind`,
 | `reply` | Answer another object | A verdict makes a review. |
 | `rating` | Assess another object | A score on the author's declared scale. |
 | `tag` | Describe another object | A word makes a label; an emoji makes a reaction. |
+| `feed` | Publish a way of reading | A title and a document of lists: who to show, who to hide, whose labels count. |
 
 Replies, ratings and tags require `target` and `targetVersion`. Posts may carry
-both; papers carry neither. A plain boost is a post with a target and no body.
+both; papers and feeds carry neither. A plain boost is a post with a target and no body.
 `kind` determines thread membership, so boosts and reactions need no special
 thread mechanism. The graph has no independently maintained thread-root field.
 
@@ -95,6 +96,7 @@ carries no authority.
 | `memeplex:reply` | `reply` |
 | `memeplex:rate` | `rating` |
 | `memeplex:tag` | `tag` |
+| `memeplex:feed` | `feed` |
 | An extension's pinned schema DID URL | That extension kind |
 
 `actions` is optional. A grant without it permits every core kind, which is what a

@@ -3,7 +3,7 @@ import { generateCID } from '@didcid/ipfs/utils';
 import type { EcdsaJwkPair } from '@didcid/cipher/types';
 import type { Validity } from '@didcid/memeplex';
 
-export const SCHEMAS = ['post', 'paper', 'reply', 'rating', 'tag', 'grant', 'grant-request'] as const;
+export const SCHEMAS = ['post', 'paper', 'reply', 'rating', 'tag', 'feed', 'grant', 'grant-request'] as const;
 export type SchemaName = typeof SCHEMAS[number];
 
 // Builds tests/fixtures/memeplex-v1-vectors.json: signed operations that create
@@ -147,6 +147,10 @@ export const KINDS: Record<string, { allowed: string[]; required: string[] }> = 
         allowed: ['target', 'targetVersion', 'tag', 'image'],
         required: ['author', 'grant', 'target', 'targetVersion', 'tag'],
     },
+    feed: {
+        allowed: ['title', 'content'],
+        required: ['author', 'grant', 'title', 'content'],
+    },
 };
 
 export async function build(): Promise<Vectors> {
@@ -188,6 +192,7 @@ export async function build(): Promise<Vectors> {
     });
     const grant = { v: 1, client: memepool.did, request: asked(5) };
     await grantCase('an unknown field is ignored', alice, 'valid', { ...grant, label: 'phone' });
+    await grantCase('the feed action', alice, 'valid', { ...grant, actions: ['memeplex:feed'] });
     await grantCase('lacks client', alice, 'schema', without(grant, 'client'));
     await grantCase('client is not a DID', alice, 'schema', { ...grant, client: 'memepool' });
     await grantCase('no actions listed', alice, 'schema', { ...grant, actions: [] });
@@ -399,6 +404,23 @@ export async function build(): Promise<Vectors> {
     await objectCase('tag: an image that is not pinned', widget, 'schema', { ...tag, tag: ':catjam:', image: image.did });
     await objectCase('tag: an image by URL', widget, 'schema', { ...tag, tag: ':catjam:', image: 'https://example.com/catjam.png' });
 
+    const lists = { cid: await cid(6), type: 'application/json', bytes: 5120 };
+    const feed = { ...by(alice, aliceGrant), kind: 'feed', title: 'Bitcoin researchers', content: lists };
+    await objectCase('feed: a title and its lists', memepool, 'valid', feed);
+    await objectCase('feed: a title of 300 code points', memepool, 'valid', { ...feed, title: codePoints(300) });
+    // The lists belong in the document `content` refers to. In the object they
+    // are an unknown field, and ignored like any other.
+    await objectCase('feed: an unknown field is ignored', memepool, 'valid', { ...feed, follows: [bob.did] });
+    await objectCase('feed: a title of 301 code points', memepool, 'schema', { ...feed, title: codePoints(301) });
+    await objectCase('feed: a title that is not a string', memepool, 'schema', { ...feed, title: ['Bitcoin researchers'] });
+    await objectCase('feed: content that is Markdown', memepool, 'schema', { ...feed, content: markdown });
+    await objectCase('feed: content without a type', memepool, 'schema', { ...feed, content: without(lists, 'type') });
+    await objectCase('feed: content without bytes', memepool, 'schema', { ...feed, content: without(lists, 'bytes') });
+    await objectCase('feed: content with negative bytes', memepool, 'schema', { ...feed, content: { ...lists, bytes: -1 } });
+    await objectCase('feed: content whose cid is not a CID', memepool, 'schema', { ...feed, content: { ...lists, cid: 'https://example.com/feed.json' } });
+    await objectCase('feed: the lists in place of a reference', memepool, 'schema', { ...feed, content: { follows: [bob.did] } });
+    await objectCase('feed: a later v', memepool, 'unsupported', { ...feed, v: 2 });
+
     // The strictness rule, for every kind: each required field, and each field
     // another kind defines.
     const whole: Record<string, { client: Signer; value: Record<string, unknown> }> = {
@@ -407,6 +429,7 @@ export async function build(): Promise<Vectors> {
         reply: { client: memepool, value: reply },
         rating: { client: memepool, value: rating },
         tag: { client: widget, value: tag },
+        feed: { client: memepool, value: feed },
     };
     for (const [kind, { allowed, required }] of Object.entries(KINDS)) {
         const { client, value } = whole[kind];

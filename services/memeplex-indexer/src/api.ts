@@ -332,6 +332,22 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
         });
     }
 
+    // The feeds one author has published and not withdrawn, newest first.
+    router.get('/feeds', (req, res) => {
+        const authors = strings(req.query.author);
+        const limit = count(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT);
+        const offset = count(req.query.offset, 0, Number.MAX_SAFE_INTEGER);
+
+        if (!authors || authors.length !== 1 || !limit || offset === undefined) {
+            res.status(400).json({ error: `expected one author parameter, limit 1 to ${MAX_LIMIT}, and offset` });
+            return;
+        }
+
+        const feeds = index.feeds(authors[0]);
+
+        res.json({ total: feeds.length, publications: feeds.slice(offset, offset + limit) });
+    });
+
     router.get('/coauthors/:did', (req, res) => {
         res.json(index.coauthors(req.params.did));
     });

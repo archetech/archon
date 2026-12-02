@@ -724,7 +724,7 @@ describe('a grant that allows some kinds', () => {
         expect(await alice.updateGrant(grantDid, { actions: ['memeplex:post'] })).toBe(true);
         await anchor();
         expect((await agent.get('/api/v1/me')).body.held).toStrictEqual([{
-            did: grantDid, registry: REGISTRY, actions: ['memeplex:post'], narrowed: ['memeplex:reply', 'memeplex:rate', 'memeplex:tag'],
+            did: grantDid, registry: REGISTRY, actions: ['memeplex:post'], narrowed: ['memeplex:reply', 'memeplex:rate', 'memeplex:tag', 'memeplex:feed'],
         }]);
 
         expect(await alice.updateGrant(grantDid, { actions: null })).toBe(true);
@@ -904,6 +904,25 @@ describe('publishing', () => {
         expect((await agent.post('/api/v1/objects').send([1])).status).toBe(400);
         expect((await agent.post('/api/v1/objects').send({ kind: 'essay', text: 'x' })).body).toStrictEqual({ error: 'not a valid essay: kind' });
         expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'paper', title: 'x' })).status).toBe(400);
+    }, 120_000);
+
+    // The service does not publish feeds: it publishes only content it has
+    // stored, and the only content it stores from a request is an article's body.
+    it('refuses a feed, whatever its content, and creates nothing', async () => {
+        const { agent } = await granted(alice);
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+        const lists = { cid: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', type: 'application/json', bytes: 10 };
+
+        for (const feed of [
+            { kind: 'feed', title: 'Reading', content: lists },
+            { kind: 'feed', title: 'Reading', body: '{"feed":1}' },
+            { kind: 'feed', title: 'Reading' },
+        ]) {
+            const refused = await agent.post('/api/v1/objects').send(feed);
+
+            expect(refused.status).toBe(400);
+        }
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
     }, 120_000);
 
     it('answers 502 when the node refuses an operation', async () => {

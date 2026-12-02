@@ -603,6 +603,51 @@ describe('the HTTP views', () => {
         expect((await request(app).get('/api/v1/activity').query(query)).status).toBe(400);
     });
 
+    it('serves an author\'s feeds, newest first, in pages, without the withdrawn or the blocked', async () => {
+        const content = { cid: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', type: 'application/json', bytes: 120 };
+        const feed = (title: string) =>
+            client.createAsset({ memeplex: { v: 1, kind: 'feed', author: userDid, grant, title, content } }, { registry: REGISTRY });
+        const older = await feed('Older');
+        await anchor(200);
+        const newer = await feed('Newer');
+        const withdrawn = await feed('Withdrawn');
+        await anchor(300);
+        await client.revokeDID(withdrawn);
+        await anchor(400);
+
+        const index = new MemeplexIndex();
+        await syncing(index).rebuild();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+        const feeds = (query: Record<string, unknown>) => request(app).get('/api/v1/feeds').query({ author: userDid, ...query });
+
+        expect((await feeds({})).body).toMatchObject({ total: 2, publications: [{ did: newer }, { did: older }] });
+        expect((await feeds({ limit: 1, offset: 1 })).body).toMatchObject({ total: 2, publications: [{ did: older }] });
+        expect((await request(app).get('/api/v1/feeds').query({ author: clientDid })).body).toStrictEqual({ total: 0, publications: [] });
+        // A feed is served as a publication like any object, and is in no timeline.
+        expect((await request(app).get(`/api/v1/publications/${newer}`)).body)
+            .toMatchObject({ state: 'published', did: newer, memeplex: { kind: 'feed', title: 'Newer', content } });
+        expect((await request(app).get(`/api/v1/publications/${withdrawn}`)).body).toMatchObject({ state: 'withdrawn' });
+        expect((await request(app).get('/api/v1/timeline').query({ author: userDid })).body).toStrictEqual({ total: 0, publications: [] });
+
+        index.setBlocked([older]);
+        expect((await feeds({})).body).toMatchObject({ total: 1, publications: [{ did: newer }] });
+        index.setBlocked([userDid]);
+        expect((await feeds({})).body).toStrictEqual({ total: 0, publications: [] });
+    }, 60_000);
+
+    it.each([
+        ['no author', {}],
+        ['two authors', { author: ['did:cid:a', 'did:cid:b'] }],
+        ['a limit of zero', { author: 'did:cid:a', limit: 0 }],
+        ['a limit too large', { author: 'did:cid:a', limit: 501 }],
+        ['a negative offset', { author: 'did:cid:a', offset: -1 }],
+    ])('refuses a feeds request with %s', async (_name, query) => {
+        const index = new MemeplexIndex();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+
+        expect((await request(app).get('/api/v1/feeds').query(query)).status).toBe(400);
+    });
+
     it('serves the responses to an object', async () => {
         const { app, first, reply, rating } = await serving();
 

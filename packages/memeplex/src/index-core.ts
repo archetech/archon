@@ -327,6 +327,15 @@ export class MemeplexIndex {
         return thread;
     }
 
+    // The feeds an author has published and not withdrawn, newest first. A
+    // feed is in no timeline, thread or activity; this is the one view of it
+    // besides the publication itself.
+    feeds(author: string): Publication[] {
+        return this.under(this.byAuthor, author)
+            .filter(each => each.state === 'published' && kindOf(each) === 'feed')
+            .sort(newestFirst);
+    }
+
     // The boosts and quote posts of an object: posts that name it as their target.
     boosts(target: string, hides: Hidden = NONE): Publication[] {
         return this.under(this.byTarget, target, hides)

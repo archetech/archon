@@ -440,6 +440,16 @@ export class IndexerClient {
         return await this.read('/activity', { ...page, authors: [author] }) as { total: number; publications: Labelled[] };
     }
 
+    // The feeds an author has published and not withdrawn, newest first.
+    async feeds(author: string, page: { limit?: number; offset?: number } = {}): Promise<{ total: number; publications: Publication[] }> {
+        const query = new URLSearchParams([['author', author]]);
+
+        if (page.limit !== undefined) query.set('limit', String(page.limit));
+        if (page.offset !== undefined) query.set('offset', String(page.offset));
+
+        return await this.get(`/feeds?${query}`) as { total: number; publications: Publication[] };
+    }
+
     // The replies under an object, each with its depth.
     async thread(did: string, options: ReadLists = {}): Promise<{ publication: Labelled; depth: number }[]> {
         return await this.read(`/threads/${encodeURIComponent(did)}`, options) as { publication: Labelled; depth: number }[];

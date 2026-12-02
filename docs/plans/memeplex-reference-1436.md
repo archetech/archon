@@ -8,7 +8,7 @@ The core is the single definition of attribution and publication state.
 
 ## Object format
 
-An object is an asset with a `memeplex` member in `didDocumentData`. The five
+An object is an asset with a `memeplex` member in `didDocumentData`. The six
 [kinds](memeplex-1436.md#a-small-vocabulary) share one attribution rule. Responses
 use the [version-pinned references](memeplex-1436.md#references-remember-what-was-read)
 defined in the core. Examples below show asset data with abbreviated identifiers.
@@ -22,10 +22,10 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `author` | DID | all; required |
 | `grant` | DID | all; required |
 | `text` | string, at most 10,000 code points | post, reply |
-| `content` | `{ cid, type, bytes }` | post, paper, reply |
+| `content` | `{ cid, type, bytes }` | post, paper, reply; feed, required |
 | `target`, `targetVersion` | DID, `versionId` | post, optional; reply, rating, tag, required |
 | `tags` | 1–20 strings, each 1–64 code points (see Tags and reactions) | post, paper, reply |
-| `title` | string, at most 300 code points | post, optional; paper, required |
+| `title` | string, at most 300 code points | post, optional; paper, feed, required |
 | `subtitle` | string, at most 300 code points: one line shown under the title | post with a `title`; paper |
 | `summary` | string, at most 5,000 code points: an article's summary or a paper's abstract | post with a `title`; paper, required |
 | `authors` | 1–100 distinct DIDs, including `author` | paper; required |
@@ -40,7 +40,7 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 
 - **Body.** `text` and `content` are mutually exclusive. A reply has one of them; a
   paper has `content`; a post has `text` or `content`, or neither when it has a
-  `target` (a plain boost).
+  `target` (a plain boost). A feed has `content` and no `text`.
 - **References.** `cid` is an IPFS CID string, `bytes` a nonnegative integer, and
   `type` the media type Text formatting allows for that field. A `targetVersion` is a
   canonical operation CID.
@@ -84,7 +84,7 @@ and grants, valid and invalid, each with the outcome these rules give it.
 - **An object says which rules apply to it.** `v` chooses the rules and `kind` the
   schema, so both are read before anything else:
   - a `v` that is absent, or is not an integer, makes the object invalid. So does a
-    `kind` that is absent, is not a string, or is a bare name other than the five
+    `kind` that is absent, is not a string, or is a bare name other than the six
     core kinds;
   - a `v` that is an integer a verifier does not support is not invalid there but
     unsupported (see Evolution), whatever its `kind`: the kind cannot be judged
@@ -150,6 +150,15 @@ and grants, valid and invalid, each with the outcome these rules give it.
       "bytes": {"$ref": "#/$defs/bytes"}
     }
   },
+  "json": {
+    "type": "object",
+    "required": ["cid", "type", "bytes"],
+    "properties": {
+      "cid": {"$ref": "#/$defs/cid"},
+      "type": {"const": "application/json"},
+      "bytes": {"$ref": "#/$defs/bytes"}
+    }
+  },
   "tagValue": {"type": "string", "minLength": 1, "maxLength": 64},
   "tags": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"$ref": "#/$defs/tagValue"}},
   "text": {"type": "string", "maxLength": 10000},
@@ -157,7 +166,7 @@ and grants, valid and invalid, each with the outcome these rules give it.
   "link": {"type": "string", "maxLength": 2000, "pattern": "^https://[^\\s]+$"},
   "action": {
     "anyOf": [
-      {"enum": ["memeplex:post", "memeplex:reply", "memeplex:rate", "memeplex:tag"]},
+      {"enum": ["memeplex:post", "memeplex:reply", "memeplex:rate", "memeplex:tag", "memeplex:feed"]},
       {"$ref": "#/$defs/pinnedDidUrl"}
     ]
   },
@@ -337,6 +346,29 @@ ignored, as the strictness rule requires.
 }
 ```
 
+**feed**
+
+```json
+{
+  "title": "Memeplex feed",
+  "type": "object",
+  "properties": {
+    "v": {"const": 1},
+    "author": {"$ref": "#/$defs/did"},
+    "grant": {"$ref": "#/$defs/did"},
+    "kind": {"const": "feed"},
+    "title": {"type": "string", "maxLength": 300},
+    "content": {"$ref": "#/$defs/json"},
+    "text": false, "target": false, "targetVersion": false, "tags": false,
+    "subtitle": false, "summary": false, "authors": false, "source": false,
+    "firstPublished": false, "original": false,
+    "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
+    "tag": false, "image": false
+  },
+  "required": ["v", "kind", "author", "grant", "title", "content"]
+}
+```
+
 **grant** (`memeplexGrant`)
 
 ```json
@@ -486,6 +518,15 @@ shortened.
                 "grant": "did:cid:…spamwatch-grant",
                 "target": "did:cid:…some-post", "targetVersion": "bafyreispam…",
                 "tag": "spam" } }
+```
+
+**feed**: a published feed; its lists are in the JSON document `content` refers to
+
+```jsonc
+{ "memeplex": { "v": 1, "kind": "feed", "author": "did:cid:…alice",
+                "grant": "did:cid:…alice-memepool",
+                "title": "Bitcoin researchers",
+                "content": { "cid": "bafkrei…", "type": "application/json", "bytes": 5120 } } }
 ```
 
 ### Articles
@@ -641,6 +682,21 @@ coauthor is shown as "listed by the publisher". An attributed deletion withdraws
 the tag; an attributed edit can move its confirmation to a new revision. Read the
 tag's publication state in both cases.
 
+### Feeds
+
+A `feed` is a published way of reading: which authors to show, which to hide,
+whose labels to trust and which labels hide a post. The object holds only its
+`title` and `content`, a reference to a JSON document (`application/json`) that
+holds those lists. The schema covers the object, not that document, and a
+verifier does not read the document: whoever reads through a feed fetches and
+checks it. Anything a later client adds to a feed goes in the document, so the
+object's schema does not change. A feed responds to nothing, so it has no
+`target`, and it is in no timeline or thread. An indexer lists an author's
+feeds.
+
+The title is untrusted text, shown as a post's title is. The lists in the
+document are untrusted data.
+
 ### Text formatting
 
 Every client renders the same text the same way:
@@ -699,7 +755,7 @@ Every client renders the same text the same way:
 - **Graceful fallback.** A client may show any `text` as plain text, and math as its
   LaTeX source; both stay readable.
 
-`content.type` is always `text/markdown`, for every kind, papers included: one body
+`content.type` is `text/markdown` for every kind that has a body, papers included: one body
 format means one renderer, and every body reflows on small screens, works with screen
 readers, can be searched, and can embed figures and other objects. A paper may also
 carry two downloads, which clients offer but never render:
@@ -709,6 +765,9 @@ carry two downloads, which clients offer but never render:
   would be a large attack surface for untrusted files.
 - **`source`**: LaTeX (`application/x-tex`) or a source archive (`application/gzip`),
   as arXiv accepts.
+
+A feed's `content` is not a body. It is `application/json`, and clients do not
+render it (see Feeds).
 
 Pandoc converts most LaTeX papers to Markdown with math well enough; the PDF covers
 what the conversion loses (custom macros, complex tables, exact figure placement).
