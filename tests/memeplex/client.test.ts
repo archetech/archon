@@ -361,6 +361,44 @@ it('asks for activity with the author, kinds, limit and offset given', async () 
     ]);
 });
 
+it('names hidden authors and hiding labels in a read\'s query, and only when there are some', async () => {
+    const asked: string[] = [];
+    const recording = new IndexerClient('http://indexer.invalid/', async url => {
+        asked.push(String(url));
+        return new Response('[]');
+    });
+
+    await recording.thread('did:cid:t', { labellers: ['did:cid:l'], hides: ['did:cid:h1', 'did:cid:h2'], hideLabels: ['spam', 'nsfw'] });
+    await recording.timeline(['did:cid:a'], { hides: ['did:cid:h'], limit: 5 });
+    await recording.publication('did:cid:p', { hides: [], hideLabels: [] });
+    expect(asked).toStrictEqual([
+        'http://indexer.invalid/api/v1/threads/did%3Acid%3At?labellers=did%3Acid%3Al&hides=did%3Acid%3Ah1%2Cdid%3Acid%3Ah2&hideLabels=spam%2Cnsfw',
+        'http://indexer.invalid/api/v1/timeline?author=did%3Acid%3Aa&hides=did%3Acid%3Ah&limit=5',
+        'http://indexer.invalid/api/v1/publications/did%3Acid%3Ap',
+    ]);
+});
+
+it('sends a read\'s lists in a POST body when asked to, and gets the same answer as by query', async () => {
+    const sent: { url: string; method?: string; body?: unknown }[] = [];
+    const posting = new IndexerClient('http://indexer.invalid/', async (url, init) => {
+        sent.push({ url: String(url), method: init?.method, body: init?.body === undefined ? undefined : JSON.parse(String(init.body)) });
+        return new Response('{"total":0,"publications":[]}');
+    }, { post: true });
+
+    await posting.activity('did:cid:a', { kinds: ['reply'], limit: 10, offset: 20, hides: ['did:cid:h'] });
+    await posting.timeline(['did:cid:a', 'did:cid:b'], { labellers: ['did:cid:l'], hideLabels: ['spam'], hides: [] });
+    expect(sent).toStrictEqual([
+        { url: 'http://indexer.invalid/api/v1/activity', method: 'POST', body: { authors: ['did:cid:a'], hides: ['did:cid:h'], kind: ['reply'], limit: 10, offset: 20 } },
+        { url: 'http://indexer.invalid/api/v1/timeline', method: 'POST', body: { authors: ['did:cid:a', 'did:cid:b'], labellers: ['did:cid:l'], hideLabels: ['spam'] } },
+    ]);
+
+    // Against a real indexer, a POST read answers as the same read by query.
+    const byPost = new IndexerClient(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, undefined, { post: true });
+
+    expect(await byPost.timeline([userDid], { hides: ['did:cid:someone'] })).toStrictEqual(await indexer.timeline([userDid], { hides: ['did:cid:someone'] }));
+    expect(await byPost.publication('did:cid:bagaaieranothing')).toBeUndefined();
+}, 60_000);
+
 it('refuses an edit that would change what an object is', async () => {
     const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
     await grantFrom(link);

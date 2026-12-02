@@ -634,7 +634,7 @@ describe('the HTTP views', () => {
         expect((await request(app).get('/api/v1/publications/' + first).query({ labellers: 'did:cid:someone-else' })).body.labels).toStrictEqual([]);
     }, 60_000);
 
-    it('answers exactly as before when no labellers are named', async () => {
+    it('answers exactly as before when no lists are named', async () => {
         const { app, first } = await serving();
         const index = new MemeplexIndex();
 
@@ -647,6 +647,12 @@ describe('the HTTP views', () => {
             ['/api/v1/timeline', { author: userDid }, { total: 2, publications: index.timeline([userDid]) }],
             ['/api/v1/activity', { author: userDid }, { total: 0, publications: [] }],
             [`/api/v1/threads/${first}`, {}, index.thread(first)],
+            [`/api/v1/boosts/${first}`, {}, index.boosts(first)],
+            [`/api/v1/ratings/${first}`, {}, index.ratings(first)],
+            [`/api/v1/tags/${first}`, {}, [...index.tags(first)].map(([tag, authors]) => ({ tag, authors, applied: index.applied(first).map(each => ({
+                did: each.did, author: each.memeplex!.author, grant: each.memeplex!.grant, version: each.memeplex!.targetVersion,
+            })) }))],
+            [`/api/v1/coauthors/${first}`, {}, index.coauthors(first)],
         ] as [string, Record<string, string>, unknown][]) {
             const answer = await request(app).get(path).query(query);
 
@@ -674,6 +680,62 @@ describe('the HTTP views', () => {
         }
     });
 
+    it.each([
+        ['hides', 'empty', ''],
+        ['hides', 'not a DID', 'someone'],
+        ['hides', 'given twice', ['did:cid:a', 'did:cid:b']],
+        ['hides', 'too long', Array.from({ length: 1001 }, (_, at) => `did:x:${at}`).join(',')],
+        ['hideLabels', 'empty', ''],
+        ['hideLabels', 'with an empty entry', 'spam,,nsfw'],
+        ['hideLabels', 'given twice', ['spam', 'nsfw']],
+        ['hideLabels', 'too long', Array.from({ length: 101 }, (_, at) => `label${at}`).join(',')],
+    ])('refuses %s that are %s', async (list, _name, value) => {
+        const index = new MemeplexIndex();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+        const paths: [string, Record<string, string>][] = [
+            ['/api/v1/publications/did:cid:a', {}],
+            ['/api/v1/timeline', { author: 'did:cid:a' }],
+            ['/api/v1/activity', { author: 'did:cid:a' }],
+            ['/api/v1/threads/did:cid:a', {}],
+        ];
+
+        // Only `hides` applies to boosts, ratings and tags.
+        if (list === 'hides') {
+            paths.push(['/api/v1/boosts/did:cid:a', {}], ['/api/v1/ratings/did:cid:a', {}], ['/api/v1/tags/did:cid:a', {}]);
+        }
+        for (const [path, query] of paths) {
+            expect([path, (await request(app).get(path).query({ ...query, labellers: 'did:cid:l', [list]: value })).status]).toStrictEqual([path, 400]);
+        }
+    });
+
+    it.each([
+        ['a body that is not an object', '[1]'],
+        ['authors that are not a list', '{"authors":"did:cid:a"}'],
+        ['hides that are not DIDs', '{"authors":["did:cid:a"],"hides":["someone"]}'],
+        ['hides that are not a list', '{"authors":["did:cid:a"],"hides":"did:cid:b"}'],
+        ['an empty hiding label', '{"authors":["did:cid:a"],"labellers":["did:cid:l"],"hideLabels":[""]}'],
+        ['labellers that are not DIDs', '{"authors":["did:cid:a"],"labellers":["x"]}'],
+        ['a limit given as text that is not a number', '{"authors":["did:cid:a"],"limit":"ten"}'],
+        ['a negative offset', '{"authors":["did:cid:a"],"offset":-1}'],
+        ['a titled that is not a boolean', '{"authors":["did:cid:a"],"titled":"true!"}'],
+        ['a kind that is not a list', '{"authors":["did:cid:a"],"kind":"post"}'],
+        ['JSON that does not parse', '{"authors":'],
+    ])('refuses a POST timeline with %s', async (_name, body) => {
+        const index = new MemeplexIndex();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+        const answer = await request(app).post('/api/v1/timeline').set('content-type', 'application/json').send(body);
+
+        expect(answer.status).toBe(400);
+        expect(answer.body.error).toEqual(expect.any(String));
+    });
+
+    it('refuses a POST for a publication with a versionId that is not a string', async () => {
+        const index = new MemeplexIndex();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+
+        expect((await request(app).post('/api/v1/publications/did:cid:a').send({ versionId: 1 })).status).toBe(400);
+    });
+
     it('answers no view until the index has read the whole feed', async () => {
         const { app, first } = await serving(false);
 
@@ -682,5 +744,148 @@ describe('the HTTP views', () => {
         for (const path of [`/api/v1/publications/${first}`, `/api/v1/timeline?author=${userDid}`, `/api/v1/threads/${first}`]) {
             expect((await request(app).get(path)).status).toBe(503);
         }
+    }, 60_000);
+});
+
+describe('the lists a read names', () => {
+    const version = { version: '1.2.3', commit: 'abcdef0' };
+    let app: ReturnType<typeof createIndexerApp>;
+    let index: MemeplexIndex;
+    let bobDid: string;
+    let first: string, bobReply: string, underBob: string, ownReply: string, bobBoost: string, bobTag: string, bobRating: string, bobPost: string;
+
+    // Alice's post, with Bob's reply, boost, word tag and rating on it, a post
+    // of Bob's own, a later reply of Alice's to her post, and a reply of
+    // Alice's under Bob's reply, each anchored in its own block.
+    beforeEach(async () => {
+        const bob = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: 'bob' });
+        await bob.loadOrCreateWallet();
+        bobDid = await bob.createId('bob', { registry: 'hyperswarm' });
+        const bobGrant = await bob.createAsset({ memeplexGrant: { v: 1, client: clientDid } }, { registry: REGISTRY });
+
+        first = await post('First.');
+        await anchor(200);
+        const targetVersion = (await gatekeeper.resolveDID(first)).didDocumentMetadata!.versionId!;
+        const by = (author: string, authorGrant: string, more: Record<string, unknown>) =>
+            client.createAsset({ memeplex: { v: 1, author, grant: authorGrant, ...more } }, { registry: REGISTRY });
+
+        bobReply = await by(bobDid, bobGrant, { kind: 'reply', target: first, targetVersion, text: 'From Bob.' });
+        bobBoost = await by(bobDid, bobGrant, { kind: 'post', target: first, targetVersion });
+        bobTag = await by(bobDid, bobGrant, { kind: 'tag', target: first, targetVersion, tag: 'spam' });
+        bobRating = await by(bobDid, bobGrant, { kind: 'rating', target: first, targetVersion, rating: 1, min: 0, max: 1 });
+        bobPost = await by(bobDid, bobGrant, { kind: 'post', text: 'Bob\'s own.' });
+        await anchor(300);
+        ownReply = await by(userDid, grant, { kind: 'reply', target: first, targetVersion, text: 'From Alice.' });
+        await anchor(350);
+        const replyVersion = (await gatekeeper.resolveDID(bobReply)).didDocumentMetadata!.versionId!;
+        underBob = await by(userDid, grant, { kind: 'reply', target: bobReply, targetVersion: replyVersion, text: 'Under Bob.' });
+        await anchor(400);
+
+        index = new MemeplexIndex();
+        await syncing(index).rebuild();
+        app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+    }, 60_000);
+
+    const get = (path: string, query: Record<string, unknown> = {}) => request(app).get(`/api/v1${path}`).query(query);
+    const send = (path: string, body: Record<string, unknown> = {}) => request(app).post(`/api/v1${path}`).send(body);
+    const dids = (publications: { did: string }[]) => publications.map(each => each.did);
+
+    it('leaves a hidden author out of every read', async () => {
+        const hides = bobDid;
+
+        expect((await get(`/publications/${bobReply}`, { hides })).status).toBe(404);
+        const replyVersion = (await get(`/publications/${bobReply}`)).body.versions[0].opid;
+        expect((await get(`/publications/${bobReply}`, { hides, versionId: replyVersion })).status).toBe(404);
+        expect((await get(`/publications/${bobReply}`, { hides: 'did:cid:someone-else' })).status).toBe(200);
+
+        expect(dids((await get('/timeline', { author: [userDid, bobDid] })).body.publications)).toContain(bobPost);
+        expect((await get('/timeline', { author: [userDid, bobDid], hides })).body).toMatchObject({ total: 3 });
+        expect(dids((await get('/timeline', { author: [userDid, bobDid], hides })).body.publications)).toStrictEqual([underBob, ownReply, first]);
+
+        expect((await get('/activity', { author: userDid })).body.total).toBe(4);
+        expect((await get('/activity', { author: userDid, hides })).body).toStrictEqual({ total: 0, publications: [] });
+
+        // Bob's reply goes, and Alice's reply under it with it.
+        expect((await get(`/threads/${first}`)).body.map((each: { publication: { did: string } }) => each.publication.did)).toStrictEqual([bobReply, underBob, ownReply]);
+        expect((await get(`/threads/${first}`, { hides })).body.map((each: { publication: { did: string } }) => each.publication.did)).toStrictEqual([ownReply]);
+        expect((await get(`/threads/${first}`, { hides: userDid })).body).toStrictEqual([]);
+
+        expect(dids((await get(`/boosts/${first}`)).body)).toStrictEqual([bobBoost]);
+        expect((await get(`/boosts/${first}`, { hides })).body).toStrictEqual([]);
+        expect(dids((await get(`/ratings/${first}`)).body.ratings)).toStrictEqual([bobRating]);
+        expect((await get(`/ratings/${first}`, { hides })).body).toStrictEqual({ ratings: [] });
+        expect((await get(`/tags/${first}`)).body).toMatchObject([{ tag: 'spam', authors: [bobDid], applied: [{ did: bobTag }] }]);
+        expect((await get(`/tags/${first}`, { hides })).body).toStrictEqual([]);
+    }, 60_000);
+
+    it('marks each label whose tag is a hiding label, on every labelled read', async () => {
+        const labellers = bobDid;
+        const marked = [{ tag: 'spam', author: bobDid, hides: true }];
+        const plain = [{ tag: 'spam', author: bobDid }];
+        const labelsOf = (publications: { did: string; labels: unknown }[]) => publications.find(each => each.did === first)!.labels;
+
+        expect((await get(`/publications/${first}`, { labellers, hideLabels: 'spam,nsfw' })).body.labels).toStrictEqual(marked);
+        expect((await get(`/publications/${first}`, { labellers, hideLabels: 'nsfw' })).body.labels).toStrictEqual(plain);
+        expect((await get(`/publications/${first}`, { labellers })).body.labels).toStrictEqual(plain);
+        expect(labelsOf((await get('/timeline', { author: userDid, labellers, hideLabels: 'spam' })).body.publications)).toStrictEqual(marked);
+        // A hidden labeller's labels are not counted.
+        expect(labelsOf((await get('/timeline', { author: userDid, labellers, hideLabels: 'spam', hides: bobDid })).body.publications)).toStrictEqual([]);
+        // Without labellers there are no labels to mark.
+        expect('labels' in (await get(`/publications/${first}`, { hideLabels: 'spam' })).body).toBe(false);
+    }, 60_000);
+
+    it('applies the site\'s block lists before the lists a read names', async () => {
+        index.setBlocked([bobReply]);
+
+        expect((await get(`/threads/${first}`, { hides: 'did:cid:someone-else' })).body.map((each: { publication: { did: string } }) => each.publication.did)).toStrictEqual([ownReply]);
+        expect((await send(`/threads/${first}`, { hides: [] })).body.map((each: { publication: { did: string } }) => each.publication.did)).toStrictEqual([ownReply]);
+        expect((await get(`/publications/${bobReply}`)).status).toBe(404);
+        expect((await send('/timeline', { authors: [bobDid] })).body.total).toBe(2);
+        expect((await send('/timeline', { authors: [bobDid], hides: [bobDid] })).body.total).toBe(0);
+    }, 60_000);
+
+    it('gives the same answer to the lists in a POST body as in the query', async () => {
+        const replyVersion = (await get(`/publications/${bobReply}`)).body.versions[0].opid;
+        const cases: [string, Record<string, unknown>, Record<string, unknown>][] = [
+            [`/publications/${first}`, {}, {}],
+            [`/publications/${first}`, { labellers: `${bobDid},${userDid}`, hideLabels: 'spam,nsfw' }, { labellers: [bobDid, userDid], hideLabels: ['spam', 'nsfw'] }],
+            [`/publications/${bobReply}`, { versionId: replyVersion }, { versionId: replyVersion }],
+            [`/publications/${bobReply}`, { versionId: replyVersion, hides: bobDid }, { versionId: replyVersion, hides: [bobDid] }],
+            [`/publications/${bobReply}`, { versionId: 'bafyreinotinthehistory' }, { versionId: 'bafyreinotinthehistory' }],
+            ['/timeline', { author: [userDid, bobDid] }, { authors: [userDid, bobDid] }],
+            ['/timeline', { author: [userDid, bobDid], hides: bobDid, labellers: bobDid, hideLabels: 'spam' },
+                { authors: [userDid, bobDid], hides: [bobDid], labellers: [bobDid], hideLabels: ['spam'] }],
+            ['/timeline', { author: [userDid, bobDid], kind: ['post'], titled: 'false', limit: '1', offset: '1' },
+                { authors: [userDid, bobDid], kind: ['post'], titled: false, limit: 1, offset: 1 }],
+            ['/timeline', {}, {}],
+            ['/activity', { author: userDid, kind: ['reply', 'tag'], limit: '2' }, { authors: [userDid], kind: ['reply', 'tag'], limit: 2 }],
+            ['/activity', { author: userDid, hides: bobDid }, { authors: [userDid], hides: [bobDid] }],
+            ['/activity', { author: [userDid, bobDid] }, { authors: [userDid, bobDid] }],
+            [`/threads/${first}`, { labellers: bobDid, hides: bobDid }, { labellers: [bobDid], hides: [bobDid] }],
+            [`/threads/${first}`, {}, {}],
+            [`/boosts/${first}`, { hides: bobDid }, { hides: [bobDid] }],
+            [`/boosts/${first}`, {}, {}],
+            [`/ratings/${first}`, { hides: bobDid }, { hides: [bobDid] }],
+            [`/ratings/${first}`, {}, {}],
+            [`/tags/${first}`, { hides: bobDid }, { hides: [bobDid] }],
+            [`/tags/${first}`, {}, {}],
+        ];
+
+        for (const [path, query, body] of cases) {
+            const [byQuery, byBody] = [await get(path, query), await send(path, body)];
+
+            expect([path, body, byBody.status, byBody.text]).toStrictEqual([path, body, byQuery.status, byQuery.text]);
+        }
+    }, 60_000);
+
+    it('takes a list of several thousand follows in a POST body, which a query cannot hold', async () => {
+        const many = [...Array.from({ length: 5000 }, (_, at) => `did:cid:follow${at}`), userDid, bobDid];
+        const hides = Array.from({ length: 5000 }, (_, at) => `did:cid:hidden${at}`);
+        const answer = await send('/timeline', { authors: many, hides: [...hides, bobDid], labellers: many, hideLabels: ['spam'] });
+
+        expect(answer.status).toBe(200);
+        expect(dids(answer.body.publications)).toStrictEqual([underBob, ownReply, first]);
+        // A query is refused: by the indexer past 1,000 authors, and before that by the server for the length of the URL.
+        expect([400, 431]).toContain((await get('/timeline', { author: many.slice(0, 1001) })).status);
     }, 60_000);
 });

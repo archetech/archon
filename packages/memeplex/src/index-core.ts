@@ -21,10 +21,19 @@ export interface Reply {
 }
 
 // A word tag applied to a publication by one of the labellers a reader trusts.
+// `hides` is set, to true, only when the reader named the tag among the labels
+// that hide a publication.
 export interface Label {
     tag: string;
     author: string;
+    hides?: true;
 }
+
+// The authors a reader does not want to see. Unlike the site's block lists, it
+// is given with each read and never stored on the index.
+export type Hidden = ReadonlySet<string>;
+
+const NONE: Hidden = new Set();
 
 // A tag value that is a reaction rather than a word: exactly one RGI emoji.
 // The `v` flag is passed at run time because the compile target predates it.
@@ -89,6 +98,11 @@ export class MemeplexIndex {
 
     private blocked(publication: Publication): boolean {
         return this.blockedDids.has(publication.did!) || this.blockedDids.has(publication.memeplex?.author);
+    }
+
+    // Whether a publication is blocked by the site or by an author the reader hides.
+    private excluded(publication: Publication, hides: Hidden): boolean {
+        return this.blocked(publication) || hides.has(publication.memeplex?.author);
     }
 
     // Records the versions of a DID, replacing any held for it. With no versions
@@ -186,10 +200,11 @@ export class MemeplexIndex {
         this.filed.set(did, filed);
     }
 
-    // The publications filed under a key, without the blocked ones unless asked.
-    private under(index: Map<string, Set<string>>, key: string, withBlocked = false): Publication[] {
+    // The publications filed under a key, without the blocked ones and those
+    // of hidden authors, unless asked for every one.
+    private under(index: Map<string, Set<string>>, key: string, hides: Hidden = NONE, everything = false): Publication[] {
         return [...index.get(key) ?? []].flatMap(did => this.publications.get(did) ?? [])
-            .filter(each => withBlocked || !this.blocked(each));
+            .filter(each => everything || !this.excluded(each, hides));
     }
 
     // Whether the index holds a history for a DID, and every DID it holds one
@@ -208,11 +223,12 @@ export class MemeplexIndex {
     }
 
     // The publication of an object, published or withdrawn. An object with no
-    // attributed version has none, and neither has a blocked one.
-    publication(did: string): Publication | undefined {
+    // attributed version has none, and neither has a blocked one or one whose
+    // author is in `hides`.
+    publication(did: string, hides: Hidden = NONE): Publication | undefined {
         const publication = this.publications.get(did);
 
-        return publication && !this.blocked(publication) ? publication : undefined;
+        return publication && !this.excluded(publication, hides) ? publication : undefined;
     }
 
     // An object as it was at one of its versions, which is what a response to
@@ -225,8 +241,8 @@ export class MemeplexIndex {
     // for one that is gone. So is a version that is in the history and is not
     // attributed, or is the object's deletion, since neither is something the
     // author published.
-    revision(did: string, versionId: string): Publication | 'no-revision' | undefined {
-        const publication = this.publication(did);
+    revision(did: string, versionId: string, hides: Hidden = NONE): Publication | 'no-revision' | undefined {
+        const publication = this.publication(did, hides);
 
         if (!publication) {
             return undefined;
@@ -251,12 +267,14 @@ export class MemeplexIndex {
     // `titled` is of the posts among them: with it, those that have a title,
     // which are articles, or those that have none. An article is a post, and
     // is told from one by its title alone.
-    timeline(authors: string[], kinds: readonly string[] = TIMELINE_KINDS, titled?: boolean): Publication[] {
+    //
+    // Every view leaves out the publications of the authors in `hides`.
+    timeline(authors: string[], kinds: readonly string[] = TIMELINE_KINDS, titled?: boolean, hides: Hidden = NONE): Publication[] {
         const wanted = TIMELINE_KINDS.filter(kind => kinds.includes(kind));
         const article = (each: Publication) => typeof each.memeplex?.title === 'string' && each.memeplex.title.trim() !== '';
 
         return [...new Set(authors)]
-            .flatMap(author => this.under(this.byAuthor, author))
+            .flatMap(author => this.under(this.byAuthor, author, hides))
             .filter(each => each.state === 'published' && wanted.includes(kindOf(each) as typeof wanted[number])
                 && (titled === undefined || kindOf(each) !== 'post' || article(each) === titled))
             .sort(newestFirst);
@@ -266,10 +284,10 @@ export class MemeplexIndex {
     // responses to any object attributed to the author (replies, boosts, quote
     // posts, tags and ratings), and their published papers that list the author
     // as a coauthor. `kinds` limits the result to those kinds.
-    activity(author: string, kinds: readonly string[] = ACTIVITY_KINDS): Publication[] {
+    activity(author: string, kinds: readonly string[] = ACTIVITY_KINDS, hides: Hidden = NONE): Publication[] {
         // Responses to a blocked object of the author's are not blocked themselves.
-        const responses = this.under(this.byAuthor, author, true).flatMap(object => this.under(this.byTarget, object.did!));
-        const papers = this.under(this.byCoauthor, author);
+        const responses = this.under(this.byAuthor, author, NONE, true).flatMap(object => this.under(this.byTarget, object.did!, hides));
+        const papers = this.under(this.byCoauthor, author, hides);
 
         return [...new Set([...responses, ...papers])]
             .filter(each => each.state === 'published' && each.memeplex!.author !== author && kinds.includes(kindOf(each)!))
@@ -279,15 +297,15 @@ export class MemeplexIndex {
     // The replies to an object and the replies to those, each directly after the
     // one it answers and the replies to one object oldest first. A withdrawn
     // reply stays as a tombstone so that the replies under it keep their place.
-    // A blocked reply is left out with every reply under it, and a blocked
-    // object has no thread.
+    // A blocked reply, or one by a hidden author, is left out with every reply
+    // under it, and a blocked object or one by a hidden author has no thread.
     //
     // The list is flat and built without recursion: anyone can publish a chain of
     // replies as long as they like, and a thread must not fail for its depth. A
     // reply names its target in its creation, which its own DID is the hash of, so
     // no reply can be above itself.
-    thread(target: string): Reply[] {
-        const repliesTo = (did: string, depth: number): Reply[] => this.under(this.byTarget, did)
+    thread(target: string, hides: Hidden = NONE): Reply[] {
+        const repliesTo = (did: string, depth: number): Reply[] => this.under(this.byTarget, did, hides)
             .filter(each => kindOf(each) === 'reply')
             .sort(newestFirst)
             .map(publication => ({ publication, depth }));
@@ -295,7 +313,7 @@ export class MemeplexIndex {
         const thread: Reply[] = [];
         const root = this.publications.get(target);
         // Newest first on the stack, so that the oldest is taken first.
-        const waiting = this.blockedDids.has(target) || (root && this.blocked(root)) ? [] : repliesTo(target, 1);
+        const waiting = this.blockedDids.has(target) || (root && this.excluded(root, hides)) ? [] : repliesTo(target, 1);
 
         while (waiting.length > 0) {
             const reply = waiting.pop()!;
@@ -310,15 +328,15 @@ export class MemeplexIndex {
     }
 
     // The boosts and quote posts of an object: posts that name it as their target.
-    boosts(target: string): Publication[] {
-        return this.under(this.byTarget, target)
+    boosts(target: string, hides: Hidden = NONE): Publication[] {
+        return this.under(this.byTarget, target, hides)
             .filter(each => each.state === 'published' && kindOf(each) === 'post')
             .sort(newestFirst);
     }
 
     // The ratings of an object that count, and their mean.
-    ratings(target: string): RatingSummary {
-        const ratings = currentRatings(this.under(this.byTarget, target)).sort(newestFirst);
+    ratings(target: string, hides: Hidden = NONE): RatingSummary {
+        const ratings = currentRatings(this.under(this.byTarget, target, hides)).sort(newestFirst);
         const values = ratings.map(each => ratingValue(each.memeplex as { rating: number; min: number; max: number }));
 
         return values.length ? { ratings, mean: values.reduce((sum, value) => sum + value, 0) / values.length } : { ratings };
@@ -327,10 +345,10 @@ export class MemeplexIndex {
     // The tags others have put on an object: each value with the authors who
     // applied it, an author counted once for a value. Values are as published;
     // grouping spellings and telling reactions from labels is the reader's.
-    tags(target: string): Map<string, string[]> {
+    tags(target: string, hides: Hidden = NONE): Map<string, string[]> {
         const applied = new Map<string, Set<string>>();
 
-        for (const each of this.under(this.byTarget, target)) {
+        for (const each of this.under(this.byTarget, target, hides)) {
             if (each.state === 'published' && kindOf(each) === 'tag') {
                 const value: string = each.memeplex!.tag;
 
@@ -343,8 +361,8 @@ export class MemeplexIndex {
 
     // The tags on an object, each the object that applies it: what one who
     // applied a tag withdraws to take it away.
-    applied(target: string): Publication[] {
-        return this.under(this.byTarget, target)
+    applied(target: string, hides: Hidden = NONE): Publication[] {
+        return this.under(this.byTarget, target, hides)
             .filter(each => each.state === 'published' && kindOf(each) === 'tag')
             .sort(newestFirst);
     }
@@ -352,20 +370,23 @@ export class MemeplexIndex {
     // The word tags that the given labellers applied to the version of a
     // publication that it shows (`current`), published and not withdrawn: one
     // entry per tag and author, sorted by tag and then author. Tags by a blocked
-    // author are left out like any blocked object.
-    labels(publication: Publication, labellers: ReadonlySet<string>): Label[] {
+    // author are left out like any blocked object, and so are tags by an author
+    // in `hides`. A label whose tag is in `hideLabels` is marked `hides: true`.
+    labels(publication: Publication, labellers: ReadonlySet<string>, hides: Hidden = NONE, hideLabels: ReadonlySet<string> = NONE): Label[] {
         const version = publication.versions[publication.current ?? -1]?.opid;
         const found = new Map<string, Label>();
 
         if (!publication.did || !version || labellers.size === 0) {
             return [];
         }
-        for (const each of this.under(this.byTarget, publication.did)) {
+        for (const each of this.under(this.byTarget, publication.did, hides)) {
             const object = each.memeplex!;
 
             if (each.state === 'published' && kindOf(each) === 'tag' && labellers.has(object.author)
                 && object.targetVersion === version && isWordTag(object)) {
-                found.set(JSON.stringify([object.tag, object.author]), { tag: object.tag, author: object.author });
+                found.set(JSON.stringify([object.tag, object.author]), hideLabels.has(object.tag)
+                    ? { tag: object.tag, author: object.author, hides: true }
+                    : { tag: object.tag, author: object.author });
             }
         }
 
@@ -374,8 +395,8 @@ export class MemeplexIndex {
 
     // A copy of a publication with its `labels` from the given labellers, an
     // empty list where it has none.
-    labelled<T extends Publication>(publication: T, labellers: ReadonlySet<string>): T & { labels: Label[] } {
-        return { ...publication, labels: this.labels(publication, labellers) };
+    labelled<T extends Publication>(publication: T, labellers: ReadonlySet<string>, hides: Hidden = NONE, hideLabels: ReadonlySet<string> = NONE): T & { labels: Label[] } {
+        return { ...publication, labels: this.labels(publication, labellers, hides, hideLabels) };
     }
 
     // How each coauthor a paper lists stands towards the revision it shows.

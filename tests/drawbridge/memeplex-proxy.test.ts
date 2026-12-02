@@ -69,6 +69,21 @@ it.each(['post', 'put', 'patch', 'delete'] as const)('refuses a %s: the index is
     expect(asked).toStrictEqual([]);
 });
 
+it.each([
+    '/memeplex/api/v1/timeline',
+    '/memeplex/api/v1/activity',
+    '/memeplex/api/v1/publications/did:cid:a',
+    '/memeplex/api/v1/threads/did:cid:a',
+    '/memeplex/api/v1/boosts/did:cid:a',
+    '/memeplex/api/v1/ratings/did:cid:a',
+    '/memeplex/api/v1/tags/did:cid:a',
+])('refuses a POST read of %s with lists in its body, which only the internal network may send', async path => {
+    const response = await request(drawbridge(indexerURL)).post(path).send({ authors: ['did:cid:a'], hides: ['did:cid:b'], labellers: ['did:cid:c'], hideLabels: ['spam'] });
+
+    expect(response.status).toBe(405);
+    expect(asked).toStrictEqual([]);
+});
+
 it('answers 501 on a node that runs no indexer', async () => {
     const response = await request(drawbridge('')).get('/memeplex/api/v1/ready');
 
