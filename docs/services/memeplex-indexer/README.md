@@ -39,7 +39,7 @@ What a version of a DID is, and where it was anchored, is the Gatekeeper's to sa
 
 ## 3. API
 
-All routes are `GET` and return JSON. A publication is the result of attribution for one object: its `state` (`published` or `withdrawn`), its `did`, the object as shown (`memeplex`), and the outcome of each of its versions.
+All routes return JSON. They are `GET` routes; the reads that take lists are also offered as `POST` (see [Lists in a request body](#lists-in-a-request-body)). A publication is the result of attribution for one object: its `state` (`published` or `withdrawn`), its `did`, the object as shown (`memeplex`), and the outcome of each of its versions.
 
 | Path | Returns |
 | --- | --- |
@@ -50,7 +50,7 @@ All routes are `GET` and return JSON. A publication is the result of attribution
 | `/api/v1/timeline?author=<did>&author=…&kind=&titled=&limit=&offset=` | `{ total, publications }`: the posts, papers and replies of up to 1000 authors that are published, newest first. With `kind` parameters, only those kinds among `post`, `paper` and `reply`: an author's posts without the replies, or the replies alone. A boost is a post. With `titled=true`, of the posts only those with a title, which are articles; with `titled=false`, only those without. `limit` is 1 to 500, default 50. |
 | `/api/v1/activity?author=<did>&kind=&limit=&offset=` | `{ total, publications }`: what other people did to one author's publications, newest first. That is every published object by someone else whose target is one of the author's objects (replies, boosts, quote posts, tags and ratings), and every published paper by someone else that lists the author in `authors`. Withdrawn objects are left out. With `kind` parameters, only those kinds among `post`, `paper`, `reply`, `rating` and `tag`. `limit` is 1 to 500, default 50. |
 | `/api/v1/feeds?author=<did>&limit=&offset=` | `{ total, publications }`: the feeds one author has published, newest first. Withdrawn feeds are left out. A feed is in no timeline, activity list or thread, so this is the only list it is in; `/api/v1/publications/:did` serves one like any object. `limit` is 1 to 500, default 50. |
-| `/api/v1/threads/:did` | The replies to an object and the replies to those, as a flat list in reading order, each with its `depth`. A withdrawn reply stays as a tombstone. A blocked reply is left out along with every reply under it. |
+| `/api/v1/threads/:did` | The replies to an object and the replies to those, as a flat list in reading order, each with its `depth`. A withdrawn reply stays as a tombstone. A blocked reply, or a reply by an author in `hides`, is left out along with every reply under it. |
 | `/api/v1/boosts/:did` | The posts that name the object as their target. |
 | `/api/v1/ratings/:did` | `{ ratings, mean }`: the rating that counts for each author, and their mean on the scale from 0 to 1. |
 | `/api/v1/tags/:did` | `[{ tag, authors, applied }]`: each tag others have applied, with who applied it. `applied` is each object that applies it, `{ did, author, grant, version }`, which is what its author withdraws to take the tag away; `version` is the version of the object it was put on. |
@@ -59,7 +59,36 @@ All routes are `GET` and return JSON. A publication is the result of attribution
 
 An object with no attributed version appears in no view: a claim is not a publication.
 
-`/api/v1/publications/:did` (with or without `versionId`), `/api/v1/timeline`, `/api/v1/activity` and `/api/v1/threads/:did` also take `labellers=<did>,<did>,…`: up to 1000 DIDs in one parameter, separated by commas. A value that is empty, holds something that is not a DID, holds more than 1000, or is given twice answers 400. See [Labels](#6-labels).
+`/api/v1/publications/:did` (with or without `versionId`), `/api/v1/timeline`, `/api/v1/activity` and `/api/v1/threads/:did` also take `labellers=<did>,<did>,…` and `hideLabels=<label>,<label>,…`. See [Labels](#6-labels).
+
+Those four reads, and `/api/v1/boosts/:did`, `/api/v1/ratings/:did` and `/api/v1/tags/:did`, also take `hides=<did>,<did>,…`: authors whose publications the read leaves out.
+
+- A timeline, activity list or boost list does not include them, and their ratings and tags are not counted.
+- A reply by one of them is left out of a thread along with every reply under it, and an object by one of them has no thread.
+- `/api/v1/publications/:did` answers 404 for a publication by one of them, with or without `versionId`, as it does for a blocked one.
+- Their tags are not labels.
+
+The site's block lists are applied first, so `hides` can only narrow what a read returns. Unlike the block lists, `hides` is part of each request and is not kept by the indexer.
+
+`labellers` and `hides` are each up to 1000 DIDs, and `hideLabels` up to 100 labels, in one parameter separated by commas. A value that is empty, has an empty entry, holds something that is not a DID (for `labellers` and `hides`), holds more than its maximum, or is given twice answers 400.
+
+Without `labellers`, `hides` and `hideLabels`, every response is exactly what it was before these parameters existed. `/api/v1/coauthors/:did` takes none of them.
+
+### Lists in a request body
+
+A query is limited by the length of a URL, so the reads that take lists are also offered as `POST` to the same path, with a JSON object as the body (up to 10 MB, the same as Drawbridge's limit). A `POST` gives the same answer as the `GET` with the same parameters.
+
+| Field | Query equivalent |
+| --- | --- |
+| `authors` | an array of DIDs: the `author` parameters of `/timeline`, or the one of `/activity` |
+| `labellers`, `hides` | arrays of DIDs, of any length |
+| `hideLabels` | an array of labels, of any length |
+| `kind` | an array of kinds |
+| `limit`, `offset` | numbers |
+| `titled` | `true` or `false` |
+| `versionId` | a string |
+
+A body that is not a JSON object, or a field of the wrong type, answers 400; a count is a number in a body, not a string. A request whose content type is not `application/json` answers 415, since its lists would otherwise be dropped unread. Drawbridge's public mount of the indexer answers 405 to a `POST`: these requests are for services on the node's internal network, such as Memepool.
 
 ## 4. Metrics
 
@@ -89,7 +118,9 @@ Blocking does not remove anything from the node: the Gatekeeper still resolves a
 
 ## 6. Labels
 
-A label is a word tag applied by a DID the reader trusts. With `labellers`, every publication a view returns (each reply's publication, in a thread) has a `labels` field: `[{ tag, author }]`, the tags those DIDs applied to the version the publication shows (`current`), one entry per tag and author, sorted by tag and then author. Only tags that are published and not withdrawn count, and only words: a tag whose value is a single emoji, or that has an `image` (a custom emoji), is a reaction and is never a label. A publication with no labels has `labels: []`.
+A label is a word tag applied by a DID the reader trusts. With `labellers`, every publication a view returns (each reply's publication, in a thread) has a `labels` field: `[{ tag, author, hides? }]`, the tags those DIDs applied to the version the publication shows (`current`), one entry per tag and author, sorted by tag and then author. Only tags that are published and not withdrawn count, and only words: a tag whose value is a single emoji, or that has an `image` (a custom emoji), is a reaction and is never a label. A publication with no labels has `labels: []`.
+
+With `hideLabels` as well, each label whose tag is one of those labels has `hides: true`, and the other labels have no `hides` field. A reader collapses a publication that has a marked label. The indexer does not know who is reading, so whether to make an exception (for the reader's own publication, or a label the reader applied) is for the reader. Without `hideLabels` no label is marked, and without `labellers` `hideLabels` has no effect.
 
 Without `labellers`, every response is exactly what it is without this feature: no publication has a `labels` field.
 

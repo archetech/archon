@@ -80,6 +80,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         labels: {} as Record<string, Label[]>,
         // The labellers each labelled reader was made for, in order.
         labellers: [] as string[][],
+        // The hiding labels each labelled reader was made for, in order.
+        hideLabels: [] as string[][],
     };
     const api: Api = {
         me: vi.fn(async () => state.me),
@@ -117,13 +119,16 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         avatar: (did: string) => `/memepool/api/v1/avatars/${encodeURIComponent(did)}`,
         identity: vi.fn(async (did: string) => state.people[did] ?? {}),
         image: (did: string, version: string) => `/memepool/api/v1/images/${encodeURIComponent(did)}?versionId=${version}`,
-        // The indexer gives each publication the labels the named labellers applied.
-        labelledBy: vi.fn((labellers: string[]) => {
+        // The indexer gives each publication the labels the named labellers
+        // applied, and marks those whose tag is in `hideLabels`.
+        labelledBy: vi.fn((labellers: string[], hideLabels: string[] = []) => {
             state.labellers.push(labellers);
+            state.hideLabels.push(hideLabels);
 
             const labelled = (publication: Publication): Publication => ({
                 ...publication,
-                labels: (state.labels[publication.did ?? ''] ?? []).filter(each => labellers.includes(each.author)),
+                labels: (state.labels[publication.did ?? ''] ?? []).filter(each => labellers.includes(each.author))
+                    .map(each => (hideLabels.includes(each.tag) ? { ...each, hides: true as const } : each)),
             });
 
             return {
@@ -2976,6 +2981,21 @@ describe('labels from trusted labellers', () => {
         await waitFor(() => expect(document.querySelectorAll('p.collapsed')).toHaveLength(2));
         expect(screen.queryByText('What Dave wrote.')).toBeNull();
         expect([...document.querySelectorAll('p.collapsed')].every(line => /^Post labelled spam by /.test(line.textContent ?? ''))).toBe(true);
+    });
+
+    it('collapses a post for the labels the indexer marks as hiding, and asks for spam and nsfw to be marked', async () => {
+        siteNames(CAROL);
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'Marked.'), post('did:cid:2', BOB, 'Not marked.')] });
+        // The mark decides, not the tag: the indexer marked Carol's "misleading" label here.
+        state.labels['did:cid:1'] = [{ tag: 'misleading', author: CAROL, hides: true }];
+        state.labels['did:cid:2'] = [{ tag: 'satire', author: CAROL }];
+        render(<App api={api} />);
+
+        await collapsedLine(/^Post labelled misleading by .*Show$/);
+        expect(screen.queryByText('Marked.')).toBeNull();
+        expect(screen.getByText('Not marked.')).toBeTruthy();
+        expect(state.hideLabels[state.hideLabels.length - 1]).toStrictEqual(['spam', 'nsfw']);
     });
 
     it('does not collapse a post the user labelled, or the user\'s own post, and shows those labels', async () => {
@@ -7629,10 +7649,10 @@ describe('the services\' client', () => {
         expect(asked.map(each => each.url).sort()).toStrictEqual(['/memeplex/api/v1/boosts/did%3Acid%3A1', '/memeplex/api/v1/tags/did%3Acid%3A1']);
     });
 
-    it('asks the indexer for the labellers\' labels on every read of publications, and on nothing else', async () => {
+    it('asks the indexer for the labellers\' labels and the hiding labels on every read of publications, and on nothing else', async () => {
         const { api, asked } = answering({});
-        const labelled = api.labelledBy([ALICE, BOB]);
-        const query = `labellers=${encodeURIComponent([ALICE, BOB].join(','))}`;
+        const labelled = api.labelledBy([ALICE, BOB], ['spam', 'nsfw']);
+        const query = `labellers=${encodeURIComponent([ALICE, BOB].join(','))}&hideLabels=spam%2Cnsfw`;
 
         // The indexer answers 404 to everything here: only what is asked matters.
         await Promise.all([
@@ -7648,9 +7668,9 @@ describe('the services\' client', () => {
         expect(urls).toContain(`/memeplex/api/v1/publications/did%3Acid%3A1?versionId=bafyversion&${query}`);
         expect(urls.filter(url => /boosts|tags/.test(url)).every(url => !url.includes('labellers'))).toBe(true);
 
-        // Without labellers, no read asks for labels.
+        // Without labellers, no read asks for labels or names hiding labels.
         const plain = answering({});
-        await Promise.all([plain.api.publication('did:cid:1'), plain.api.labelledBy([]).revision('did:cid:1', 'bafyversion')]);
+        await Promise.all([plain.api.publication('did:cid:1'), plain.api.labelledBy([], ['spam', 'nsfw']).revision('did:cid:1', 'bafyversion')]);
         expect(plain.asked.map(each => each.url)).toStrictEqual(['/memeplex/api/v1/publications/did%3Acid%3A1', '/memeplex/api/v1/publications/did%3Acid%3A1?versionId=bafyversion']);
     });
 
@@ -7886,7 +7906,7 @@ describe('notifications', () => {
     ];
 
     it('does not quote a paper labelled spam in a coauthor notification', async () => {
-        const listed = { ...entry('did:cid:listed', BOB, { kind: 'paper', title: 'Joint work', summary: 'Together.', authors: [BOB, ALICE] }, 1), labels: [{ tag: 'spam', author: CAROL }] };
+        const listed = { ...entry('did:cid:listed', BOB, { kind: 'paper', title: 'Joint work', summary: 'Together.', authors: [BOB, ALICE] }, 1), labels: [{ tag: 'spam', author: CAROL, hides: true as const }] };
         const { api } = setup([listed]);
         atNotifications();
         render(<App api={api} />);

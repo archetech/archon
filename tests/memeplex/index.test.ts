@@ -537,6 +537,82 @@ describe('block lists', () => {
     });
 });
 
+describe('hidden authors', () => {
+    const hiding = (...signers: Signer[]) => new Set(signers.map(each => each.did));
+
+    it('leaves a hidden author\'s objects out of every view', () => {
+        const index = filled();
+        const hides = hiding(bob);
+        const bobs = [reply, underGone, boost, dids.bobRating, dids.confirm, dids.bobTag, dids.bobTagAgain];
+
+        for (const did of bobs) {
+            expect(index.publication(did, hides)).toBeUndefined();
+            expect(index.revision(did, index.publication(did)!.versions[0].opid!, hides)).toBeUndefined();
+            expect(index.publication(did)).toBeDefined();
+        }
+        expect(index.timeline([alice.did, bob.did], undefined, undefined, hides).map(each => each.did)).toStrictEqual([late, edited, post, paper]);
+        expect(index.timeline([bob.did], undefined, undefined, hides)).toStrictEqual([]);
+        expect([...index.activity(alice.did, undefined, hides).map(each => each.did!)].sort())
+            .toStrictEqual([dids.quote, dids.carolEarly, dids.carolLate, dids.carolTag, dids.carolHeart].sort());
+        expect(index.boosts(post, hides)).toStrictEqual([]);
+        expect(index.boosts(post)).not.toStrictEqual([]);
+        expect(index.ratings(paper, hides)).toStrictEqual({ ratings: [index.publication(dids.carolLate)], mean: 0 });
+        expect([...index.tags(post, hides)]).toStrictEqual([['archon', [carol.did]], ['❤️', [carol.did]]]);
+        expect(index.applied(post, hides).map(each => each.memeplex!.author)).not.toContain(bob.did);
+        expect(index.applied(post).map(each => each.memeplex!.author)).toContain(bob.did);
+    });
+
+    it('gives the same views as a block list of the same authors', () => {
+        const hides = hiding(bob, carol);
+        const blocked = filled();
+
+        blocked.setBlocked(hides);
+        const index = filled();
+
+        expect(index.timeline([alice.did, bob.did, carol.did], undefined, undefined, hides)).toStrictEqual(blocked.timeline([alice.did, bob.did, carol.did]));
+        expect(index.thread(post, hides)).toStrictEqual(blocked.thread(post));
+        expect(index.activity(alice.did, undefined, hides)).toStrictEqual(blocked.activity(alice.did));
+        expect(index.ratings(paper, hides)).toStrictEqual(blocked.ratings(paper));
+        expect([...index.tags(post, hides)]).toStrictEqual([...blocked.tags(post)]);
+    });
+
+    it('leaves a hidden author\'s reply out of a thread with every reply under it, and gives their object no thread', () => {
+        const index = filled();
+        const full = index.thread(post);
+        const byBob = (each: Reply) => each.publication.memeplex?.author === bob.did;
+        const thread = index.thread(post, hiding(bob));
+
+        expect(full.some(byBob)).toBe(true);
+        expect(full.some(each => each.publication.did === nested)).toBe(true);
+        expect(thread.some(byBob)).toBe(false);
+        // Carol's reply to Bob's reply goes with it.
+        expect(thread.some(each => each.publication.did === nested)).toBe(false);
+        expect(thread.map(each => each.publication.did)).toStrictEqual([gone]);
+        expect(index.thread(post, hiding(alice))).toStrictEqual([]);
+    });
+
+    it('applies the site\'s block lists first, and can only narrow what they leave', () => {
+        const index = filled();
+
+        index.setBlocked([carol.did]);
+        expect(index.timeline([carol.did], undefined, undefined, hiding(bob))).toStrictEqual([]);
+        expect(index.timeline([carol.did], undefined, undefined, new Set())).toStrictEqual([]);
+        expect([...index.tags(post, hiding(bob))]).toStrictEqual([]);
+        expect(index.thread(post, hiding(bob))).toStrictEqual([]);
+        expect(index.publication(dids.carolTag, new Set())).toBeUndefined();
+    });
+
+    it('keeps nothing of a read\'s hidden authors for the next read', () => {
+        const index = filled();
+
+        index.timeline([alice.did, bob.did], undefined, undefined, hiding(bob));
+        index.thread(post, hiding(bob));
+        expect(index.timeline([alice.did, bob.did])).toStrictEqual(filled().timeline([alice.did, bob.did]));
+        expect(index.thread(post)).toStrictEqual(filled().thread(post));
+        expect(index.snapshot()).toStrictEqual(filled().snapshot());
+    });
+});
+
 describe('labels', () => {
     const trusting = (...signers: Signer[]) => new Set(signers.map(each => each.did));
     const labels = (index: MemeplexIndex, did: string, labellers: Set<string>) => index.labels(index.publication(did)!, labellers);
@@ -593,6 +669,30 @@ describe('labels', () => {
         expect(labels(index, dids.daveEdited, trusting(bob, carol))).toStrictEqual([{ tag: 'nsfw', author: carol.did }]);
         index.setBlocked([dids.carolNsfw]);
         expect(labels(index, dids.daveEdited, trusting(bob, carol))).toStrictEqual([{ tag: 'spam', author: bob.did }]);
+    });
+
+    it('marks a label whose tag is one of the hiding labels, and no label without them', () => {
+        const index = filled();
+        const shown = index.publication(dids.daveEdited)!;
+
+        expect(index.labels(shown, trusting(bob, carol), undefined, new Set(['spam']))).toStrictEqual([
+            { tag: 'nsfw', author: carol.did },
+            { tag: 'spam', author: bob.did, hides: true },
+        ]);
+        expect(index.labelled(shown, trusting(bob, carol), undefined, new Set(['spam', 'nsfw'])).labels).toStrictEqual([
+            { tag: 'nsfw', author: carol.did, hides: true },
+            { tag: 'spam', author: bob.did, hides: true },
+        ]);
+        expect(index.labels(shown, trusting(bob, carol))).toStrictEqual([
+            { tag: 'nsfw', author: carol.did },
+            { tag: 'spam', author: bob.did },
+        ]);
+    });
+
+    it('leaves out the labels of a hidden labeller', () => {
+        const index = filled();
+
+        expect(index.labels(index.publication(dids.daveEdited)!, trusting(bob, carol), trusting(bob))).toStrictEqual([{ tag: 'nsfw', author: carol.did }]);
     });
 
     it('changes no publication it labels', () => {

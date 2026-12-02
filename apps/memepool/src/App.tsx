@@ -309,15 +309,17 @@ function readLabellers(reader: string): LabellerChoice {
 const labellersIn = (site: string[], choice: LabellerChoice): string[] =>
     [...new Set([...site.filter(did => !choice.removed.includes(did)), ...choice.added])].slice(0, TIMELINE_AUTHORS);
 
-// The labels that collapse a publication.
-const COLLAPSING = ['spam', 'nsfw'];
+// The labels that collapse a publication. The pages send them with every
+// labelled read, and the indexer marks each label that is one of them.
+const HIDING_LABELS = ['spam', 'nsfw'];
 
-// The labels on a publication that collapse it for the user: spam and nsfw
-// labels from someone else, on a publication that is not the user's own.
+// The labels on a publication that collapse it for the user: labels the
+// indexer marked as hiding, from someone else, on a publication that is not
+// the user's own.
 const collapsingLabels = (publication: Publication | undefined, me: string): Label[] =>
     (!publication?.labels || (me !== '' && publication.memeplex?.author === me)
         ? []
-        : publication.labels.filter(each => COLLAPSING.includes(each.tag) && each.author !== me));
+        : publication.labels.filter(each => each.hides === true && each.author !== me));
 
 // Labels as a line of text: each tag, and who applied it.
 function LabelList({ labels }: { labels: Label[] }) {
@@ -4034,7 +4036,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const labellers = useMemo(() => labellersIn(siteLabellers, labellerChoice), [siteLabellers, labellerChoice]);
     // Every read of publications asks for the labels of the labellers in
     // effect. A change to them makes a new `api`, so what is shown is read again.
-    const api = useMemo(() => (labellers.length > 0 ? base.labelledBy(labellers) : base), [base, labellers]);
+    const api = useMemo(() => (labellers.length > 0 ? base.labelledBy(labellers, HIDING_LABELS) : base), [base, labellers]);
     const reading = useMemo(() => ({ at: api.revision, now: api.publication }), [api]);
     // Whether a visitor has asked to sign in, from something they are reading.
     const [signing, setSigning] = useState(false);

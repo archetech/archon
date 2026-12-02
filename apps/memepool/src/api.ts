@@ -13,9 +13,12 @@ export interface Publication {
     labels?: Label[];
 }
 
+// `hides` is true when the tag is one of the labels the read named as hiding a
+// publication.
 export interface Label {
     tag: string;
     author: string;
+    hides?: true;
 }
 
 export interface Reply {
@@ -124,8 +127,9 @@ export interface Api {
     identity(did: string): Promise<Person>;
     // The same services, with every read of publications from the indexer
     // (timeline, activity, thread, publication and revision) asking for the
-    // labels these DIDs applied. With none, nothing is asked for.
-    labelledBy(labellers: string[]): Api;
+    // labels these DIDs applied, with those in `hideLabels` marked. With no
+    // labellers, nothing is asked for.
+    labelledBy(labellers: string[], hideLabels?: string[]): Api;
 }
 
 // A coauthor a paper lists, and whether they have said so themselves: of the
@@ -151,11 +155,19 @@ export interface Person {
 // The most bytes of a body the pages read, which the node is asked to hold to.
 export const BODY_LIMIT = 1_000_000;
 
-export function createApi(bases: { memepool: string; memeplex: string; node?: string }, fetcher: typeof fetch = (...args) => fetch(...args), labellers: string[] = []): Api {
-    // The `labellers` query parameter, added to an indexer read's query.
+export function createApi(
+    bases: { memepool: string; memeplex: string; node?: string },
+    fetcher: typeof fetch = (...args) => fetch(...args),
+    labellers: string[] = [],
+    hideLabels: string[] = [],
+): Api {
+    // The `labellers` and `hideLabels` query parameters, added to an indexer read's query.
     const labelling = (query: URLSearchParams) => {
         if (labellers.length > 0) {
             query.set('labellers', labellers.join(','));
+            if (hideLabels.length > 0) {
+                query.set('hideLabels', hideLabels.join(','));
+            }
         }
 
         return query;
@@ -354,6 +366,6 @@ export function createApi(bases: { memepool: string; memeplex: string; node?: st
 
             return { name: typeof name === 'string' ? name : undefined, address: typeof address === 'string' ? address : undefined };
         },
-        labelledBy: list => createApi(bases, fetcher, list),
+        labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding),
     };
 }

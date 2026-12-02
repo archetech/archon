@@ -327,23 +327,48 @@ export function usable(found: FoundGrant[], now: Date = new Date()): UsableGrant
 // A publication as an indexer returns it when asked with `labellers`.
 export type Labelled = Publication & { labels?: Label[] };
 
-// The `labellers` query parameter, when there are any.
-const labelling = (labellers: string[] = []): string[][] => (labellers.length > 0 ? [['labellers', labellers.join(',')]] : []);
-const querying = (pairs: string[][]) => (pairs.length > 0 ? `?${new URLSearchParams(pairs)}` : '');
+// The lists a read can name: whose word tags to give as labels, which authors to
+// leave out, and which labels to mark as hiding a publication.
+export interface ReadLists {
+    labellers?: string[];
+    hides?: string[];
+    hideLabels?: string[];
+}
+
+export interface IndexerClientOptions {
+    // Send each read as a POST with its lists in a JSON body, which has no
+    // limit from the length of a URL. Drawbridge's public mount of an indexer
+    // refuses a POST, so this is for an indexer reached directly.
+    post?: boolean;
+}
+
+// The parameters of one read.
+interface ReadParams extends ReadLists {
+    authors?: string[];
+    kinds?: string[];
+    limit?: number;
+    offset?: number;
+}
+
+// A list in a query is one parameter of comma-separated entries, given only when
+// the list has some.
+const listing = (name: string, list: string[] = []): string[][] => (list.length > 0 ? [[name, list.join(',')]] : []);
 
 // A reader of a Memeplex indexer's views (`docs/services/memeplex-indexer`).
 // `url` is the indexer's own address or the node's `/memeplex`.
 export class IndexerClient {
     private readonly base: string;
     private readonly fetch: typeof fetch;
+    private readonly post: boolean;
 
-    constructor(url: string, fetcher: typeof fetch = (...args) => fetch(...args)) {
+    constructor(url: string, fetcher: typeof fetch = (...args) => fetch(...args), options: IndexerClientOptions = {}) {
         this.base = `${url.replace(/\/+$/, '')}/api/v1`;
         this.fetch = fetcher;
+        this.post = options.post === true;
     }
 
-    private async get(path: string, absent = false): Promise<unknown> {
-        const response = await this.fetch(`${this.base}${path}`);
+    private async get(path: string, absent = false, init?: RequestInit): Promise<unknown> {
+        const response = await this.fetch(`${this.base}${path}`, init);
 
         if (absent && response.status === 404) {
             return undefined;
@@ -355,38 +380,64 @@ export class IndexerClient {
         return response.json();
     }
 
+    // A read with its parameters, in the query of a GET or the body of a POST.
+    // A list with no entries is left out either way.
+    private async read(path: string, params: ReadParams, absent = false): Promise<unknown> {
+        if (this.post) {
+            const body: Record<string, unknown> = {};
+
+            for (const name of ['authors', 'labellers', 'hides', 'hideLabels'] as const) {
+                const list = params[name];
+
+                if (list && list.length > 0) body[name] = list;
+            }
+            if (params.kinds && params.kinds.length > 0) body.kind = params.kinds;
+            if (params.limit !== undefined) body.limit = params.limit;
+            if (params.offset !== undefined) body.offset = params.offset;
+
+            return await this.get(path, absent, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        }
+
+        const query = new URLSearchParams([
+            ...(params.authors ?? []).map(author => ['author', author]),
+            ...(params.kinds ?? []).map(kind => ['kind', kind]),
+            ...listing('labellers', params.labellers),
+            ...listing('hides', params.hides),
+            ...listing('hideLabels', params.hideLabels),
+        ]);
+
+        if (params.limit !== undefined) query.set('limit', String(params.limit));
+        if (params.offset !== undefined) query.set('offset', String(params.offset));
+
+        const text = String(query);
+
+        return await this.get(text === '' ? path : `${path}?${text}`, absent);
+    }
+
     // Whether the indexer has read everything its node has. Its other views
     // answer only once it has.
     async ready(): Promise<boolean> {
         return await this.get('/ready') === true;
     }
 
-    // An object's publication, or undefined when it has no attributed version.
-    // With `labellers`, it carries the word tags those DIDs applied to it
-    // (`labels`), as does every publication the other views return.
-    async publication(did: string, options: { labellers?: string[] } = {}): Promise<Labelled | undefined> {
-        return await this.get(`/publications/${encodeURIComponent(did)}${querying(labelling(options.labellers))}`, true) as Labelled | undefined;
+    // An object's publication, or undefined when it has no attributed version
+    // or its author is in `hides`. With `labellers`, it carries the word tags
+    // those DIDs applied to it (`labels`), as does every publication the other
+    // views return; a label whose tag is in `hideLabels` is marked `hides: true`.
+    // Every view leaves out the publications of the authors in `hides`.
+    async publication(did: string, options: ReadLists = {}): Promise<Labelled | undefined> {
+        return await this.read(`/publications/${encodeURIComponent(did)}`, options, true) as Labelled | undefined;
     }
 
     // The posts, papers and replies of some authors, newest first.
-    async timeline(authors: string[], page: { limit?: number; offset?: number; labellers?: string[] } = {}): Promise<{ total: number; publications: Labelled[] }> {
-        const query = new URLSearchParams([...authors.map(author => ['author', author]), ...labelling(page.labellers)]);
-
-        if (page.limit !== undefined) query.set('limit', String(page.limit));
-        if (page.offset !== undefined) query.set('offset', String(page.offset));
-
-        return await this.get(`/timeline?${query}`) as { total: number; publications: Labelled[] };
+    async timeline(authors: string[], page: { limit?: number; offset?: number } & ReadLists = {}): Promise<{ total: number; publications: Labelled[] }> {
+        return await this.read('/timeline', { ...page, authors }) as { total: number; publications: Labelled[] };
     }
 
     // What others did to an author's objects, newest first: responses to them and
     // papers that list the author as a coauthor. `kinds` limits the kinds returned.
-    async activity(author: string, page: { limit?: number; offset?: number; kinds?: string[]; labellers?: string[] } = {}): Promise<{ total: number; publications: Labelled[] }> {
-        const query = new URLSearchParams([['author', author], ...(page.kinds ?? []).map(kind => ['kind', kind]), ...labelling(page.labellers)]);
-
-        if (page.limit !== undefined) query.set('limit', String(page.limit));
-        if (page.offset !== undefined) query.set('offset', String(page.offset));
-
-        return await this.get(`/activity?${query}`) as { total: number; publications: Labelled[] };
+    async activity(author: string, page: { limit?: number; offset?: number; kinds?: string[] } & ReadLists = {}): Promise<{ total: number; publications: Labelled[] }> {
+        return await this.read('/activity', { ...page, authors: [author] }) as { total: number; publications: Labelled[] };
     }
 
     // The feeds an author has published and not withdrawn, newest first.
@@ -400,7 +451,7 @@ export class IndexerClient {
     }
 
     // The replies under an object, each with its depth.
-    async thread(did: string, options: { labellers?: string[] } = {}): Promise<{ publication: Labelled; depth: number }[]> {
-        return await this.get(`/threads/${encodeURIComponent(did)}${querying(labelling(options.labellers))}`) as { publication: Labelled; depth: number }[];
+    async thread(did: string, options: ReadLists = {}): Promise<{ publication: Labelled; depth: number }[]> {
+        return await this.read(`/threads/${encodeURIComponent(did)}`, options) as { publication: Labelled; depth: number }[];
     }
 }
