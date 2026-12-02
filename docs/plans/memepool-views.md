@@ -287,9 +287,9 @@ owned by the service, which shows nothing about whose view it is.
   of their own that includes it and their "My blocks", or **copy** it, which
   makes a view of their own with the same lists and no link to the original.
 - A view shows which of its included views could not be applied.
-- Publishing a view shows the effective lists that will be published, which
-  include what its included views contribute, such as the user's "My blocks".
-  The user can take entries out before confirming.
+- Publishing a view publishes all of its effective lists, including what its
+  included views contribute, such as the user's "My blocks". The pages show
+  those lists before the user confirms.
 - An author's published views are listed on their page, at `a/<DID>/views`.
 - The service answers `v/<DID>` with the page and a link preview: the view's
   title and its author.
@@ -357,6 +357,7 @@ Steps 1 to 3 need nothing published and no change to the verifier.
 - Subtracting from an included view: following someone it hides, or dropping a
   labeller it trusts.
 - A published view that stays in step with another published view.
+- Publishing only selected parts of a view. For now a view is published whole.
 - A view that points at a group.
 - Discovering views: search, popularity, or recommendations.
 - Ranking. A view chooses what is shown, not its order.
