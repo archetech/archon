@@ -27,8 +27,9 @@ revoking the grant in the wallet.
 The service also serves Memepool's pages, as files, beside its API. It keeps each
 user's private feeds and settings in vaults it owns, and reads through a feed by
 asking the [indexer](../memeplex-indexer/README.md) with the feed's lists (see
-[Feeds and settings](#feeds-and-settings)). Every other read of timelines and
-threads goes from the pages to the indexer directly.
+[Feeds and settings](#feeds-and-settings)). A signed-in user's pages read
+timelines, threads, activity and publications through their current feed; a
+visitor's pages read the indexer directly.
 
 The rules are in [the Memeplex plan](../../plans/memeplex-1436.md) and its
 [reference](../../plans/memeplex-reference-1436.md).
@@ -63,7 +64,7 @@ All routes are under `/api/v1`. Those after the sign-in routes need a session.
 | `PUT /settings/current` | Makes `{ "feed": "did:cid:…" }`, one of the user's feeds, the current feed |
 | `GET /settings/seen` | The user's seen state, `{ notifications, timeline }`, each `{ seen: [did, time][], cutoff? }` |
 | `POST /settings/seen` | Adds to the seen state. Takes either or both of `notifications` and `timeline`, merges them with what is stored, and returns the result |
-| `GET /timeline?feed=` | The indexer's timeline for the user and the feed's `follows`, with the feed's lists. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
+| `GET /timeline?feed=` | The indexer's timeline for the user and the feed's `follows`, or for `author` alone when given, with the feed's lists. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
 | `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. Takes `kind`, `limit` and `offset` |
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
 | `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
@@ -328,15 +329,14 @@ A site names its default labellers in `ARCHON_MEMEPOOL_LABELLERS`, which the
 service writes into the head of every page it serves as `memepool:labellers`.
 The service does nothing else with them. The pages:
 
-- apply the site's labellers plus the ones the user added, minus the site
-  labellers the user removed. The user's changes are kept in the browser, in
-  `localStorage` under `memepool.labellers.<user DID>` as
-  `{ added: [DID…], removed: [DID…] }`, and are not published. A visitor gets
-  the site's list;
+- apply, for a signed-in user, the labellers and hiding labels of their current
+  feed, which starts with the site's labellers and `spam` and `nsfw`. A visitor
+  gets the site's list;
 - ask the [indexer](../memeplex-indexer/README.md#6-labels) for the labels of
-  those labellers on every read of publications, and read again when the list
-  changes;
-- collapse a publication labelled `spam` or `nsfw` to one line that names the
+  those labellers on every read of publications (through the feed for a
+  signed-in user), and read again when the list changes;
+- collapse a publication with one of the hiding labels (`spam` or `nsfw` for a
+  visitor) to one line that names the
   label and who applied it, with a Show button, wherever it is shown: in a list,
   in a thread, inside a boost or quote, and when it is opened by its link. A
   label the user applied, or one on the user's own publication, does not collapse
@@ -344,8 +344,8 @@ The service does nothing else with them. The pages:
 - show every other label next to the publication, with who applied it. It hides
   nothing;
 - offer "Use their labels" and "Stop using their labels" on another author's
-  page, and list the labellers in effect on the user's own page, each with
-  Remove and a note when it comes from the site.
+  page, which change the current feed, and list the feed's labellers on the
+  feed's page, each with Remove and a note when it comes from the site.
 
 ## Running it
 

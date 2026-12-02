@@ -106,9 +106,9 @@ export function normalizePath(path: string): string {
         // the identity whose avatar or name it serves, an image it serves, a
         // user's feed, and an object read through a feed.
         .replace(/\/memepool\/api\/v1\/(objects|avatars|identities|images|feeds|publications|threads|boosts|tags)\/[^/]+/, '/memepool/api/v1/$1/:did')
-        // The page at the address of a publication or an author, which the
-        // service makes for each asking, apart from the pages' files.
-        .replace(/^\/memepool\/(p|a)\/[^/]+/, '/memepool/$1/:did')
+        // The page at the address of a publication, an author or a user's
+        // feed, which the service makes for each request, apart from the pages' files.
+        .replace(/^\/memepool\/(p|a|feeds)\/[^/]+/, '/memepool/$1/:did')
         // The thread of a publication opened at one of its replies.
         .replace(/^\/memepool\/p\/:did\/r\/[^/]+/, '/memepool/p/:did/r/:reply');
 
@@ -125,5 +125,5 @@ export function normalizePath(path: string): string {
     return label;
 }
 
-const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|p\/:did(?:\/boosts|\/r\/:reply)?|a\/:did(?:\/(?:articles|papers|replies))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|objects(?:\/:did(?:\/state)?)?|images|files|(?:avatars|identities|images)\/:did|feeds(?:\/:did)?|settings\/(?:current|seen)|timeline|activity|(?:publications|threads|boosts|tags)\/:did))$/;
+const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|feeds\/:did|p\/:did(?:\/boosts|\/r\/:reply)?|a\/:did(?:\/(?:articles|papers|replies))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|objects(?:\/:did(?:\/state)?)?|images|files|(?:avatars|identities|images)\/:did|feeds(?:\/:did)?|settings\/(?:current|seen)|timeline|activity|(?:publications|threads|boosts|tags)\/:did))$/;
 const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|activity|feeds|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;

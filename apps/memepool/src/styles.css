@@ -283,3 +283,22 @@ svg.qr { background: #fff; padding: 0.5rem; border-radius: 0.375rem; }
 /* Labels from trusted labellers, and the line that collapses a labelled post. */
 .labels .tag, .collapsed .tag { font-weight: 600; overflow-wrap: anywhere; }
 .labels .avatar, .collapsed .avatar { width: 1.2rem; height: 1.2rem; }
+
+/* The feed switcher in the header: the user's feeds, and a link to the current one's page. */
+.switcher { display: inline-flex; align-items: center; gap: 0.5rem; }
+.switcher label { display: inline-flex; align-items: center; gap: 0.4rem; margin: 0; }
+.switcher select {
+    max-width: 12rem; padding: 0.3rem 0.4rem; border: 1px solid var(--line); border-radius: 0.375rem;
+    background: var(--ground); color: var(--ink); font: inherit;
+}
+/* A feed's page: its name, and the lists in it. */
+.feed-page .rename { display: flex; align-items: flex-end; gap: 0.5rem; }
+.feed-page .rename label { flex: 1; margin: 0; }
+.feed-page .actions { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.75rem 0 0; }
+.feed-page .labels-list { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.feed-page .labels-list .label {
+    display: inline-flex; align-items: center; gap: 0.1rem; border: 1px solid var(--line); border-radius: 999px; padding: 0 0 0 0.6rem;
+}
+.feed-page .labels-list .tag { font-weight: 600; overflow-wrap: anywhere; }
+.feed-page form:not(.rename) { display: flex; align-items: flex-end; gap: 0.5rem; }
+.feed-page form:not(.rename) label { flex: 1; margin: 0; }

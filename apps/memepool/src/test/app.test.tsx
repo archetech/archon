@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import App, { coauthorsIn, responsesAt, short, tagWord } from '../App';
-import { ApiError, createApi } from '../api';
-import type { Api, Coauthor, Label, Me, Publication, Responses } from '../api';
+import App, { coauthorsIn, responsesAt, SEEN_WRITE_MS, short, tagWord } from '../App';
+import { ApiError, createApi, FeedConflict } from '../api';
+import type { Api, Coauthor, FeedDocument, Label, Me, Publication, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 
 const ALICE = 'did:cid:bagaaieraalicealicealicealicealicealicealicealicealicealice';
@@ -52,9 +52,62 @@ const PAGE = 50;
 const POSTS = ['post', 'paper'];
 const REPLIES = ['reply'];
 
+// Seen state merged as the service merges it: an entry already stored keeps
+// its time, the later cutoff counts, and only the newest 500 entries are kept,
+// with the cutoff moved up to the newest of those dropped.
+const mergedSeen = (stored: Seen, added: Seen | undefined): Seen => {
+    if (!added) {
+        return stored;
+    }
+
+    const known = new Set(stored.seen.map(([did]) => did));
+    const times = (list: (string | undefined)[]) => list.filter((each): each is string => each !== undefined).sort();
+    let cutoff = times([stored.cutoff, added.cutoff]).pop();
+    let seen = [...stored.seen, ...added.seen.filter(([did]) => !known.has(did))];
+
+    if (seen.length > 500) {
+        const newestFirst = [...seen].sort((a, b) => (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0));
+
+        cutoff = times([cutoff, ...newestFirst.slice(500).map(([, time]) => time)]).pop();
+        seen = newestFirst.slice(0, 500);
+    }
+
+    return cutoff === undefined ? { seen } : { seen, cutoff };
+};
+
+// A feed as the pages make the user's first one, with these follows.
+const homeOf = (follows: string[] = [], more: Partial<FeedDocument> = {}): FeedDocument => ({
+    feed: 1, title: 'Home', follows, hides: [], labellers: [], hideLabels: ['spam', 'nsfw'], ...more,
+});
+
+// The site names these labellers in the page's head.
+const siteNames = (labellers: string) => {
+    const tag = document.createElement('meta');
+
+    tag.name = 'memepool:labellers';
+    tag.content = labellers;
+    document.head.appendChild(tag);
+};
+
+// A post anchored n minutes past noon.
+const postAt = (did: string, author: string, n: number, text = `Post ${did.slice(8)}.`) => post(did, author, text, {
+    versions: [{ opid: `bafy${did.replace(/\W/g, '')}`, type: 'create', outcome: 'attributed', position: { block: 1, time: new Date(Date.UTC(2026, 10, 21, 12, n)).toISOString() } }],
+});
+
 // The services, as far as the pages can tell.
 function services(start: { me?: Me; timeline?: Publication[] } = {}) {
     const state = {
+        // The user's feeds and the current one, as the Memepool service keeps them.
+        feeds: [] as { did: string; feed: FeedDocument | null; version?: string }[],
+        // How many feed documents the service has stored, which names each version.
+        writes: 0,
+        current: null as string | null,
+        // How many feeds the service has made.
+        made: 0,
+        // The user's seen state at the service.
+        seen: { notifications: { seen: [] }, timeline: { seen: [] } } as SeenState,
+        // The feed each read through a feed named, in order.
+        feedReads: [] as string[],
         me: start.me as Me | undefined,
         timeline: start.timeline ?? [],
         published: [] as Record<string, unknown>[],
@@ -93,7 +146,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         withdraw: vi.fn(async did => { state.timeline = state.timeline.map(each => (each.did === did ? { ...each, state: 'withdrawn' as const } : each)); }),
         timeline: vi.fn(async (authors, offset = 0, kinds, titled) => {
             const article = (each: Publication) => typeof each.memeplex!.title === 'string';
-            const all = state.timeline.filter(each => authors.includes(each.memeplex!.author) && (!kinds || kinds.includes(String(each.memeplex!.kind)))
+            const all = state.timeline.filter(each => authors!.includes(each.memeplex!.author) && (!kinds || kinds.includes(String(each.memeplex!.kind)))
                 && (titled === undefined || each.memeplex!.kind !== 'post' || article(each) === titled));
 
             return { total: all.length, publications: all.slice(offset, offset + PAGE) };
@@ -121,6 +174,118 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         image: (did: string, version: string) => `/memepool/api/v1/images/${encodeURIComponent(did)}?versionId=${version}`,
         // The indexer gives each publication the labels the named labellers
         // applied, and marks those whose tag is in `hideLabels`.
+        feeds: vi.fn(async () => ({
+            feeds: state.feeds.map(each => ({ ...each })),
+            current: state.current ?? state.feeds[0]?.did ?? null,
+        })),
+        createFeed: vi.fn(async (feed: FeedDocument) => {
+            state.made += 1;
+            const did = `did:cid:bagaaierafeed${state.made}`;
+
+            state.writes += 1;
+            const version = `v${state.writes}`;
+
+            state.feeds.push({ did, feed, version });
+            state.current ??= did;
+
+            return { did, version };
+        }),
+        // A write made from a version the service no longer has is refused with the feed as it is.
+        saveFeed: vi.fn(async (did: string, feed: FeedDocument, version?: string) => {
+            const stored = state.feeds.find(each => each.did === did);
+
+            if (!stored) {
+                throw new ApiError(404, 'no feed of yours with that DID');
+            }
+            if (stored.version !== version) {
+                throw new FeedConflict(stored.feed!, stored.version!);
+            }
+            state.writes += 1;
+            const next = `v${state.writes}`;
+
+            state.feeds = state.feeds.map(each => (each.did === did ? { did, feed, version: next } : each));
+
+            return next;
+        }),
+        deleteFeed: vi.fn(async (did: string) => {
+            if (state.feeds.length === 1) {
+                throw new ApiError(409, 'the last feed cannot be deleted');
+            }
+            state.feeds = state.feeds.filter(each => each.did !== did);
+            if (state.current === did) {
+                state.current = state.feeds[0].did;
+            }
+        }),
+        chooseFeed: vi.fn(async (did: string) => { state.current = did; }),
+        seen: vi.fn(async () => state.seen),
+        addSeen: vi.fn(async (added: Partial<SeenState>) => {
+            state.seen = { notifications: mergedSeen(state.seen.notifications, added.notifications), timeline: mergedSeen(state.seen.timeline, added.timeline) };
+
+            return state.seen;
+        }),
+        // The service reads the indexer with the feed's lists: the user's timeline
+        // is theirs and the feed's follows', and the labels are those of the feed's
+        // labellers, marked where they are in the feed's hiding labels.
+        through: vi.fn((feed: string) => {
+            const docOf = () => {
+                state.feedReads.push(feed);
+
+                const found = state.feeds.find(each => each.did === feed)?.feed;
+
+                if (!found) {
+                    throw new ApiError(404, 'no feed of yours with that DID');
+                }
+
+                return found;
+            };
+            // A publication whose labels a test gave it is passed on as it is.
+            const labelled = (doc: FeedDocument) => (publication: Publication): Publication => (state.labels[publication.did ?? '']
+                ? {
+                    ...publication,
+                    labels: state.labels[publication.did ?? ''].filter(each => doc.labellers.includes(each.author))
+                        .map(each => (doc.hideLabels.includes(each.tag) ? { ...each, hides: true as const } : each)),
+                }
+                : publication);
+
+            return {
+                ...api,
+                timeline: async (authors: string[] | null, ...rest: [number?, string[]?, boolean?]) => {
+                    const doc = docOf();
+                    const me = state.me!.did;
+                    const page = await api.timeline(authors ?? [me, ...doc.follows.filter(did => did !== me)], ...rest);
+
+                    return { ...page, publications: page.publications.map(labelled(doc)) };
+                },
+                activity: async (...args: Parameters<Api['activity']>) => {
+                    const doc = docOf();
+                    const page = await api.activity(...args);
+
+                    return { ...page, publications: page.publications.map(labelled(doc)) };
+                },
+                thread: async (did: string) => {
+                    const doc = docOf();
+
+                    return (await api.thread(did)).map(reply => ({ ...reply, publication: labelled(doc)(reply.publication) }));
+                },
+                responses: async (did: string) => {
+                    docOf();
+
+                    return api.responses(did);
+                },
+                publication: async (did: string) => {
+                    const doc = docOf();
+                    const found = await api.publication(did);
+
+                    return found && labelled(doc)(found);
+                },
+                revision: async (did: string, version: string) => {
+                    const doc = docOf();
+                    const found = await api.revision(did, version);
+
+                    return found && found !== 'no-revision' ? labelled(doc)(found) : found;
+                },
+            };
+        }),
         labelledBy: vi.fn((labellers: string[], hideLabels: string[] = []) => {
             state.labellers.push(labellers);
             state.hideLabels.push(hideLabels);
@@ -541,8 +706,8 @@ describe('reading and publishing', () => {
         expect(screen.queryByText('Withdrawn')).toBeNull();
     });
 
-    it('keeps follows in this browser', async () => {
-        const { api } = services({ me: granted, timeline: [post('did:cid:2', BOB, 'Bob\'s.')] });
+    it('keeps follows in the current feed at the service, and not in the browser', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:2', BOB, 'Bob\'s.')] });
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -553,11 +718,13 @@ describe('reading and publishing', () => {
         await user.click(screen.getByRole('button', { name: 'Follow' }));
 
         expect(await screen.findByText('Bob\'s.')).toBeTruthy();
-        expect(JSON.parse(localStorage.getItem('memepool.follows')!)).toStrictEqual([BOB]);
+        expect(api.saveFeed).toHaveBeenLastCalledWith(state.feeds[0].did, homeOf([BOB]), 'v1');
+        expect(state.feeds[0].feed!.follows).toStrictEqual([BOB]);
 
         await user.click(screen.getByRole('button', { name: 'Unfollow' }));
         await waitFor(() => expect(screen.queryByText('Bob\'s.')).toBeNull());
-        expect(JSON.parse(localStorage.getItem('memepool.follows')!)).toStrictEqual([]);
+        expect(state.feeds[0].feed!.follows).toStrictEqual([]);
+        expect(localStorage.getItem('memepool.follows')).toBeNull();
     });
 
     it('reads older publications a page at a time', async () => {
@@ -580,7 +747,7 @@ describe('reading and publishing', () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api } = services({ me: granted });
         let late!: (page: { total: number; publications: Publication[] }) => void;
-        vi.mocked(api.timeline).mockImplementation(authors => (authors.includes(BOB)
+        vi.mocked(api.timeline).mockImplementation(authors => (authors!.includes(BOB)
             ? new Promise(answer => { late = answer; })
             : Promise.resolve({ total: 0, publications: [] })));
         render(<App api={api} />);
@@ -1944,10 +2111,10 @@ describe('an author\'s own posts', () => {
     });
 
     it('can be followed and unfollowed from there, which is kept as any follow is', async () => {
-        const { api } = services({ me: granted, timeline: both() });
+        const { api, state } = services({ me: granted, timeline: both() });
         // The reader came on Bob by a boost or a reply, and does not follow him.
         vi.mocked(api.timeline).mockImplementation(async authors => {
-            const publications = authors.includes(ALICE) ? both() : both().filter(each => authors.includes(each.memeplex!.author));
+            const publications = authors!.includes(ALICE) ? both() : both().filter(each => authors!.includes(each.memeplex!.author));
 
             return { total: publications.length, publications };
         });
@@ -1958,12 +2125,13 @@ describe('an author\'s own posts', () => {
         await user.click(authorOf('From Bob.'));
         await user.click(await screen.findByRole('button', { name: 'Follow' }));
 
-        expect(JSON.parse(localStorage.getItem('memepool.follows')!)).toStrictEqual([BOB]);
+        await waitFor(() => expect(state.feeds[0].feed!.follows).toStrictEqual([BOB]));
         // Still Bob's posts: following changes the reader's timeline, not this list.
+        await waitFor(() => expect(vi.mocked(api.timeline).mock.calls.length).toBeGreaterThan(2));
         expect(lastRead(api)).toStrictEqual([[BOB], 0, ['post'], false]);
 
         await user.click(await screen.findByRole('button', { name: 'Unfollow' }));
-        expect(JSON.parse(localStorage.getItem('memepool.follows')!)).toStrictEqual([]);
+        await waitFor(() => expect(state.feeds[0].feed!.follows).toStrictEqual([]));
     });
 
     it('are the reader\'s own when the reader goes to themselves, with nobody to follow', async () => {
@@ -2893,15 +3061,6 @@ describe('labels from trusted labellers', () => {
     const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
     const DAVE = 'did:cid:bagaaieradavedavedavedavedavedavedavedavedavedavedavedave';
     const KEY = `memepool.labellers.${ALICE}`;
-    const stored = () => JSON.parse(localStorage.getItem(KEY) ?? 'null');
-    // The site names Carol as its labeller.
-    const siteNames = (labellers: string) => {
-        const tag = document.createElement('meta');
-
-        tag.name = 'memepool:labellers';
-        tag.content = labellers;
-        document.head.appendChild(tag);
-    };
     const lastLabellers = (state: { labellers: string[][] }) => state.labellers[state.labellers.length - 1];
     const collapsedLine = (text: RegExp) => screen.findByText((_, element) => element?.tagName === 'P' && element.classList.contains('collapsed') && text.test(element.textContent ?? ''));
 
@@ -2925,8 +3084,8 @@ describe('labels from trusted labellers', () => {
         expect(screen.getByText('A claim.')).toBeTruthy();
         const labels = screen.getByText('A claim.').closest('article')!.querySelector('.labels')!;
         expect(labels.textContent).toMatch(/^Labelled misleading by /);
-        // Dave is not a labeller in effect, so his label is not asked for.
-        expect(lastLabellers(state)).toStrictEqual([CAROL]);
+        // Dave is not a labeller in the feed, so his label is not asked for.
+        expect(state.feeds[0].feed!.labellers).toStrictEqual([CAROL]);
 
         await user.click(within(line).getByRole('button', { name: 'Show' }));
         expect(screen.getByText('Buy now.')).toBeTruthy();
@@ -2983,7 +3142,7 @@ describe('labels from trusted labellers', () => {
         expect([...document.querySelectorAll('p.collapsed')].every(line => /^Post labelled spam by /.test(line.textContent ?? ''))).toBe(true);
     });
 
-    it('collapses a post for the labels the indexer marks as hiding, and asks for spam and nsfw to be marked', async () => {
+    it('collapses a post for the labels the indexer marks as hiding, and makes the first feed hide spam and nsfw', async () => {
         siteNames(CAROL);
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'Marked.'), post('did:cid:2', BOB, 'Not marked.')] });
@@ -2995,7 +3154,7 @@ describe('labels from trusted labellers', () => {
         await collapsedLine(/^Post labelled misleading by .*Show$/);
         expect(screen.queryByText('Marked.')).toBeNull();
         expect(screen.getByText('Not marked.')).toBeTruthy();
-        expect(state.hideLabels[state.hideLabels.length - 1]).toStrictEqual(['spam', 'nsfw']);
+        expect(state.feeds[0].feed!.hideLabels).toStrictEqual(['spam', 'nsfw']);
     });
 
     it('does not collapse a post the user labelled, or the user\'s own post, and shows those labels', async () => {
@@ -3011,63 +3170,51 @@ describe('labels from trusted labellers', () => {
         expect(screen.getByText('Alice\'s post.')).toBeTruthy();
         expect(document.querySelector('p.collapsed')).toBeNull();
         expect(document.querySelectorAll('.labels')).toHaveLength(2);
-        expect(lastLabellers(state)).toStrictEqual([CAROL, ALICE]);
+        expect(state.feeds[0].feed!.labellers).toStrictEqual([CAROL, ALICE]);
     });
 
-    it('lets the user add and remove labellers, including the site\'s, and keeps the list after a reload', async () => {
+    it('uses and stops using an author\'s labels from their page, in the current feed', async () => {
         siteNames(CAROL);
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'From Bob.'), post('did:cid:2', ALICE, 'From Alice.')] });
         render(<App api={api} />);
         const user = userEvent.setup();
+        const feed = () => state.feeds[0].feed!;
 
         expect(await screen.findByText('From Bob.')).toBeTruthy();
-        expect(lastLabellers(state)).toStrictEqual([CAROL]);
+        expect(feed().labellers).toStrictEqual([CAROL]);
 
         // On Bob's page, the user starts using his labels, and what is shown is read again with them.
         await user.click(within(screen.getByText('From Bob.').closest('article')!).getByRole('button', { name: /did:cid/ }));
+        const made = vi.mocked(api.through).mock.calls.length;
         await user.click(await screen.findByRole('button', { name: 'Use their labels' }));
-        expect(stored()).toStrictEqual({ added: [BOB], removed: [] });
         expect(screen.getByRole('button', { name: 'Stop using their labels' })).toBeTruthy();
-        await waitFor(() => expect(lastLabellers(state)).toStrictEqual([CAROL, BOB]));
+        await waitFor(() => expect(feed().labellers).toStrictEqual([CAROL, BOB]));
+        await waitFor(() => expect(vi.mocked(api.through).mock.calls.length).toBeGreaterThan(made));
         await user.click(screen.getByRole('button', { name: 'Stop using their labels' }));
-        expect(stored()).toStrictEqual({ added: [], removed: [] });
-        await user.click(screen.getByRole('button', { name: 'Use their labels' }));
-
-        // The user's own page lists the labellers in effect, and which are the site's.
+        await waitFor(() => expect(feed().labellers).toStrictEqual([CAROL]));
+        expect(localStorage.getItem(KEY)).toBeNull();
+        // The user's own page no longer lists labellers: the feed's page does.
         await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
-        const section = (await screen.findByRole('heading', { name: 'Labellers' })).closest('section') as HTMLElement;
-        const rows = () => [...section.querySelectorAll('p')].filter(row => row.querySelector('.identity'));
-        expect(rows().map(row => row.textContent?.includes('From this site'))).toStrictEqual([true, false]);
-        await user.click(within(rows()[0]).getByRole('button', { name: 'Remove' }));
-        expect(stored()).toStrictEqual({ added: [BOB], removed: [CAROL] });
-        expect(rows()).toHaveLength(1);
-        await waitFor(() => expect(lastLabellers(state)).toStrictEqual([BOB]));
-        cleanup();
-
-        render(<App api={api} />);
-        expect(await screen.findByText('From Bob.')).toBeTruthy();
-        expect(lastLabellers(state)).toStrictEqual([BOB]);
-        await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
-        const kept = (await screen.findByRole('heading', { name: 'Labellers' })).closest('section') as HTMLElement;
-        expect(within(kept).getAllByRole('button', { name: 'Remove' })).toHaveLength(1);
-        expect(kept.textContent).not.toContain('From this site');
+        await screen.findByRole('heading', { name: /^Posts/ });
+        expect(screen.queryByRole('heading', { name: 'Labellers' })).toBeNull();
     });
 
-    it('reads stored choices it cannot use as no choices', async () => {
+    it('makes the first feed\'s labellers from the stored choices it can use', async () => {
         siteNames(`${CAROL},not-a-did`);
         localStorage.setItem(KEY, JSON.stringify({ added: [42, 'someone', DAVE], removed: 'all' }));
-        const { api, state } = services({ me: granted, timeline: [post('did:cid:2', ALICE, 'From Alice.')] });
-        render(<App api={api} />);
+        const first = services({ me: granted, timeline: [post('did:cid:2', ALICE, 'From Alice.')] });
+        render(<App api={first.api} />);
 
         expect(await screen.findByText('From Alice.')).toBeTruthy();
-        expect(lastLabellers(state)).toStrictEqual([CAROL, DAVE]);
+        expect(first.state.feeds[0].feed!.labellers).toStrictEqual([CAROL, DAVE]);
         cleanup();
 
         localStorage.setItem(KEY, '{not json');
-        render(<App api={api} />);
+        const second = services({ me: granted, timeline: [post('did:cid:2', ALICE, 'From Alice.')] });
+        render(<App api={second.api} />);
         expect(await screen.findByText('From Alice.')).toBeTruthy();
-        expect(lastLabellers(state)).toStrictEqual([CAROL]);
+        expect(second.state.feeds[0].feed!.labellers).toStrictEqual([CAROL]);
     });
 
     it('applies the site\'s labellers for a visitor, and offers a visitor no way to change them', async () => {
@@ -3089,6 +3236,7 @@ describe('labels from trusted labellers', () => {
 
         expect(await screen.findByText('From Alice.')).toBeTruthy();
         expect(state.labellers).toStrictEqual([]);
+        expect(state.feeds[0].feed!.labellers).toStrictEqual([]);
     });
 });
 
@@ -3344,6 +3492,7 @@ describe('what the reader published that waits to be anchored', () => {
         };
 
         await waitingCard('Never published.');
+        await screen.findByText('Anchored.');
 
         // The other page dismisses it.
         another([]);
@@ -6614,13 +6763,18 @@ describe('the address of what is shown', () => {
         expect(pathOf({ wallet: true })).toBe('/wallet');
         expect(at('/notifications')).toStrictEqual({ notifications: true });
         expect(pathOf({ notifications: true })).toBe('/notifications');
+        expect(at(`/feeds/${BOB}`)).toStrictEqual({ feed: BOB });
+        expect(pathOf({ feed: BOB })).toBe(`/feeds/${BOB}`);
+        for (const path of ['/feeds', '/feeds/', '/feeds/not-a-did', `/feeds/${BOB}/`, `/feeds/${BOB}/more`]) {
+            expect([path, at(path)]).toStrictEqual([path, null]);
+        }
         for (const path of ['/wallet/', '/wallet/more', '/notifications/', '/notifications/more', '/', '/p/', '/p/not-a-did', `/x/${BOB}`, `/p/${BOB}/replies`, `/p/${BOB}/boosts/`, `/p/${BOB}/boosts/more`, `/a/${BOB}/boosts`, `/a/${BOB}/posts`, `/a/${BOB}/replies/more`, '/p/did:cid:<b>', '/p/%E0%A4%A', '/assets/index.js']) {
             expect([path, at(path)]).toStrictEqual([path, null]);
         }
 
         // An address is read back as the route it was made from.
         // A DID's own part may have colons in it.
-        for (const route of [{ publication: BOB }, { publication: BOB, reply: ALICE }, { publication: BOB, boosts: true as const }, { author: BOB, list: 'posts' as const }, { author: BOB, list: 'articles' as const }, { author: BOB, list: 'papers' as const }, { author: BOB, list: 'replies' as const }, { publication: 'did:web:example.org:users:alice' }]) {
+        for (const route of [{ feed: BOB }, { publication: BOB }, { publication: BOB, reply: ALICE }, { publication: BOB, boosts: true as const }, { author: BOB, list: 'posts' as const }, { author: BOB, list: 'articles' as const }, { author: BOB, list: 'papers' as const }, { author: BOB, list: 'replies' as const }, { publication: 'did:web:example.org:users:alice' }]) {
             expect(at(pathOf(route))).toStrictEqual(route);
         }
         expect(pathOf(null)).toBe('/');
@@ -6637,6 +6791,8 @@ describe('the address of what is shown', () => {
             expect(routeOf({ pathname: '/memepool/wallet' })).toStrictEqual({ wallet: true });
             expect(pathOf({ notifications: true })).toBe('/memepool/notifications');
             expect(routeOf({ pathname: '/memepool/notifications' })).toStrictEqual({ notifications: true });
+            expect(pathOf({ feed: BOB })).toBe(`/memepool/feeds/${BOB}`);
+            expect(routeOf({ pathname: `/memepool/feeds/${BOB}` })).toStrictEqual({ feed: BOB });
             expect(routeOf({ pathname: `/memepool/a/${BOB}/replies` })).toStrictEqual({ author: BOB, list: 'replies' });
             expect(pathOf({ publication: BOB, boosts: true })).toBe(`/memepool/p/${BOB}/boosts`);
             expect(routeOf({ pathname: `/memepool/p/${BOB}/boosts` })).toStrictEqual({ publication: BOB, boosts: true });
@@ -7649,6 +7805,73 @@ describe('the services\' client', () => {
         expect(asked.map(each => each.url).sort()).toStrictEqual(['/memeplex/api/v1/boosts/did%3Acid%3A1', '/memeplex/api/v1/tags/did%3Acid%3A1']);
     });
 
+    it('reads through a feed from the Memepool service, naming the feed and no lists of its own', async () => {
+        const { api, asked } = answering({});
+        const feed = 'did:cid:bagaaierafeed';
+        const through = api.through(feed);
+
+        // The service answers 404 to everything here: only what is asked matters.
+        await Promise.all([
+            through.timeline(null, 0, ['post', 'paper']), through.timeline([BOB], 50, ['post'], true), through.activity(ALICE),
+            through.thread('did:cid:1'), through.publication('did:cid:1'), through.revision('did:cid:1', 'bafyversion'), through.responses('did:cid:1'),
+        ].map(read => read.catch(() => undefined)));
+        const urls = asked.map(each => each.url);
+        const named = `feed=${encodeURIComponent(feed)}`;
+
+        expect(urls).toContain(`/memepool/api/v1/timeline?kind=post&kind=paper&${named}`);
+        expect(urls).toContain(`/memepool/api/v1/timeline?author=${encodeURIComponent(BOB)}&kind=post&titled=true&offset=50&${named}`);
+        expect(urls.find(url => url.startsWith('/memepool/api/v1/activity'))).toContain(named);
+        expect(urls).toContain(`/memepool/api/v1/threads/did%3Acid%3A1?${named}`);
+        expect(urls).toContain(`/memepool/api/v1/publications/did%3Acid%3A1?${named}`);
+        expect(urls).toContain(`/memepool/api/v1/publications/did%3Acid%3A1?versionId=bafyversion&${named}`);
+        expect(urls).toContain(`/memepool/api/v1/boosts/did%3Acid%3A1?${named}`);
+        expect(urls).toContain(`/memepool/api/v1/tags/did%3Acid%3A1?${named}`);
+        expect(urls.every(url => url.startsWith('/memepool/') && !/labellers|hideLabels|hides/.test(url))).toBe(true);
+        await expect(through.timeline([ALICE, BOB])).rejects.toThrow();
+        // Coauthors are not read through a feed.
+        await through.coauthors('did:cid:1').catch(() => undefined);
+        expect(asked[asked.length - 1].url).toBe('/memeplex/api/v1/coauthors/did%3Acid%3A1');
+    });
+
+    it('keeps the user\'s feeds and seen state at the Memepool service', async () => {
+        const doc = { feed: 1 as const, title: 'Home', follows: [BOB], hides: [], labellers: [], hideLabels: ['spam'] };
+        const { api, asked } = answering({
+            'GET /memepool/api/v1/feeds': { status: 200, body: { feeds: [{ did: 'did:cid:f1', feed: doc, version: 'h1' }], current: 'did:cid:f1' } },
+            'POST /memepool/api/v1/feeds': { status: 200, body: { did: 'did:cid:f2', version: 'h2' } },
+            'PUT /memepool/api/v1/feeds/did%3Acid%3Af1': { status: 200, body: { feed: doc, version: 'h3' } },
+            'PUT /memepool/api/v1/feeds/did%3Acid%3Af2': { status: 409, body: { error: 'the feed was changed', feed: doc, version: 'h4' } },
+            'DELETE /memepool/api/v1/feeds/did%3Acid%3Af2': { status: 409, body: { error: 'the last feed cannot be deleted' } },
+            'PUT /memepool/api/v1/settings/current': { status: 200, body: true },
+            'GET /memepool/api/v1/settings/seen': { status: 200, body: { notifications: { seen: [] }, timeline: { seen: [] } } },
+            'POST /memepool/api/v1/settings/seen': { status: 200, body: { notifications: { seen: [['did:cid:a', 'x']] }, timeline: { seen: [] } } },
+        });
+
+        expect(await api.feeds()).toStrictEqual({ feeds: [{ did: 'did:cid:f1', feed: doc, version: 'h1' }], current: 'did:cid:f1' });
+        expect(await api.createFeed(doc)).toStrictEqual({ did: 'did:cid:f2', version: 'h2' });
+        expect(await api.saveFeed('did:cid:f1', doc, 'h1')).toBe('h3');
+        // A write from a version the service no longer has gives the feed as the service has it.
+        const refused = await api.saveFeed('did:cid:f2', doc, 'h2').catch(failure => failure);
+        expect(refused).toBeInstanceOf(FeedConflict);
+        expect([refused.feed, refused.version]).toStrictEqual([doc, 'h4']);
+        await expect(api.deleteFeed('did:cid:f2')).rejects.toThrow('the last feed cannot be deleted');
+        await api.chooseFeed('did:cid:f1');
+        expect(await api.seen()).toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [] } });
+        await api.addSeen({ notifications: { seen: [['did:cid:a', 'x']] } }, true);
+
+        expect(asked.map(each => [each.init?.method ?? 'GET', each.url, each.init?.body])).toStrictEqual([
+            ['GET', '/memepool/api/v1/feeds', undefined],
+            ['POST', '/memepool/api/v1/feeds', JSON.stringify(doc)],
+            ['PUT', '/memepool/api/v1/feeds/did%3Acid%3Af1', JSON.stringify({ feed: doc, version: 'h1' })],
+            ['PUT', '/memepool/api/v1/feeds/did%3Acid%3Af2', JSON.stringify({ feed: doc, version: 'h2' })],
+            ['DELETE', '/memepool/api/v1/feeds/did%3Acid%3Af2', undefined],
+            ['PUT', '/memepool/api/v1/settings/current', '{"feed":"did:cid:f1"}'],
+            ['GET', '/memepool/api/v1/settings/seen', undefined],
+            ['POST', '/memepool/api/v1/settings/seen', '{"notifications":{"seen":[["did:cid:a","x"]]}}'],
+        ]);
+        // What is sent as the page closes is sent so that it outlasts the page.
+        expect(asked[asked.length - 1].init).toMatchObject({ keepalive: true, credentials: 'same-origin' });
+    });
+
     it('asks the indexer for the labellers\' labels and the hiding labels on every read of publications, and on nothing else', async () => {
         const { api, asked } = answering({});
         const labelled = api.labelledBy([ALICE, BOB], ['spam', 'nsfw']);
@@ -7889,7 +8112,12 @@ describe('notifications', () => {
         return (await headerLink()).textContent;
     };
     const atNotifications = () => window.history.replaceState(null, '', '/notifications');
-    const storedSeen = () => JSON.parse(localStorage.getItem(SEEN_KEY) ?? 'null') as { seen: [string, string][]; cutoff?: string } | null;
+    // The notifications seen state at the service, once the page has sent what it holds.
+    const storedSeen = (state: { seen: SeenState }) => {
+        fireEvent(window, new Event('pagehide'));
+
+        return state.seen.notifications;
+    };
 
     const rows = () => [
         entry('did:cid:review', BOB, { kind: 'reply', target: MINE, text: 'Solid.', verdict: 'accept' }, 10),
@@ -8280,7 +8508,7 @@ describe('notifications', () => {
 
     it('marks entries seen when the page is opened, keeps their markers while it is open, and keeps them seen after a reload', async () => {
         const activity = [reply('did:cid:r1', BOB, 3), like('did:cid:l1', BOB, 2), like('did:cid:l2', CAROL, 1)];
-        const { api } = setup(activity);
+        const { api, state } = setup(activity);
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -8292,7 +8520,7 @@ describe('notifications', () => {
         await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications'));
         await waitFor(() => expect(notices()).toHaveLength(2));
         expect(notices().map(each => [each.classList.contains('unread'), each.querySelector('.new')?.textContent])).toStrictEqual([[true, 'New'], [true, 'New']]);
-        expect(storedSeen()?.seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:l1', 'did:cid:l2', 'did:cid:r1']);
+        expect(storedSeen(state).seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:l1', 'did:cid:l2', 'did:cid:r1']);
         cleanup();
 
         render(<App api={api} />);
@@ -8359,32 +8587,33 @@ describe('notifications', () => {
         atNotifications();
         render(<App api={adding.api} />);
 
-        await waitFor(() => expect(storedSeen()?.seen.some(([did]) => did === 'did:cid:n0')).toBe(true));
-        expect(storedSeen()!.seen).toHaveLength(500);
-        const kept = new Set(storedSeen()!.seen.map(([did]) => did));
+        await waitFor(() => expect(storedSeen(adding.state).seen.some(([did]) => did === 'did:cid:n0')).toBe(true));
+        expect(storedSeen(adding.state).seen).toHaveLength(500);
+        const kept = new Set(storedSeen(adding.state).seen.map(([did]) => did));
 
         expect(['did:cid:n0', 'did:cid:n1', 'did:cid:n2'].every(did => kept.has(did))).toBe(true);
         expect(['did:cid:s0', 'did:cid:s1', 'did:cid:s2'].some(did => kept.has(did))).toBe(false);
         expect(kept.has('did:cid:s3')).toBe(true);
-        expect(storedSeen()!.cutoff).toBe(minute(2));
+        expect(storedSeen(adding.state).cutoff).toBe(minute(2));
         cleanup();
 
         // Not stored, but at or before the cutoff: seen. After it: unread.
         window.history.replaceState(null, '', '/');
-        const after = setup([reply('did:cid:late', CAROL, 450), reply('did:cid:old', CAROL, 2), reply('did:cid:older', CAROL, 1)]);
-        render(<App api={after.api} />);
+        adding.state.activity = [reply('did:cid:late', CAROL, 450), reply('did:cid:old', CAROL, 2), reply('did:cid:older', CAROL, 1)];
+        render(<App api={adding.api} />);
         await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (1)'));
     });
 
     it('keeps the later cutoff when a new eviction drops older entries', async () => {
         localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: Array.from({ length: 500 }, (_, index) => [`did:cid:s${index}`, minute(index + 100)]), cutoff: minute(300) }));
-        const { api } = setup([reply('did:cid:n0', BOB, 50)]);
+        const { api, state } = setup([reply('did:cid:n0', BOB, 50)]);
         atNotifications();
         render(<App api={api} />);
 
-        await waitFor(() => expect(storedSeen()?.seen.some(([did]) => did === 'did:cid:n0')).toBe(false));
-        expect(storedSeen()!.cutoff).toBe(minute(300));
-        expect(storedSeen()!.seen).toHaveLength(500);
+        await waitFor(() => expect(notices()).toHaveLength(1));
+        expect(storedSeen(state).seen.some(([did]) => did === 'did:cid:n0')).toBe(false);
+        expect(storedSeen(state).cutoff).toBe(minute(300));
+        expect(storedSeen(state).seen).toHaveLength(500);
     });
 
     it('counts an unseen entry with an early block time as unread before anything has been dropped', async () => {
@@ -8399,14 +8628,14 @@ describe('notifications', () => {
         const { api, state } = setup([reply('did:cid:a', BOB, 1)]);
         atNotifications();
         render(<App api={api} />);
-        await waitFor(() => expect(storedSeen()?.seen).toHaveLength(1));
+        await waitFor(() => expect(storedSeen(state).seen).toHaveLength(1));
         cleanup();
 
         // A newer entry is seen while the first one is off the first page.
         state.activity = [reply('did:cid:b', CAROL, 2)];
         atNotifications();
         render(<App api={api} />);
-        await waitFor(() => expect(storedSeen()?.seen).toHaveLength(2));
+        await waitFor(() => expect(storedSeen(state).seen).toHaveLength(2));
         cleanup();
 
         // The newer one is withdrawn, and the first one is back.
@@ -8445,13 +8674,13 @@ describe('notifications', () => {
         }
     });
 
-    it('updates the count when another tab marks entries seen', async () => {
-        const { api } = setup([reply('did:cid:a', BOB, 1)]);
+    it('updates the count when the tab becomes visible after another browser marked entries seen', async () => {
+        const { api, state } = setup([reply('did:cid:a', BOB, 1)]);
         render(<App api={api} />);
 
         await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (1)'));
-        localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: [['did:cid:a', minute(1)]] }));
-        fireEvent(window, new StorageEvent('storage', { key: SEEN_KEY }));
+        state.seen = { ...state.seen, notifications: { seen: [['did:cid:a', minute(1)]] } };
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
 
         await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications'));
     });
@@ -8495,12 +8724,14 @@ describe('new posts on the timeline', () => {
 
     // A fixed time, n minutes past noon.
     const minute = (n: number) => new Date(Date.UTC(2026, 10, 21, 12, n)).toISOString();
-    // A post anchored at minute `at`.
-    const at = (did: string, author: string, n: number, text = `Post ${did.slice(8)}.`) => post(did, author, text, {
-        versions: [{ opid: `bafy${did.replace(/\W/g, '')}`, type: 'create', outcome: 'attributed', position: { block: 1, time: minute(n) } }],
-    });
+    const at = postAt;
     const storeSeen = (seen: [string, string][], cutoff?: string) => localStorage.setItem(TIMELINE_KEY, JSON.stringify(cutoff ? { seen, cutoff } : { seen }));
-    const storedSeen = () => JSON.parse(localStorage.getItem(TIMELINE_KEY) ?? 'null') as { seen: [string, string][]; cutoff?: string } | null;
+    // The timeline seen state at the service, once the page has sent what it holds.
+    const storedSeen = (state: { seen: SeenState }) => {
+        fireEvent(window, new Event('pagehide'));
+
+        return state.seen.timeline;
+    };
     const setup = (timeline: Publication[]) => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB, CAROL]));
 
@@ -8525,24 +8756,24 @@ describe('new posts on the timeline', () => {
     ]);
 
     it('marks nothing as new on the first visit, and fills the seen set', async () => {
-        const { api } = setup([at('did:cid:b2', BOB, 3), at('did:cid:c1', CAROL, 2), at('did:cid:a1', ALICE, 1)]);
+        const { api, state } = setup([at('did:cid:b2', BOB, 3), at('did:cid:c1', CAROL, 2), at('did:cid:a1', ALICE, 1)]);
         render(<App api={api} />);
 
         expect(await heading()).toBe('Timeline');
         expect(marked()).toStrictEqual([]);
-        await waitFor(() => expect(storedSeen()).toStrictEqual({ seen: [['did:cid:b2', minute(3)], ['did:cid:c1', minute(2)], ['did:cid:a1', minute(1)]] }));
+        await waitFor(() => expect(storedSeen(state)).toStrictEqual({ seen: [['did:cid:b2', minute(3)], ['did:cid:c1', minute(2)], ['did:cid:a1', minute(1)]] }));
     });
 
     it('counts and marks unseen posts by others, and not the user\'s own or waiting posts', async () => {
         storeSeen([['did:cid:b1', minute(1)]]);
         localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([{ did: 'did:cid:waiting', text: 'Still waiting.' }]));
-        const { api } = setup([at('did:cid:b3', BOB, 4), at('did:cid:a2', ALICE, 3), at('did:cid:c2', CAROL, 2), at('did:cid:b1', BOB, 1)]);
+        const { api, state } = setup([at('did:cid:b3', BOB, 4), at('did:cid:a2', ALICE, 3), at('did:cid:c2', CAROL, 2), at('did:cid:b1', BOB, 1)]);
         render(<App api={api} />);
 
         expect(await heading()).toBe('Timeline (2 new)');
         expect(marked()).toStrictEqual([['Post b3.', 'New'], ['Post c2.', 'New']]);
         expect(await screen.findByText('Still waiting.')).toBeTruthy();
-        expect(storedSeen()!.seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:a2', 'did:cid:b1', 'did:cid:b3', 'did:cid:c2']);
+        expect(storedSeen(state).seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:a2', 'did:cid:b1', 'did:cid:b3', 'did:cid:c2']);
     });
 
     it('does not count a new post by a muted author', async () => {
@@ -8615,14 +8846,14 @@ describe('new posts on the timeline', () => {
 
     it('adds posts loaded with Older to the seen set without changing the count', async () => {
         storeSeen([['did:cid:elsewhere', minute(0)]]);
-        const { api } = setup(Array.from({ length: 52 }, (_, index) => at(`did:cid:b${index}`, BOB, 100 - index)));
+        const { api, state } = setup(Array.from({ length: 52 }, (_, index) => at(`did:cid:b${index}`, BOB, 100 - index)));
         render(<App api={api} />);
         const user = userEvent.setup();
 
         expect(await heading()).toBe('Timeline (50+ new)');
         await user.click(screen.getByRole('button', { name: 'Older' }));
-        await waitFor(() => expect(storedSeen()!.seen.map(([did]) => did)).toContain('did:cid:b51'));
-        expect(storedSeen()!.seen.map(([did]) => did)).toContain('did:cid:b50');
+        await waitFor(() => expect(storedSeen(state).seen.map(([did]) => did)).toContain('did:cid:b51'));
+        expect(storedSeen(state).seen.map(([did]) => did)).toContain('did:cid:b50');
         expect(await heading()).toBe('Timeline (50+ new)');
         expect(marked()).toHaveLength(50);
     });
@@ -8633,28 +8864,27 @@ describe('new posts on the timeline', () => {
         render(<App api={adding.api} />);
 
         expect(await heading()).toBe('Timeline (3 new)');
-        await waitFor(() => expect(storedSeen()!.cutoff).toBe(minute(2)));
-        expect(storedSeen()!.seen).toHaveLength(500);
+        await waitFor(() => expect(storedSeen(adding.state).cutoff).toBe(minute(2)));
+        expect(storedSeen(adding.state).seen).toHaveLength(500);
         cleanup();
 
-        const after = setup([at('did:cid:late', CAROL, 450), at('did:cid:old', CAROL, 2), at('did:cid:older', CAROL, 1)]);
-        render(<App api={after.api} />);
+        adding.state.timeline = [at('did:cid:late', CAROL, 450), at('did:cid:old', CAROL, 2), at('did:cid:older', CAROL, 1)];
+        render(<App api={adding.api} />);
         expect(await heading()).toBe('Timeline (1 new)');
         expect(marked()).toStrictEqual([['Post late.', 'New']]);
     });
 
     it('shows no count on an author\'s page and writes nothing to the timeline\'s seen set', async () => {
         storeSeen([['did:cid:b1', minute(1)]]);
-        const stored = localStorage.getItem(TIMELINE_KEY);
         window.history.replaceState(null, '', `/a/${BOB}`);
-        const { api } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        const { api, state } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
         render(<App api={api} />);
 
         expect(await screen.findByText('Post b2.')).toBeTruthy();
-        await waitFor(() => expect(vi.mocked(api.timeline).mock.calls.some(([authors]) => authors.length === 1 && authors[0] === BOB)).toBe(true));
+        await waitFor(() => expect(vi.mocked(api.timeline).mock.calls.some(([authors]) => authors?.length === 1 && authors[0] === BOB)).toBe(true));
         expect(screen.queryByRole('heading', { name: /^Timeline/ })).toBeNull();
         expect(marked()).toStrictEqual([]);
-        expect(localStorage.getItem(TIMELINE_KEY)).toBe(stored);
+        expect(storedSeen(state)).toStrictEqual({ seen: [['did:cid:b1', minute(1)]] });
     });
 
     it('shows a visitor\'s featured list with no markers and writes no timeline seen set', async () => {
@@ -8669,7 +8899,7 @@ describe('new posts on the timeline', () => {
 
             expect(await screen.findByText('Post b2.')).toBeTruthy();
             expect(marked()).toStrictEqual([]);
-            expect(Object.keys(localStorage).filter(key => key.startsWith('memepool.seen'))).toStrictEqual([]);
+            expect(api.addSeen).not.toHaveBeenCalled();
         }
         finally {
             tag.remove();
@@ -8679,14 +8909,14 @@ describe('new posts on the timeline', () => {
     it('does not mark timeline posts as seen while the notifications page is shown over them', async () => {
         storeSeen([['did:cid:b1', minute(1)]]);
         window.history.replaceState(null, '', '/notifications');
-        const { api } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        const { api, state } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
         render(<App api={api} />);
         const user = userEvent.setup();
 
         await screen.findByRole('heading', { name: 'Notifications' });
         await waitFor(() => expect(api.timeline).toHaveBeenCalled());
         await act(async () => { await Promise.resolve(); });
-        expect(storedSeen()).toStrictEqual({ seen: [['did:cid:b1', minute(1)]] });
+        expect(storedSeen(state)).toStrictEqual({ seen: [['did:cid:b1', minute(1)]] });
 
         await user.click(screen.getByRole('button', { name: 'Back to your timeline' }));
         expect(await heading()).toBe('Timeline (1 new)');
@@ -8696,13 +8926,13 @@ describe('new posts on the timeline', () => {
     it('marks a page fetched under the notifications page when the user goes back to the timeline with the browser', async () => {
         storeSeen([['did:cid:b1', minute(1)]]);
         window.history.replaceState(null, '', '/notifications');
-        const { api } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+        const { api, state } = setup([at('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
         render(<App api={api} />);
 
         await screen.findByRole('heading', { name: 'Notifications' });
         await waitFor(() => expect(api.timeline).toHaveBeenCalledTimes(1));
         await act(async () => { await Promise.resolve(); });
-        expect(storedSeen()).toStrictEqual({ seen: [['did:cid:b1', minute(1)]] });
+        expect(storedSeen(state)).toStrictEqual({ seen: [['did:cid:b1', minute(1)]] });
 
         window.history.pushState(null, '', '/');
         fireEvent(window, new PopStateEvent('popstate'));
@@ -8710,7 +8940,7 @@ describe('new posts on the timeline', () => {
         expect(await heading()).toBe('Timeline (1 new)');
         expect(marked()).toStrictEqual([['Post b2.', 'New']]);
         expect(api.timeline).toHaveBeenCalledTimes(1);
-        expect(storedSeen()!.seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:b1', 'did:cid:b2']);
+        expect(storedSeen(state).seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:b1', 'did:cid:b2']);
         cleanup();
 
         render(<App api={api} />);
@@ -8760,7 +8990,441 @@ describe('new posts on the timeline', () => {
 
         expect(await heading()).toBe('Timeline (1 new)');
         await waitFor(async () => expect((await screen.findByRole('link', { name: /^Notifications/ })).textContent).toBe('Notifications (1)'));
-        expect(storedSeen()!.seen.map(([did]) => did)).not.toContain('did:cid:reply');
+        expect(storedSeen(state).seen.map(([did]) => did)).not.toContain('did:cid:reply');
         expect(localStorage.getItem(`memepool.seen.${ALICE}`)).toBeNull();
+    });
+});
+
+describe('feeds', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    const DAVE = 'did:cid:bagaaieradavedavedavedavedavedavedavedavedavedavedavedave';
+    const HOME = 'did:cid:bagaaierahomehome';
+    const WORK = 'did:cid:bagaaieraworkwork';
+    // A fixed time, n minutes past noon.
+    const minute = (n: number) => new Date(Date.UTC(2026, 10, 21, 12, n)).toISOString();
+    const at = postAt;
+    const posts = () => [at('did:cid:b1', BOB, 3, 'From Bob.'), at('did:cid:c1', CAROL, 2, 'From Carol.'), at('did:cid:a1', ALICE, 1, 'From Alice.')];
+    // Services whose user already has these feeds at the service.
+    const keeping = (feeds: [string, FeedDocument][], current = feeds[0][0]) => {
+        const made = services({ me: granted, timeline: posts() });
+
+        made.state.feeds = feeds.map(([did, feed]) => ({ did, feed, version: 'v0' }));
+        made.state.current = current;
+
+        return made;
+    };
+    const switcher = () => screen.findByRole('combobox', { name: 'Feed' }) as Promise<HTMLSelectElement>;
+    const go = (path: string) => {
+        window.history.pushState(null, '', path);
+        fireEvent(window, new PopStateEvent('popstate'));
+    };
+    const section = (heading: string) => screen.getByRole('heading', { name: heading }).closest('section') as HTMLElement;
+
+    afterEach(() => {
+        document.head.querySelectorAll('meta[name="memepool:labellers"]').forEach(tag => tag.remove());
+    });
+
+    it('makes the first feed, Home, from what the browser kept, once, and leaves those keys as they are', async () => {
+        siteNames(`${CAROL},${DAVE}`);
+        const kept = {
+            'memepool.follows': JSON.stringify([BOB, ALICE, 'not a DID', BOB]),
+            [`memepool.labellers.${ALICE}`]: JSON.stringify({ added: [BOB], removed: [DAVE] }),
+            [`memepool.seen.${ALICE}`]: JSON.stringify({ seen: [['did:cid:n1', minute(1)]], cutoff: minute(0) }),
+            [`memepool.seen-timeline.${ALICE}`]: JSON.stringify({ seen: [['did:cid:t1', minute(1)]] }),
+        };
+
+        for (const [key, value] of Object.entries(kept)) {
+            localStorage.setItem(key, value);
+        }
+
+        const { api, state } = services({ me: granted, timeline: posts() });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(screen.queryByText('From Carol.')).toBeNull();
+        expect(state.feeds).toStrictEqual([{ did: 'did:cid:bagaaierafeed1', feed: homeOf([BOB], { labellers: [CAROL, BOB] }), version: 'v1' }]);
+        expect(api.addSeen).toHaveBeenCalledWith({
+            notifications: { seen: [['did:cid:n1', minute(1)]], cutoff: minute(0) },
+            timeline: { seen: [['did:cid:t1', minute(1)]] },
+        });
+        expect((await switcher()).value).toBe('did:cid:bagaaierafeed1');
+        cleanup();
+
+        // The next time, the feed is there, and nothing is made from the browser again.
+        localStorage.setItem('memepool.follows', JSON.stringify([CAROL]));
+        render(<App api={api} />);
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(screen.queryByText('From Carol.')).toBeNull();
+        expect(api.createFeed).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(api.addSeen).mock.calls.filter(([added]) => added.notifications?.seen.some(([did]) => did === 'did:cid:n1'))).toHaveLength(1);
+        for (const [key, value] of Object.entries(kept).filter(([key]) => key !== 'memepool.follows')) {
+            expect([key, localStorage.getItem(key)]).toStrictEqual([key, value]);
+        }
+    });
+
+    it('makes a Home feed with nothing in it for a user whose browser kept nothing', async () => {
+        const { api, state } = services({ me: granted, timeline: posts() });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(state.feeds).toStrictEqual([{ did: 'did:cid:bagaaierafeed1', feed: homeOf(), version: 'v1' }]);
+        expect(api.addSeen).not.toHaveBeenCalled();
+    });
+
+    it('creates nothing for a user whose feeds are already at the service, and reads through the current one', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = keeping([[HOME, homeOf([BOB])], [WORK, homeOf([CAROL], { title: 'Work' })]], WORK);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+        expect(screen.queryByText('From Bob.')).toBeNull();
+        expect(api.createFeed).not.toHaveBeenCalled();
+        expect(api.addSeen).not.toHaveBeenCalled();
+        expect((await switcher()).value).toBe(WORK);
+        expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Home', 'Work']);
+        // Every read goes through the feed, and none asks the indexer with lists of its own.
+        expect(state.feedReads.length).toBeGreaterThan(0);
+        expect(new Set(state.feedReads)).toStrictEqual(new Set([WORK]));
+        expect(api.labelledBy).not.toHaveBeenCalled();
+    });
+
+    it('reads everything a signed-in user opens through their feed', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        state.known['did:cid:b1'] = state.timeline[0];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByText('From Bob.'));
+        await screen.findByRole('button', { name: 'Back' });
+        await waitFor(() => expect(api.thread).toHaveBeenCalledWith('did:cid:b1'));
+        await waitFor(() => expect(api.responses).toHaveBeenCalledWith('did:cid:b1'));
+        await user.click(await screen.findByRole('link', { name: /^Notifications/ }));
+        await screen.findByRole('heading', { name: 'Notifications' });
+
+        // The mock counts a read through the feed before it asks the indexer, and every read was one.
+        const direct = vi.mocked(api.timeline).mock.calls.length + vi.mocked(api.activity).mock.calls.length
+            + vi.mocked(api.thread).mock.calls.length + vi.mocked(api.responses).mock.calls.length
+            + vi.mocked(api.publication).mock.calls.length + vi.mocked(api.revision).mock.calls.length;
+        expect(state.feedReads).toHaveLength(direct);
+        expect(new Set(state.feedReads)).toStrictEqual(new Set([HOME]));
+    });
+
+    it('keeps one Home feed when another browser of the user made one at the same moment', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: posts() });
+        // The other browser's feed is made first.
+        vi.mocked(api.createFeed).mockImplementationOnce(async feed => {
+            state.feeds.push({ did: HOME, feed: homeOf([CAROL]), version: 'v0' }, { did: 'did:cid:bagaaieramine', feed, version: 'v1' });
+            state.current = HOME;
+
+            return { did: 'did:cid:bagaaieramine', version: 'v1' };
+        });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+        expect(screen.queryByText('From Bob.')).toBeNull();
+        expect(api.deleteFeed).toHaveBeenCalledWith('did:cid:bagaaieramine');
+        expect(state.feeds.map(each => each.did)).toStrictEqual([HOME]);
+        expect([...(await switcher()).options].map(each => each.value)).toStrictEqual([HOME]);
+    });
+
+    it('reads as a visitor from the indexer, with no feed', async () => {
+        const { api } = services({ timeline: posts() });
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(api.feeds).not.toHaveBeenCalled();
+        expect(api.through).not.toHaveBeenCalled();
+        expect(screen.queryByRole('combobox', { name: 'Feed' })).toBeNull();
+    });
+
+    it('says when the feeds could not be read, and shows the user their own posts', async () => {
+        const { api } = services({ me: granted, timeline: posts() });
+        vi.mocked(api.feeds).mockRejectedValue(new ApiError(502, 'the node did not answer'));
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(screen.queryByText('From Bob.')).toBeNull();
+        expect(screen.getByRole('alert').textContent).toBe('Your feeds could not be read, so your timeline shows only your own posts: the node did not answer');
+        expect(api.createFeed).not.toHaveBeenCalled();
+    });
+
+    it('shows a follow at once, and the feed as the service has it when the write fails', async () => {
+        const { api, state } = keeping([[HOME, homeOf()]]);
+        let fail!: (error: Error) => void;
+        vi.mocked(api.saveFeed).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        await user.click(await screen.findByRole('button', { name: 'Follow' }));
+        expect(screen.getByRole('button', { name: 'Unfollow' })).toBeTruthy();
+        expect(api.saveFeed).toHaveBeenCalledWith(HOME, homeOf([BOB]), 'v0');
+
+        fail(new ApiError(502, 'the node did not answer'));
+        expect((await screen.findByRole('alert')).textContent).toBe('Your change to your feeds was not saved: the node did not answer');
+        expect(await screen.findByRole('button', { name: 'Follow' })).toBeTruthy();
+        expect(state.feeds[0].feed!.follows).toStrictEqual([]);
+
+        // The next change that is saved clears the message.
+        await user.click(screen.getByRole('button', { name: 'Follow' }));
+        await waitFor(() => expect(state.feeds[0].feed!.follows).toStrictEqual([BOB]));
+        await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    });
+
+    it('writes the changes to a feed in the order they were made', async () => {
+        const { api, state } = keeping([[HOME, homeOf()]]);
+        let first!: () => void;
+        vi.mocked(api.saveFeed).mockImplementationOnce(async (did, feed) => {
+            await new Promise<void>(resolve => { first = resolve; });
+            state.feeds = [{ did, feed, version: 'v1' }];
+
+            return 'v1';
+        });
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        await user.click(await screen.findByRole('button', { name: 'Follow' }));
+        await user.click(screen.getByRole('button', { name: 'Use their labels' }));
+        // The second waits for the first.
+        expect(api.saveFeed).toHaveBeenCalledTimes(1);
+        first();
+        await waitFor(() => expect(api.saveFeed).toHaveBeenCalledTimes(2));
+        // Each write is made from the version the one before it left.
+        expect(vi.mocked(api.saveFeed).mock.calls.map(([, , version]) => version)).toStrictEqual(['v0', 'v1']);
+        expect(state.feeds[0].feed).toStrictEqual(homeOf([BOB], { labellers: [BOB] }));
+    });
+
+    it('makes a change again to a feed another browser changed, and keeps both changes', async () => {
+        const { api, state } = keeping([[HOME, homeOf()]]);
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        // Another browser follows Carol after this page read the feed.
+        state.feeds = [{ did: HOME, feed: homeOf([CAROL]), version: 'v9' }];
+        await user.click(await screen.findByRole('button', { name: 'Follow' }));
+
+        await waitFor(() => expect(state.feeds[0]).toStrictEqual({ did: HOME, feed: homeOf([CAROL, BOB]), version: 'v1' }));
+        expect(vi.mocked(api.saveFeed).mock.calls).toStrictEqual([[HOME, homeOf([BOB]), 'v0'], [HOME, homeOf([CAROL, BOB]), 'v9']]);
+        expect(screen.queryByRole('alert')).toBeNull();
+        // The page shows both, and the next change is made from the new version.
+        expect(screen.getByRole('button', { name: 'Unfollow' })).toBeTruthy();
+        await user.click(screen.getByRole('button', { name: 'Unfollow' }));
+        await waitFor(() => expect(state.feeds[0]).toStrictEqual({ did: HOME, feed: homeOf([CAROL]), version: 'v2' }));
+        go(`/feeds/${HOME}`);
+        expect(await screen.findByRole('heading', { name: 'Home' })).toBeTruthy();
+        expect(section('Following').querySelectorAll('.identity')).toHaveLength(1);
+    });
+
+    it('shows the feed as the service has it, and says the change was not saved, when it is refused twice', async () => {
+        const { api, state } = keeping([[HOME, homeOf()]]);
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        // Another browser changes the feed before each write of this page's.
+        vi.mocked(api.saveFeed).mockImplementation(async () => {
+            state.writes += 1;
+            state.feeds = [{ did: HOME, feed: homeOf([CAROL], { title: `Theirs ${state.writes}` }), version: `v${state.writes}` }];
+
+            throw new FeedConflict(state.feeds[0].feed!, state.feeds[0].version!);
+        });
+        await user.click(await screen.findByRole('button', { name: 'Follow' }));
+
+        expect((await screen.findByRole('alert')).textContent).toBe('Your change to your feeds was not saved: the feed was changed elsewhere');
+        expect(api.saveFeed).toHaveBeenCalledTimes(2);
+        expect(await screen.findByRole('button', { name: 'Follow' })).toBeTruthy();
+        expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Theirs 2']);
+    });
+
+    it('switches feeds from the header, reads the timeline through the one chosen, and remembers it', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])], [WORK, homeOf([CAROL], { title: 'Work' })]]);
+        window.history.replaceState(null, '', `/a/${DAVE}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        await user.selectOptions(await switcher(), WORK);
+
+        // The timeline is shown, through the feed chosen.
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+        expect(screen.queryByText('From Bob.')).toBeNull();
+        expect(window.location.pathname).toBe('/');
+        expect(api.chooseFeed).toHaveBeenCalledWith(WORK);
+        expect(state.current).toBe(WORK);
+        cleanup();
+
+        render(<App api={api} />);
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+        expect((await switcher()).value).toBe(WORK);
+    });
+
+    it('renames, copies, makes and deletes feeds on a feed\'s page, and offers no way to delete the last', async () => {
+        siteNames(CAROL);
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('From Bob.');
+        await user.click(screen.getByRole('link', { name: 'Edit feed' }));
+        expect(await screen.findByRole('heading', { name: 'Home' })).toBeTruthy();
+        expect(window.location.pathname).toBe(`/feeds/${HOME}`);
+        expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+
+        await user.clear(screen.getByLabelText('Name'));
+        await user.type(screen.getByLabelText('Name'), ' Everyone ');
+        await user.click(screen.getByRole('button', { name: 'Rename' }));
+        expect(screen.getByRole('heading', { name: 'Everyone' })).toBeTruthy();
+        expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Everyone']);
+        await waitFor(() => expect(state.feeds[0].feed!.title).toBe('Everyone'));
+
+        // A copy has the same lists, and is shown and made current.
+        await user.click(screen.getByRole('button', { name: 'Copy' }));
+        expect(await screen.findByRole('heading', { name: 'Everyone (copy)' })).toBeTruthy();
+        const copy = state.feeds[1];
+        expect(copy.feed).toStrictEqual(homeOf([BOB], { title: 'Everyone (copy)' }));
+        expect(window.location.pathname).toBe(`/feeds/${copy.did}`);
+        await waitFor(() => expect(state.current).toBe(copy.did));
+
+        // A new feed has nothing in it but the site's labellers and the default hiding labels.
+        await user.click(screen.getByRole('button', { name: 'New feed' }));
+        expect(await screen.findByRole('heading', { name: 'New feed' })).toBeTruthy();
+        expect(state.feeds[2].feed).toStrictEqual(homeOf([], { title: 'New feed', labellers: [CAROL] }));
+
+        // Deleting asks first, and goes back to the timeline.
+        await user.click(screen.getByRole('button', { name: 'Delete' }));
+        await user.click(within(screen.getByRole('group', { name: 'Delete this feed' })).getByRole('button', { name: 'Delete feed' }));
+        expect(await screen.findByRole('heading', { name: /^Timeline/ })).toBeTruthy();
+        await waitFor(() => expect(state.feeds.map(each => each.did)).toStrictEqual([HOME, copy.did]));
+        expect([...(await switcher()).options].map(each => each.textContent)).toStrictEqual(['Everyone', 'Everyone (copy)']);
+
+        go(`/feeds/${copy.did}`);
+        await screen.findByRole('heading', { name: 'Everyone (copy)' });
+        await user.click(screen.getByRole('button', { name: 'Delete' }));
+        await user.click(screen.getByRole('button', { name: 'Delete feed' }));
+        await waitFor(() => expect(state.feeds.map(each => each.did)).toStrictEqual([HOME]));
+        expect(state.current).toBe(HOME);
+
+        go(`/feeds/${HOME}`);
+        await screen.findByRole('heading', { name: 'Everyone' });
+        expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    });
+
+    it('lists what is in a feed on its page, and removes an entry there', async () => {
+        siteNames(CAROL);
+        const { api, state } = keeping([[HOME, homeOf([BOB, CAROL], { labellers: [CAROL, DAVE] })]]);
+        window.history.replaceState(null, '', `/feeds/${HOME}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const rows = (heading: string) => [...section(heading).querySelectorAll('p')].filter(row => row.querySelector('.identity'));
+
+        await screen.findByRole('heading', { name: 'Home' });
+        expect(rows('Following')).toHaveLength(2);
+        expect(rows('Labellers').map(row => row.textContent?.includes('From this site'))).toStrictEqual([true, false]);
+        expect([...section('Labels that hide a post').querySelectorAll('.tag')].map(each => each.textContent)).toStrictEqual(['spam', 'nsfw']);
+
+        await user.click(within(rows('Following')[0]).getByRole('button', { name: 'Remove' }));
+        expect(rows('Following')).toHaveLength(1);
+        await user.click(within(rows('Labellers')[1]).getByRole('button', { name: 'Remove' }));
+        await user.click(screen.getByRole('button', { name: 'Remove nsfw' }));
+        await waitFor(() => expect(state.feeds[0].feed).toStrictEqual(homeOf([CAROL], { labellers: [CAROL], hideLabels: ['spam'] })));
+
+        // A feed that is not the user's has no page here.
+        go('/feeds/did:cid:bagaaieranotmine');
+        expect(await screen.findByText('You have no feed at this address.')).toBeTruthy();
+    });
+
+    it('collapses a post for the labels the feed hides, and changes what collapses when the user changes them', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB], { labellers: [CAROL] })]]);
+        state.labels['did:cid:b1'] = [{ tag: 'misleading', author: CAROL }];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const collapsed = () => document.querySelector('p.collapsed');
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(collapsed()).toBeNull();
+
+        go(`/feeds/${HOME}`);
+        await user.type(await screen.findByLabelText('Add a label'), 'Misleading');
+        await user.click(screen.getByRole('button', { name: 'Add' }));
+        await waitFor(() => expect(state.feeds[0].feed!.hideLabels).toStrictEqual(['spam', 'nsfw', 'misleading']));
+        go('/');
+        await waitFor(() => expect(collapsed()?.textContent).toMatch(/^Post labelled misleading by /));
+        expect(screen.queryByText('From Bob.')).toBeNull();
+
+        go(`/feeds/${HOME}`);
+        await user.click(await screen.findByRole('button', { name: 'Remove misleading' }));
+        await waitFor(() => expect(state.feeds[0].feed!.hideLabels).toStrictEqual(['spam', 'nsfw']));
+        go('/');
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(collapsed()).toBeNull();
+    });
+
+    it('reads seen state from the service, shows what is seen at once, and writes it in one batch', async () => {
+        const timers = vi.spyOn(globalThis, 'setTimeout');
+        const { api, state } = keeping([[HOME, homeOf([BOB, CAROL])]]);
+        state.seen = { notifications: { seen: [['did:cid:r1', minute(1)]] }, timeline: { seen: [['did:cid:c1', minute(2)]] } };
+        state.activity = [
+            post('did:cid:r2', CAROL, 'Late.', { versions: [{ opid: 'bafyr2', type: 'create', outcome: 'attributed', position: { block: 1, time: minute(2) } }], memeplex: { kind: 'reply', author: CAROL, target: 'did:cid:a1', text: 'Late.' } }),
+            post('did:cid:r1', CAROL, 'Early.', { versions: [{ opid: 'bafyr1', type: 'create', outcome: 'attributed', position: { block: 1, time: minute(1) } }], memeplex: { kind: 'reply', author: CAROL, target: 'did:cid:a1', text: 'Early.' } }),
+        ];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const link = () => screen.findByRole('link', { name: /^Notifications/ });
+
+        try {
+            const heading = await screen.findByRole('heading', { name: /^Timeline/ });
+            await waitFor(() => expect(heading.textContent).toMatch(/^Timeline \(1 new\)/));
+            await waitFor(async () => expect((await link()).textContent).toBe('Notifications (1)'));
+
+            // Seen at once, and nothing written yet.
+            await user.click(await link());
+            await waitFor(async () => expect((await link()).textContent).toBe('Notifications'));
+            expect(api.addSeen).not.toHaveBeenCalled();
+
+            // Both lists are written together, a short time after the last change.
+            const write = timers.mock.calls.filter(([, ms]) => ms === SEEN_WRITE_MS).pop()![0] as () => void;
+            act(() => write());
+            expect(api.addSeen).toHaveBeenCalledTimes(1);
+            const [sent] = vi.mocked(api.addSeen).mock.calls[0];
+            expect(sent.notifications!.seen).toStrictEqual([['did:cid:r2', minute(2)], ['did:cid:r1', minute(1)]]);
+            expect(sent.timeline!.seen.map(([did]) => did)).toStrictEqual(['did:cid:b1', 'did:cid:c1', 'did:cid:a1']);
+            expect(state.seen.notifications.seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:r1', 'did:cid:r2']);
+
+            // Nothing new, nothing written, even as the page is hidden.
+            fireEvent(window, new Event('pagehide'));
+            expect(api.addSeen).toHaveBeenCalledTimes(1);
+        }
+        finally {
+            timers.mockRestore();
+        }
+    });
+
+    it('writes seen state when the page is hidden, without waiting', async () => {
+        let visibility: DocumentVisibilityState = 'visible';
+        const visible = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+
+        try {
+            render(<App api={api} />);
+            expect(await screen.findByText('From Bob.')).toBeTruthy();
+            expect(api.addSeen).not.toHaveBeenCalled();
+
+            visibility = 'hidden';
+            await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+            expect(api.addSeen).toHaveBeenCalledTimes(1);
+            expect(vi.mocked(api.addSeen).mock.calls[0][1]).toBe(true);
+            expect(state.seen.timeline.seen.map(([did]) => did)).toStrictEqual(['did:cid:b1', 'did:cid:a1']);
+        }
+        finally {
+            visible.mockRestore();
+        }
     });
 });

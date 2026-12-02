@@ -120,8 +120,12 @@ A version that is no longer in an object's history is said to be, and no other i
 shown in its place. Each post has **Copy embed**, which gives the Markdown that
 embeds the version shown; pasted into a post, the preview shows the card.
 
-Follows are kept in the browser (`localStorage`) and published nowhere, so the
-network does not learn whom anyone follows. The indexer does see which authors a
+Follows, labellers and the labels that hide a post are kept in the user's feeds,
+which the Memepool service keeps for them in vaults on the node and publishes
+nowhere. A user can have several feeds and switch between them in the header;
+each has a page at `feeds/<DID>` that lists what is in it. Which notifications and
+timeline posts the user has seen is kept there too, so all of this is the same in
+every browser the user signs in from. The indexer does see which authors a
 timeline is asked for.
 
 ## Running it

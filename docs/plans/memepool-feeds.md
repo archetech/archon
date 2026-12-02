@@ -2,8 +2,9 @@
 
 Status: plan; not implemented.
 
-Steps 1 and 4 are implemented. Step 2 is implemented in the Memepool service
-(`services/memepool/src/feeds.ts`) and not yet in the pages.
+Steps 1, 2 and 4 are implemented. Step 2 is implemented in the Memepool
+service (`services/memepool/src/feeds.ts`) and in the pages, except that Mute
+is unchanged: its list stays in the browser until step 3.
 
 A feed is a named way of reading Memepool: who to show, who to hide, whose
 labels to trust, and which labels hide a post. A user can keep several feeds

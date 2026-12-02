@@ -57,6 +57,55 @@ export interface Me {
     unavailable?: string;
 }
 
+// A feed: what the user's timeline shows and what is hidden or labelled in
+// it, as the Memepool service keeps it. Fields the pages do not know are kept
+// as they are when the feed is written back.
+export interface FeedDocument {
+    feed: 1;
+    title: string;
+    follows: string[];
+    hides: string[];
+    labellers: string[];
+    hideLabels: string[];
+    [field: string]: unknown;
+}
+
+// One of the user's feeds: its document, null where the service could not
+// read it, and the version of the document the service has, which a write
+// names so that it does not undo a change made elsewhere.
+export interface KeptFeed {
+    did: string;
+    feed: FeedDocument | null;
+    version?: string | null;
+}
+
+// The user's feeds and the DID of the current one.
+export interface Feeds {
+    feeds: KeptFeed[];
+    current: string | null;
+}
+
+// The service refused a write of a feed because the feed changed since the
+// version the write was made from. It carries the feed as the service has it.
+export class FeedConflict extends Error {
+    constructor(readonly feed: FeedDocument, readonly version: string) {
+        super('the feed was changed elsewhere');
+    }
+}
+
+// Which entries of a list the user has seen, as `[did, time]`, and the time
+// at or before which everything counts as seen.
+export interface Seen {
+    seen: [string, string][];
+    cutoff?: string;
+}
+
+// The user's seen state for notifications and for the timeline.
+export interface SeenState {
+    notifications: Seen;
+    timeline: Seen;
+}
+
 export class ApiError extends Error {
     constructor(readonly status: number, message: string) {
         super(message);
@@ -88,7 +137,11 @@ export interface Api {
     //
     // `titled` is of the posts among them: those that have a title, which are
     // articles, or those that have none.
-    timeline(authors: string[], offset?: number, kinds?: string[], titled?: boolean): Promise<{ total: number; publications: Publication[]; read?: number }>;
+    //
+    // `authors` null is the user's own timeline, which only a feed has: their
+    // own publications and those of the authors the feed follows. Through a
+    // feed, `authors` names at most one author.
+    timeline(authors: string[] | null, offset?: number, kinds?: string[], titled?: boolean): Promise<{ total: number; publications: Publication[]; read?: number }>;
     // One page of what other people did to an author's publications, newest
     // first: replies, quote posts, boosts, tags, and papers that list the
     // author as a coauthor. Ratings are not asked for.
@@ -130,6 +183,28 @@ export interface Api {
     // labels these DIDs applied, with those in `hideLabels` marked. With no
     // labellers, nothing is asked for.
     labelledBy(labellers: string[], hideLabels?: string[]): Api;
+    // The same services, with every read the Memepool service offers through
+    // a feed (timeline, activity, thread, publication, revision and
+    // responses) made through the user's feed with this DID. The service
+    // applies the feed's lists, so the reads carry no lists of their own.
+    through(feed: string): Api;
+    // The user's feeds, and which one is current.
+    feeds(): Promise<Feeds>;
+    // Creates a feed and gives its DID and version.
+    createFeed(feed: FeedDocument): Promise<{ did: string; version?: string }>;
+    // Replaces one of the user's feeds, made from the version given, and
+    // gives the new version. Throws FeedConflict where the feed has changed
+    // since that version.
+    saveFeed(did: string, feed: FeedDocument, version?: string | null): Promise<string | undefined>;
+    // Deletes one of the user's feeds. The service refuses to delete the last.
+    deleteFeed(did: string): Promise<void>;
+    // Makes one of the user's feeds current.
+    chooseFeed(did: string): Promise<void>;
+    // The user's seen state as the service keeps it.
+    seen(): Promise<SeenState>;
+    // Adds to the user's seen state at the service and gives the state as it
+    // then is. `leaving` sends it so that it is still sent as the page closes.
+    addSeen(added: Partial<SeenState>, leaving?: boolean): Promise<SeenState>;
 }
 
 // A coauthor a paper lists, and whether they have said so themselves: of the
@@ -160,6 +235,7 @@ export function createApi(
     fetcher: typeof fetch = (...args) => fetch(...args),
     labellers: string[] = [],
     hideLabels: string[] = [],
+    feed?: string,
 ): Api {
     // The `labellers` and `hideLabels` query parameters, added to an indexer read's query.
     const labelling = (query: URLSearchParams) => {
@@ -200,6 +276,18 @@ export function createApi(
     };
     const post = (path: string, body?: unknown, method = 'POST') =>
         call(bases.memepool, path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    // Where a read goes, and the query it carries: through the feed to the
+    // Memepool service, which adds the feed's lists, or to the indexer with
+    // the labellers asked for.
+    const reader = feed ? bases.memepool : bases.memeplex;
+    const reading = (query: URLSearchParams) => {
+        if (feed) {
+            query.set('feed', feed);
+            return query;
+        }
+
+        return labelling(query);
+    };
 
     return {
         async me() {
@@ -251,11 +339,14 @@ export function createApi(
             return response?.ok ? response.json() : undefined;
         },
         async timeline(authors, offset = 0, kinds, titled) {
-            if (authors.length === 0) {
+            if (feed && authors && authors.length > 1) {
+                throw new Error('a timeline through a feed is of one author or of the user');
+            }
+            if (authors ? authors.length === 0 : !feed) {
                 return { total: 0, publications: [] };
             }
 
-            const query = new URLSearchParams(authors.map(author => ['author', author]));
+            const query = new URLSearchParams((authors ?? []).map(author => ['author', author]));
 
             for (const kind of kinds ?? []) {
                 query.append('kind', kind);
@@ -267,7 +358,7 @@ export function createApi(
                 query.set('offset', String(offset));
             }
 
-            const page = await json(await call(bases.memeplex, `/timeline?${labelling(query)}`)) as { total: number; publications: Publication[] };
+            const page = await json(await call(reader, `/timeline?${reading(query)}`)) as { total: number; publications: Publication[] };
 
             // An indexer that does not know the question gives every kind, and
             // posts with a title or none alike. What it gave is still what the
@@ -287,26 +378,26 @@ export function createApi(
                 query.set('offset', String(offset));
             }
 
-            return json(await call(bases.memeplex, `/activity?${labelling(query)}`));
+            return json(await call(reader, `/activity?${reading(query)}`));
         },
-        thread: async did => json(await call(bases.memeplex, `/threads/${encodeURIComponent(did)}${querying(labelling(new URLSearchParams()))}`)),
+        thread: async did => json(await call(reader, `/threads/${encodeURIComponent(did)}${querying(reading(new URLSearchParams()))}`)),
         async coauthors(did) {
             return json(await call(bases.memeplex, `/coauthors/${encodeURIComponent(did)}`));
         },
         async responses(did) {
             const [boosts, tags] = await Promise.all(['boosts', 'tags'].map(
-                async view => json(await call(bases.memeplex, `/${view}/${encodeURIComponent(did)}`)),
+                async view => json(await call(reader, `/${view}/${encodeURIComponent(did)}${querying(feed ? reading(new URLSearchParams()) : new URLSearchParams())}`)),
             ));
 
             return { boosts, tags };
         },
         async publication(did) {
-            const response = await call(bases.memeplex, `/publications/${encodeURIComponent(did)}${querying(labelling(new URLSearchParams()))}`);
+            const response = await call(reader, `/publications/${encodeURIComponent(did)}${querying(reading(new URLSearchParams()))}`);
 
             return response.status === 404 ? undefined : json(response);
         },
         async revision(did, versionId) {
-            const response = await call(bases.memeplex, `/publications/${encodeURIComponent(did)}?${labelling(new URLSearchParams({ versionId }))}`);
+            const response = await call(reader, `/publications/${encodeURIComponent(did)}?${reading(new URLSearchParams({ versionId }))}`);
 
             if (response.status === 404) {
                 const reason = await response.json().then(body => (body as { reason?: unknown } | null)?.reason, () => undefined);
@@ -367,5 +458,43 @@ export function createApi(
             return { name: typeof name === 'string' ? name : undefined, address: typeof address === 'string' ? address : undefined };
         },
         labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding),
+        through: did => createApi(bases, fetcher, [], [], did),
+        feeds: async () => json(await call(bases.memepool, '/feeds')),
+        async createFeed(doc) {
+            const { did, version } = await json(await post('/feeds', doc));
+
+            return { did, version };
+        },
+        // The service's write of a feed: the document with the version it
+        // was made from, and an answer that gives the new version, or 409 with
+        // the feed and version it has.
+        async saveFeed(did, doc, version) {
+            const response = await post(`/feeds/${encodeURIComponent(did)}`, { feed: doc, version }, 'PUT');
+
+            if (response.status === 409) {
+                const current = await response.json().catch(() => undefined) as { feed?: FeedDocument; version?: string } | undefined;
+
+                if (current?.feed && typeof current.version === 'string') {
+                    throw new FeedConflict(current.feed, current.version);
+                }
+                throw new ApiError(409, 'the feed was changed elsewhere');
+            }
+
+            const answer = await json(response) as { version?: unknown } | null;
+
+            return typeof answer?.version === 'string' ? answer.version : undefined;
+        },
+        async deleteFeed(did) {
+            await json(await post(`/feeds/${encodeURIComponent(did)}`, undefined, 'DELETE'));
+        },
+        async chooseFeed(did) {
+            await json(await post('/settings/current', { feed: did }, 'PUT'));
+        },
+        seen: async () => json(await call(bases.memepool, '/settings/seen')),
+        addSeen: async (added, leaving) => json(await call(bases.memepool, '/settings/seen', {
+            method: 'POST',
+            body: JSON.stringify(added),
+            ...(leaving ? { keepalive: true } : {}),
+        })),
     };
 }

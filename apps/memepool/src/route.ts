@@ -1,7 +1,8 @@
 // What the pages show is named by their address, so that an address can be
 // given to someone else: a publication of any kind by its DID, and an author
 // by theirs, with the author's articles, papers and replies each apart from
-// their posts, and the page on getting a wallet by `wallet`.
+// their posts, the page on getting a wallet by `wallet`, and the page of one
+// of the user's feeds by `feeds/<DID>`.
 //
 // The thread of a publication can also be opened at one of its replies, which
 // is marked and scrolled to: `p/<DID>/r/<reply DID>`.
@@ -23,6 +24,8 @@ export type Route =
     | { wallet: true }
     // The signed-in user's notifications.
     | { notifications: true }
+    // The page of one of the signed-in user's feeds.
+    | { feed: string }
     | null;
 
 const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
@@ -46,6 +49,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (more.length > (kind === 'p' && rest === 'r' ? 1 : 0) || !DID.test(did ?? '')) {
         return null;
+    }
+    if (kind === 'feeds' && rest === undefined) {
+        return { feed: did as string };
     }
     if (kind === 'p' && rest === undefined) {
         return { publication: did as string };
@@ -95,6 +101,9 @@ export function pathOf(route: Route): string {
     }
     if ('notifications' in route) {
         return `${root}notifications`;
+    }
+    if ('feed' in route) {
+        return `${root}feeds/${route.feed}`;
     }
 
     // An author's posts are at the author's own address, and each other list under it.
