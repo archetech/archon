@@ -484,6 +484,59 @@ describe('pinning service provider helpers', () => {
         });
     });
 
+    it('looks up its own pin of a CID, and finds none where there is none', async () => {
+        const listed = { requestid: 'replacement', status: 'pinned', pin: { cid: 'bagaaieraexample' } };
+
+        nock('https://pinning.example')
+            .get('/pins')
+            .query({ cid: 'bagaaieraexample', status: 'queued,pinning,pinned' })
+            .matchHeader('authorization', 'Bearer secret-token')
+            .reply(200, { count: 1, results: [listed] })
+            .get('/pins')
+            .query({ cid: 'bagaaieraother', status: 'queued,pinning,pinned' })
+            .reply(200, { count: 0, results: [] })
+            .get('/pins')
+            .query({ cid: 'bagaaieramalformed', status: 'queued,pinning,pinned' })
+            .reply(200, {});
+
+        const provider = new PinningServiceProviderClass('pinata', 'https://pinning.example/', 'secret-token');
+
+        expect(await provider.find('bagaaieraexample')).toStrictEqual({ requestid: 'replacement', status: 'pinned', response: listed });
+        expect(await provider.find('bagaaieraother')).toBeUndefined();
+        expect(await provider.find('bagaaieramalformed')).toBeUndefined();
+        expect(nock.isDone()).toBe(true);
+    });
+
+    it('adopts a replaced pin found over HTTP when the request is unknown and a new pin is refused', async () => {
+        await withStore(async store => {
+            const gatekeeper = new FakeGatekeeper([op('one')]);
+            const cipher = new CipherNode();
+            const fingerprint = fingerprintOperation(cipher, op('one'));
+            const provider = new PinningServiceProviderClass('pinata', 'https://pinning.example/', 'secret-token');
+            const run = () => processPinningQueue('pin', gatekeeper, store, cipher, provider, []);
+
+            nock('https://pinning.example').post('/pins').reply(202, { requestid: 'request-1', status: 'queued' });
+            await run();
+            const { cid } = store.get(fingerprint)!;
+
+            nock('https://pinning.example')
+                .get('/pins/request-1')
+                .reply(404, { error: { reason: 'NOT_FOUND', details: 'Your account does not currently have any record associated with this ID' } })
+                .post('/pins')
+                .reply(400, { error: { reason: 'DUPLICATE_OBJECT', details: 'Object already pinned to pinata. Please remove or replace existing pin object.' } })
+                .get('/pins')
+                .query({ cid, status: 'queued,pinning,pinned' })
+                .reply(200, { count: 1, results: [{ requestid: 'replacement', status: 'pinned' }] });
+
+            const result = await run();
+
+            expect(result).toMatchObject({ pinned: 1, failed: 0 });
+            expect(gatekeeper.cleared).toHaveLength(1);
+            expect(store.get(fingerprint)).toMatchObject({ status: 'pinned', requestid: 'replacement' });
+            expect(nock.isDone()).toBe(true);
+        });
+    });
+
     it('normalizes unknown or malformed provider status responses', () => {
         expect(normalizeStatus({ requestid: 123, status: 'surprising' })).toStrictEqual({
             requestid: undefined,
