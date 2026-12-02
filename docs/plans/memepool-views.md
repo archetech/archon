@@ -121,9 +121,12 @@ the list a view calls `follows`.
 - every endpoint leaves out the publications of `hides`, and in a thread
   leaves out a hidden author's reply with the replies under it, as a block list
   does;
-- each publication carries the labels applied by `labellers`, and a flag saying
-  whether one of them is in `hideLabels`. The pages collapse a publication from
-  that flag and no longer hard-code `spam` and `nsfw`.
+- each publication carries the labels applied by `labellers`, each marked when
+  it is in `hideLabels`. The pages collapse a publication that has a marked
+  label and no longer hard-code `spam` and `nsfw`. The indexer does not know
+  who is reading, so the two exceptions stay in the pages, as today: a user's
+  own publication is not collapsed, and a label the user applied themself does
+  not collapse anything.
 
 The indexer does not know whether the lists came from a private view or a
 published one, or that views exist. It needs no key, reads no vault, and does
@@ -145,8 +148,9 @@ service offers the indexer's reads (timeline, thread, activity, one
 publication) with a `view=<DID>` parameter:
 
 1. It resolves the view to its effective lists: a private view from its
-   vault, a published view from the view object and its content on the node,
-   and then each view it includes, in the same way.
+   vault, a published view from the attributed version of the view object and
+   that version's content on the node, and then each view it includes, in the
+   same way.
 2. It asks the indexer, on the internal connection it already has, with those
    lists attached.
 3. It returns the indexer's answer.
@@ -158,9 +162,12 @@ publication) with a `view=<DID>` parameter:
 - The lists never go to the browser and back.
 - The service keeps a view's lists in memory. It changes a user's private
   views itself, so it knows when one changes. For a published view, which
-  someone else may edit through another site, it looks up the view's current
-  version each time the view is used and reads the lists again when the
-  version is new.
+  someone else may edit through another site, it asks the indexer each time
+  the view is used for the view's attributed state, and reads the lists again
+  when the attributed version is new. It uses the indexer and not the latest
+  version on the node, because the latest version may be a pending edit or one
+  that is never attributed. A view the indexer reports as withdrawn is treated
+  as unavailable.
 - Only a private view has includes to resolve, and only its owner can read
   through it. Two of a user's own views can include each other; the service
   follows each view once and goes no further.
@@ -222,7 +229,9 @@ user is its only member. The vault's DID is the view's DID.
   has to look anything up is when a user signs in from a browser that does not
   know their views yet. For that it keeps a name for each user's settings vault
   in its own wallet, which already holds the key that owns the vault. Nothing
-  about a user's views is public.
+  in a user's views or settings can be read by anyone else. The vaults are
+  assets on the node like any other, so that they exist and when they change
+  can be seen; whose they are cannot.
 - Because the vaults are on the node, the user's views are the same in every
   browser they sign in from on that site. This fixes #1728 on one site, for
   follows, blocked authors and labellers, and makes the unread counts the same
@@ -329,8 +338,8 @@ it.
 ## Order of work
 
 1. **The indexer's lists.** `hides` and `hideLabels` on its reads, the lists in
-   a request body as well as the query, and the hide flag on labels. The pages
-   use the flag in place of the hard-coded `spam` and `nsfw`. Nothing else
+   a request body as well as the query, and the mark on a hiding label. The
+   pages use the mark in place of the hard-coded `spam` and `nsfw`. Nothing else
    changes for a user.
 2. **Private views.** Service: the vaults, listing and changing a user's views,
    and reading through one. Pages: the "Home" migration, the switcher, the page
@@ -354,7 +363,9 @@ Steps 1 to 3 need nothing published and no change to the verifier.
 
 - The indexer: each list applied on each endpoint; the lists in a POST body
   giving the same result as in the query; a list of several thousand follows; a hidden
-  author's reply and its replies left out of a thread; the hide flag; the
+  author's reply and its replies left out of a thread; the mark on a hiding
+  label, and the pages not collapsing the user's own publication or for the
+  user's own label; the
   site's block lists applying first; responses unchanged when no list is given.
 - Private views: creating a user's vault on first use, and listing their views
   from a browser that has none stored; the migration from `localStorage`;
@@ -374,10 +385,11 @@ Steps 1 to 3 need nothing published and no change to the verifier.
   URL; a grant with no `actions` does not permit it; a core kind is unaffected.
 - Published views: reading through a published view giving the same result as
   the same lists in a private view; a visitor reading through one; a pending
-  edit; subscribe following an edit made through another site, and copy not
-  following it; publishing a view that includes others writing out its
-  effective lists, and not changing when an included view changes later; a
-  withdrawn view; a view whose content cannot be read or is not a valid view;
+  edit not being used until it is attributed; an edit that is never attributed
+  being ignored; subscribe following an attributed edit made through another
+  site, and copy not following it; publishing a view that includes others
+  writing out its effective lists, and not changing when an included view
+  changes later; a withdrawn view; a view whose content cannot be read or is not a valid view;
   `v/<DID>` and its page head.
 
 ## Not in this plan
