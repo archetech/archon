@@ -18,6 +18,9 @@ A user has one implicit view, spread over four places:
 | Trusted labellers | the site's `memepool:labellers`, adjusted per user in `memepool.labellers.<user DID>` |
 | Labels that hide a post | hard-coded: `spam` and `nsfw` |
 
+A user's other state is in the browser too: which notifications and which
+timeline posts they have seen, and their pending actions.
+
 None of it is published or stored on the node, so none of it can be shared, and
 none of it follows the user to another device (#1728). It is not secret from the
 site, though: the pages send the follows and the labellers to the indexer with
@@ -190,8 +193,19 @@ Each private view is an Archon vault of its own, shared between the user and
 the Memepool service and nobody else: the service creates and owns it, and the
 user is its only member. The vault's DID is the view's DID.
 
-- A user also has one more vault, their **list**: the DIDs of their own views
-  and which one is current.
+- A user also has one more vault, their **settings**. It holds everything the
+  site keeps for that user that is not a view:
+  - the DIDs of their views, and which one is current;
+  - which notifications they have seen (`memepool.seen.<user DID>` today);
+  - which timeline posts they have seen (`memepool.seen-timeline.<user DID>`
+    today);
+  - any later per-user setting, which then needs no new place to be kept.
+- A write to a vault is work for the node, so settings that change on every
+  page view, such as what has been seen, are written in batches and not once
+  per view.
+- A user's pending actions (a post or reaction that has not been anchored yet)
+  stay in the browser. They are short-lived and clear themselves when the
+  indexer catches up.
 - Vaults are created on `hyperswarm`, as embedded images are, whatever registry
   the service's own identity is on. They are not Memeplex objects and are not
   anchored on a mainnet, so a change is fast and costs nothing.
@@ -200,17 +214,18 @@ user is its only member. The vault's DID is the view's DID.
   read them.
 - The page names a view by its DID with every read. The only time the service
   has to look anything up is when a user signs in from a browser that does not
-  know their views yet. For that it keeps a name for each user's list vault in
-  its own wallet, which already holds the key that owns the vault. Nothing
+  know their views yet. For that it keeps a name for each user's settings vault
+  in its own wallet, which already holds the key that owns the vault. Nothing
   about a user's views is public.
 - Because the vaults are on the node, the user's views are the same in every
-  browser they sign in from on that site. This fixes #1728 for follows, muted
-  authors and labellers on one site. A different Memepool site has its own
+  browser they sign in from on that site. This fixes #1728 on one site, for follows, blocked
+  authors and labellers, and makes the unread counts the same in every browser. A different Memepool site has its own
   service and its own vaults, so private views do not carry over to it; a
   published view does.
 - On first use, the lists in the browser's `localStorage` become the user's
-  first view, "Home", and their mute list becomes "My blocks", which "Home"
-  includes. `localStorage` is not used for them after that.
+  first view, "Home", their mute list becomes "My blocks", which "Home"
+  includes, and their seen state moves into their settings. `localStorage` is
+  not used for any of them after that.
 
 The service can read every user's private views. That is the trust a user
 already gives it to publish in their name, and its indexer already sees their
@@ -312,8 +327,9 @@ it.
    changes for a user.
 2. **Private views.** Service: the vaults, listing and changing a user's views,
    and reading through one. Pages: the "Home" migration, the switcher, the page
-   of a view's lists, per-view hiding labels, and reading through the service.
-   This fixes #1728 for one site.
+   of a view's lists, per-view hiding labels, reading through the service, and
+   the user's settings vault with their seen state in it. This fixes #1728 for
+   one site.
 3. **Including views, and blocking.** The service resolves a view with the
    views it includes. "My blocks", blocking in a view or everywhere, and the
    removal of the Mute from #1920.
@@ -335,7 +351,8 @@ Steps 1 to 3 need nothing published and no change to the verifier.
   from a browser that has none stored; the
   migration from `localStorage`; switching (timeline, hidden authors, labellers,
   collapsing labels); create, rename, copy and delete; the page of a view's
-  lists, and removing an entry there; a second browser seeing the same views; the service refusing to resolve one user's private view for
+  lists, and removing an entry there; a second browser seeing the same views
+  and the same unread counts; seen state written in batches; the service refusing to resolve one user's private view for
   another.
 - Including views: the union of each list; an author both followed and hidden
   being hidden; "My blocks" applying in every view that includes it; a blocked
