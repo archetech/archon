@@ -2,6 +2,8 @@
 
 Status: plan; not implemented.
 
+Step 4 is implemented.
+
 A feed is a named way of reading Memepool: who to show, who to hide, whose
 labels to trust, and which labels hide a post. A user can keep several feeds
 and switch between them. A feed is private until its owner publishes it, which

@@ -812,7 +812,7 @@ describe('reading and publishing', () => {
         expect((shown as HTMLDetailsElement).open).toBe(false);
         expect(within(shown).queryByRole('status')).toBeNull();
         expect([...shown.querySelectorAll('li')].map(each => each.textContent)).toStrictEqual([
-            'Post, boost, and write articles and papers', 'Reply and review', 'Rate', 'Tag and like',
+            'Post, boost, and write articles and papers', 'Reply and review', 'Rate', 'Tag and like', 'Publish feeds',
         ]);
         const said = (term: string) => [...shown.querySelectorAll('dt')].find(each => each.textContent === term)?.nextElementSibling?.textContent;
 

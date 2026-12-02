@@ -129,6 +129,20 @@ beforeAll(async () => {
     dids.daveReply = await record(await respond(dave, daveGrant, web, dids.daveEdited, { kind: 'reply', text: 'Adding to this.' }, 500));
     const replyVersion = latest(dids.daveReply)[0].didDocumentMetadata!.versionId!;
     dids.bobOffTopic = await record(await label(bob, bobGrant, bot, dids.daveReply, replyVersion, 'off-topic', 510));
+
+    // Feeds: two of Alice's, one she withdrew, one of Bob's, and one with
+    // Alice's name under Bob's grant.
+    const lists = await cid({ lists: 1 });
+    const feed = (user: Signer, grant: History, title: string) => ({
+        memeplex: { ...by(user, grant), kind: 'feed', title, content: { cid: lists, type: 'application/json', bytes: 512 } },
+    });
+
+    dids.aliceFeed = await record(await History.create(web, feed(alice, aliceGrant, 'Researchers'), 280));
+    dids.aliceFeedEdited = await record(await (await History.create(web, feed(alice, aliceGrant, 'Draft'), 285))
+        .update(web, { didDocumentData: feed(alice, aliceGrant, 'Bitcoin') }, 385));
+    dids.aliceFeedWithdrawn = await record(await (await History.create(web, feed(alice, aliceGrant, 'Old'), 286)).delete(web, 336));
+    dids.bobFeed = await record(await History.create(bot, feed(bob, bobGrant, 'Bob reads'), 287));
+    dids.forgedFeed = await record(await History.create(bot, feed(alice, bobGrant, 'Not hers'), 288));
 }, 240_000);
 
 describe('an object as it was at a version', () => {
@@ -282,6 +296,35 @@ describe('views', () => {
 
         expect(() => index.timeline([alice.did, bob.did])).not.toThrow();
         expect(index.timeline([alice.did, bob.did]).map(each => each.did)).not.toContain(post);
+    });
+
+    it('lists an author\'s published feeds, newest first, without the withdrawn or the unattributed', () => {
+        const index = filled();
+
+        expect(index.feeds(alice.did).map(each => each.did)).toStrictEqual([dids.aliceFeedEdited, dids.aliceFeed]);
+        expect(index.feeds(alice.did)[0].memeplex!.title).toBe('Bitcoin');
+        expect(index.feeds(bob.did).map(each => each.did)).toStrictEqual([dids.bobFeed]);
+        expect(index.feeds(carol.did)).toStrictEqual([]);
+        expect(index.publication(dids.aliceFeedWithdrawn)!.state).toBe('withdrawn');
+        expect(index.publication(dids.forgedFeed)).toBeUndefined();
+    });
+
+    it('leaves feeds out of timelines, threads and activity', () => {
+        const index = filled();
+        const feeds = [dids.aliceFeed, dids.aliceFeedEdited, dids.bobFeed];
+        const everyone = [alice.did, bob.did, carol.did, dave.did];
+        const listed = [
+            ...index.timeline(everyone),
+            ...index.timeline(everyone, ['feed']),
+            ...everyone.flatMap(author => index.activity(author, ['post', 'paper', 'reply', 'rating', 'tag', 'feed'])),
+            ...[post, paper, ...feeds].flatMap(did => index.thread(did).map(each => each.publication)),
+        ].map(each => each.did);
+
+        expect(index.timeline(everyone, ['feed'])).toStrictEqual([]);
+        expect(listed.filter(did => feeds.includes(did!))).toStrictEqual([]);
+        for (const did of feeds) {
+            expect(index.publication(did)!.memeplex!.kind).toBe('feed');
+        }
     });
 
     it('lists boosts', () => {
@@ -482,6 +525,13 @@ describe('block lists', () => {
         expect(index.activity(alice.did)).toStrictEqual(unblocked.activity(alice.did));
     });
 
+    it('leaves a blocked author\'s feeds and a blocked feed out of the feeds listed', () => {
+        expect(blocking([alice.did]).feeds(alice.did)).toStrictEqual([]);
+        expect(blocking([dids.aliceFeed]).feeds(alice.did).map(each => each.did)).toStrictEqual([dids.aliceFeedEdited]);
+        expect(blocking([dids.aliceFeed]).publication(dids.aliceFeed)).toBeUndefined();
+        expect(blocking([alice.did]).feeds(bob.did)).toStrictEqual(filled().feeds(bob.did));
+    });
+
     it('keeps every publication it holds', () => {
         expect(blocking([bob.did, post]).snapshot()).toStrictEqual(filled().snapshot());
     });
@@ -578,6 +628,7 @@ describe('a rebuilt index', () => {
         coauthors: index.coauthors(paper),
         boosts: index.boosts(post),
         activity: [alice, bob, carol].map(author => index.activity(author.did)),
+        feeds: [alice, bob].map(author => index.feeds(author.did)),
         publications: index.snapshot().map(each => index.publication(each.did!) ?? null),
         labelled: [
             ...index.timeline([dave.did]),

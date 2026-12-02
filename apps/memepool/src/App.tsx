@@ -657,6 +657,7 @@ const ACTIONS: Record<string, string> = {
     'memeplex:reply': 'Reply and review',
     'memeplex:rate': 'Rate',
     'memeplex:tag': 'Tag and like',
+    'memeplex:feed': 'Publish feeds',
 };
 
 // How long before a grant expires the reader is told that it is about to.

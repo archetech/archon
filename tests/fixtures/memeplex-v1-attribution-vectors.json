@@ -5291,6 +5291,355 @@
      }
     ]
    }
+  },
+  {
+   "name": "a feed under a grant that lists no actions",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaieranufybu54ctfuh5f44u76tic7ijysu5nfgk4eha4wrqcooiaspzcq",
+      "controller": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaieranufybu54ctfuh5f44u76tic7ijysu5nfgk4eha4wrqcooiaspzcq",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieranufybu54ctfuh5f44u76tic7ijysu5nfgk4eha4wrqcooiaspzcq",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "grant": "did:cid:bagaaierak7uhkys3wseuhcnjtsefiqno662xozvqs4ydc7erelpz55dylova",
+       "kind": "feed",
+       "title": "Bitcoin researchers",
+       "content": {
+        "cid": "bagaaierazmlcpontltt6mmbepp6zvkj76ts6ekf7pnlzrlqsta27t6nilnwq",
+        "type": "application/json",
+        "bytes": 5120
+       }
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierak7uhkys3wseuhcnjtsefiqno662xozvqs4ydc7erelpz55dylova",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T01:39:00Z",
+      "versionId": "bagaaierak7uhkys3wseuhcnjtsefiqno662xozvqs4ydc7erelpz55dylova",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierak7uhkys3wseuhcnjtsefiqno662xozvqs4ydc7erelpz55dylova",
+       "upperBound": {
+        "time": 1793583600,
+        "timeISO": "2026-11-02T01:40:00.000Z",
+        "blockid": "block-100",
+        "height": 100,
+        "txid": "tx-100",
+        "txidx": 0,
+        "batchid": "did:cid:batch-100",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplexGrant": {
+       "v": 1,
+       "client": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq",
+       "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestre38"
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "grant": "did:cid:bagaaierak7uhkys3wseuhcnjtsefiqno662xozvqs4ydc7erelpz55dylova",
+     "kind": "feed",
+     "title": "Bitcoin researchers",
+     "content": {
+      "cid": "bagaaierazmlcpontltt6mmbepp6zvkj76ts6ekf7pnlzrlqsta27t6nilnwq",
+      "type": "application/json",
+      "bytes": 5120
+     }
+    }
+   }
+  },
+  {
+   "name": "a feed under a grant that lists the feed action",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierasjnjcpt5kztcybz6mxofuhtplbjoniunayajqh34qjnyhrfx4lca",
+      "controller": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierasjnjcpt5kztcybz6mxofuhtplbjoniunayajqh34qjnyhrfx4lca",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierasjnjcpt5kztcybz6mxofuhtplbjoniunayajqh34qjnyhrfx4lca",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "grant": "did:cid:bagaaieradtujoynh7notxasa6gke2b7xufmk7xv7qtuqqf4ny76r5f5iadka",
+       "kind": "feed",
+       "title": "Bitcoin researchers",
+       "content": {
+        "cid": "bagaaierazmlcpontltt6mmbepp6zvkj76ts6ekf7pnlzrlqsta27t6nilnwq",
+        "type": "application/json",
+        "bytes": 5120
+       }
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaieradtujoynh7notxasa6gke2b7xufmk7xv7qtuqqf4ny76r5f5iadka",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T01:39:00Z",
+      "versionId": "bagaaieradtujoynh7notxasa6gke2b7xufmk7xv7qtuqqf4ny76r5f5iadka",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieradtujoynh7notxasa6gke2b7xufmk7xv7qtuqqf4ny76r5f5iadka",
+       "upperBound": {
+        "time": 1793583600,
+        "timeISO": "2026-11-02T01:40:00.000Z",
+        "blockid": "block-100",
+        "height": 100,
+        "txid": "tx-100",
+        "txidx": 0,
+        "batchid": "did:cid:batch-100",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplexGrant": {
+       "v": 1,
+       "client": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq",
+       "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestre39",
+       "actions": [
+        "memeplex:feed"
+       ]
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "grant": "did:cid:bagaaieradtujoynh7notxasa6gke2b7xufmk7xv7qtuqqf4ny76r5f5iadka",
+     "kind": "feed",
+     "title": "Bitcoin researchers",
+     "content": {
+      "cid": "bagaaierazmlcpontltt6mmbepp6zvkj76ts6ekf7pnlzrlqsta27t6nilnwq",
+      "type": "application/json",
+      "bytes": 5120
+     }
+    }
+   }
+  },
+  {
+   "name": "a feed under a grant that lists every other action",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaieralucrlw7hx7d755rmpkuge7ub22didnvcu6shwkobttknsnygzmra",
+      "controller": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaieralucrlw7hx7d755rmpkuge7ub22didnvcu6shwkobttknsnygzmra",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieralucrlw7hx7d755rmpkuge7ub22didnvcu6shwkobttknsnygzmra",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "grant": "did:cid:bagaaierahlcuuuxk5hujjvcs7x5bbi3khxlqxhubbhlotbxkg4uaovtmckpq",
+       "kind": "feed",
+       "title": "Bitcoin researchers",
+       "content": {
+        "cid": "bagaaierazmlcpontltt6mmbepp6zvkj76ts6ekf7pnlzrlqsta27t6nilnwq",
+        "type": "application/json",
+        "bytes": 5120
+       }
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierahlcuuuxk5hujjvcs7x5bbi3khxlqxhubbhlotbxkg4uaovtmckpq",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T01:39:00Z",
+      "versionId": "bagaaierahlcuuuxk5hujjvcs7x5bbi3khxlqxhubbhlotbxkg4uaovtmckpq",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierahlcuuuxk5hujjvcs7x5bbi3khxlqxhubbhlotbxkg4uaovtmckpq",
+       "upperBound": {
+        "time": 1793583600,
+        "timeISO": "2026-11-02T01:40:00.000Z",
+        "blockid": "block-100",
+        "height": 100,
+        "txid": "tx-100",
+        "txidx": 0,
+        "batchid": "did:cid:batch-100",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplexGrant": {
+       "v": 1,
+       "client": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq",
+       "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestre40",
+       "actions": [
+        "memeplex:post",
+        "memeplex:reply",
+        "memeplex:rate",
+        "memeplex:tag"
+       ]
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "expect": {
+    "state": "none",
+    "versions": [
+     {
+      "outcome": "unattributed",
+      "reason": "authority",
+      "authority": "scope"
+     }
+    ]
+   }
   }
  ]
 }
