@@ -9189,6 +9189,25 @@ describe('feeds', () => {
         await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     });
 
+    it('keeps the message when a change queued before the failure is saved', async () => {
+        const { api, state } = keeping([[HOME, homeOf()]]);
+        let fail!: (error: Error) => void;
+        vi.mocked(api.saveFeed).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: /^Posts/ });
+        await user.click(await screen.findByRole('button', { name: 'Follow' }));
+        await user.click(screen.getByRole('button', { name: 'Use their labels' }));
+
+        fail(new ApiError(502, 'the node did not answer'));
+        await waitFor(() => expect(state.feeds[0].feed!.labellers).toContain(BOB));
+        expect(state.feeds[0].feed!.follows).toStrictEqual([]);
+        expect(await screen.findByRole('button', { name: 'Stop using their labels' })).toBeTruthy();
+        expect(screen.getByRole('alert').textContent).toBe('Your change to your feeds was not saved: the node did not answer');
+    });
+
     it('writes the changes to a feed in the order they were made', async () => {
         const { api, state } = keeping([[HOME, homeOf()]]);
         let first!: () => void;
