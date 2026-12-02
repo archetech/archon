@@ -790,10 +790,12 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
         return { ...(limit === undefined ? {} : { limit }), ...(offset === undefined ? {} : { offset }), ...(kinds.length ? { kinds } : {}) };
     };
 
-    // The feed's follows, with the user first: a user's timeline holds their own posts.
+    // The feed's follows, with the user first: a user's timeline holds their
+    // own posts. With `author`, that one author's publications, as on an
+    // author's page.
     router.get('/timeline', through(async (feed, req, res) => {
         const page = paging(req, res);
-        const { titled } = req.query;
+        const { titled, author } = req.query;
 
         if (!page) {
             return undefined;
@@ -802,8 +804,12 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
             res.status(400).json({ error: 'expected titled as true or false' });
             return undefined;
         }
+        if (author !== undefined && !isDid(author)) {
+            res.status(400).json({ error: 'expected one author parameter' });
+            return undefined;
+        }
 
-        const authors = [...new Set([userOf(req), ...feed.follows])];
+        const authors = author !== undefined ? [author] : [...new Set([userOf(req), ...feed.follows])];
 
         return indexer!.timeline(authors, { ...page, ...(titled === undefined ? {} : { titled: titled === 'true' }), ...lists(feed) });
     }));

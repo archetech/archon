@@ -616,6 +616,13 @@ describe('reading through a feed', () => {
         await compare('/timeline', [['kind', 'post'], ['titled', 'false'], ['limit', '2'], ['offset', '1']],
             [['author', aliceDid], ['author', bobDid], ['author', carolDid], ['kind', 'post'], ['titled', 'false'], ['limit', '2'], ['offset', '1']]);
 
+        // With `author`, one author's publications, through the feed's lists.
+        const bobs = await compare('/timeline', [['author', bobDid], ['kind', 'post']]);
+
+        expect(bobs.body.publications.map((each: { did: string }) => each.did)).toEqual(expect.arrayContaining([bobPost]));
+        expect(bobs.body.publications.map((each: { memeplex: { author: string } }) => each.memeplex.author)).toStrictEqual(bobs.body.publications.map(() => bobDid));
+        expect((await compare('/timeline', [['author', carolDid]])).body.publications).toStrictEqual([]);
+
         const publication = await compare(`/publications/${post}`, []);
 
         expect(publication.body.labels).toStrictEqual([{ tag: 'spam', author: bobDid, hides: true }]);
@@ -663,6 +670,7 @@ describe('reading through a feed', () => {
         expect((await agent.get('/api/v1/timeline')).status).toBe(400);
         expect((await agent.get(`/api/v1/timeline?feed=${feed}&limit=many`)).status).toBe(400);
         expect((await agent.get(`/api/v1/timeline?feed=${feed}&titled=maybe`)).status).toBe(400);
+        expect((await agent.get(`/api/v1/timeline?feed=${feed}&author=alice`)).status).toBe(400);
         expect((await agent.get(`/api/v1/activity?feed=${feed}&author=alice`)).status).toBe(400);
         expect((await agent.get(`/api/v1/timeline?feed=${feed}`)).body).toStrictEqual({ total: 0, publications: [] });
     }, 120_000);

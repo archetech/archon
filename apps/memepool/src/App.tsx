@@ -3,14 +3,19 @@ import { linkTo, pathOf, routeOf } from './route';
 import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import type { Api, Coauthor, FileRef, Label, Me, Person, Publication, Reply, Responses } from './api';
+import { FeedConflict } from './api';
+import type { Api, Coauthor, FeedDocument, FeedList, FileRef, Label, Me, Person, Publication, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
 // Memepool's pages. A reader signs in with a wallet, grants the service once,
 // and then reads the authors they follow and publishes posts and replies.
 //
-// Follows are the reader's own: kept in this browser and published nowhere.
+// A signed-in user reads through one of their feeds, which the Memepool
+// service keeps for them and publishes nowhere: who they follow, whose labels
+// count and which labels hide a post. Before feeds were kept at the service,
+// follows were kept in the browser under FOLLOWS; that key is read once, to
+// make the user's first feed, and never written.
 
 const FOLLOWS = 'memepool.follows';
 
@@ -273,9 +278,9 @@ interface Muting {
 
 const Muted = createContext<Muting>({ me: '', muted: new Set(), hidden: new Set() });
 
-// The user's changes to the site's labellers, stored per user as
-// `{ added: [DID...], removed: [DID...] }`: labellers they added, and site
-// labellers they removed. Nothing is published and the service is not told.
+// The user's changes to the site's labellers, as the browser kept them per
+// user before feeds were kept at the service: `{ added: [DID...], removed:
+// [DID...] }`. They are read once, to make the user's first feed.
 const LABELLERS = 'memepool.labellers.';
 
 interface LabellerChoice {
@@ -309,9 +314,41 @@ function readLabellers(reader: string): LabellerChoice {
 const labellersIn = (site: string[], choice: LabellerChoice): string[] =>
     [...new Set([...site.filter(did => !choice.removed.includes(did)), ...choice.added])].slice(0, TIMELINE_AUTHORS);
 
-// The labels that collapse a publication. The pages send them with every
-// labelled read, and the indexer marks each label that is one of them.
-const HIDING_LABELS = ['spam', 'nsfw'];
+// The labels that collapse a publication for a visitor, who has no feed, and
+// in a new feed. The indexer marks each label that is one of the labels a read
+// names as hiding.
+const DEFAULT_HIDE_LABELS = ['spam', 'nsfw'];
+
+// What the Memepool service takes as a DID in a feed.
+const FEED_DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
+// The longest feed title the service takes, in code points.
+const FEED_TITLE = 300;
+
+const feedTitle = (title: string) => [...title.trim()].slice(0, FEED_TITLE).join('');
+
+// A feed with nothing in it but the site's labellers and the default hiding labels.
+const emptyFeed = (title: string, siteLabellers: string[]): FeedDocument => ({
+    feed: 1,
+    title,
+    follows: [],
+    hides: [],
+    labellers: siteLabellers.filter(did => FEED_DID.test(did)),
+    hideLabels: [...DEFAULT_HIDE_LABELS],
+});
+
+// The user's first feed, "Home", made from what this browser kept for them
+// before feeds were kept at the service: the follows, and the site's
+// labellers with the user's changes. Anything the service would refuse is
+// left out.
+function homeFeed(reader: string, siteLabellers: string[]): FeedDocument {
+    const follows = [...new Set(readFollows())].filter(did => did !== reader && FEED_DID.test(did));
+
+    return {
+        ...emptyFeed('Home', []),
+        follows,
+        labellers: labellersIn(siteLabellers, readLabellers(reader)).filter(did => FEED_DID.test(did)),
+    };
+}
 
 // The labels on a publication that collapse it for the user: labels the
 // indexer marked as hiding, from someone else, on a publication that is not
@@ -3501,22 +3538,23 @@ function WalletGuide() {
 // Notifications: what other people did to the user's publications, from the
 // indexer's activity endpoint.
 //
-// Seen state is kept in this browser under SEEN + the user's DID, as
+// Seen state is kept by the Memepool service in the user's settings, as
 // `{ seen: [did, time][], cutoff?: string }`. `time` is the block time of the
 // entry's creation, which the indexer orders activity by. The newest
 // SEEN_LIMIT entries are kept; when older ones are dropped, `cutoff` is the
 // newest time among them, and anything at or before it counts as seen.
+//
+// Before that, the browser kept it under SEEN + the user's DID. That key is
+// read once, when the user's first feed is made, and never written.
 const SEEN = 'memepool.seen.';
 const SEEN_LIMIT = 500;
+// How long after the last change to the seen state it is written to the
+// service. It is also written when the page is hidden or closed.
+export const SEEN_WRITE_MS = 5000;
 // The indexer's default page size for activity.
 const ACTIVITY_PAGE = 50;
 // How often the unread count is refetched while the tab is visible.
 const ACTIVITY_POLL_MS = 2 * 60 * 1000;
-
-interface Seen {
-    seen: [string, string][];
-    cutoff?: string;
-}
 
 const createdAt = (publication: Publication) => publication.versions[0]?.position?.time ?? '';
 const timeOf = (time: string) => {
@@ -3544,53 +3582,62 @@ function seenIn(stored: string | null): Seen {
     }
 }
 
-function readSeen(reader: string): Seen {
+// The seen state the browser kept under `key`, or nothing where it kept none.
+function storedSeen(key: string): Seen | undefined {
     try {
-        return seenIn(localStorage.getItem(SEEN + reader));
+        const stored = localStorage.getItem(key);
+
+        return stored === null ? undefined : seenIn(stored);
     }
     catch {
-        return { seen: [] };
+        return undefined;
     }
 }
 
-// Adds entries to the seen state stored under `key`. Returns the state as it
-// was before (null when nothing was stored) and as it is now. Throws when
-// storage cannot be used.
-function keepSeen(key: string, entries: Publication[]): { before: Seen | null; next: Seen } {
-    const stored = localStorage.getItem(key);
-    const before = stored === null ? null : seenIn(stored);
-    const next = addSeen(before ?? { seen: [] }, entries);
-
-    localStorage.setItem(key, JSON.stringify(next));
-
-    return { before, next };
-}
-
-// Adds entries to the seen state, keeping the newest SEEN_LIMIT.
-function addSeen(current: Seen, entries: Publication[]): Seen {
+// Adds seen entries to the seen state, keeping the newest SEEN_LIMIT: an entry
+// already there keeps its time, and the later cutoff counts. The service
+// merges what it is sent in the same way. Returns `current` itself when
+// nothing changes.
+function mergeSeen(current: Seen, added: Seen): Seen {
     const known = new Set(current.seen.map(([did]) => did));
     const seen: [string, string][] = [...current.seen];
 
-    for (const each of entries) {
-        if (each.did && !known.has(each.did)) {
-            known.add(each.did);
-            seen.push([each.did, createdAt(each)]);
+    for (const [did, time] of added.seen) {
+        if (!known.has(did)) {
+            known.add(did);
+            seen.push([did, time]);
         }
     }
-    if (seen.length === current.seen.length) {
+
+    const later = added.cutoff !== undefined && (current.cutoff === undefined || timeOf(added.cutoff) > timeOf(current.cutoff));
+    let cutoff = later ? added.cutoff : current.cutoff;
+
+    if (seen.length === current.seen.length && cutoff === current.cutoff) {
         return current;
     }
-    if (seen.length <= SEEN_LIMIT) {
-        return { ...current, seen };
+    let kept = seen;
+
+    if (seen.length > SEEN_LIMIT) {
+        const newestFirst = [...seen].sort((a, b) => timeOf(b[1]) - timeOf(a[1]));
+        const dropped = newestFirst.slice(SEEN_LIMIT);
+        const newestDropped = dropped.reduce((newest, [, time]) => (timeOf(time) > timeOf(newest) ? time : newest), dropped[0][1]);
+
+        cutoff = cutoff !== undefined && timeOf(cutoff) >= timeOf(newestDropped) ? cutoff : newestDropped;
+        kept = newestFirst.slice(0, SEEN_LIMIT);
     }
 
-    const newestFirst = seen.sort((a, b) => timeOf(b[1]) - timeOf(a[1]));
-    const dropped = newestFirst.slice(SEEN_LIMIT);
-    const newestDropped = dropped.reduce((newest, [, time]) => (timeOf(time) > timeOf(newest) ? time : newest), dropped[0][1]);
-    const cutoff = current.cutoff && timeOf(current.cutoff) >= timeOf(newestDropped) ? current.cutoff : newestDropped;
-
-    return { seen: newestFirst.slice(0, SEEN_LIMIT), cutoff };
+    return cutoff === undefined ? { seen: kept } : { seen: kept, cutoff };
 }
+
+// Two batches of seen state taken together.
+const joinSeen = (one: Partial<SeenState>, other: Partial<SeenState>): Partial<SeenState> => ({
+    ...(one.notifications || other.notifications ? { notifications: mergeSeen(one.notifications ?? { seen: [] }, other.notifications ?? { seen: [] }) } : {}),
+    ...(one.timeline || other.timeline ? { timeline: mergeSeen(one.timeline ?? { seen: [] }, other.timeline ?? { seen: [] }) } : {}),
+});
+
+// Adds entries to the seen state, by the block time each was created at.
+const addSeen = (current: Seen, entries: Publication[]): Seen =>
+    mergeSeen(current, { seen: entries.filter(each => each.did).map(each => [each.did!, createdAt(each)]) });
 
 // Whether an entry has been seen, given the set of seen DIDs and the cutoff.
 const isSeen = (dids: ReadonlySet<string>, cutoff: string | undefined, entry: Publication) =>
@@ -3698,9 +3745,10 @@ function unreadCount(firstPage: Publication[], seen: Seen): string {
     return count > 0 ? String(count) : '';
 }
 
-// The home timeline has its own seen state, under SEEN_TIMELINE + the user's
-// DID, with the same shape and limit as the notifications state. `time` is
-// the block time the timeline is ordered by.
+// The home timeline has its own seen state, with the same shape and limit as
+// the notifications state. `time` is the block time the timeline is ordered
+// by. The browser kept it under SEEN_TIMELINE + the user's DID before the
+// service kept it.
 const SEEN_TIMELINE = 'memepool.seen-timeline.';
 // The indexer's default page size for the timeline.
 const TIMELINE_PAGE = 50;
@@ -3714,34 +3762,227 @@ interface Fresh {
 
 const NOTHING_NEW: Fresh = { count: '', dids: new Set() };
 
-// Adds the timeline's first page to its seen state and returns the posts by
-// others on it that were not seen before. `full` says whether the indexer gave
-// a full page. Nothing is new when no seen state was stored yet (the first
-// visit in this browser) or when storage cannot be used.
-function seeTimeline(reader: string, posts: Publication[], full: boolean): Fresh {
-    try {
-        const { before } = keepSeen(SEEN_TIMELINE + reader, posts);
-
-        if (!before) {
-            return NOTHING_NEW;
-        }
-
-        const dids = new Set(before.seen.map(([did]) => did));
-        const others = posts.filter(each => each.memeplex?.author !== reader);
-        const unseen = others.filter(each => !isSeen(dids, before.cutoff, each));
-
-        if (unseen.length === 0) {
-            return NOTHING_NEW;
-        }
-
-        return {
-            count: full && unseen.length === others.length ? `${TIMELINE_PAGE}+` : String(unseen.length),
-            dids: new Set(unseen.map(each => each.did!)),
-        };
-    }
-    catch {
+// The posts by others on the timeline's first page that were not seen before.
+// `full` says whether the indexer gave a full page. Nothing is new where no
+// seen state was kept yet, which is the user's first visit.
+function freshIn(before: Seen | null, reader: string, posts: Publication[], full: boolean): Fresh {
+    if (!before) {
         return NOTHING_NEW;
     }
+
+    const dids = new Set(before.seen.map(([did]) => did));
+    const others = posts.filter(each => each.memeplex?.author !== reader);
+    const unseen = others.filter(each => !isSeen(dids, before.cutoff, each));
+
+    if (unseen.length === 0) {
+        return NOTHING_NEW;
+    }
+
+    return {
+        count: full && unseen.length === others.length ? `${TIMELINE_PAGE}+` : String(unseen.length),
+        dids: new Set(unseen.map(each => each.did!)),
+    };
+}
+
+// One of the user's feeds as the page holds it: as the service lists it, and
+// its document once read. `feed` is undefined until the document is read, and
+// null where it could not be.
+interface HeldFeed {
+    did: string;
+    title: string | null;
+    version: string | null;
+    feed?: FeedDocument | null;
+}
+
+interface Feeds {
+    feeds: HeldFeed[];
+    current: string | null;
+}
+
+// The listed feeds, with the documents already read kept.
+const heldFrom = (list: FeedList, held: HeldFeed[] = []): Feeds => ({
+    current: list.current,
+    feeds: list.feeds.map(each => {
+        const known = held.find(one => one.did === each.did);
+
+        // A document that could not be read is read again.
+        return known && known.version === each.version && known.feed !== null ? { ...each, feed: known.feed } : { ...each };
+    }),
+});
+
+// What the pages keep of a signed-in user at the service, read before their
+// pages are shown: their feeds and their seen state.
+interface Kept {
+    feeds: Feeds;
+    seen: SeenState;
+}
+
+// Reads what the service keeps of the user. A user with no feeds yet is given
+// their first, "Home", made from what this browser kept, and the seen state
+// this browser kept is added to theirs at the service. After that the pages
+// neither read nor write those keys, and leave them as they are.
+async function keptFor(api: Api, reader: string, siteLabellers: string[]): Promise<Kept> {
+    let feeds = await api.feeds();
+
+    if (feeds.feeds.length > 0) {
+        return { feeds: await withCurrent(api, feeds), seen: await api.seen() };
+    }
+
+    // The browser's seen state is added first: adding it again does nothing,
+    // so where creating the feed then fails, the next load does both again.
+    // The service refuses a list with an entry that is not a DID, so one bad
+    // entry the browser kept is left out and does not stop the rest.
+    const kept = (key: string): Seen | undefined => {
+        const stored = storedSeen(key);
+
+        return stored && { ...stored, seen: stored.seen.filter(([did]) => FEED_DID.test(did)) };
+    };
+    const notifications = kept(SEEN + reader);
+    const timeline = kept(SEEN_TIMELINE + reader);
+    const seen = notifications || timeline
+        ? await api.addSeen({ ...(notifications ? { notifications } : {}), ...(timeline ? { timeline } : {}) })
+        : undefined;
+    const { did: made } = await api.createFeed(homeFeed(reader, siteLabellers));
+
+    feeds = await api.feeds();
+
+    // Another browser of the user's that started at the same moment made a
+    // feed too. The service lists feeds in the order it made them, so both
+    // browsers keep the first, and the one that made a later feed deletes it.
+    const first = feeds.feeds[0]?.did;
+
+    if (first && first !== made && feeds.feeds.some(each => each.did === made)) {
+        await api.deleteFeed(made).catch(() => undefined);
+        feeds = { feeds: feeds.feeds.filter(each => each.did !== made), current: feeds.current === made ? first : feeds.current };
+    }
+
+    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen() };
+}
+
+// The listed feeds with the current one's document. Where it cannot be read
+// now, it is read again when the page needs it.
+async function withCurrent(api: Api, list: FeedList): Promise<Feeds> {
+    const feeds = heldFrom(list);
+    const at = list.current ? await api.feed(list.current).catch(() => undefined) : undefined;
+
+    return at
+        ? { ...feeds, feeds: feeds.feeds.map(each => (each.did === list.current ? { ...each, feed: at.feed, version: at.version } : each)) }
+        : feeds;
+}
+
+// The seen state for notifications and for the timeline. Changes are shown at
+// once and sent to the service together, SEEN_WRITE_MS after the last one, or
+// when the page is hidden or closed. With nothing kept at the service (a
+// visitor), nothing is sent.
+function useSeen(api: Api, kept: SeenState | undefined, reader: string) {
+    const [notifications, setNotifications] = useState<Seen>(kept?.notifications ?? { seen: [] });
+    const notified = useRef(notifications);
+    // Null until there is any timeline seen state, so that the user's first
+    // visit marks nothing new.
+    const timeline = useRef<Seen | null>(kept && (kept.timeline.seen.length > 0 || kept.timeline.cutoff) ? kept.timeline : null);
+    const unsent = useRef<Partial<SeenState>>({});
+    const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const sending = Boolean(kept);
+
+    // Takes what the service has into what the page shows.
+    const take = useCallback((stored: SeenState) => {
+        notified.current = mergeSeen(notified.current, stored.notifications);
+        setNotifications(notified.current);
+        if (timeline.current || stored.timeline.seen.length > 0 || stored.timeline.cutoff) {
+            timeline.current = mergeSeen(timeline.current ?? { seen: [] }, stored.timeline);
+        }
+    }, []);
+
+    // The batches sent and not yet answered. One is dropped only when the
+    // service has answered it, so a send as the page closes includes them:
+    // a request still running then may be cancelled. Sending a batch twice
+    // changes nothing, since the service merges what it is sent.
+    const inFlight = useRef(new Map<Partial<SeenState>, Promise<void>>());
+
+    const send = useCallback((leaving = false) => {
+        clearTimeout(timer.current);
+        timer.current = undefined;
+
+        const added = leaving ? [...inFlight.current.keys()].reduce(joinSeen, unsent.current) : unsent.current;
+
+        if (!added.notifications && !added.timeline) {
+            return Promise.all(inFlight.current.values()).then(() => undefined);
+        }
+        unsent.current = {};
+
+        const sent = api.addSeen(added, leaving).then(take, () => {
+            // Sent again with what is added next.
+            unsent.current = joinSeen(added, unsent.current);
+        }).finally(() => inFlight.current.delete(added));
+
+        inFlight.current.set(added, sent);
+
+        // Waits for every batch sent so far.
+        return Promise.all(inFlight.current.values()).then(() => undefined);
+    }, [api, take]);
+
+    const queue = useCallback((list: keyof SeenState, entries: Publication[]) => {
+        if (!sending) {
+            return;
+        }
+        unsent.current = { ...unsent.current, [list]: addSeen(unsent.current[list] ?? { seen: [] }, entries) };
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => send(), SEEN_WRITE_MS);
+    }, [sending, send]);
+
+    useEffect(() => {
+        const hidden = () => {
+            if (document.visibilityState === 'hidden') {
+                send(true);
+            }
+        };
+        const leaving = () => send(true);
+
+        document.addEventListener('visibilitychange', hidden);
+        window.addEventListener('pagehide', leaving);
+
+        return () => {
+            document.removeEventListener('visibilitychange', hidden);
+            window.removeEventListener('pagehide', leaving);
+            send(true);
+        };
+    }, [send]);
+
+    // Marks notifications seen.
+    const markNotifications = useCallback((entries: Publication[]) => {
+        const next = addSeen(notified.current, entries);
+
+        if (next !== notified.current) {
+            notified.current = next;
+            setNotifications(next);
+            queue('notifications', entries);
+        }
+    }, [queue]);
+
+    // Marks timeline posts seen, and gives those by others that were not seen before.
+    const seeTimeline = useCallback((posts: Publication[], full: boolean): Fresh => {
+        const before = timeline.current;
+        const next = addSeen(before ?? { seen: [] }, posts);
+
+        if (next !== before) {
+            timeline.current = next;
+            queue('timeline', posts);
+        }
+
+        return freshIn(before, reader, posts, full);
+    }, [queue, reader]);
+
+    // Reads the seen state again, as another browser of the user's may have added to it.
+    const refresh = useCallback(async () => {
+        if (sending) {
+            take(await api.seen());
+        }
+    }, [api, sending, take]);
+
+    // Sends what has not been sent, and waits for the answer.
+    const flush = useCallback(() => send(), [send]);
+
+    return { notifications, markNotifications, seeTimeline, refresh, flush };
 }
 
 const SNIPPET = 80;
@@ -3998,11 +4239,461 @@ function Notifications({ api, me, seen, onShown, onBack }: {
     );
 }
 
+// The user's feeds as the page shows them, and the ways to change them.
+//
+// Two rules keep what is shown in step with the service:
+// - Everything that talks to the service runs in one queue, one at a time:
+//   each write, each listing, and each read of a feed's document (`readFeed`
+//   is the only reader). So no answer is applied after a later write's.
+// - An edit, a choice of feed and a delete are shown at once, as an overlay
+//   applied to whatever the service last gave, until their write finishes.
+//   A write that succeeds applies its result to the latest state the service
+//   gave. A new feed is shown once the service has made it, since only then
+//   has it a DID.
+//
+// A change to a feed's document is a function applied to the document, not
+// the document itself. It is written as applied to the version the service
+// last had, and named with that version. Where another browser changed the
+// feed in between, the service refuses the write and gives its version; the
+// change is applied to that and written once more. Where that fails too, or
+// the write fails some other way, the user is told, and the feed is shown as
+// the service has it.
+//
+// `revision` counts the failed writes, after which the feeds are shown as the
+// service has them, so that what is read through a feed is read again. A
+// successful write, here or elsewhere, gives the feed a new version, which
+// does the same.
+interface FeedControl {
+    list: Feeds['feeds'];
+    current: string | null;
+    doc?: FeedDocument;
+    revision: number;
+    error: string;
+    change: (did: string, changing: (doc: FeedDocument) => FeedDocument) => void;
+    choose: (did: string) => void;
+    create: (doc: FeedDocument) => Promise<string | undefined>;
+    remove: (did: string) => void;
+    // Reads a feed's document, where it has not been read.
+    load: (did: string) => void;
+    // Reads the list, the current feed and its document again.
+    refresh: () => void;
+    // Waits for every write made so far.
+    flush: () => Promise<void>;
+}
+
+type Change = (doc: FeedDocument) => FeedDocument;
+// An action of the user's as it changes the feeds shown.
+type Overlay = (feeds: Feeds) => Feeds;
+
+function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
+    // The feeds as the service last gave them. Only work run in `queue`
+    // changes it, so an answer from the service is never applied after a
+    // later write's.
+    const latest = useRef<Feeds>(kept ?? { feeds: [], current: null });
+    // The user's actions that are shown before the service has them, in the
+    // order they were taken. Each is applied again to whatever the service
+    // gives until its write has finished.
+    const pendings = useRef<Overlay[]>([]);
+    const [, setShown] = useState(0);
+    const [revision, setRevision] = useState(0);
+    const [error, setError] = useState('');
+    const queue = useRef<Promise<void>>(Promise.resolve());
+
+    const rerender = useCallback(() => setShown(count => count + 1), []);
+    // What the page shows: the service's feeds with the pending actions applied.
+    const view = useCallback(() => pendings.current.reduce((now, overlay) => overlay(now), latest.current), []);
+    const show = useCallback((next: Feeds) => {
+        latest.current = next;
+        rerender();
+    }, [rerender]);
+    const stored = useCallback((did: string, feed: FeedDocument | null | undefined, version: string | null) => {
+        const now = latest.current;
+
+        show({ ...now, feeds: now.feeds.map(each => (each.did === did ? { did, title: feed?.title ?? each.title, version, feed } : each)) });
+    }, [show]);
+    // Shows an action until `done` settles.
+    const pending = useCallback(<T,>(overlay: Overlay, done: Promise<T>) => {
+        pendings.current = [...pendings.current, overlay];
+        rerender();
+        done.finally(() => {
+            pendings.current = pendings.current.filter(each => each !== overlay);
+            rerender();
+        });
+
+        return done;
+    }, [rerender]);
+
+    // Reads a feed's document where it is not held, or could not be read
+    // before. Run only in `queue`.
+    const readFeed = useCallback(async (did: string) => {
+        const at = latest.current.feeds.find(each => each.did === did);
+
+        if (!at || at.feed) {
+            return;
+        }
+        try {
+            const read = await api.feed(did);
+
+            stored(did, read.feed, read.version);
+        }
+        catch {
+            stored(did, null, at.version);
+        }
+    }, [api, stored]);
+
+    // Lists the feeds again. A document whose version is unchanged is kept;
+    // the current feed's is read again where it changed. Run only in `queue`.
+    const relist = useCallback(async () => {
+        show(heldFrom(await api.feeds(), latest.current.feeds));
+
+        const current = view().current;
+
+        if (current) {
+            await readFeed(current);
+        }
+    }, [api, show, view, readFeed]);
+
+    const write = useCallback(<T,>(work: () => Promise<T>): Promise<T | undefined> => {
+        const run = queue.current.then(work);
+
+        // A work that answers `false` wrote nothing, and is not taken as a write.
+        queue.current = run.then(
+            done => {
+                if (done === false) {
+                    return;
+                }
+                setError('');
+            },
+            async failure => {
+                setError(`Your change to your feeds was not saved: ${message(failure)}`);
+                if (failure instanceof FeedConflict) {
+                    setRevision(count => count + 1);
+                    return;
+                }
+                // A document whose version is unchanged is kept; another is
+                // read again before the next work is taken.
+                try {
+                    await relist();
+                }
+                catch {
+                    // What is shown stays until the next change.
+                }
+                setRevision(count => count + 1);
+            },
+        );
+
+        return run.catch(() => undefined);
+    }, [relist]);
+
+    // The one way a feed's document is read: in `queue`, once at a time.
+    const loading = useRef(new Set<string>());
+    const load = useCallback((did: string) => {
+        if (loading.current.has(did)) {
+            return;
+        }
+        loading.current.add(did);
+        write(async () => {
+            await readFeed(did);
+
+            return false;
+        }).finally(() => loading.current.delete(did));
+    }, [readFeed, write]);
+
+    const shown = view();
+    // The current feed's document is read whenever it is not held.
+    const currentFeed = shown.feeds.find(each => each.did === shown.current);
+
+    useEffect(() => {
+        if (currentFeed && currentFeed.feed === undefined) {
+            load(currentFeed.did);
+        }
+    }, [currentFeed, load]);
+
+    const change = useCallback((did: string, changing: Change) => {
+        if (!view().feeds.find(each => each.did === did)?.feed) {
+            return;
+        }
+        pending(now => ({ ...now, feeds: now.feeds.map(each => (each.did === did && each.feed ? { ...each, feed: changing(each.feed) } : each)) }), write(async () => {
+            // A document dropped since the change was made is read again first.
+            await readFeed(did);
+
+            const at = latest.current.feeds.find(each => each.did === did);
+
+            if (!at) {
+                throw new Error('the feed is no longer yours');
+            }
+            if (!at.feed) {
+                throw new Error('the feed could not be read');
+            }
+
+            let next = changing(at.feed);
+
+            if (next === at.feed) {
+                return false;
+            }
+
+            let version: string | null;
+
+            try {
+                version = await api.saveFeed(did, next, at.version) ?? null;
+            }
+            catch (failure) {
+                if (!(failure instanceof FeedConflict)) {
+                    throw failure;
+                }
+                // Changed elsewhere: this change is made again, to the feed as it is now.
+                stored(did, failure.feed, failure.version);
+                next = changing(failure.feed);
+                if (next === failure.feed) {
+                    return false;
+                }
+                try {
+                    version = await api.saveFeed(did, next, failure.version) ?? null;
+                }
+                catch (again) {
+                    if (again instanceof FeedConflict) {
+                        stored(did, again.feed, again.version);
+                    }
+                    throw again;
+                }
+            }
+            stored(did, next, version);
+
+            return true;
+        }));
+    }, [api, pending, readFeed, stored, view, write]);
+
+    // Shown current at once; made current in what the service gave when the service has it.
+    const choose = useCallback((did: string) => {
+        const now = view();
+
+        if (now.current === did || !now.feeds.some(each => each.did === did)) {
+            return;
+        }
+
+        const chosen = (state: Feeds): Feeds => (state.feeds.some(each => each.did === did) ? { ...state, current: did } : state);
+
+        pending(chosen, write(async () => {
+            await api.chooseFeed(did);
+            show(chosen(latest.current));
+        }));
+    }, [api, pending, show, view, write]);
+
+    // A new feed is shown once the service has made it, since only then has it a DID.
+    const create = useCallback((doc: FeedDocument) => write(async () => {
+        const { did, version } = await api.createFeed(doc);
+        const now = latest.current;
+
+        show({ feeds: [...now.feeds, { did, title: doc.title, feed: doc, version: version ?? null }], current: now.current ?? did });
+
+        return did;
+    }), [api, show, write]);
+
+    // Takes up what another browser changed: the list, the current feed and
+    // its document. It waits for the changes this page has queued.
+    const refresh = useCallback(() => {
+        write(async () => {
+            await relist().catch(() => undefined);
+
+            return false;
+        });
+    }, [relist, write]);
+
+    const flush = useCallback(() => queue.current, []);
+
+    // The last feed is not deleted. Where the current feed is, the first left
+    // becomes current, as at the service.
+    const remove = useCallback((did: string) => {
+        const now = view();
+
+        if (!now.feeds.some(each => each.did === did) || now.feeds.length === 1) {
+            return;
+        }
+
+        const removed = (state: Feeds): Feeds => {
+            const left = state.feeds.filter(each => each.did !== did);
+
+            return left.length === state.feeds.length || left.length === 0
+                ? state
+                : { feeds: left, current: state.current === did ? left[0].did : state.current };
+        };
+
+        pending(removed, write(async () => {
+            await api.deleteFeed(did);
+            show(removed(latest.current));
+        }));
+    }, [api, pending, show, view, write]);
+
+    return {
+        list: shown.feeds,
+        current: shown.current,
+        doc: currentFeed?.feed ?? undefined,
+        revision,
+        error,
+        change,
+        choose,
+        create,
+        remove,
+        load,
+        refresh,
+        flush,
+    };
+}
+
+const titleOf = (held: { title: string | null; feed?: FeedDocument | null } | undefined) => (held?.feed?.title ?? held?.title)?.trim() || 'Untitled feed';
+
+const without = (list: string[], item: string) => list.filter(each => each !== item);
+
+// The page of one of the user's feeds: what is in it, each entry removable,
+// and the ways to rename, copy and delete it, and to make a new one.
+function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
+    did: string; feeds: FeedControl; siteLabellers: string[];
+    // Makes a feed current and shows the timeline through it.
+    onChoose: (did: string) => void;
+    // Shows a feed just made.
+    onMade: (did: string) => void;
+    onDeleted: () => void;
+}) {
+    const entry = feeds.list.find(each => each.did === did);
+    const doc = entry?.feed ?? undefined;
+    const { load } = feeds;
+    // The name as the user is editing it, until they edit it the feed's own.
+    const [editing, setTitle] = useState<string | null>(null);
+    const [label, setLabel] = useState('');
+    const [deleting, setDeleting] = useState(false);
+    const [making, setMaking] = useState(false);
+    const unread = entry !== undefined && entry.feed === undefined;
+
+    // The feed's document is read when its page is opened.
+    useEffect(() => {
+        if (unread) {
+            load(did);
+        }
+    }, [unread, did, load]);
+
+    if (!entry) {
+        return <section className="card"><h2>Feed</h2><p className="muted">You have no feed at this address.</p></section>;
+    }
+    if (entry.feed === undefined) {
+        return <section className="card"><h2>{titleOf(entry)}</h2><p className="muted">Loading…</p></section>;
+    }
+    if (!doc) {
+        return <section className="card"><h2>{titleOf(entry)}</h2><p className="muted">This feed could not be read.</p></section>;
+    }
+
+    const title = editing ?? doc.title;
+    const change = (changing: (doc: FeedDocument) => FeedDocument) => feeds.change(did, changing);
+    const renamed = feedTitle(title);
+    const word = tagWord(label);
+    const make = async (made: FeedDocument) => {
+        setMaking(true);
+
+        const created = await feeds.create(made);
+
+        setMaking(false);
+        if (created) {
+            onMade(created);
+        }
+    };
+
+    return (
+        <section className="feed-page">
+            <section className="card">
+                <h2>{titleOf(entry)}</h2>
+                <p className="muted">
+                    {feeds.current === did ? 'Your current feed. ' : ''}
+                    This site keeps it for you and publishes it nowhere.
+                </p>
+                {feeds.current !== did && <p><button onClick={() => onChoose(did)}>Read through this feed</button></p>}
+                <form
+                    className="rename"
+                    onSubmit={event => {
+                        event.preventDefault();
+                        if (renamed && renamed !== doc.title) {
+                            change(now => ({ ...now, title: renamed }));
+                        }
+                    }}
+                >
+                    <label>
+                        Name
+                        <input value={title} onChange={event => setTitle(event.target.value)} />
+                    </label>
+                    <button disabled={!renamed || renamed === doc.title}>Rename</button>
+                </form>
+                <p className="actions">
+                    <button className="quiet" disabled={making} onClick={() => make({ ...doc, title: feedTitle(`${titleOf(entry)} (copy)`) })}>Copy</button>
+                    <button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', siteLabellers))}>New feed</button>
+                    {feeds.list.length > 1 && !deleting && <button className="quiet" onClick={() => setDeleting(true)}>Delete</button>}
+                </p>
+                {deleting && (
+                    <p role="group" aria-label="Delete this feed">
+                        Delete {titleOf(entry)}? This cannot be undone.{' '}
+                        <button onClick={() => { feeds.remove(did); setDeleting(false); onDeleted(); }}>Delete feed</button>{' '}
+                        <button className="quiet" onClick={() => setDeleting(false)}>Cancel</button>
+                    </p>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="feed-follows">
+                <h2 id="feed-follows">Following</h2>
+                {doc.follows.length === 0 && <p className="muted">Nobody yet. Follow an author from their page.</p>}
+                {doc.follows.map(each => (
+                    <p key={each}>
+                        <Identity did={each} />{' '}
+                        <button className="quiet" onClick={() => change(now => ({ ...now, follows: without(now.follows, each) }))}>Remove</button>
+                    </p>
+                ))}
+            </section>
+
+            <section className="card" aria-labelledby="feed-labellers">
+                <h2 id="feed-labellers">Labellers</h2>
+                <p className="muted">Their tags are shown as labels on a post, and the labels below collapse it.</p>
+                {doc.labellers.length === 0 && <p className="muted">None. Use an author's labels from their page.</p>}
+                {doc.labellers.map(each => (
+                    <p key={each}>
+                        <Identity did={each} />{' '}
+                        {siteLabellers.includes(each) && <span className="muted">From this site </span>}
+                        <button className="quiet" onClick={() => change(now => ({ ...now, labellers: without(now.labellers, each) }))}>Remove</button>
+                    </p>
+                ))}
+            </section>
+
+            <section className="card" aria-labelledby="feed-labels">
+                <h2 id="feed-labels">Labels that hide a post</h2>
+                {doc.hideLabels.length === 0 && <p className="muted">None. No label collapses a post.</p>}
+                <p className="labels-list">
+                    {doc.hideLabels.map(each => (
+                        <span key={each} className="label">
+                            <span className="tag">{each}</span>
+                            <button className="quiet" aria-label={`Remove ${each}`} onClick={() => change(now => ({ ...now, hideLabels: without(now.hideLabels, each) }))}>×</button>
+                        </span>
+                    ))}
+                </p>
+                <form
+                    onSubmit={event => {
+                        event.preventDefault();
+                        if (word) {
+                            change(now => (now.hideLabels.includes(word) ? now : { ...now, hideLabels: [...now.hideLabels, word] }));
+                            setLabel('');
+                        }
+                    }}
+                >
+                    <label>
+                        Add a label
+                        <input value={label} onChange={event => setLabel(event.target.value)} placeholder="spam" />
+                    </label>
+                    <button disabled={!word}>Add</button>
+                </form>
+            </section>
+        </section>
+    );
+}
+
 // Someone who has not signed in, who reads what an address names and does
 // nothing else: they are nobody, with no grant.
 const VISITOR: Me = { did: '' };
 
-function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featured, siteLabellers }: {
+type ReaderProps = {
     api: Api; me: Me; onCheck: () => Promise<boolean>; onSignedOut: () => void;
     // How a visitor signs in, from wherever they are.
     onSignedIn?: (did: string) => void; pollMs?: number;
@@ -4010,33 +4701,70 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     featured: string[];
     // The site's default labellers.
     siteLabellers: string[];
+};
+
+// A signed-in user's pages, once what the service keeps of them has been read.
+// Where it cannot be read, the pages say so and read as a visitor's do, with
+// the user's own posts for a timeline.
+function Signed(props: ReaderProps) {
+    const { api, me, siteLabellers } = props;
+    const [kept, setKept] = useState<{ found?: Kept; failure?: string } | undefined>(undefined);
+
+    useEffect(() => {
+        let current = true;
+
+        keptFor(api, me.did, siteLabellers).then(
+            found => { if (current) setKept({ found }); },
+            failure => { if (current) setKept({ failure: message(failure) }); },
+        );
+
+        return () => { current = false; };
+    }, [api, me.did, siteLabellers]);
+
+    if (!kept) {
+        return <main><h1>Memepool</h1><p className="muted">Loading…</p></main>;
+    }
+
+    return <Reader {...props} stored={kept.found} unstored={kept.failure} />;
+}
+
+function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featured, siteLabellers, stored, unstored }: ReaderProps & {
+    // What the service keeps of a signed-in user: their feeds and seen state.
+    stored?: Kept;
+    // Why that could not be read.
+    unstored?: string;
 }) {
     const visitor = me === VISITOR;
-    // The user's additions to and removals from the site's labellers. A
-    // visitor has none and gets the site's list.
-    const [labellerChoice, setLabellerChoice] = useState<LabellerChoice>(() => readLabellers(me.did));
-    // Each change is applied to what is stored, which another page may have changed.
-    const trustLabeller = useCallback((did: string, on: boolean) => {
-        const fromSite = siteLabellers.includes(did);
-        const changing = ({ added, removed }: LabellerChoice): LabellerChoice => (on
-            ? { added: fromSite || added.includes(did) ? added : [...added, did], removed: removed.filter(each => each !== did) }
-            : { added: added.filter(each => each !== did), removed: fromSite && !removed.includes(did) ? [...removed, did] : removed });
-
-        try {
-            const next = changing(readLabellers(me.did));
-
-            localStorage.setItem(LABELLERS + me.did, JSON.stringify(next));
-            setLabellerChoice(next);
+    const feeds = useFeeds(base, stored?.feeds);
+    // Another browser's changes to the feeds are taken up with the unread count.
+    const refreshFeeds = stored ? feeds.refresh : undefined;
+    const doc = feeds.doc;
+    // A visitor's labellers are the site's. A signed-in user's are their current feed's.
+    const labellers = doc ? doc.labellers : siteLabellers;
+    // A signed-in user reads through their current feed, and is read again
+    // whenever the feed changes. A visitor reads the indexer, with the site's
+    // labellers.
+    const api = useMemo(
+        () => (feeds.current
+            ? base.through(feeds.current)
+            : siteLabellers.length > 0 ? base.labelledBy(siteLabellers, DEFAULT_HIDE_LABELS) : base),
+        // `revision` and the current feed's version are not read here, but each
+        // change to the feed makes a new `api`, so what is shown is read again.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [base, feeds.current, feeds.revision, feeds.list.find(each => each.did === feeds.current)?.version, siteLabellers],
+    );
+    const follows = doc?.follows ?? [];
+    // The feed the user reads through, if any.
+    const through = feeds.current;
+    // Which notifications and timeline posts the user has seen.
+    const { notifications: seen, markNotifications: markSeen, seeTimeline, refresh: refreshSeen, flush: flushSeen } = useSeen(base, stored?.seen, me.did);
+    const trustLabeller = (did: string, on: boolean) => {
+        if (feeds.current) {
+            feeds.change(feeds.current, now => (on
+                ? (now.labellers.includes(did) ? now : { ...now, labellers: [...now.labellers, did] })
+                : { ...now, labellers: without(now.labellers, did) }));
         }
-        catch {
-            // Without storage, the change lasts until the page is left.
-            setLabellerChoice(current => changing(current));
-        }
-    }, [me.did, siteLabellers]);
-    const labellers = useMemo(() => labellersIn(siteLabellers, labellerChoice), [siteLabellers, labellerChoice]);
-    // Every read of publications asks for the labels of the labellers in
-    // effect. A change to them makes a new `api`, so what is shown is read again.
-    const api = useMemo(() => (labellers.length > 0 ? base.labelledBy(labellers, HIDING_LABELS) : base), [base, labellers]);
+    };
     const reading = useMemo(() => ({ at: api.revision, now: api.publication }), [api]);
     // Whether a visitor has asked to sign in, from something they are reading.
     const [signing, setSigning] = useState(false);
@@ -4063,7 +4791,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         return route !== null && 'notifications' in route;
     });
     const [notified, setNotified] = useState(0);
-    const [follows, setFollows] = useState<string[]>(readFollows);
+    // The feed whose page is shown, in place of the timeline.
+    const [feedPage, setFeedPage] = useState(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && 'feed' in route ? route.feed : null;
+    });
     const [muted, setMuted] = useState<string[]>(() => readMuted(me.did));
     // Each change is applied to what is stored, which another page may have changed.
     const mute = useCallback((did: string, on: boolean) => {
@@ -4141,7 +4874,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
         try {
             const page = await api.timeline(
-                author ? [author] : visitor ? featured : [me.did, ...follows.filter(did => did !== me.did)],
+                // A signed-in user's timeline is their feed's.
+                author ? [author] : visitor ? featured : through ? null : [me.did],
                 older?.from ?? 0,
                 // An author's posts, articles, papers and replies are each
                 // listed apart. A reader's timeline is all but the replies.
@@ -4165,12 +4899,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 unmarked.current = { posts: page.publications, full: page.publications.length >= TIMELINE_PAGE };
             }
             else if (!author && !visitor) {
-                try {
-                    keepSeen(SEEN_TIMELINE + me.did, page.publications);
-                }
-                catch {
-                    // Without storage, nothing on the timeline is marked new.
-                }
+                seeTimeline(page.publications, false);
             }
             setFetched((older?.from ?? 0) + (page.read ?? page.publications.length));
             setTotal(page.total);
@@ -4192,7 +4921,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 setError(message(failure));
             }
         }
-    }, [api, me.did, visitor, featured, follows, author, listing]);
+    }, [api, me.did, visitor, featured, through, author, listing, seeTimeline]);
 
     useEffect(() => {
         loadTimeline();
@@ -4204,24 +4933,24 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // it, which may be after it was read under another view. The "New"
     // markers last until the user leaves the timeline. A layout effect, so
     // that the page is never painted without its markers.
-    const onTimeline = !visitor && !author && !guide && !open && !notifying && !arriving;
+    const onTimeline = !visitor && !author && !guide && !open && !notifying && !arriving && !feedPage;
 
     useLayoutEffect(() => {
         if (!onTimeline) {
             setFresh(NOTHING_NEW);
         }
         else if (unmarked.current) {
-            setFresh(seeTimeline(me.did, unmarked.current.posts, unmarked.current.full));
+            setFresh(seeTimeline(unmarked.current.posts, unmarked.current.full));
             unmarked.current = null;
         }
-    }, [onTimeline, refreshes, me.did]);
+    }, [onTimeline, refreshes, seeTimeline]);
 
     // What is shown has an address, which is kept as the reader goes from one
     // thing to another, so that the address bar always holds a link to what is
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : feedPage ? { feed: feedPage } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -4282,19 +5011,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
     // Which notifications the user has seen, and the first page of activity
     // the header's unread count is computed from.
-    const [seen, setSeen] = useState(() => readSeen(me.did));
     const [firstPage, setFirstPage] = useState<Publication[]>([]);
     // Counts first-page reads, so that a slower, older one does not replace a newer one.
     const activityReads = useRef(0);
-    const markSeen = useCallback((entries: Publication[]) => {
-        try {
-            setSeen(keepSeen(SEEN + me.did, entries).next);
-        }
-        catch {
-            // Without storage, seen state lasts for this page.
-            setSeen(current => addSeen(current, entries));
-        }
-    }, [me.did]);
     const shownNotifications = useCallback((entries: Publication[], first: boolean) => {
         if (first) {
             activityReads.current += 1;
@@ -4327,6 +5046,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         const back = () => {
             if (document.visibilityState === 'visible') {
                 fetchFirstPage();
+                refreshSeen().catch(() => undefined);
+                refreshFeeds?.();
             }
         };
         const timer = setInterval(back, ACTIVITY_POLL_MS);
@@ -4339,13 +5060,20 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             clearInterval(timer);
             document.removeEventListener('visibilitychange', back);
         };
-    }, [api, me.did, visitor]);
+    }, [api, me.did, visitor, refreshSeen, refreshFeeds]);
 
     // A muted author's activity is not counted.
     const unread = useMemo(
         () => unreadCount(firstPage.filter(each => !muted.includes(each.memeplex?.author ?? '')), seen),
         [firstPage, seen, muted],
     );
+
+    // A publication opened from anywhere is shown in place of a feed's page.
+    useLayoutEffect(() => {
+        if (open) {
+            setFeedPage(null);
+        }
+    }, [open]);
 
     // A list of boosts is of the publication it was opened from: once another
     // publication is open, or none, it is closed.
@@ -4389,6 +5117,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         const list = (to: string | null, listed: Listing) => {
             const now = shown.current;
 
+            setFeedPage(null);
+
             if (to !== now.author || listed !== now.listing) {
                 setTimeline(null);
                 setFetched(0);
@@ -4409,6 +5139,16 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(true);
             return;
         }
+        if (route && 'feed' in route) {
+            setArriving(false);
+            setGuide(false);
+            setNotifying(false);
+            setOpen(null);
+            setFeedPage(route.feed);
+            return;
+        }
+        // A feed's page stays shown until what replaces it is: a list here,
+        // or a publication once it has been read.
         if (route && 'notifications' in route) {
             setArriving(false);
             setGuide(false);
@@ -4528,15 +5268,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         };
     }, [arrive]);
 
+    // Follows and unfollows change the current feed.
     const follow = (did: string) => {
-        if (!did.startsWith('did:') || follows.includes(did)) {
+        if (!feeds.current || !FEED_DID.test(did) || did === me.did) {
             return;
         }
-
-        const next = [...follows, did];
-
-        localStorage.setItem(FOLLOWS, JSON.stringify(next));
-        setFollows(next);
+        feeds.change(feeds.current, now => (now.follows.includes(did) ? now : { ...now, follows: [...now.follows, did] }));
         setFollowing('');
     };
 
@@ -4545,10 +5282,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const visit = (did: string | null) => {
         setGuide(false);
         setNotifying(false);
+        setFeedPage(null);
         // The list shown is already this one's: an open post is closed on it,
         // and it is read anew as it is when a post is closed any other way.
         if (did === author) {
-            if (open || notifying) {
+            if (open || notifying || feedPage) {
                 setOpen(null);
                 loadTimeline();
             }
@@ -4576,10 +5314,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     };
 
     const unfollow = (did: string) => {
-        const next = follows.filter(each => each !== did);
+        if (feeds.current) {
+            feeds.change(feeds.current, now => ({ ...now, follows: without(now.follows, did) }));
+        }
+    };
 
-        localStorage.setItem(FOLLOWS, JSON.stringify(next));
-        setFollows(next);
+    // Makes a feed current, and shows the timeline through it.
+    const readThrough = (did: string) => {
+        feeds.choose(did);
+        visit(null);
     };
 
     // The grants the service can change an object under. An object published
@@ -4744,14 +5487,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 settle(holding.current.tookBack.filter(did => !still.has(did)));
                 setPendings(stored);
             }
-            if (event.key === SEEN + me.did) {
-                setSeen(readSeen(me.did));
-            }
             if (event.key === MUTED + me.did) {
                 setMuted(readMuted(me.did));
-            }
-            if (event.key === LABELLERS + me.did) {
-                setLabellerChoice(readLabellers(me.did));
             }
             if (event.key === WITHDRAWN + me.did) {
                 const stored = new Set(readWithdrawn(me.did));
@@ -4936,6 +5673,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Signed out only when the service says so: the session is a cookie the
     // page cannot remove, and a reader who is told they are signed out must be.
     const signOut = async () => {
+        // What is seen, and the changes to the feeds, are sent while the session still exists.
+        await Promise.all([flushSeen(), feeds.flush()]);
         try {
             await api.logout();
         }
@@ -4974,6 +5713,17 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             Notifications{unread && ` (${unread})`}
                         </a>
                     )}
+                    {!visitor && feeds.list.length > 0 && (
+                        <span className="switcher">
+                            <label>
+                                Feed{' '}
+                                <select value={feeds.current ?? ''} onChange={event => readThrough(event.target.value)}>
+                                    {feeds.list.map(each => <option key={each.did} value={each.did}>{titleOf(each)}</option>)}
+                                </select>
+                            </label>
+                            {feeds.current && <a className="own" href={pathOf({ feed: feeds.current })}>Edit feed</a>}
+                        </span>
+                    )}
                     {!visitor && <Identity did={me.did} />}
                     {!visitor && <button className="quiet" onClick={signOut}>Sign out</button>}
                     {visitor && !nowhere && !signing && <button className="quiet" onClick={() => setSigning(true)}>Sign in</button>}
@@ -5001,6 +5751,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 {!visitor && !guide && me.grant && <Granted me={me} onChange={onCheck} />}
                 {error && <p role="alert" className="error">{error}</p>}
                 {lost && <p role="alert" className="error">{lost}</p>}
+                {feeds.error && <p role="alert" className="error">{feeds.error}</p>}
+                {unstored && <p role="alert" className="error">Your feeds could not be read, so your timeline shows only your own posts: {unstored}</p>}
 
                 {guide ? <WalletGuide /> : nowhere ? null : open ? (
                     <>
@@ -5036,6 +5788,16 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             />
                         </div>
                     </>
+                ) : feedPage ? (
+                    <FeedPage
+                        key={feedPage}
+                        did={feedPage}
+                        feeds={feeds}
+                        siteLabellers={siteLabellers}
+                        onChoose={readThrough}
+                        onMade={did => { feeds.choose(did); setFeedPage(did); }}
+                        onDeleted={() => visit(null)}
+                    />
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} onBack={() => visit(null)} />
                 ) : (
@@ -5045,13 +5807,13 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 {!visitor && <p><button className="quiet" onClick={() => visit(null)}>Back to your timeline</button></p>}
                                 <Identity did={author} />
                                 <p>
-                                    {!visitor && author !== me.did && (follows.includes(author)
+                                    {doc && author !== me.did && (follows.includes(author)
                                         ? <button className="quiet" onClick={() => unfollow(author)}>Unfollow</button>
                                         : <button className="quiet" onClick={() => follow(author)}>Follow</button>)}
                                     {!visitor && author !== me.did && (
                                         <button className="quiet" onClick={() => mute(author, !muted.includes(author))}>{muted.includes(author) ? 'Unmute' : 'Mute'}</button>
                                     )}
-                                    {!visitor && author !== me.did && (
+                                    {doc && author !== me.did && (
                                         <button className="quiet" onClick={() => trustLabeller(author, !labellers.includes(author))}>
                                             {labellers.includes(author) ? 'Stop using their labels' : 'Use their labels'}
                                         </button>
@@ -5149,28 +5911,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             </section>
                         )}
 
-                        {!visitor && author === me.did && labellers.length > 0 && (
-                            <section className="card">
-                                <h2>Labellers</h2>
-                                <p className="muted">
-                                    Their tags are shown as labels, and their spam and nsfw labels collapse a post.
-                                    Your changes are kept in this browser and published nowhere.
-                                </p>
-                                {labellers.map(did => (
-                                    <p key={did}>
-                                        <Identity did={did} />{' '}
-                                        {siteLabellers.includes(did) && <span className="muted">From this site </span>}
-                                        <button className="quiet" onClick={() => trustLabeller(did, false)}>Remove</button>
-                                    </p>
-                                ))}
-                            </section>
-                        )}
-
-                        {!author && <section className="card">
+                        {!author && doc && <section className="card">
                             <h2>Following</h2>
                             <p className="muted">
-                            Kept in this browser and published nowhere. The node that serves your timeline
-                            does see which authors you ask it for.
+                                In your feed <a className="own" href={pathOf({ feed: feeds.current! })}>{titleOf(feeds.list.find(each => each.did === feeds.current))}</a>, which
+                                this site keeps for you and publishes nowhere.
                             </p>
                             {follows.map(did => (
                                 <p key={did}>
@@ -5190,6 +5935,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         </Ways>
     );
 }
+
+// A visitor's pages, or a signed-in user's once their feeds are read.
+const Pages = (props: ReaderProps) => (props.me === VISITOR ? <Reader {...props} /> : <Signed {...props} />);
 
 export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number }) {
     const reading = useMemo(() => ({ at: api.revision, now: api.publication }), [api]);
@@ -5267,7 +6015,7 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
                         {/* Someone who has not signed in reads what an address names.
                             Once the service has signed this browser in, whatever a
                             read of the grant says next, they are shown as signed in. */}
-                        <Reader
+                        <Pages
                             key={`${session} ${me?.did ?? ''}`}
                             api={api}
                             me={me ?? VISITOR}
