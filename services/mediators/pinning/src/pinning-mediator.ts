@@ -5,7 +5,7 @@ import promClient from 'prom-client';
 import CipherNode from '@didcid/cipher/node';
 import GatekeeperClient from '@didcid/clients/gatekeeper';
 import config from './config.js';
-import { createProvider } from './provider.js';
+import { createProvider, providerError } from './provider.js';
 import { JsonPinStore } from './state.js';
 import { processPinningQueue } from './sync.js';
 
@@ -88,13 +88,16 @@ async function importQueue(): Promise<void> {
         if (result.failed > 0) {
             pinsTotal.inc({ provider: provider.name, status: 'failed' }, result.failed);
             const suffix = result.lastError ? `: ${result.lastError}` : '';
-            console.error(`Pinning failed${suffix}; leaving remaining operation(s) queued`);
+            console.error(`Pinning failed for ${result.failed} operation(s)${suffix}; they stay queued`);
         }
 
         pinRecords.set({ provider: provider.name, status: 'queued' }, store.count('queued', provider.name));
         pinRecords.set({ provider: provider.name, status: 'pinning' }, store.count('pinning', provider.name));
         pinRecords.set({ provider: provider.name, status: 'pinned' }, store.count('pinned', provider.name));
         pinRecords.set({ provider: provider.name, status: 'failed' }, store.count('failed', provider.name));
+    } catch (error) {
+        // The Gatekeeper may be restarting. The next interval tries again.
+        console.error(`Pin queue import failed: ${providerError(error)}`);
     } finally {
         importActive.set(0);
         importRunning = false;
