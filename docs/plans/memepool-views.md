@@ -95,17 +95,18 @@ would otherwise each need a mechanism of their own:
   includes it. They get its changes, and can add their own follows and blocks
   on top.
 - **A site's defaults.** A new user's first view includes the site's default
-  view (decision 8).
+  view (decision 9).
 
 A view does not point at a group.
 
 ### 2. The indexer takes lists and knows nothing about views
 
 The indexer's interface is the four lists. Its list endpoints and
-`/publications/:did` accept `follows`, `hides`, `labellers` and `hideLabels`
-with a request, and apply them:
+`/publications/:did` accept `authors`, `hides`, `labellers` and `hideLabels`
+with a request, and apply them. `authors` is the indexer's existing name for
+the list a view calls `follows`.
 
-- `/timeline` returns the publications of `follows`;
+- `/timeline` returns the publications of `authors`;
 - every endpoint leaves out the publications of `hides`, and in a thread
   leaves out a hidden author's reply with the replies under it, as a block list
   does;
@@ -166,6 +167,9 @@ A user blocks an author either in the current view or everywhere:
 Both behave the same way: the indexer leaves the author's publications out, as
 it does for any hidden author.
 
+A blocked author's own page shows none of their publications either. It says
+which of the user's views block them, with a button to unblock in each.
+
 This replaces the Mute added in #1920, which kept a separate list in the
 browser and collapsed a muted author's content behind a Show button in the
 pages. The existing mute list becomes the user's "My blocks" view, the buttons
@@ -183,8 +187,8 @@ user is its only member. The vault's DID is the view's DID.
   the service's own identity is on. They are not Memeplex objects and are not
   anchored on a mainnet, so a change is fast and costs nothing.
 - The service reads and writes these vaults for a signed-in user. Their
-  contents are encrypted, so only the service and a vault's members can read
-  them. The user can read their vaults from their wallet.
+  contents are encrypted to the service and to the user, so nobody else can
+  read them.
 - The page names a view by its DID with every read. The only time the service
   has to look anything up is when a user signs in from a browser that does not
   know their views yet. For that it keeps a name for each user's list vault in
@@ -203,7 +207,26 @@ The service can read every user's private views. That is the trust a user
 already gives it to publish in their name, and its indexer already sees their
 follows.
 
-### 6. Published views
+### 6. Extension kinds in the verifier
+
+The reference says how an extension kind is named and that a grant permits one
+only by listing its schema's DID URL. It does not say how a verifier validates
+an object of an extension kind, and the verifier rejects them all today. This
+plan adds that rule, to the reference and to the verifier:
+
+- The verifier applies to an extension object the checks that hold for every
+  kind: `v`, the shape of `kind`, `author`, `grant`, a `target` if there is
+  one, and that an update changes none of them.
+- It attributes the object only under a grant whose `actions` list the kind's
+  schema DID URL, exactly as written in `kind`.
+- It does not validate the rest of the object against the extension's schema.
+  The verifier makes no network requests and has no schema for a kind it does
+  not know. Whoever uses a kind validates it: for views, the Memepool service,
+  when it resolves one.
+
+This rule is not specific to views. It is what makes any extension kind usable.
+
+### 7. Published views
 
 To let anyone read through a view, the user publishes it. A published view is
 a Memeplex object of an extension kind, published under the user's grant:
@@ -215,8 +238,8 @@ a Memeplex object of an extension kind, published under the user's grant:
                 "content": { "cid": "bafy…", "type": "application/json", "bytes": 5120 } } }
 ```
 
-- The lists (`follows`, `hides`, `labellers`, `hideLabels`) are a JSON document
-  that the object refers to by `content`, the way an article refers to its
+- The lists (`follows`, `hides`, `labellers`, `hideLabels`) and `includes` are
+  a JSON document that the object refers to by `content`, the way an article refers to its
   body. The service stores and pins it, as it does an article's body.
 - It is attributed to its author by the same rules as every other object, so
   "whose view is this" has a verifiable answer. The indexer indexes it like any
@@ -237,13 +260,18 @@ Not chosen: adding `view` as a sixth core kind. That changes version 1's frozen
 rules and needs a new protocol version. Also not chosen: an ordinary asset
 owned by the service, which shows nothing about whose view it is.
 
-### 7. Using views in the pages
+### 8. Using views in the pages
 
 - The header has a view switcher listing the user's views. All of them are the
   user's own; some include other people's published views.
 - Follow, Block, the labeller buttons and the choice of hiding labels act on
-  the current view. A view can be created, renamed, copied and deleted, and the
-  views it includes can be added and removed. The last view cannot be deleted.
+  the current view. A view can be created, renamed, copied and deleted. The
+  last view cannot be deleted.
+- A view has a page of its own that lists everything in it: who it follows, who
+  it blocks, its labellers, its hiding labels and the views it includes. Each
+  entry of the user's own view can be removed there. An entry that comes from
+  an included view is shown with the view it comes from, and is removed by
+  removing that view.
 - A published view has an address, `v/<DID>`. Opening it shows the timeline
   through that view. A visitor can do this without signing in.
 - From a published view, a signed-in user can **subscribe**, which makes a view
@@ -257,7 +285,7 @@ owned by the service, which shows nothing about whose view it is.
 - The service answers `v/<DID>` with the page and a link preview: the view's
   title and its author.
 
-### 8. A site's default view
+### 9. A site's default view
 
 A site can name one published view in `ARCHON_MEMEPOOL_VIEW`. The landing page
 shows a visitor the timeline through it, and a new user's "Home" view includes
@@ -269,22 +297,24 @@ it.
 
 ## Order of work
 
-1. **Private views.** Indexer: the four lists on its reads, in a request body
-   as well as the query, and the hide flag on labels. Service: the vault,
-   listing and changing a user's views, resolving a view with the views it
-   includes, and reading through one. Pages: the "Home" and "My blocks"
-   migration, the switcher, blocking in a view or everywhere, per-view hiding
-   labels, and reading through the service. Usable without anything after it.
-2. **Extension kinds in the verifier**, as the reference already specifies
-   them: validation of an object whose kind is a schema DID URL, and
-   attribution only under a grant that lists it. This is not specific to views.
-3. **Published views.** The view schema; publishing and editing through the
+1. **The indexer's lists.** `hides` and `hideLabels` on its reads, the lists in
+   a request body as well as the query, and the hide flag on labels. The pages
+   use the flag in place of the hard-coded `spam` and `nsfw`. Nothing else
+   changes for a user.
+2. **Private views.** Service: the vaults, listing and changing a user's views,
+   and reading through one. Pages: the "Home" migration, the switcher, the page
+   of a view's lists, per-view hiding labels, and reading through the service.
+   This fixes #1728 for one site.
+3. **Including views, and blocking.** The service resolves a view with the
+   views it includes. "My blocks", blocking in a view or everywhere, and the
+   removal of the Mute from #1920.
+4. **Extension kinds in the verifier** (decision 6), with the reference.
+5. **Published views.** The view schema; publishing and editing through the
    service; the service resolving a published view; `v/<DID>`, subscribe, copy
    and `a/<DID>/views` in the pages; Drawbridge's route labels.
-4. **A site's default view.**
+6. **A site's default view.**
 
-Step 1 shows whether switching views is useful, and fixes #1728 for one
-site, before anything is published.
+Steps 1 to 3 need nothing published and no change to the verifier.
 
 ## Tests
 
@@ -295,20 +325,22 @@ site, before anything is published.
 - Private views: creating a user's vault on first use, and listing their views
   from a browser that has none stored; the
   migration from `localStorage`; switching (timeline, hidden authors, labellers,
-  collapsing labels); create, rename, copy and delete; a second browser seeing
-  the same views; the service refusing to resolve one user's private view for
+  collapsing labels); create, rename, copy and delete; the page of a view's
+  lists, and removing an entry there; a second browser seeing the same views; the service refusing to resolve one user's private view for
   another.
 - Including views: the union of each list; an author both followed and hidden
-  being hidden; "My blocks" applying in every view that includes it; two views
+  being hidden; "My blocks" applying in every view that includes it; a blocked
+  author's page saying which views block them, and unblocking there; two views
   that include each other; an included view that is unavailable being left out
   and named; someone else's private view not being resolved.
-- Extension kinds: an object of an extension kind is valid; it is attributed
-  only under a grant that lists its schema DID URL; an unknown extension kind
-  is not attributed as a core kind.
+- Extension kinds: an object of an extension kind passes the checks common to
+  every kind; it is attributed only under a grant that lists its schema DID
+  URL; a grant with no `actions` does not permit it; a core kind is unaffected.
 - Published views: reading through a published view giving the same result as
   the same lists in a private view; a visitor reading through one; a pending
   edit; subscribe following an edit and copy not following it; a published
-  view that includes another; a withdrawn view; a view whose content cannot be read; `v/<DID>` and its page head.
+  view that includes another; a withdrawn view; a view whose content cannot be
+  read or is not a valid view; `v/<DID>` and its page head.
 
 ## Not in this plan
 
