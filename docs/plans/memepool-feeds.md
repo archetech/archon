@@ -114,6 +114,27 @@ its author publishes it again to take them in.
 
 A feed does not point at a group.
 
+**Room to change a feed later.** More may be added to a feed, such as a way to
+use ratings. Four rules now keep that cheap:
+
+- **A feed's contents are one document with a version number.** The four lists,
+  and `includes` in a private feed, are stored together as a JSON document that
+  starts with `"feed": 1`. This is the same for a private feed, in its vault,
+  and a published one.
+- **A reader ignores what it does not know.** A site reading a feed uses the
+  fields it understands and skips the rest, so an older site can still read
+  through a newer feed.
+- **Anything new goes in that document, not in the published object.** A
+  published feed's object holds only a title and a reference to the document
+  (decision 7), so its schema never has to change. This matters because an
+  extension kind is named by one version of its schema, and a user's grant
+  lists exactly that version: a changed schema would be a new kind that every
+  user had to grant again before publishing.
+- **A new field says how it combines.** Everything in a feed today is a list,
+  and including a feed merges lists. A field that is not a list, such as a
+  rating threshold, cannot be merged that way, so it has to come with its own
+  rule for what happens when feeds are included.
+
 ### 2. The indexer takes lists and knows nothing about feeds
 
 The indexer's interface is the four lists. Its list endpoints and
@@ -285,6 +306,8 @@ a Memeplex object of an extension kind, published under the user's grant:
 - The lists (`follows`, `hides`, `labellers`, `hideLabels`) are a JSON document
   that the object refers to by `content`, the way an article refers to its
   body. The service stores and pins it, as it does an article's body.
+- The object holds nothing else about the feed. The feed's schema covers the
+  object only, and the service checks the document when it resolves the feed.
 - It is attributed to its author by the same rules as every other object, so
   "whose feed is this" has a verifiable answer. The indexer indexes it like any
   other object, which is what lets an author's feeds be listed.
@@ -393,11 +416,13 @@ Steps 1 to 3 need nothing published and no change to the verifier.
   being ignored; subscribe following an attributed edit made through another
   site, and copy not following it; publishing a feed that includes others
   writing out its effective lists, and not changing when an included feed
-  changes later; a withdrawn feed; a feed whose content cannot be read or is not a valid feed;
-  `f/<DID>` and its page head.
+  changes later; a withdrawn feed; a feed whose content cannot be read or is
+  not a valid feed; a feed document with a field the reader does not know, read
+  with that field ignored; `f/<DID>` and its page head.
 
 ## Not in this plan
 
+- Using ratings in a feed. The format leaves room for it (decision 1).
 - Subtracting from an included feed: following someone it hides, or dropping a
   labeller it trusts.
 - A published feed that stays in step with another published feed.
