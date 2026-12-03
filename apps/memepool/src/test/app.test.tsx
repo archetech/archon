@@ -10475,6 +10475,19 @@ describe('published feeds', () => {
         expect(screen.queryByText(/^Some of your feeds could not be read/)).toBeNull();
     });
 
+    it('does not say a feed was published elsewhere when the author\'s feeds could not be listed', async () => {
+        const OWN = 'did:cid:bagaaieraalicespublished';
+        const { api, state } = keeping([[HOME, homeOf([BOB], { published: OWN })]]);
+        state.publishedFeeds[OWN] = { did: OWN, author: ALICE, title: 'Home', version: 'bafyone', follows: [BOB], hides: [], labellers: [], hideLabels: [], pending: false };
+        vi.mocked(api.feeds).mockRejectedValue(new ApiError(502, 'the node did not answer'));
+        window.history.replaceState(null, '', `/f/${OWN}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText(/^Your feeds could not be read, so it is not known/)).toBeTruthy();
+        expect(screen.queryByText(/^You published this feed through another site/)).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Subscribe' })).toBeNull();
+    });
+
     it('lists an author\'s published feeds on their Feeds tab, each linking to its page', async () => {
         const { api, state } = keeping([[HOME, homeOf([BOB])]]);
         state.feedObjects = [post(PUBLISHED, BOB, '', { memeplex: { kind: 'feed', author: BOB, title: 'Bob reads' } })];

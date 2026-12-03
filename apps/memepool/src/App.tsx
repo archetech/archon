@@ -5190,9 +5190,11 @@ function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDele
 // to it, which makes a feed of their own that includes it, or copy it, which
 // makes one with the same lists. Its author is shown the feed it was
 // published from instead.
-function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
-    // `base` reads the service; `api` reads through this feed.
-    base: Api; api: Api; me: Me; did: string; feeds: FeedControl;
+function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onMade, onOpen }: {
+    // `base` reads the service; `api` reads through this feed. `listed` is
+    // whether the user's feeds could be listed: where they could not, nothing
+    // is known of which of them this feed was published from.
+    base: Api; api: Api; me: Me; did: string; feeds: FeedControl; listed: boolean;
     onMade: (did: string) => void;
     onOpen: (publication: Publication) => void;
 }) {
@@ -5278,7 +5280,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
     // from. Where none is, it was published through another site, and here
     // it is subscribed to and copied like anyone's.
     const looking = Boolean(own && !from && unread);
-    const offered = !visitor && !from && !looking;
+    const offered = !visitor && !from && !looking && (feedsListed || !own);
     // The author's feeds that could not be read, any of which may be the one
     // this was published from.
     const unreadable = own && !from ? feeds.list.filter(each => each.feed === null) : [];
@@ -5337,6 +5339,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                     <Copy text={linkTo({ published: did })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ published: did })}`} />
                 </p>
                 {own && offered && unreadable.length === 0 && <p className="muted">You published this feed through another site, which is where it is changed and withdrawn.</p>}
+                {own && !visitor && !feedsListed && <p className="muted">Your feeds could not be read, so it is not known whether this one was published from here.</p>}
                 {unreadable.length > 0 && (
                     <p className="muted">
                         Some of your feeds could not be read, so it is not known whether this one was published from here.{' '}
@@ -6499,6 +6502,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         me={me}
                         did={publishedPage}
                         feeds={feeds}
+                        listed={!unstored}
                         onMade={did => { feeds.choose(did); setPublishedPage(null); setReadingFeed(null); setFeedPage(did); }}
                         onOpen={setOpen}
                     />
