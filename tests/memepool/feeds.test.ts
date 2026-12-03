@@ -1,4 +1,5 @@
 import type { AddressInfo } from 'node:net';
+import { request as httpRequest } from 'node:http';
 import type { Server } from 'node:http';
 import express from 'express';
 import request from 'supertest';
@@ -1530,6 +1531,75 @@ describe('removing what the service keeps about a user', () => {
         await service.revokeDID(fresh);
         expect((await (await signIn(alice, serviceApp(service))).get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
         expect([vault, fresh]).not.toContain(await service.getAlias(settingsAlias(aliceDid)));
+    }, 120_000);
+
+    it('refuses a request signed in before a removal whose body arrives after it, creates nothing for it, and takes the same request from a new session', async () => {
+        let made = 0;
+        const counting = serviceApp(service, vaultsWith({ createVault: options => { made += 1; return service.createVault(options); } }));
+        const server = await new Promise<Server>(resolve => { const listening = counting.listen(0, '127.0.0.1', () => resolve(listening)); });
+        const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+        try {
+            // A session of its own, as its cookie, for the request sent by hand.
+            const { body: { challenge }, headers: asked } = await request(url).get('/api/v1/challenge');
+            const login = await request(url).post('/api/v1/login')
+                .set('Cookie', (asked['set-cookie'] as unknown as string[]).map(each => each.split(';')[0]))
+                .send({ response: await alice.createResponse(challenge) });
+            const session = (login.headers['set-cookie'] as unknown as string[]).find(each => each.startsWith('memepool_session='))!.split(';')[0];
+            const agent = await signIn(alice, url as never);
+
+            await agent.post('/api/v1/feeds').send(feedOf([bobDid]));
+
+            const before = made;
+            // Told when the request has been signed in: the block on listed authors is asked about it
+            // in the same turn as the route's epoch is noted, before its body is read.
+            let signedIn!: () => void;
+            const checked = new Promise<void>(resolve => { signedIn = resolve; });
+
+            blockedDids = new (class extends Set<string> {
+                has(did: string) {
+                    signedIn();
+                    return super.has(did);
+                }
+            })();
+
+            const document = JSON.stringify(feedOf([], { title: 'Late' }));
+            const answered = new Promise<{ status: number; body: unknown }>((resolve, reject) => {
+                const sending = httpRequest(`${url}/api/v1/feeds`, {
+                    method: 'POST',
+                    headers: { Cookie: session, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(document) },
+                }, response => {
+                    let text = '';
+
+                    response.on('data', chunk => { text += chunk; });
+                    response.on('end', () => resolve({ status: response.statusCode!, body: JSON.parse(text) }));
+                });
+
+                sending.on('error', reject);
+                sending.write(document.slice(0, 10));
+                checked.then(async () => {
+                    await new Promise(resolve => setImmediate(resolve));
+                    blockedDids = new Set();
+                    expect((await agent.delete('/api/v1/settings')).body).toBe(true);
+                    sending.end(document.slice(10));
+                }).catch(reject);
+            });
+
+            expect(await answered).toStrictEqual({ status: 401, body: { error: 'not signed in' } });
+            expect(made).toBe(before);
+            expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+
+            // The same request from a session signed in after the removal is taken.
+            const again = await signIn(alice, url as never);
+            const taken = await again.post('/api/v1/feeds').send(feedOf([], { title: 'Late' }));
+
+            expect(taken.status).toBe(200);
+            expect(await service.getAlias(settingsAlias(aliceDid))).not.toBeNull();
+            expect((await again.get('/api/v1/feeds')).body.feeds.map((each: { title: string }) => each.title)).toStrictEqual(['Late']);
+        }
+        finally {
+            await new Promise(resolve => server.close(resolve));
+        }
     }, 120_000);
 
     it('refuses a request queued behind a removal that succeeds, creates no vault for it, and lets the user sign in again afresh', async () => {
