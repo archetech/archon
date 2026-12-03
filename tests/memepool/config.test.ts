@@ -45,6 +45,7 @@ describe('the Memepool service\'s settings', () => {
             featured: [],
             labellers: [],
             feed: '',
+            admins: [],
             blocklists: [],
             indexerURL: '',
             pagesDir: 'public',
@@ -69,6 +70,7 @@ describe('the Memepool service\'s settings', () => {
             ARCHON_MEMEPOOL_FEATURED: 'did:cid:alice',
             ARCHON_MEMEPOOL_LABELLERS: 'did:cid:labeller',
             ARCHON_MEMEPOOL_FEED: 'did:cid:feed',
+            ARCHON_MEMEPOOL_ADMINS: 'did:cid:admin',
             ARCHON_MEMEPLEX_BLOCKLISTS: 'did:cid:list',
             ARCHON_MEMEPLEX_INDEXER_URL: 'http://indexer:4233',
             ARCHON_MEMEPOOL_PAGES_DIR: '',
@@ -89,6 +91,7 @@ describe('the Memepool service\'s settings', () => {
             featured: ['did:cid:alice'],
             labellers: ['did:cid:labeller'],
             feed: 'did:cid:feed',
+            admins: ['did:cid:admin'],
             blocklists: ['did:cid:list'],
             indexerURL: 'http://indexer:4233',
             // Set and empty: the service serves no pages.
@@ -152,6 +155,12 @@ describe('the Memepool service\'s settings', () => {
         expect((await memepool({ ARCHON_MEMEPOOL_FEED: '  ' })).feed).toBe('');
     });
 
+    it('takes the site\'s admins as DIDs separated by commas, and none where it is unset or empty', async () => {
+        expect((await memepool({ ARCHON_MEMEPOOL_ADMINS: ' did:cid:one ,did:cid:two' })).admins).toStrictEqual(['did:cid:one', 'did:cid:two']);
+        expect((await memepool()).admins).toStrictEqual([]);
+        expect((await memepool({ ARCHON_MEMEPOOL_ADMINS: '' })).admins).toStrictEqual([]);
+    });
+
     it.each([
         ['ARCHON_MEMEPOOL_PORT', '0', /ARCHON_MEMEPOOL_PORT must be a positive integer, not "0"/],
         ['ARCHON_MEMEPOOL_PORT', '80.5', /must be a positive integer/],
@@ -167,6 +176,8 @@ describe('the Memepool service\'s settings', () => {
         ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:alice,,did:cid:bob', /and "" is not one/],
         ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:al ice', /and "did:cid:al ice" is not one/],
         ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:alice, did:cid:bob ,did:cid:alice', /ARCHON_MEMEPOOL_FEATURED names did:cid:alice twice/],
+        ['ARCHON_MEMEPOOL_ADMINS', 'did:cid:one,admin', /ARCHON_MEMEPOOL_ADMINS must list DIDs separated by commas, and "admin" is not one/],
+        ['ARCHON_MEMEPOOL_ADMINS', 'did:cid:one,did:cid:one', /ARCHON_MEMEPOOL_ADMINS names did:cid:one twice/],
         ['ARCHON_MEMEPOOL_FEED', 'feed', /ARCHON_MEMEPOOL_FEED must be one DID, and "feed" is not one/],
         ['ARCHON_MEMEPOOL_FEED', 'did:cid:one,did:cid:two', /ARCHON_MEMEPOOL_FEED must be one DID, and "did:cid:one,did:cid:two" is not one/],
         ['ARCHON_MEMEPOOL_FEED', 'did:cid:a feed', /and "did:cid:a feed" is not one/],

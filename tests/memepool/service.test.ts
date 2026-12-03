@@ -199,6 +199,34 @@ describe('a started service', () => {
         expect((await request(restarted).get(`/api/v1/identities/${alice}`)).status).toBe(404);
     }, 60_000);
 
+    it('shows its admins the admin page\'s routes, and creates a block list that is applied once it is configured', async () => {
+        const wallet = await userWallet();
+        const alice = (await wallet.resolveDID('Alice')).didDocument!.id!;
+        const signIn = async (url: string) => {
+            const agent = request.agent(url);
+            const { challenge } = (await agent.get('/api/v1/challenge')).body;
+
+            expect((await agent.post('/api/v1/login').send({ response: await wallet.createResponse(challenge) })).status).toBe(200);
+
+            return agent;
+        };
+        const { url, did } = await start({ admins: [alice] });
+        const agent = await signIn(url);
+
+        expect((await agent.get('/api/v1/me')).body).toMatchObject({ did: alice, admin: true });
+        expect((await agent.get('/api/v1/admin/status')).body).toMatchObject({ did, registries: ['BTC:mainnet'], indexer: 'none' });
+
+        const created = (await agent.post('/api/v1/admin/blocklist')).body;
+
+        expect(created).toStrictEqual({ did: expect.stringMatching(/^did:/), applied: false });
+
+        const { url: restarted } = await start({ admins: [alice], blocklists: [created.did] });
+        const again = await signIn(restarted);
+
+        expect((await again.get('/api/v1/admin/blocklists')).body.site).toStrictEqual({ did: created.did, applied: true, members: [] });
+        expect(logged).toContain(`Memepool: block list ${created.did}: 0 members`);
+    }, 60_000);
+
     it('serves no avatar whose image names content by something that is not a CID', async () => {
         const wallet = await userWallet();
         const alice = (await wallet.resolveDID('Alice')).didDocument!.id!;

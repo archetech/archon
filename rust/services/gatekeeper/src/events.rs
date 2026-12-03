@@ -235,6 +235,13 @@ pub(crate) async fn handle_did_operation(
     }
 
     let opid = generate_json_cid(payload).map_err(|error| error.to_string())?;
+    // A repeated create is accepted without being written again, so it is not
+    // stored again either.
+    let repeated_create =
+        op_type == "create" && !state.store.lock().await.get_events(&did).is_empty();
+    if !repeated_create {
+        crate::api::store_operation(state, payload).await?;
+    }
     let mut event = EventRecord {
         registry: "local".to_string(),
         time: String::new(),

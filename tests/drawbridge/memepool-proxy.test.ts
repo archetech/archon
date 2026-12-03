@@ -69,6 +69,7 @@ beforeAll(async () => {
         registries: ['BTC:mainnet'],
         pagesDir: pages,
         feeds: { keymaster: service.keymaster },
+        admin: { admins: [walletDid], keymaster: service.keymaster, blocklists: [] },
     }));
     memepoolURL = `http://127.0.0.1:${(memepool.address() as AddressInfo).port}`;
 });
@@ -136,6 +137,43 @@ it('lets a signed-in user keep feeds and settings through the mount, by each met
     expect((await browser.delete(`/memepool/api/v1/feeds/${did}/publish`)).body).toStrictEqual({ error: 'this feed is not published' });
 }, 60_000);
 
+it('lets a signed-in user keep preferences, and remove what the site keeps about them, through the mount', async () => {
+    const browser = request.agent(drawbridge());
+    const { challenge } = (await browser.get('/memepool/api/v1/challenge')).body;
+
+    await browser.post('/memepool/api/v1/login').send({ response: await wallet.createResponse(challenge) });
+
+    expect((await browser.put('/memepool/api/v1/settings/preferences').send({ theme: 'dark' })).body).toStrictEqual({ theme: 'dark' });
+    expect((await browser.get('/memepool/api/v1/settings/preferences')).body).toStrictEqual({ theme: 'dark' });
+
+    const removed = await browser.delete('/memepool/api/v1/settings');
+
+    expect(removed.body).toBe(true);
+    expect(removed.headers['set-cookie']).toContainEqual(expect.stringMatching(/^memepool_session=; Path=\/memepool; Expires=/));
+    expect((await browser.get('/memepool/api/v1/me')).status).toBe(401);
+}, 60_000);
+
+it('lets an admin read and change the site through the mount, by each method the admin routes use', async () => {
+    const browser = request.agent(drawbridge());
+    const { challenge } = (await browser.get('/memepool/api/v1/challenge')).body;
+
+    await browser.post('/memepool/api/v1/login').send({ response: await wallet.createResponse(challenge) });
+
+    expect((await browser.get('/memepool/api/v1/admin/status')).body).toMatchObject({ did: serviceDid });
+
+    const { did } = (await browser.post('/memepool/api/v1/admin/blocklist')).body;
+
+    expect(did).toMatch(/^did:/);
+    expect((await browser.post('/memepool/api/v1/admin/blocklist/members').send({ did: serviceDid })).body).toBe(true);
+    expect((await browser.delete(`/memepool/api/v1/admin/blocklist/members/${serviceDid}`)).body).toBe(true);
+
+    const [own] = (await browser.get('/memepool/api/v1/admin/sessions')).body.filter((session: { current: boolean }) => session.current);
+
+    expect((await browser.delete(`/memepool/api/v1/admin/sessions/${own.id}`)).body).toStrictEqual({ self: true });
+    expect((await browser.get('/memepool/api/v1/admin/status')).status).toBe(403);
+    expect((await request(drawbridge()).post('/memepool/api/v1/admin/blocklist')).status).toBe(403);
+}, 60_000);
+
 it('passes the service\'s own refusals through', async () => {
     expect((await request(drawbridge()).get('/memepool/api/v1/me')).status).toBe(401);
     expect((await request(drawbridge()).put('/memepool/api/v1/objects/did:cid:any').send({ kind: 'post', text: 'x' })).status).toBe(401);
@@ -164,9 +202,9 @@ it('serves the pages at the mount, and their files beside them', async () => {
 });
 
 // A link to a publication, an author, the page on getting a wallet, the
-// notifications page, a feed's page or a published feed is a path under the mount, which whatever shows the link asks for.
-it('serves the page at the address of a publication, of an author, of getting a wallet, of notifications and of a feed, with its files found from there', async () => {
-    for (const [path, up] of [['/memepool/wallet', './'], ['/memepool/notifications', './'], ['/memepool/feeds/did:cid:bagaaierafeed', '../'], ['/memepool/f/did:cid:bagaaierafeed', '../'], ['/memepool/a/did:cid:bagaaieraauthor/feeds', '../../'], ['/memepool/p/did:cid:bagaaierapost', '../'], ['/memepool/p/did:cid:bagaaierapost/boosts', '../../'], ['/memepool/a/did:cid:bagaaieraauthor', '../'], ['/memepool/a/did:cid:bagaaieraauthor/replies', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/articles', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/papers', '../../'], ['/memepool/p/did:cid:bagaaierapost/r/did:cid:bagaaierareply', '../../../']]) {
+// notifications page, the settings page, the admin page, a feed's page or a published feed is a path under the mount, which whatever shows the link asks for.
+it('serves the page at the address of a publication, of an author, of getting a wallet, of notifications, of settings, of the admin page and of a feed, with its files found from there', async () => {
+    for (const [path, up] of [['/memepool/wallet', './'], ['/memepool/notifications', './'], ['/memepool/settings', './'], ['/memepool/admin', './'], ['/memepool/feeds/did:cid:bagaaierafeed', '../'], ['/memepool/f/did:cid:bagaaierafeed', '../'], ['/memepool/a/did:cid:bagaaieraauthor/feeds', '../../'], ['/memepool/p/did:cid:bagaaierapost', '../'], ['/memepool/p/did:cid:bagaaierapost/boosts', '../../'], ['/memepool/a/did:cid:bagaaieraauthor', '../'], ['/memepool/a/did:cid:bagaaieraauthor/replies', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/articles', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/papers', '../../'], ['/memepool/p/did:cid:bagaaierapost/r/did:cid:bagaaierareply', '../../../']]) {
         const page = await request(drawbridge()).get(path);
 
         expect([path, page.status]).toStrictEqual([path, 200]);

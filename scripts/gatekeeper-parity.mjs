@@ -977,12 +977,80 @@ async function runVersionReadParity() {
     console.log('ok version read parity: both ports resolve a version ID as /did resolves that versionId, and refuse the same requests');
 }
 
+// A Gatekeeper stores every create, update and delete it accepts in IPFS,
+// under the operation's ID, on every registry (#1977). The two services share
+// one IPFS node, so each operation is submitted to one port only: reading it
+// back through either port then shows that the port it was sent to stored it.
+async function runOperationStorageParity() {
+    const post = (path, body) => ({ method: 'POST', path, body, requiresAdminKey: true, headers: { 'content-type': 'application/json' } });
+    const get = path => ({ method: 'GET', path, requiresAdminKey: true });
+    const ports = [['TypeScript', tsBaseUrl], ['Rust', rustBaseUrl]];
+
+    for (const registry of ['local', 'hyperswarm']) {
+        for (const [port, baseUrl] of ports) {
+            const keypair = cipher.generateRandomJwk();
+            const sign = signerFor(keypair);
+            const signed = (op, verificationMethod, created) => ({
+                ...op,
+                proof: {
+                    type: 'EcdsaSecp256k1Signature2019',
+                    created,
+                    verificationMethod,
+                    proofPurpose: 'authentication',
+                    proofValue: sign(op),
+                },
+            });
+            const submit = async (op) => {
+                const response = await request(baseUrl, post('/api/v1/did', op));
+                if (response.status !== 200) {
+                    throw new Error(`operation storage parity: ${port} refused a ${op.type} on ${registry} (${response.status} ${JSON.stringify(response.body)})`);
+                }
+                return response.body;
+            };
+
+            const createOp = signed({
+                type: 'create',
+                created: '2026-05-02T12:00:00Z',
+                publicJwk: keypair.publicJwk,
+                registration: { version: 1, type: 'agent', registry },
+            }, '#key-1', '2026-05-02T12:00:00Z');
+            const did = await submit(createOp);
+            const createId = await generateCID(createOp, { canonical: true });
+            const updateOp = signed(
+                { type: 'update', did, previd: createId, doc: { didDocumentData: { registry } } },
+                `${did}#key-1`,
+                '2026-05-02T12:01:00Z',
+            );
+            await submit(updateOp);
+            const updateId = await generateCID(updateOp, { canonical: true });
+
+            const resolved = await request(baseUrl, get(`/api/v1/did/${did}`));
+            assertEqual(`operation storage parity: ${port} versionId on ${registry}`, resolved.body.didDocumentMetadata?.versionId, updateId);
+
+            for (const [op, id] of [[createOp, createId], [updateOp, updateId]]) {
+                const path = `/api/v1/ipfs/json/${id}`;
+                const [ts, rust] = await Promise.all([request(tsBaseUrl, get(path)), request(rustBaseUrl, get(path))]);
+                assertEqual(`operation storage parity: ${path} status`, ts.status, rust.status);
+                assertEqual(`operation storage parity: ${path}`, normalizeJson(ts.body), normalizeJson(rust.body));
+                if (ts.status !== 200) {
+                    throw new Error(`operation storage parity: the ${op.type} that ${port} accepted on ${registry} is not in IPFS (${ts.status})`);
+                }
+                assertEqual(`operation storage parity: ${path} content`, normalizeJson(ts.body), normalizeJson(op));
+            }
+        }
+    }
+    console.log('ok operation storage parity: both ports store each create and update they accept in IPFS under its versionId, on local and hyperswarm');
+}
+
 await resetServiceState(tsBaseUrl);
 await resetServiceState(rustBaseUrl);
 await runConfirmParity();
 await resetServiceState(tsBaseUrl);
 await resetServiceState(rustBaseUrl);
 await runVersionReadParity();
+await resetServiceState(tsBaseUrl);
+await resetServiceState(rustBaseUrl);
+await runOperationStorageParity();
 await resetServiceState(tsBaseUrl);
 await resetServiceState(rustBaseUrl);
 await runBackdatingParity();

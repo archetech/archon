@@ -471,6 +471,38 @@ describe('the notifications page', () => {
     });
 });
 
+describe('the settings page', () => {
+    it('is served with a title and description that say nothing about the user, and nothing under it is a page', async () => {
+        const answer = await request(app({ publicURL: 'https://node.example/memepool', previews })).get('/settings');
+
+        expect(answer.status).toBe(200);
+        expect(answer.headers['content-type']).toContain('text/html');
+        expect(answer.text).toContain('<title>Settings</title>');
+        expect(tag(answer.text, 'og:title')).toBe('Settings');
+        expect(tag(answer.text, 'description')).toBe('Your identity, grant, feeds and reading preferences on this site.');
+        expect(tag(answer.text, 'og:url')).toBe('https://node.example/memepool/settings');
+        expect(answer.text).toContain('src="./assets/index-abc.js"');
+        expect(asked).toStrictEqual([]);
+        expect((await request(app()).get('/settings/')).status).toBe(404);
+        expect((await request(app()).get('/settings/more')).status).toBe(404);
+    });
+});
+
+describe('the admin page', () => {
+    it('is served with a generic title and description, and nothing under it is a page', async () => {
+        const answer = await request(app({ publicURL: 'https://node.example/memepool', previews })).get('/admin');
+
+        expect(answer.status).toBe(200);
+        expect(answer.text).toContain('<title>Admin</title>');
+        expect(tag(answer.text, 'description')).toBe('Status, block list, settings, use and sessions of this site, for its admins.');
+        expect(tag(answer.text, 'og:url')).toBe('https://node.example/memepool/admin');
+        expect(answer.text).toContain('src="./assets/index-abc.js"');
+        expect(asked).toStrictEqual([]);
+        expect((await request(app()).get('/admin/')).status).toBe(404);
+        expect((await request(app()).get('/admin/more')).status).toBe(404);
+    });
+});
+
 describe('the page of a user\'s feed', () => {
     it('is served with a title and description that say nothing about the feed, and nothing under it is a page', async () => {
         const answer = await request(app({ publicURL: 'https://node.example/memepool', previews })).get('/feeds/did:cid:bagaaierafeed');

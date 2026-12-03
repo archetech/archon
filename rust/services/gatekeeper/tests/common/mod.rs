@@ -4,14 +4,25 @@
 #![allow(dead_code)]
 
 use std::{
+    collections::HashMap,
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use anyhow::{bail, Context, Result};
+use axum::{
+    extract::{Multipart, Query},
+    http::StatusCode,
+    response::IntoResponse,
+    routing::post,
+    Json, Router,
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use cid::Cid;
+use multihash_codetable::{Code, MultihashDigest};
 use k256::{
     ecdsa::{signature::hazmat::PrehashSigner, Signature, SigningKey},
     SecretKey,
@@ -116,6 +127,10 @@ pub async fn spawn_service(
         command.env(key, value);
     }
 
+    if !extra_env.iter().any(|(key, _)| *key == "ARCHON_IPFS_URL") {
+        command.env("ARCHON_IPFS_URL", spawn_ipfs().await?);
+    }
+
     let child = command.spawn().context("failed to spawn gatekeeper")?;
     let mut service = TestService {
         child,
@@ -163,6 +178,10 @@ pub async fn respawn_service(
         command.env(key, value);
     }
 
+    if !extra_env.iter().any(|(key, _)| *key == "ARCHON_IPFS_URL") {
+        command.env("ARCHON_IPFS_URL", spawn_ipfs().await?);
+    }
+
     let child = command.spawn().context("failed to respawn gatekeeper")?;
     let mut service = TestService {
         child,
@@ -174,6 +193,51 @@ pub async fn respawn_service(
 
     wait_for_ready(&mut service).await?;
     Ok(service)
+}
+
+// Stands in for Kubo's block API, which the Gatekeeper uses to store the
+// operations it accepts. `block/put` keeps the bytes under their CID with the
+// json codec and SHA-256, and `block/get` returns them. Returns the base URL.
+pub async fn spawn_ipfs() -> Result<String> {
+    let blocks: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
+    let stored = blocks.clone();
+    let app = Router::new()
+        .route(
+            "/block/put",
+            post(move |mut multipart: Multipart| {
+                let stored = stored.clone();
+                async move {
+                    let mut bytes = Vec::new();
+                    while let Ok(Some(field)) = multipart.next_field().await {
+                        bytes.extend_from_slice(&field.bytes().await.unwrap_or_default());
+                    }
+                    let cid = Cid::new_v1(0x0200, Code::Sha2_256.digest(&bytes)).to_string();
+                    let size = bytes.len();
+                    stored.lock().unwrap().insert(cid.clone(), bytes);
+                    Json(json!({ "Key": cid, "Size": size }))
+                }
+            }),
+        )
+        .route(
+            "/block/get",
+            post(move |Query(query): Query<HashMap<String, String>>| {
+                let body = query
+                    .get("arg")
+                    .and_then(|cid| blocks.lock().unwrap().get(cid).cloned());
+                async move {
+                    match body {
+                        Some(body) => (StatusCode::OK, body).into_response(),
+                        None => StatusCode::NOT_FOUND.into_response(),
+                    }
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .context("failed to bind IPFS stand-in")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    Ok(url)
 }
 
 pub fn deterministic_vectors() -> Value {

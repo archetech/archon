@@ -56,7 +56,8 @@ So the same 128-bit seed that produces your DIDs also produces the on-chain spen
 | service | derivation path | standard |
 | --- | --- | --- |
 | Identity / DID keys | `m/44'/0'/{account}'/0/{index}` | BIP-44 |
-| DIDComm X25519 | `m/44'/0'/{account}'/1/0` | dedicated branch |
+| DIDComm X25519 | `m/44'/0'/{account}'/1'/0'` | SLIP-0010 Ed25519, converted to X25519 |
+| Ed25519 assertion key | `m/44'/0'/{account}'/2'/0'` | SLIP-0010 Ed25519 |
 | Bitcoin (`satoshi-wallet`) | `m/84'/{0\|1}'/0'` | BIP-84 native segwit |
 | Ethereum (`ethereum-wallet`) | `m/44'/60'/0'/0/0` | BIP-44 |
 | Solana (`solana-wallet`) | `m/44'/501'/0'/0'` | ed25519-hd-key |
@@ -92,7 +93,7 @@ Two paths generate independent key material at full width:
 
 A vault keypair is *not* recoverable from the mnemonic. That is a deliberate trade-off in the opposite direction from the wallet keys, and worth knowing before assuming a seed backup covers everything.
 
-DIDComm X25519 keys **are** seed-derived: `generateX25519Jwk` takes 32 bytes of HD-derived material and uses it directly as the X25519 private scalar, so the same seed always yields the same key-agreement keypair.
+DIDComm X25519 keys and Ed25519 assertion keys **are** seed-derived, from the BIP39 seed along SLIP-0010's hardened-only Ed25519 tree (`slip10DerivePath` in `packages/cipher/src/slip10.ts`, `slip10_ed25519_bytes` in the Python port). The DIDComm key is that Ed25519 key converted to X25519 (`deriveX25519Jwk`), so the same seed always yields the same key-agreement keypair.
 
 ### Randomness source
 
@@ -197,3 +198,220 @@ Given the curve-matching argument above, this is defensible. It would only be wo
 | Main RNG risk | cloned VM images / shipped seed files |
 | Mnemonic at rest | PBKDF2-SHA512 100k iters + AES-GCM |
 | TS / Python parity | both fixed at 128 bits |
+
+---
+
+## Cryptography in use
+
+This section records every place Archon uses a cryptographic algorithm: what it protects, the algorithm and its parameters, the library, where the code is, which implementations have it, whether what it produces is public and permanent, and what replacing the algorithm would involve. It records what is used; it does not grade it. Key derivation, randomness and the mnemonic's encryption are covered in [Key generation and entropy](#key-generation-and-entropy) above and are not repeated here.
+
+"TS" is the TypeScript code under `packages/` and `services/`, "Py" the Python Keymaster under `python/`, and "Rust" the Rust Gatekeeper under `rust/services/gatekeeper`. "Public" means the output is either written to a DID's history on a registry other than `local`, so every node replicates it, or added to a node's IPFS daemon, from which anyone who has the CID can fetch it whatever the DID's registry; either way anyone can keep a copy. "Local" means it stays with one node, wallet or session and can be replaced. A `local` DID's history is not distributed, but two things it produces still reach IPFS: the TS Gatekeeper adds every create and update operation it accepts to IPFS (`generateCID(operation, true)` in `createDID` and `updateDID`; the Rust Gatekeeper does not), and both Keymasters add every vault item's ciphertext to IPFS (below).
+
+### Libraries
+
+| | TS | Py | Rust |
+| --- | --- | --- | --- |
+| secp256k1 ECDSA, ECDH | `@noble/secp256k1` (`packages/cipher`); Node `crypto` (OpenSSL) for operation verification in `CipherNode.verifyMessage` | `cryptography` (OpenSSL) | `k256` |
+| BIP340 Schnorr | `@noble/curves` | `coincurve` (libsecp256k1) | — |
+| Ed25519, X25519 | `@noble/curves` | `cryptography` | — |
+| Hashes, HMAC, PBKDF2 | `@noble/hashes` | `hashlib`, `hmac` | `multihash-codetable` (SHA-256) |
+| AES-GCM, AES-CBC, XChaCha20-Poly1305 | `@noble/ciphers` | `cryptography`; XChaCha20 is HChaCha20 written in `didcomm_crypto.py` over `ChaCha20Poly1305` | — |
+| BIP32, BIP39, SLIP-0010 | `@scure/bip32`, `@scure/bip39`; SLIP-0010 in `packages/cipher/src/slip10.ts` | `bip-utils`, `mnemonic` | — |
+| JSON canonicalization (RFC 8785) | `canonicalize` | `rfc8785` | `serde_json_canonicalizer` |
+| CIDs | `multiformats` | — | `cid` |
+
+The Python Keymaster does not verify DID operations; only the two Gatekeepers do. Apart from TLS in its HTTP and MongoDB clients (rustls), the Rust Gatekeeper uses cryptography only for operation verification, CIDs and a constant-time admin-key comparison.
+
+### Signatures on DID operations
+
+Every create, update and delete operation carries one proof, signed by the DID's key (an agent) or its controller's key (an asset).
+
+| Proof label | What is signed | Signers | Verifiers |
+| --- | --- | --- | --- |
+| `DataIntegrityProof` with cryptosuite `archon-ecdsa-secp256k1-jcs-2026` | ECDSA on secp256k1 over `SHA-256( SHA-256(JCS(proof without proofValue)) ‖ SHA-256(JCS(operation without proof)) )`. `proofValue` is the 64-byte `r ‖ s`, unpadded base64url. | TS `operationProof` (`packages/keymaster/src/keymaster.ts`); Py `_operation_proof` (`python/keymaster/src/keymaster/core.py`) | TS `operationSigningBytes`, `verifySignature` (`packages/gatekeeper/src/gatekeeper.ts`); Rust `operation_message_hash`, `verify_sig` (`src/proofs.rs`) |
+| `EcdsaSecp256k1Signature2019` (legacy) | ECDSA on secp256k1 over `SHA-256(JCS(operation without proof))`. The proof's own members (`created`, `proofPurpose`, `verificationMethod`) are outside the signature. | Both Keymasters still use it for the seed-bank create operation, whose DID depends on it (`resolveSeedBank`; `resolve_seed_bank`) | Both Gatekeepers, as above |
+
+- Key: for an agent create, the operation's `publicJwk`; otherwise the verification method the proof names, which must have a `publicKeyJwk` with `kty: EC`, `crv: secp256k1` and 32-byte `x` and `y` (`isWellFormedSecp256k1Jwk`, `operationKey`; Rust `public_jwk_to_sec1_bytes`, `operation_key`). The resolved document of an agent lists that key as `EcdsaSecp256k1VerificationKey2019` (`gatekeeper.ts`, `resolver.rs`).
+- Both Gatekeepers reject a `proofValue` that is not 64 bytes or whose `r` or `s` is zero or not below the curve order. The TS Gatekeeper verifies with OpenSSL and rejects high-S signatures explicitly (`CipherNode.verifyMessage`).
+- Nonces: TS signs with `@noble/secp256k1`'s default, RFC 6979 deterministic nonces and low-S. Py signs with OpenSSL's random nonce and normalizes to low-S (`sign_hash` in `crypto.py`).
+- Output: public and permanent. An operation's signature cannot be replaced; a later key rotation protects only later operations.
+- Replacing it: a new suite name accepted by `isOperationProofType` / `is_operation_proof_type` and `verifyProofFormat` in both Gatekeepers, a key type other than a secp256k1 JWK accepted by `operationKey` / `operation_key`, signing support in both Keymasters, and the did:cid specification. Both existing labels must stay verifiable, because every accepted history is replayed from its operations.
+
+The suites are defined in [docs/scheme.md](docs/scheme.md#cryptosuites).
+
+### Signatures on credentials and other signed objects
+
+`addProof` (TS `keymaster.ts`, Py `add_proof` in `core.py`) signs credentials, verifiable presentations and arbitrary JSON (the `sign-file` command, the Keymaster API's `POST /keys/sign`, the MCP `archon_sign_file` tool).
+
+| Proof | Algorithm | When |
+| --- | --- | --- |
+| `archon-ecdsa-secp256k1-jcs-2026` | As for operations, with the document in place of the operation and `@context` copied into the proof configuration. Purpose `assertionMethod` by default. | Always |
+| `eddsa-jcs-2022` | Ed25519 over the 64-byte concatenation `SHA-256(JCS(proof config)) ‖ SHA-256(JCS(document))`; `proofValue` is base58btc multibase. The key is `#key-assertion-1`, a `Multikey` derived on SLIP-0010. | Added as a second proof when the identity has published that key (`publishAssertionKey`) |
+| `EcdsaSecp256k1Signature2019` | ECDSA secp256k1 over `SHA-256(JCS(document))` | Verified only |
+
+- Verification is in the Keymasters (`verifyProof`, `verifyOneProof`; Py `verify_proof`), not the Gatekeepers. One valid proof of a supported suite is enough. The key type is chosen by the verification method: `publicKeyMultibase` must decode to an Ed25519 key, and `publicKeyJwk` must have `kty: EC`.
+- Ed25519 verification differs between ports: TS uses `@noble/curves` with the cofactored ZIP-215 rule (`verifyEd25519` in `cipher-base.ts`); Py uses OpenSSL, which is uncofactored (`verify_ed25519` in `didcomm_crypto.py`). [docs/scheme.md](docs/scheme.md) describes the difference.
+- Issued and updated credentials are signed and then encrypted to the holder (below), so their signatures are public only to those who can decrypt them; a credential or file a user publishes in the clear is public and permanent.
+- Challenges, responses, grants, grant requests, polls, Memeplex objects and mediator batches carry no signature of their own. Each is an asset, and its author is established by the operation proof of its creation.
+- DIDComm relay mailbox access (`services/didcomm/server/src/mailbox.ts`; signer in `packages/keymaster/src/didcomm.ts`): ECDSA secp256k1 over `SHA-256(challenge)` with the key in `verificationMethod[0]`, against a single-use 32-byte random challenge. Local.
+- Nostr events (`packages/keymaster/src/nostr.ts`; `core.py`): BIP340 Schnorr over the SHA-256 event ID of the NIP-01 serialization, with the identity's secp256k1 key unless an `nsec` was imported. TS uses `@noble/curves` `schnorr.sign` with its default auxiliary randomness; Py uses `coincurve` with empty auxiliary data. The browser extension's NIP-07 provider (`apps/browser-extension/src/contentScript/nostr-provider.ts`) signs through the same Keymaster and refuses NIP-04 encryption. Events are published to Nostr relays, outside Archon.
+- Replacing it: credential suites are chosen per proof, so a new suite needs signing and a `verifyOneProof` branch in both Keymasters. Mailbox authentication and Nostr are tied to the secp256k1 identity key.
+
+### Encryption to an identity
+
+Every place a Keymaster encrypts for a DID uses one construction (`buildJweCompact` / `parseJweCompact` in `packages/cipher/src/jwe.ts`; `build_jwe_compact` / `parse_jwe_compact` in `python/keymaster/src/keymaster/crypto.py`):
+
+- JWE compact serialization, `alg: ECDH-ES` (direct key agreement), `enc: A256GCM`.
+- A fresh ephemeral secp256k1 key per message; the shared secret is the x-coordinate of the ECDH point.
+- Content key: Concat KDF with SHA-256 (RFC 7518 §4.6.2), AlgorithmID `A256GCM`, empty PartyUInfo and PartyVInfo, 256 bits (`concat-kdf.ts`; `concat_kdf`).
+- AES-256-GCM with a 96-bit random IV; the AAD is the base64url protected header.
+- The recipient key is the `publicKeyJwk` of the recipient document's **first** verification method (`getPublicKeyJwk`; Py `get_public_key_jwk`). The TS Keymaster requires `kty: EC`; the Python Keymaster does not check, but its JWK parser accepts only secp256k1.
+- TS decryption refuses any `alg` other than `ECDH-ES` and any `enc` other than `A256GCM`. Py decryption does not read `alg` or `enc`.
+- Decryption tries the identity's secp256k1 keys at every index from the current one down to 0 (`decryptWithDerivedKeys`), so ciphertext addressed to a rotated key stays readable.
+- Legacy ciphertext (not a JWE) is decrypted only by the TS Keymaster (`decryptBytesLegacy` in `cipher-base.ts`): ECDH on secp256k1 between the sender's and recipient's identity keys, the first 32 bytes of the 33-byte compressed shared point as the key, and XChaCha20-Poly1305 with the nonce stored with the ciphertext. Nothing encrypts this way; the Python Keymaster cannot read it.
+
+Where it is used. All of these are public and permanent when created on a registry other than `local`. On `local` the DID data stays on the node, but vault item ciphertext is still added to IPFS:
+
+| Use | What is encrypted, to which key | Also stored in the clear |
+| --- | --- | --- |
+| Encrypted messages and JSON (`encryptMessage`, `encryptJSON`) | The message to the recipient (`cipher_receiver`) and, by default, to the sender's own key (`cipher_sender`) | With `includeHash`, `cipher_hash`: SHA-256 of the plaintext |
+| Credentials (`issueCredential`, `updateCredential`) | The signed credential to the holder and the issuer | `cipher_hash`, always |
+| Challenge responses and presentations (`createResponse`) | Encrypted JSON to the challenger; presentations with `includeHash` | `cipher_hash` of each presentation |
+| Vaults (`createVault` and the vault methods) | A random secp256k1 vault key, not derived from the seed. Its private key is encrypted to each member's identity key; the item list and each item's bytes to the vault key; the member list to the vault key, or to the owner's key when members are secret; the options to the owner's key. Each item's ciphertext is always added to IPFS as text (`addText`; Py `add_text`) and its CID kept in the item list; when the encoded JWE string is shorter than 8 KB (`maxDataLength`; Py `max_data_length`), a second copy is also kept in the item list itself, which is encrypted to the vault key. | Member key IDs: SHA-256 of the vault's salt and the member DID's suffix (or full DID in version 0 vaults); `sha256`: SHA-256 of the canonical plaintext item list |
+| Dmail, polls | Dmail is a vault with the recipients as members. A poll is a vault; ballots are encrypted JSON to the poll owner. | As for vaults |
+| Memepool private feeds and settings (`services/memepool/src/feeds.ts`) | Vaults owned by the Memepool service's identity with the user as member, on `hyperswarm` | As for vaults |
+| Wallet and identity backups (`backupWallet`, `backupId`) | The whole wallet, or one identity's entry, to the public key of the BIP32 master node. A wallet backup is an asset controlled by the seed-bank DID, on the registry given (the default registry otherwise); an identity backup is an asset controlled by that identity, on the identity's registry, and the identity's DID data names it as `backupStore`. | — |
+
+Replacing it means a new `alg`, a new key type in the recipient's document, a rule for choosing the encryption key other than "the first verification method", and both Keymasters. Data already encrypted stays readable only to the old key, and anyone holding a copy can attack it later.
+
+### DIDComm
+
+DIDComm v2 envelopes (`packages/cipher/src/didcomm.ts`; `python/keymaster/src/keymaster/didcomm_crypto.py`; key selection in `packages/keymaster/src/didcomm.ts` and `core.py`). Both ports implement the same set.
+
+| Part | Algorithms |
+| --- | --- |
+| Key agreement | X25519 only. The identity's key is published as a `JsonWebKey2020` `keyAgreement` method (`#key-agreement-1`). A foreign `did:key` or `did:peer` Ed25519 key is converted to X25519. A secp256k1 key is refused. |
+| Anoncrypt | `ECDH-ES+A256KW`: ephemeral X25519, Concat KDF with SHA-256 (AlgorithmID = `alg`, `apv` = SHA-256 of the sorted recipient key IDs), AES-256 key wrap (RFC 3394) of one content key per recipient |
+| Authcrypt | `ECDH-1PU+A256KW`: as above, with `Z = Ze ‖ Zs` (ephemeral and sender static X25519) and the content tag as SuppPrivInfo |
+| Content encryption | `XC20P` (XChaCha20-Poly1305, 192-bit nonce; the anoncrypt default and the Forward wrapper), `A256CBC-HS512` (AES-256-CBC with HMAC-SHA-512 truncated to 256 bits; the authcrypt default), `A256GCM` (on request) |
+| Signed messages | JWS `ES256K`: ECDSA secp256k1 over SHA-256 of the signing input, with the identity key in `verificationMethod[0]`. There is no Ed25519 DIDComm signature. |
+| Long-form `did:peer:4` | SHA-256 multihash of the encoded document, checked on resolution |
+
+- The X25519 key is derived from the seed (see the derivation table above). Ephemeral keys, content keys and IVs come from `x25519.utils.randomSecretKey` and `@noble/hashes` `randomBytes` (TS), and `X25519PrivateKey.generate` and `os.urandom` (Py).
+- Output: messages are held by the receiving relay (`services/didcomm`) until the recipient removes them or their TTL ends (`ARCHON_DIDCOMM_MESSAGE_TTL_MS`, 7 days by default), and travel over HTTP(S) or Tor. Fetching (`/messages/fetch`) only lists them; removal is a separate signed request (`/messages/remove`). `receiveDidComm` sends it for the messages it unpacked unless called with `ack: false`, and never for Cashu token messages, which stay until `ackDidComm` names them. Messages are not replicated on the DID network. The `keyAgreement` key in the DID document is public.
+- Replacing it: the envelope `alg` and `enc` values are named per message, so a new one is added to both ports' pack and unpack functions; the key type is fixed to X25519 in `normalizeX25519PublicKey` and `resolveKeyAgreement`.
+
+### Hashes, content identifiers and other digests
+
+| Use | Algorithm | Where | Output |
+| --- | --- | --- | --- |
+| DID | `did:cid:` followed by CIDv1, codec `json` (0x0200), multihash SHA-256 of the RFC 8785 canonical create operation including its proof, base32. The prefix may come from `registration.prefix`. | TS `generateCID` (`packages/ipfs/src/utils.ts`) via `Gatekeeper.generateDID`; Rust `generate_did_from_operation`, `generate_json_cid` | Public, permanent |
+| Operation ID, `versionId`, `previd` | The same CID of the operation | As above; `ensure_event_opid` in Rust | Public, permanent |
+| Other JSON stored in IPFS (`POST /ipfs/json`) | The same CID format and hash (CIDv1, `json` codec, SHA-256), but over a different serialization: not RFC 8785. TS `Gatekeeper.addJSON` passes no `canonical` option, so `encodeJSON` uses the `json` codec's own encoding, which keeps the property order it was given; Rust `ipfs_add_json` puts `serde_json`'s serialization with `block/put`. Property order can change such a CID, unlike an operation's. | `packages/ipfs/src/kubo-client.ts`, `utils.ts`; `rust/services/gatekeeper/src/api.rs` | Public |
+| Text and binary stored in IPFS (vault items, files, images) | Kubo `add` with `cidVersion: 1` and no hash option, so Kubo's default (SHA-256) | `kubo-client.ts` | Public |
+| Mediator batches | A batch is an asset `{ batch: { version: 1, ops: [operation CIDs] } }` signed like any asset. Bitcoin and Zcash anchor its DID in an `OP_RETURN`; Ethereum and Solana anchor its DID and `batchHash` = SHA-256 of the DID string. | `services/mediators/*/src/*-mediator.ts`, `*-wallet/src/wallet-api.ts` | Public, permanent |
+| Canonicalization | RFC 8785 (JCS) | TS `canonicalize`; Py `rfc8785`; Rust `serde_json_canonicalizer`; shared vectors in `tests/gatekeeper/canonicalization-vectors.json` | — |
+| Digests stored next to ciphertext | SHA-256 of plaintext (`cipher_hash`, vault `sha256`) | See the encryption table | Public |
+| Vault member key IDs, Memepool settings alias | SHA-256 of salt and DID; SHA-256 of the user's DID (first 22 base64url characters) | `generateSaltedId`; `services/memepool/src/feeds.ts` | Public; local |
+| Hyperswarm topic | SHA-256 of the protocol name | `services/mediators/hyperswarm/src/hyperswarm-mediator.ts` | Public |
+| Bitcoin block parsing | Double SHA-256 to compute transaction IDs | `services/mediators/satoshi/src/satoshi-mediator.ts` | — |
+| Proof of work | SHA-256 of the canonical object with leading zero bits (`addProofOfWork`, `checkProofOfWork`). No caller outside tests. | `packages/cipher/src/cipher-base.ts` | — |
+
+Replacing the hash: CIDs name their hash in the multihash, but both Gatekeepers compute a DID and every operation ID with SHA-256 only and compare against it, and the proof construction fixes SHA-256.
+
+### The wallet at rest
+
+- The mnemonic: PBKDF2-HMAC-SHA512 and AES-256-GCM, as described under [Mnemonic at rest](#mnemonic-at-rest) (`packages/cipher/src/passphrase.ts`; `encrypt_with_passphrase` in `crypto.py`).
+- The rest of the wallet (identities, aliases, imported `nsec`s, LNbits keys, Cashu proofs and counters): encrypted with the JWE construction above to the public key of the BIP32 master node `m` (`encryptWalletForStorage`, `decryptWalletFromStorage`; Py `encrypt_wallet_for_storage`, `decrypt_wallet`).
+- The storage backends (`packages/keymaster/src/db/`: JSON file, Redis, SQLite, MongoDB, browser `localStorage`, `chrome.storage.local`) add no encryption.
+- Wallet and identity backups are the same wallet data encrypted to the same master key, but published as asset DIDs (above), so they are public and permanent. The key they are encrypted to is always the master node's; the identity that controls the asset differs: the seed-bank DID (an agent whose key is the master node's key) for a wallet backup, and the identity itself for an identity backup.
+
+### Wallet apps
+
+The web and mobile wallet (`apps/react-wallet`, which stores the wallet with `WalletWeb` in `localStorage`) and the browser extension (`apps/browser-extension`, `WalletChrome` in `chrome.storage.local`) use the Keymaster and `@didcid/cipher` as above and add no cryptography of their own. The extension keeps the passphrase in plaintext in `chrome.storage.session`; the web wallet keeps it in a module variable (`apps/react-wallet/src/utils/sessionPassphrase.ts`). The standalone clients under `apps/` are the same.
+
+### Cashu
+
+`packages/keymaster/src/cashu.ts` uses `@cashu/cashu-ts`; `python/keymaster/src/keymaster/cashu.py` and `cashu_crypto.py` implement the same operations with `coincurve` and `bip-utils`. Both run `tests/fixtures/cashu-*-vectors.json`.
+
+| Part | Algorithm |
+| --- | --- |
+| Blind signatures (NUT-00) | Blind Diffie-Hellman key exchange on secp256k1; `hash_to_curve` is SHA-256 with domain `Secp256k1_HashToCurve_Cashu_` and a counter |
+| DLEQ proofs (NUT-12) | Verified on tokens received (`hasValidDleq`; `verify_dleq`) |
+| Deterministic secrets (NUT-13) | From the BIP39 seed: HMAC-SHA-256 with domain `Cashu_KDF_HMAC_SHA256` for keysets whose IDs use that scheme, otherwise BIP32 `m/129372'/0'/{keyset}'/{counter}'` |
+| Locked tokens (NUT-11 P2PK) | Locked to the recipient DID's `verificationMethod[0]` key (compressed secp256k1), with the sender's identity key as the refund key; spent with a BIP340 Schnorr witness over SHA-256 of the secret |
+| Mint quote signatures (NUT-20) | A random secp256k1 key per quote, stored in the wallet; BIP340 Schnorr over SHA-256 of the quote and outputs |
+
+Proofs and keys are local to the wallet. The mints' keys and signature scheme are the mints'. Drawbridge's Cashu payments (`services/drawbridge/server/src/cashu-payment.ts`) redeem through the node's Keymaster and add no cryptography.
+
+### Lightning
+
+Archon holds no Lightning node key. Core Lightning holds its own node key; the Lightning mediator reaches its REST API with a rune over HTTPS with certificate verification turned off (`rejectUnauthorized: false` in `services/mediators/lightning/src/lightning.ts`). LNbits `invoiceKey` and `adminKey` are API keys issued by LNbits and stored in the wallet. Payment hashes are SHA-256 of the preimage, checked by Drawbridge (below).
+
+### Service secrets and sessions
+
+Each service holds some secrets that never leave the server and hands out credentials to its clients. Most of these credentials are bearer values: whoever holds one can use it until it expires or the server forgets it. Poppy's access tokens are the exception: they are bound to a DPoP key, so the token alone is not enough.
+
+| Use | Algorithm | Held by the server | Given to clients | Where |
+| --- | --- | --- | --- | --- |
+| Admin API key (`X-Archon-Admin-Key`) | Shared secret, compared in constant time | The configured key | The Keymaster's `POST /login` returns it to any caller that sends the Keymaster passphrase. Py compares the passphrase in constant time; TS with `!==`. | `v1-admin.ts` (Gatekeeper, Drawbridge), `keymaster-admin.ts`, `keymaster-public-router.ts`, Herald `oauth/index.ts`, wallet mediators, `lightning-mediator.ts`; Py `_secret_matches` and `login` in `keymaster_service/app.py`; Rust `check_admin_key` |
+| Drawbridge L402 | Macaroons with first-party caveats: HMAC-SHA-256 chain (`macaroons.js`); the preimage must hash with SHA-256 to the `payment_hash` caveat, compared in constant time | Root secret `ARCHON_DRAWBRIDGE_MACAROON_SECRET` (at least 32 characters) | Macaroons with random 16-byte IDs, in the `WWW-Authenticate` challenge | `services/drawbridge/server/src/macaroon.ts`, `middleware/l402-auth.ts` |
+| Herald OpenID Connect | ID tokens signed ES256 (ECDSA P-256, SHA-256) with `jose`; PKCE `S256` only | The ES256 private key, generated at first start and persisted as a JWK file; `ARCHON_HERALD_SESSION_SECRET`, which signs session cookies (`express-session`) | From `/oauth/token`: signed ID tokens and random bearer access tokens; random authorization codes; client secrets on registration; the signed session cookie | `services/herald/server/src/oauth/index.ts`, `index.ts` |
+| Herald agent authorization (Poppy) | Client authentication at the token endpoint: client assertion JWTs (RFC 7523) signed by a key from the agent's `jwks_uri`, ES256, PS384 or RS256 (`assertions.ts`). Access tokens are DPoP-bound: each request needs a DPoP proof JWT (ES256 or RS256) whose key's SHA-256 JWK thumbprint matches the one stored with the token, whose `ath` is SHA-256 of the token, and whose `jti` is single-use (`dpop.ts`, `api.ts`). Requests also carry a Poppy-Session JWT, verified in two steps (`session-header.ts`): a delegation JWT (`poppy-delegation+jwt`, ES256 or PS384) signed by a key from the agent's `jwks_uri` vouches for a delegated key, and the Session JWT (`poppy-session+jwt`, ES256 only) is signed by that delegated key and names it by its SHA-256 thumbprint. Browser sign-in uses PKCE `S256`. | SHA-256 hashes of every secret it issues (access and refresh tokens, authorization and device codes, the browser sign-in secret and CSRF value), never the secrets themselves | Random secrets: DPoP-bound access tokens (`pat_`), refresh tokens (`prt_`), device codes (`pdc_`) and user codes; a browser sign-in cookie and CSRF value | `services/herald/server/src/poppy/` |
+| Memepool sessions | Random 32-byte tokens | The tokens, in memory | The token as a cookie | `services/memepool/src/api.ts` |
+| Node-runner | scrypt (N = 2¹⁵, r = 8, p = 1, 32 bytes, 16-byte salt) for the admin password; HMAC-SHA-256 with a per-process random key to fingerprint a reviewed `.env` | The password hash; the HMAC key | Random 32-byte session tokens (as a cookie); the `.env` fingerprint, which the client returns when it applies the change | `services/node-runner/server/src/auth.ts`, `node-config.ts`, `app.ts` |
+
+### Chains
+
+Archon anchors on chains whose signature schemes it does not control. The wallet services derive keys from the node mnemonic (see the derivation table) and sign locally.
+
+| Chain | Transaction signatures | Where Archon signs |
+| --- | --- | --- |
+| Bitcoin | ECDSA secp256k1, P2WPKH | `satoshi-wallet`: Bitcoin Core (watch-only) or Alchemy builds the transaction; `bitcoinjs-lib` signs each input (`btc-wallet.ts`, `alchemy-wallet.ts`) |
+| Zcash | ECDSA secp256k1, transparent P2PKH, `SIGHASH_ALL` | `zcash-wallet` with `@bitgo/utxo-lib` (`zcash-wallet.ts`); Zebra holds no keys |
+| Ethereum | ECDSA secp256k1 (`ethers` `Wallet`) | `ethereum-wallet` |
+| Solana | Ed25519 (`@solana/web3.js`) | `solana-wallet`. The registry marker signer is an Ed25519 key whose seed is SHA-256 of public strings (`archon-solana-registry-signer-v1`, the chain name and the Memo program ID), so anyone can compute its private key; it marks memos for discovery and authenticates nothing (`solana-wallet/src/wallet-api.ts`, `solana/src/config.ts`) |
+| Filecoin | secp256k1 key with an Ethereum-style address (Keccak-256); signing is done by `filecoin-pin` | `filecoin-wallet` |
+
+An anchor fixes the order and time of the operations in a batch. It does not replace their own signatures.
+
+### Transport
+
+| Link | Protection | Where |
+| --- | --- | --- |
+| Hyperswarm, between mediators | Noise `XX` handshake with Ed25519 keys (`Noise_XX_Ed25519_ChaChaPoly_BLAKE2b`), then libsodium secretstream (XChaCha20-Poly1305), from `@hyperswarm/secret-stream`. The key pair is generated by Hyperswarm, not stored, and authenticates a connection, not a node identity. Operations are verified on import regardless of the peer. | `services/mediators/hyperswarm` |
+| Tor onion services (Drawbridge, CLN) and egress | Keys generated and held by the `tor` daemon in `data/tor-drawbridge` and the CLN data directory; no onion-service version is configured, so Tor's default applies. Not derived from the mnemonic. | `docker/tor/services.sh`, `docker/compose/drawbridge.yml` |
+| TLS in front of a node | No Archon service terminates TLS; they serve plain HTTP. Operators put a reverse proxy in front (`docs/nginx-proxy.conf.example`, the Caddy setup in `deploy/claude-skill/archon-noderunner`, Herald's `services/herald/nginx/`). | — |
+| Outbound HTTPS | Node's and the Python and Rust HTTP clients' TLS with default certificate verification, except the CLN REST call above | `@didcid/common/net`, `httpx`, `reqwest` (rustls) |
+| IPFS | Kubo's own libp2p transport security; Archon does not configure it | — |
+
+### Formal proofs
+
+The Lean models under `proofs/agent-convergence` treat signature validity as an oracle (`validBy` in `AgentAuthorization.lean`) and prove nothing about any algorithm.
+
+### What is public and permanent
+
+Once created on any registry other than `local`, these are replicated by every node and cannot be re-protected:
+
+- Every operation and its proof: the secp256k1 public key, the signed bytes and the signature, under both proof labels.
+- Every public key in a DID document's history: secp256k1 identity keys, X25519 `keyAgreement` keys and Ed25519 assertion keys.
+- Everything encrypted to an identity and stored as DID data or IPFS content: encrypted messages, issued credentials, challenge responses and presentations, vaults and their items, dmail, poll ballots, Memepool private feeds and settings, and wallet and identity backups. Each is ECDH-ES on secp256k1 with AES-256-GCM, and anyone holding a copy can decrypt it if that key agreement is broken.
+- SHA-256 digests of plaintext stored beside ciphertext (`cipher_hash`, vault `sha256`).
+- Whatever the registry, including `local`: vault item ciphertext added to IPFS by either Keymaster, and every create and update operation accepted by the TS Gatekeeper, which it adds to IPFS. These can be fetched by CID from the node's IPFS daemon.
+- Credentials, files and Memeplex objects published in the clear, and their proofs.
+- Mediator batches and their chain anchors, under each chain's own signature scheme.
+
+### What depends on one algorithm
+
+These places assume one algorithm and have no way to name another:
+
+- **Agent keys.** An agent create operation's `publicJwk` must be a secp256k1 JWK (`isWellFormedSecp256k1Jwk` in `gatekeeper.ts`; `public_jwk_to_sec1_bytes` in Rust), and both Gatekeepers resolve it as `EcdsaSecp256k1VerificationKey2019`.
+- **Operation proofs.** Both Gatekeepers accept exactly two proof labels, both secp256k1 (`isOperationProofType`, `is_operation_proof_type`). The named verification method must carry a secp256k1 `publicKeyJwk`; a method with any other key fails or is refused (`operationKey`, `operation_key`). `proofValue` must be 64 bytes with scalars below the secp256k1 order (`proofSignatureHex`). Both Keymasters sign operations only with BIP32 secp256k1 keys (`fetchKeyPair`), and key rotation derives the next secp256k1 key.
+- **Encryption to an identity.** The recipient key is always `verificationMethod[0]`, which must be a secp256k1 JWK (`getPublicKeyJwk`). The JWE header's ephemeral key is always secp256k1, and TS decryption accepts only `ECDH-ES` with `A256GCM`. Vault keys (`generateRandomJwk`) and the wallet's own encryption key (the BIP32 master node) are secp256k1.
+- **DIDComm.** Key agreement accepts only X25519 (or Ed25519 converted to it); signed messages and relay mailbox access use only ES256K with `verificationMethod[0]`.
+- **Cashu and Nostr.** P2PK locks name the recipient's `verificationMethod[0]` key as compressed secp256k1; Nostr keys are the secp256k1 identity key.
+- **Types.** `EcdsaJwkPublic` in `packages/clients/src/gatekeeper-types.ts` fixes `crv: 'secp256k1'`, and `OkpJwkPublic` fixes `crv: 'X25519'`.
+- **Hashes.** DIDs, operation IDs and both proof constructions use SHA-256 only (`generateCID`, `generate_json_cid`, `operationSigningBytes`, `operation_message_hash`).
+- **Schemas.** No schema under `share/schema` names a key type or algorithm; the restrictions above are in code.
+
+Credential proofs are the one place with a choice: a proof names its suite, and the Keymasters verify secp256k1 and Ed25519 suites side by side.

@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
-import { ApiError, createApi, FeedChanged, FeedConflict } from '../api';
-import type { Api, Coauthor, FeedDocument, Label, Me, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
+import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
+import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, FeedDocument, Label, Me, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 
 const ALICE = 'did:cid:bagaaieraalicealicealicealicealicealicealicealicealicealice';
@@ -36,6 +36,17 @@ const toOpen = () => waitFor(() => {
 const choose = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
     await user.click(await screen.findByRole('button', { name: 'More' }));
     await user.click(screen.getByRole('menuitem', { name }));
+};
+// Signs out from the settings page, which is where Sign out is.
+// Opens the settings page from the header, and gives its section on the user's grant.
+const grantShown = async () => {
+    await userEvent.setup().click(await screen.findByRole('link', { name: 'Settings' }));
+
+    return screen.findByRole('region', { name: 'Your grant' });
+};
+const signOutFrom = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('link', { name: 'Settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign out' }));
 };
 // What the post that is open offers under its More button.
 const offered = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -154,8 +165,48 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         unavailable: {} as Record<string, string[]>,
         // The feeds the user published, in order, each with the lists it was published with.
         publishes: [] as { feed: string; did: string }[],
+        // The user's preferences at the service.
+        preferences: {} as Preferences,
+        // What the admin routes answer.
+        adminStatus: {
+            did: 'did:cid:bagaaieraservice', registries: ['BTC:mainnet'], version: { version: '0.16.0', commit: 'abcdef0' }, indexer: 'ready', failures: [],
+        } as AdminStatus,
+        adminSettings: { feed: '', featured: [], labellers: [], blocklists: [], publicURL: '', walletURL: '' } as AdminSettings,
+        adminUse: { vaults: 0, uploads: { stored: 0, users: 0, atLimit: 0, perUser: 30 }, wallet: { bytes: 2048, aliases: 0 } } as AdminUse,
+        sessions: [] as AdminSession[],
+        blocklists: { site: null, others: [] } as AdminBlocklists,
     };
     const api: Api = {
+        admin: {
+            status: vi.fn(async () => state.adminStatus),
+            settings: vi.fn(async () => state.adminSettings),
+            use: vi.fn(async () => state.adminUse),
+            sessions: vi.fn(async () => state.sessions),
+            endSession: vi.fn(async (id: string) => {
+                const ended = state.sessions.find(each => each.id === id);
+
+                state.sessions = state.sessions.filter(each => each.id !== id);
+
+                return { self: Boolean(ended?.current) };
+            }),
+            blocklists: vi.fn(async () => state.blocklists),
+            createBlocklist: vi.fn(async () => {
+                state.blocklists = { ...state.blocklists, site: { did: 'did:cid:bagaaierasitelist', applied: false, members: [] } };
+
+                return { did: 'did:cid:bagaaierasitelist', applied: false };
+            }),
+            // An identity is one the service has heard of; anything else is an asset.
+            block: vi.fn(async (did: string) => {
+                const site = state.blocklists.site!;
+
+                state.blocklists = { ...state.blocklists, site: { ...site, members: [...site.members, { did, kind: state.people[did] ? 'agent' : 'asset' }] } };
+            }),
+            unblock: vi.fn(async (did: string) => {
+                const site = state.blocklists.site!;
+
+                state.blocklists = { ...state.blocklists, site: { ...site, members: site.members.filter(each => each.did !== did) } };
+            }),
+        },
         me: vi.fn(async () => state.me),
         challenge: vi.fn(async () => ({ challenge: 'did:cid:challenge', link: 'archon://auth?challenge=did%3Acid%3Achallenge' })),
         login: vi.fn(async () => ({ waiting: true as const })),
@@ -288,6 +339,29 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             const all = state.feedObjects.filter(each => each.memeplex?.author === author);
 
             return { total: all.length, publications: all.slice(offset, offset + PAGE) };
+        }),
+        preferences: vi.fn(async () => state.preferences),
+        // The service merges the keys it is sent, and removes a key sent as null.
+        setPreferences: vi.fn(async (changes: Preferences) => {
+            state.preferences = Object.fromEntries([
+                ...Object.entries(state.preferences).filter(([key]) => !(key in changes)),
+                ...Object.entries(changes).filter(([, value]) => value !== null),
+            ]);
+
+            return state.preferences;
+        }),
+        // Refused while a feed is published; otherwise everything kept is gone and the user is signed out.
+        removeSettings: vi.fn(async () => {
+            const published = state.feeds.flatMap(each => (each.feed?.published ? [{ did: each.did, published: each.feed.published }] : []));
+
+            if (published.length > 0) {
+                throw new StillPublished(published);
+            }
+            state.feeds = [];
+            state.current = null;
+            state.seen = { notifications: { seen: [] }, timeline: { seen: [] } };
+            state.preferences = {};
+            state.me = undefined;
         }),
         seen: vi.fn(async () => state.seen),
         addSeen: vi.fn(async (added: Partial<SeenState>) => {
@@ -929,10 +1003,10 @@ describe('reading and publishing', () => {
         vi.mocked(api.logout).mockRejectedValue(new ApiError(502, 'the service could not answer'));
         render(<App api={api} />);
 
-        await userEvent.setup().click(await screen.findByRole('button', { name: 'Sign out' }));
+        await signOutFrom(userEvent.setup());
 
         expect((await screen.findByRole('alert')).textContent).toMatch(/still signed in/);
-        expect(screen.getByRole('heading', { name: /Timeline/ })).toBeTruthy();
+        expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
     });
 
     it('stays signed out when an answer about who was signed in arrives afterwards', async () => {
@@ -945,7 +1019,7 @@ describe('reading and publishing', () => {
         let late!: (me: Me) => void;
         vi.mocked(api.me).mockReturnValue(new Promise(answer => { late = answer; }));
         await user.click(screen.getByRole('button', { name: 'Check again' }));
-        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        await signOutFrom(user);
         await screen.findByRole('button', { name: 'Sign in with your wallet' });
 
         late(granted);
@@ -964,7 +1038,7 @@ describe('reading and publishing', () => {
         await user.click(screen.getByRole('button', { name: 'Publish' }));
         expect(await screen.findByTitle('Waiting to be anchored')).toBeTruthy();
 
-        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        await signOutFrom(user);
         await screen.findByRole('button', { name: 'Sign in with your wallet' });
         vi.mocked(api.login).mockImplementation(async () => { state.me = { did: BOB, grant: 'did:cid:g2', registry: 'BTC:mainnet' }; return { did: BOB }; });
         await user.click(screen.getByRole('button', { name: 'Sign in with your wallet' }));
@@ -972,6 +1046,9 @@ describe('reading and publishing', () => {
         await user.type(screen.getByLabelText('Response'), 'did:cid:response');
         await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
+        // Signed in again at the settings page, where the last reader signed out.
+        await screen.findByRole('heading', { name: 'Settings' });
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
         await screen.findByRole('heading', { name: /Timeline/ });
         expect(screen.queryByText('Alice\'s draft.')).toBeNull();
     });
@@ -1006,7 +1083,7 @@ describe('reading and publishing', () => {
         await user.click(screen.getByRole('button', { name: 'Check again' }));
 
         expect((await screen.findByRole('alert')).textContent).toBe('the service could not answer');
-        expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
+        expect(screen.getByRole('link', { name: 'Settings' })).toBeTruthy();
     });
 
     it('does not show the next reader a post of the last one\'s that was accepted after they signed out', async () => {
@@ -1018,7 +1095,7 @@ describe('reading and publishing', () => {
 
         await user.type(await screen.findByLabelText('Post'), 'Alice\'s words.');
         await user.click(screen.getByRole('button', { name: 'Publish' }));
-        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        await signOutFrom(user);
         await screen.findByRole('button', { name: 'Sign in with your wallet' });
 
         state.me = { did: BOB, grant: 'did:cid:g2', registry: 'BTC:mainnet' };
@@ -1027,6 +1104,8 @@ describe('reading and publishing', () => {
         await user.click(await screen.findByText('My wallet gave me a response to paste'));
         await user.type(screen.getByLabelText('Response'), 'did:cid:response');
         await user.click(screen.getByRole('button', { name: 'Sign in' }));
+        await screen.findByRole('heading', { name: 'Settings' });
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
         await screen.findByRole('heading', { name: /Timeline/ });
 
         accepted('did:cid:late');
@@ -1079,7 +1158,7 @@ describe('reading and publishing', () => {
         await user.type(screen.getByLabelText('Response'), 'did:cid:response');
         await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
-        expect(await screen.findByRole('button', { name: 'Sign out' })).toBeTruthy();
+        expect(await screen.findByRole('link', { name: 'Settings' })).toBeTruthy();
         expect((await screen.findAllByRole('alert'))[0].textContent).toBe('the service could not answer');
     });
 
@@ -1104,14 +1183,18 @@ describe('reading and publishing', () => {
         expect(await screen.findByLabelText('Post')).toBeTruthy();
     });
 
-    it('shows the reader the grant it publishes under: what it allows, its registry and when it expires', async () => {
+    it('shows the reader the grant it publishes under on the settings page: what it allows, its registry and when it expires', async () => {
         const { api } = services({ me: { ...granted, held: [{ did: 'did:cid:grant', registry: 'BTC:mainnet' }] } });
         render(<App api={api} />);
 
-        const shown = (await screen.findByText(/^Publishing on BTC:mainnet/)).closest('details') as HTMLElement;
+        // Nothing about the grant is shown outside the settings page.
+        await screen.findByRole('heading', { name: /Timeline/ });
+        expect(screen.queryByText(/Publishing on/)).toBeNull();
 
-        // Put away until looked at, with nothing said of an expiry there is none of.
-        expect((shown as HTMLDetailsElement).open).toBe(false);
+        const shown = await grantShown();
+
+        // Nothing is said of an expiry there is none of.
+        expect(within(shown).getByText(/^Publishing on BTC:mainnet/)).toBeTruthy();
         expect(within(shown).queryByRole('status')).toBeNull();
         expect([...shown.querySelectorAll('li')].map(each => each.textContent)).toStrictEqual([
             'Post, boost, and write articles and papers', 'Reply and review', 'Rate', 'Tag and like', 'Publish feeds',
@@ -1133,7 +1216,7 @@ describe('reading and publishing', () => {
         ] } });
         render(<App api={api} />);
 
-        const shown = (await screen.findByText(/^Publishing on BTC:mainnet/)).closest('details') as HTMLElement;
+        const shown = await grantShown();
 
         expect(within(shown).getByText(/^No longer allows/).textContent).toBe('No longer allows: Reply and review, Tag and like');
     });
@@ -1142,7 +1225,7 @@ describe('reading and publishing', () => {
         const { api } = services({ me: { ...granted, actions: ['memeplex:post'], held: [{ did: 'did:cid:grant', registry: 'BTC:mainnet', actions: ['memeplex:post'] }] } });
         render(<App api={api} />);
 
-        const shown = (await screen.findByText(/^Publishing on BTC:mainnet/)).closest('details') as HTMLElement;
+        const shown = await grantShown();
 
         expect(within(shown).queryByText(/No longer allows/)).toBeNull();
     });
@@ -1158,7 +1241,9 @@ describe('reading and publishing', () => {
         } });
         render(<App api={api} />);
 
-        const shown = (await screen.findByText(/^Publishing on BTC:mainnet and ETH:mainnet/)).closest('details') as HTMLElement;
+        const shown = await grantShown();
+
+        expect(within(shown).getByText(/^Publishing on BTC:mainnet and ETH:mainnet/)).toBeTruthy();
         const [first, second] = ['Grant 1', 'Grant 2'].map(name => within(shown).getByRole('region', { name, hidden: true }));
         const said = (of: HTMLElement, term: string) => [...of.querySelectorAll('dt')].find(each => each.textContent === term)?.nextElementSibling?.textContent;
 
@@ -1171,8 +1256,7 @@ describe('reading and publishing', () => {
         expect([...second.querySelectorAll('li')].map(each => each.textContent)).toStrictEqual(['Rate']);
         expect(said(second, 'Registry')).toMatch(/^ETH:mainnet/);
         expect(said(second, 'Expires')).toMatch(/Change it in your wallet/);
-        // The one that ends soon is said without the panel being opened.
-        expect(within(shown).getByRole('status', { hidden: true }).textContent).toBe('A grant expires soon');
+        expect(within(shown).getByRole('status').textContent).toBe('A grant expires soon');
         // Replying and tagging are in neither, however many actions there are.
         expect(within(shown).getByText('What your grants do not allow is not offered here.')).toBeTruthy();
         expect(within(shown).getByText(/by 2 grants/)).toBeTruthy();
@@ -1183,13 +1267,13 @@ describe('reading and publishing', () => {
         const { api, state } = services({ me: { ...granted, held: [{ did: 'did:cid:grant', registry: 'BTC:mainnet', expiresAt: ended }] } });
         render(<App api={api} />);
 
-        const shown = (await screen.findByText(/^Publishing on BTC:mainnet/)).closest('details') as HTMLElement;
+        const shown = await grantShown();
 
         expect(within(shown).getByRole('status', { hidden: true }).textContent).toBe('A grant has expired');
         expect(within(shown).getByText(/It has expired, and nothing more is published under it/)).toBeTruthy();
 
-        // The panel listens for the reader coming back from an effect, which
-        // runs after the panel is drawn.
+        // The page listens for the reader coming back from an effect, which
+        // runs after the page is drawn.
         await act(async () => {});
 
         // Narrowed in the wallet while the page was out of sight.
@@ -1209,9 +1293,10 @@ describe('reading and publishing', () => {
         try {
             const week = 7 * 24 * 60 * 60 * 1000;
             const { api } = services({ me: { ...granted, held: [{ did: 'did:cid:grant', registry: 'BTC:mainnet', expiresAt: new Date(Date.now() + week + 60_000).toISOString() }] } });
+            window.history.replaceState(null, '', pathOf({ settings: true }));
             render(<App api={api} />);
 
-            const shown = await vi.waitFor(() => screen.getByText(/^Publishing on BTC:mainnet/).closest('details') as HTMLElement);
+            const shown = await vi.waitFor(() => screen.getByRole('region', { name: 'Your grant' }));
             const asked = vi.mocked(api.me).mock.calls.length;
 
             expect(within(shown).queryByRole('status', { hidden: true })).toBeNull();
@@ -1219,6 +1304,30 @@ describe('reading and publishing', () => {
 
             expect(vi.mocked(api.me).mock.calls.length).toBe(asked + 1);
             expect(within(shown).getByRole('status', { hidden: true }).textContent).toBe('A grant expires soon');
+        }
+        finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('asks for the grants anew at the end of a grant that was made long after the page was opened', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            const { api } = services({ me: { did: ALICE, link: 'archon://auth?grant=did:cid:request' } });
+            render(<App api={api} />);
+
+            const approved = await vi.waitFor(() => screen.getByRole('button', { name: 'I have approved it' }));
+
+            // An hour later the reader approves a grant that lasts ten minutes.
+            await act(async () => { await vi.advanceTimersByTimeAsync(60 * 60_000); });
+            vi.mocked(api.me).mockResolvedValue({ ...granted, held: [{ did: 'did:cid:grant', registry: 'BTC:mainnet', expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() }] });
+            await act(async () => { fireEvent.click(approved); });
+            await vi.waitFor(() => expect(screen.getByLabelText('Post')).toBeTruthy());
+
+            const asked = vi.mocked(api.me).mock.calls.length;
+
+            await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000 + 1000); });
+            expect(vi.mocked(api.me).mock.calls.length).toBeGreaterThan(asked);
         }
         finally {
             vi.useRealTimers();
@@ -1245,7 +1354,7 @@ describe('reading and publishing', () => {
         const { api } = services({ me: granted });
         render(<App api={api} />);
 
-        await userEvent.setup().click(await screen.findByRole('button', { name: 'Sign out' }));
+        await signOutFrom(userEvent.setup());
 
         expect(api.logout).toHaveBeenCalled();
         expect(await screen.findByRole('button', { name: 'Sign in with your wallet' })).toBeTruthy();
@@ -3546,7 +3655,7 @@ describe('what the reader published that waits to be anchored', () => {
         // Another reader signs in on this browser.
         state.me = { did: BOB, grant: 'did:cid:bobs', registry: 'BTC:mainnet' };
         render(<App api={api} />);
-        await screen.findByRole('button', { name: 'Sign out' });
+        await screen.findByRole('link', { name: 'Settings' });
         await screen.findByRole('heading', { name: /Timeline/ });
         expect(screen.queryByText('Kept across a reload.')).toBeNull();
     });
@@ -4737,7 +4846,7 @@ describe('adding an image to what is written', () => {
         view.unmount();
 
         render(<App api={services({ me: { did: ALICE, link: 'archon://auth?grant=x' } }).api} />);
-        await screen.findByRole('button', { name: 'Sign out' });
+        await screen.findByRole('link', { name: 'Settings' });
         expect(screen.queryByRole('button', { name: 'Add image' })).toBeNull();
     });
 });
@@ -5920,9 +6029,11 @@ describe('the earlier versions of a post', () => {
     const seen = (text: string | RegExp) => screen.queryAllByText(text).filter(each => !each.closest('[hidden]'));
     const labelled = (label: string) => screen.queryAllByLabelText(label).filter(each => !each.closest('[hidden]'));
 
-    async function opened() {
+    async function opened(preferences: Preferences = {}) {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const services_ = services({ me: granted, timeline: [edited()] });
+
+        services_.state.preferences = preferences;
 
         services_.state.known['did:cid:1'] = edited();
         services_.state.revisions['did:cid:1 v1'] = then('As it was first.', 0);
@@ -5964,6 +6075,30 @@ describe('the earlier versions of a post', () => {
         expect(first.boosts.map(each => each.did)).toStrictEqual(['did:cid:b1']);
         expect(first.tags).toStrictEqual([{ tag: 'a', authors: [ALICE], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'g', version: 'v1' }] }]);
         expect(responsesAt(all, 'v2')).toStrictEqual({ boosts: [], tags: [] });
+    });
+
+    it('open with only the responses to the latest version where the user prefers it, and an earlier version still opens with only its own', async () => {
+        const { user } = await opened({ onlyThisVersion: true });
+        const only = () => screen.getByLabelText('Only responses to this version') as HTMLInputElement;
+
+        expect(only().checked).toBe(true);
+        expect(await screen.findByText(/^1 boost$/)).toBeTruthy();
+        expect(seen('To the latest.')).toHaveLength(1);
+        expect(seen('To the first.')).toHaveLength(0);
+
+        // The user can still show everything.
+        await user.click(only());
+        expect(only().checked).toBe(false);
+        expect(seen('To the first.')).toHaveLength(1);
+
+        await user.selectOptions(screen.getByLabelText('Version'), 'v1');
+        expect(await screen.findByText('As it was first.')).toBeTruthy();
+        expect(only().checked).toBe(true);
+        expect(seen('To the latest.')).toHaveLength(0);
+
+        await user.click(screen.getByRole('button', { name: 'Latest version' }));
+        expect(await screen.findByText('As it is.')).toBeTruthy();
+        expect(only().checked).toBe(true);
     });
 
     it('are offered for a post that was edited, each that was published and none that was not', async () => {
@@ -6341,7 +6476,7 @@ describe('editing', () => {
         const user = userEvent.setup();
 
         // A reply is found among the reader's own replies, and not in the timeline.
-        await screen.findByRole('button', { name: 'Sign out' });
+        await screen.findByRole('link', { name: 'Settings' });
         await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
         await user.click(await screen.findByRole('tab', { name: 'Replies' }));
         await user.click((await screen.findByText('A reply.')).closest('article')!);
@@ -6983,6 +7118,11 @@ describe('the address of what is shown', () => {
         expect(pathOf({ wallet: true })).toBe('/wallet');
         expect(at('/notifications')).toStrictEqual({ notifications: true });
         expect(pathOf({ notifications: true })).toBe('/notifications');
+        expect(at('/admin')).toStrictEqual({ admin: true });
+        expect(pathOf({ admin: true })).toBe('/admin');
+        for (const path of ['/admin/', '/admin/more']) {
+            expect([path, at(path)]).toStrictEqual([path, null]);
+        }
         expect(at(`/feeds/${BOB}`)).toStrictEqual({ feed: BOB });
         expect(pathOf({ feed: BOB })).toBe(`/feeds/${BOB}`);
         for (const path of ['/feeds', '/feeds/', '/feeds/not-a-did', `/feeds/${BOB}/`, `/feeds/${BOB}/more`]) {
@@ -7256,7 +7396,7 @@ describe('a visitor, who has not signed in', () => {
         expect(api.thread).toHaveBeenCalledWith('did:cid:2');
         // Nobody is signed in, and nothing is asked that needs someone to be.
         expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
-        expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+        expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
         expect(screen.queryByRole('heading', { name: /Let Memepool publish for you/ })).toBeNull();
         for (const name of ['Boost', 'Reply', 'Edit', 'Add image', 'Withdraw', 'Follow']) {
             expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
@@ -7395,7 +7535,7 @@ describe('a visitor, who has not signed in', () => {
         await user.click(await screen.findByRole('button', { name: 'Sign in with your wallet' }));
         await user.click(await screen.findByRole('button', { name: 'This is me' }));
 
-        expect(await screen.findByRole('button', { name: 'Sign out' })).toBeTruthy();
+        expect(await screen.findByRole('link', { name: 'Settings' })).toBeTruthy();
         expect(await screen.findByText('From Bob.')).toBeTruthy();
         expect(window.location.pathname).toBe('/p/did:cid:2');
         expect(await screen.findByLabelText('Reply')).toBeTruthy();
@@ -7463,7 +7603,7 @@ describe('a visitor, who has not signed in', () => {
         expect(screen.queryByText('Loading…')).toBeNull();
     });
 
-    it('is a visitor once more after signing out, at what was being read', async () => {
+    it('is a visitor once more after signing out, and reads what was being read on going back to it', async () => {
         const { api, state } = services({ me: granted, timeline: both() });
         state.known['did:cid:2'] = post('did:cid:2', BOB, 'From Bob.');
         at('p/did:cid:2');
@@ -7471,10 +7611,17 @@ describe('a visitor, who has not signed in', () => {
         const user = userEvent.setup();
 
         await screen.findByLabelText('Reply');
-        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        await signOutFrom(user);
 
-        expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
+        // The settings page needs a user, so a visitor there is asked to sign in.
+        expect(await screen.findByRole('button', { name: 'Sign in with your wallet' })).toBeTruthy();
+        expect(window.location.pathname).toBe('/settings');
+
+        window.history.pushState(null, '', '/p/did:cid:2');
+        fireEvent(window, new PopStateEvent('popstate'));
+
         expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
         expect(screen.queryByLabelText('Reply')).toBeNull();
     });
 });
@@ -8628,8 +8775,8 @@ describe('notifications', () => {
         await waitFor(() => expect(notices()).toHaveLength(1));
         await user.click(notices()[0].querySelector('.identity.visit')!);
         await waitFor(() => expect(window.location.pathname).toBe(`/a/${BOB}`));
-        await user.click(screen.getByRole('button', { name: 'Sign out' }));
-        await screen.findByRole('button', { name: 'Sign in' });
+        await signOutFrom(user);
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
 
         window.history.pushState(null, '', '/notifications');
         fireEvent(window, new PopStateEvent('popstate'));
@@ -8728,6 +8875,28 @@ describe('notifications', () => {
         expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeTruthy();
         await waitFor(() => expect(notices()).toHaveLength(1));
         expect(window.location.pathname).toBe('/notifications');
+    });
+
+    it('leaves a kind the user switched off out of the unread count, and still lists it on the notifications page', async () => {
+        const made = setup([reply('did:cid:r1', BOB, 4), like('did:cid:l1', BOB, 3), like('did:cid:l2', CAROL, 2)]);
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (2)'));
+        await user.click(screen.getByRole('link', { name: 'Settings' }));
+
+        const kinds = await screen.findByRole('group', { name: 'Count as unread' });
+
+        expect(within(kinds).getAllByRole('checkbox').every(each => (each as HTMLInputElement).checked)).toBe(true);
+        await user.click(within(kinds).getByRole('checkbox', { name: 'Likes' }));
+
+        await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications (1)'));
+        await waitFor(() => expect(made.state.preferences).toStrictEqual({ 'unread.liked': false }));
+
+        await user.click(await headerLink());
+        await waitFor(() => expect(notices()).toHaveLength(2));
+        // The likes are listed, grouped, beside the reply.
+        expect(notices().map(each => said(each).split(' ')[0])).toStrictEqual(['replied', 'liked']);
     });
 
     it('shows no count at zero, the number of unread items, and 50+ only for a full page that is all unread', async () => {
@@ -9812,7 +9981,7 @@ describe('feeds', () => {
 
         expect(await screen.findByText('From Bob.')).toBeTruthy();
         expect(api.addSeen).not.toHaveBeenCalled();
-        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        await signOutFrom(user);
 
         await screen.findByRole('button', { name: 'Sign in with your wallet' });
         expect(state.seen.timeline.seen.map(([did]) => did)).toStrictEqual(['did:cid:b1', 'did:cid:a1']);
@@ -9984,7 +10153,7 @@ describe('feeds', () => {
         await screen.findByRole('heading', { name: /^Posts/ });
         await user.click(await screen.findByRole('button', { name: 'Follow' }));
         await user.click(screen.getByRole('button', { name: 'Use their labels' }));
-        await user.click(screen.getByRole('button', { name: 'Sign out' }));
+        await signOutFrom(user);
         finish();
 
         await waitFor(() => expect(api.logout).toHaveBeenCalled());
@@ -10884,5 +11053,601 @@ describe('the feed a site names', () => {
         expect(await screen.findByText('From Alice.')).toBeTruthy();
         expect(state.feeds).toStrictEqual([{ did: 'did:cid:bagaaierafeed1', feed: homeOf([], { labellers: [CAROL] }), version: 'v1' }]);
         expect(api.published).not.toHaveBeenCalled();
+    });
+});
+
+describe('the settings page', () => {
+    const atSettings = () => window.history.replaceState(null, '', '/settings');
+    const section = (name: string) => screen.findByRole('region', { name });
+    // What each item listed in a section says, without the button beside it.
+    const items = (within_: HTMLElement) => [...within_.querySelectorAll('li')].map(each => each.textContent!.replace(/Stop showing$/, '').trim());
+
+    afterEach(() => {
+        delete document.documentElement.dataset.theme;
+    });
+
+    it('is reached from the header by a signed-in user, who signs out there, and shows each section in order', async () => {
+        const { api, state } = services({ me: granted });
+
+        state.people[ALICE] = { name: 'Alice' };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const link = await screen.findByRole('link', { name: 'Settings' });
+
+        expect(link.getAttribute('href')).toBe('/settings');
+        expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+        await user.click(link);
+
+        expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
+        expect(window.location.pathname).toBe('/settings');
+        expect([...document.querySelectorAll('.settings h3')].map(each => each.textContent)).toStrictEqual([
+            'You', 'Your grant', 'Your feeds', 'Reading', 'Notifications', 'Kept in this browser', 'Remove what this site keeps about you',
+        ]);
+
+        const you = await section('You');
+
+        expect(within(you).getByText(ALICE)).toBeTruthy();
+        expect(within(you).getByRole('button', { name: 'Copy DID' })).toBeTruthy();
+        expect(within(you).getByText(/name, picture and address .* are changed in your wallet/)).toBeTruthy();
+        await waitFor(() => expect(within(you).getByText('Alice')).toBeTruthy());
+
+        // The feed switcher, Edit feed and Notifications stay in the header.
+        expect(screen.getByLabelText(/^Feed/)).toBeTruthy();
+        expect(screen.getByRole('link', { name: 'Edit feed' })).toBeTruthy();
+        expect(screen.getByRole('link', { name: /^Notifications/ })).toBeTruthy();
+
+        await user.click(within(you).getByRole('button', { name: 'Sign out' }));
+        expect(api.logout).toHaveBeenCalled();
+        expect(await screen.findByRole('button', { name: 'Sign in with your wallet' })).toBeTruthy();
+    });
+
+    it('shows a visitor at its address what a visitor is shown at an address that needs a user', async () => {
+        const { api } = services();
+
+        atSettings();
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('button', { name: 'Sign in with your wallet' })).toBeTruthy();
+        expect(screen.queryByRole('heading', { name: 'Settings' })).toBeNull();
+        expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
+        expect(api.preferences).not.toHaveBeenCalled();
+    });
+
+    it('keeps asking a user with no grant for one, there as everywhere, and says in the grant section that there is none', async () => {
+        const { api } = services({ me: { did: ALICE, link: 'archon://auth?grant=did:cid:request' } });
+
+        atSettings();
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('button', { name: 'I have approved it' })).toBeTruthy();
+        expect(within(await section('Your grant')).getByText(/no grant in force/)).toBeTruthy();
+        expect(screen.queryByText(/Publishing on/)).toBeNull();
+    });
+
+    it('lists every feed with a link to its page, marks the current one, links a published one to its public address, and makes a new one', async () => {
+        const { api, state } = services({ me: granted });
+
+        state.feeds = [
+            { did: 'did:cid:bagaaierahome', feed: homeOf([BOB]), version: 'v0' },
+            { did: 'did:cid:bagaaieraquiet', feed: homeOf([], { title: 'Quiet', published: 'did:cid:bagaaierapublic' }), version: 'v0' },
+        ];
+        state.current = 'did:cid:bagaaierahome';
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const feeds = await section('Your feeds');
+
+        await waitFor(() => expect(within(feeds).getByRole('link', { name: 'its public address' }).getAttribute('href')).toBe('/f/did:cid:bagaaierapublic'));
+        expect(within(feeds).getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/feeds/did:cid:bagaaierahome');
+        expect(within(feeds).getByRole('link', { name: 'Home' }).closest('li')!.textContent).toMatch(/\(current\)/);
+        expect(within(feeds).getByRole('link', { name: 'Quiet' }).closest('li')!.textContent).not.toMatch(/\(current\)/);
+
+        await user.click(within(feeds).getByRole('button', { name: 'New feed' }));
+        await waitFor(() => expect(state.feeds).toHaveLength(3));
+        expect(state.feeds[2].feed?.title).toBe('New feed');
+        await waitFor(() => expect(window.location.pathname).toBe(`/feeds/${state.feeds[2].did}`));
+    });
+
+    it('applies the theme the user chooses at once, saves it, and keeps a copy that the page applies before it is painted', async () => {
+        const { api, state } = services({ me: granted });
+
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const reading = await section('Reading');
+
+        expect((within(reading).getByRole('radio', { name: 'System' }) as HTMLInputElement).checked).toBe(true);
+        await user.click(within(reading).getByRole('radio', { name: 'Dark' }));
+        expect(document.documentElement.dataset.theme).toBe('dark');
+        expect(localStorage.getItem('memepool.theme')).toBe('dark');
+        await waitFor(() => expect(state.preferences).toStrictEqual({ theme: 'dark' }));
+
+        // The script in the page's head applies the copy before anything else runs.
+        const head = readFileSync(join(process.cwd(), 'index.html'), 'utf8').match(/<script>([\s\S]*?)<\/script>/)![1];
+
+        delete document.documentElement.dataset.theme;
+        // jsdom runs no script in a page's markup, so the script is run as the browser would run it.
+        // eslint-disable-next-line no-new-func
+        new Function(head)();
+        expect(document.documentElement.dataset.theme).toBe('dark');
+
+        await user.click(within(reading).getByRole('radio', { name: 'System' }));
+        expect(document.documentElement.dataset.theme).toBeUndefined();
+        expect(localStorage.getItem('memepool.theme')).toBeNull();
+        await waitFor(() => expect(state.preferences).toStrictEqual({}));
+    });
+
+    it('applies the theme the service keeps for the user when their pages are read, and the system\'s once they sign out', async () => {
+        const { api, state } = services({ me: granted });
+
+        state.preferences = { theme: 'light', kept: 'by the service' };
+        render(<App api={api} />);
+
+        await screen.findByRole('heading', { name: /Timeline/ });
+        await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'));
+        expect(localStorage.getItem('memepool.theme')).toBe('light');
+
+        await signOutFrom(userEvent.setup());
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+        expect(document.documentElement.dataset.theme).toBeUndefined();
+        expect(localStorage.getItem('memepool.theme')).toBeNull();
+    });
+
+    it('shows each change at once and sends them one at a time, each with only the key it changes', async () => {
+        const { api, state } = services({ me: granted });
+        const merge = vi.mocked(api.setPreferences).getMockImplementation()!;
+        const sent: Preferences[] = [];
+        let answer = () => undefined as void;
+
+        vi.mocked(api.setPreferences).mockImplementation(async changes => {
+            sent.push(changes);
+            await new Promise<void>(go => { answer = go; });
+
+            return merge(changes);
+        });
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const reading = await section('Reading');
+        const responses = within(reading).getByRole('checkbox', { name: 'Open a post showing only the responses to the version shown' }) as HTMLInputElement;
+
+        expect(responses.checked).toBe(false);
+        await user.click(within(reading).getByRole('radio', { name: 'Light' }));
+        await user.click(responses);
+
+        expect((within(reading).getByRole('radio', { name: 'Light' }) as HTMLInputElement).checked).toBe(true);
+        expect(responses.checked).toBe(true);
+        await waitFor(() => expect(sent).toStrictEqual([{ theme: 'light' }]));
+
+        answer();
+        await waitFor(() => expect(sent).toStrictEqual([{ theme: 'light' }, { onlyThisVersion: true }]));
+        answer();
+        await waitFor(() => expect(state.preferences).toStrictEqual({ theme: 'light', onlyThisVersion: true }));
+        expect(responses.checked).toBe(true);
+    });
+
+    it('undoes a change the service did not save, and says so', async () => {
+        const { api } = services({ me: granted });
+
+        vi.mocked(api.setPreferences).mockRejectedValue(new ApiError(403, 'this site does not publish for you'));
+        atSettings();
+        render(<App api={api} />);
+        const reading = await section('Reading');
+        const responses = within(reading).getByRole('checkbox', { name: 'Open a post showing only the responses to the version shown' }) as HTMLInputElement;
+
+        await userEvent.setup().click(responses);
+
+        expect((await screen.findByRole('alert')).textContent).toBe('Your preference was not saved: this site does not publish for you');
+        expect(responses.checked).toBe(false);
+    });
+
+    it('keeps the message when a change made before the failure is saved', async () => {
+        const { api, state } = services({ me: granted });
+        const saving = vi.mocked(api.setPreferences).getMockImplementation()!;
+        let fail!: (error: Error) => void;
+
+        vi.mocked(api.setPreferences).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+        atSettings();
+        render(<App api={api} />);
+        const reading = await section('Reading');
+        const user = userEvent.setup();
+
+        // Two changes, the second made while the first is still being saved.
+        await user.click(within(reading).getByRole('checkbox', { name: 'Open a post showing only the responses to the version shown' }));
+        await user.click(within(reading).getByRole('radio', { name: 'Light' }));
+        vi.mocked(api.setPreferences).mockImplementation(saving);
+
+        fail(new ApiError(502, 'the node did not answer'));
+        await waitFor(() => expect(state.preferences).toStrictEqual({ theme: 'light' }));
+        expect((await screen.findByRole('alert')).textContent).toBe('Your preference was not saved: the node did not answer');
+    });
+
+    it('lists what this browser keeps for the user, and stops showing one item or all without withdrawing anything', async () => {
+        localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([
+            { did: 'did:cid:w1', text: 'A post that waits.' },
+            { did: 'did:cid:w2', target: 'did:cid:x', text: 'A reply that waits.' },
+        ]));
+        localStorage.setItem(`memepool.responding.${ALICE}`, JSON.stringify([{ target: 'did:cid:bagaaieratarget', did: 'did:cid:boost1', boost: true }]));
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify(['did:cid:gone']));
+        const { api } = services({ me: granted });
+
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const kept = await section('Kept in this browser');
+        const stored = (key: string) => JSON.parse(localStorage.getItem(`memepool.${key}.${ALICE}`) ?? '[]') as unknown[];
+
+        expect(within(kept).getByText(/This does not withdraw anything/)).toBeTruthy();
+        expect(items(kept)).toStrictEqual(['Post: A post that waits.', 'Reply: A reply that waits.', 'Boost on did:cid:bagaaieratarget', 'Withdrawal of did:cid:gone']);
+
+        await user.click(within(kept).getByRole('button', { name: 'Stop showing Post: A post that waits.' }));
+        expect(items(kept)).toStrictEqual(['Reply: A reply that waits.', 'Boost on did:cid:bagaaieratarget', 'Withdrawal of did:cid:gone']);
+        await waitFor(() => expect(stored('waiting')).toStrictEqual([{ did: 'did:cid:w2', target: 'did:cid:x', text: 'A reply that waits.' }]));
+
+        await user.click(within(kept).getByRole('button', { name: 'Stop showing all' }));
+        expect(within(kept).getByText('Nothing is kept.')).toBeTruthy();
+        await waitFor(() => expect([stored('waiting'), stored('responding'), stored('withdrawn')]).toStrictEqual([[], [], []]));
+        expect(api.withdraw).not.toHaveBeenCalled();
+    });
+
+    it('removes what the site keeps after a confirmation that says what goes and what stays, and ends signed out with this browser\'s keys for the user cleared', async () => {
+        const { api, state } = services({ me: granted });
+
+        state.preferences = { theme: 'dark' };
+        localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([{ did: 'did:cid:w1', text: 'Waits.' }]));
+        localStorage.setItem(`memepool.seen.${ALICE}`, JSON.stringify({ seen: [] }));
+        localStorage.setItem(`memepool.labellers.${ALICE}`, JSON.stringify({ added: [], removed: [] }));
+        localStorage.setItem(`memepool.seen.${BOB}`, JSON.stringify({ seen: [] }));
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const remove = await section('Remove what this site keeps about you');
+
+        await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
+        await user.click(within(remove).getByRole('button', { name: 'Remove what this site keeps about you' }));
+
+        const confirm = within(remove).getByRole('group', { name: 'Remove what this site keeps about you' });
+
+        expect(confirm.textContent).toMatch(/Your feeds: Home/);
+        expect(confirm.textContent).toMatch(/Your settings/);
+        expect(confirm.textContent).toMatch(/notifications and timeline posts you have seen/);
+        expect(confirm.textContent).toMatch(/does not touch what you published/);
+        expect(confirm.textContent).toMatch(/your grant, which you revoke in your wallet/);
+        expect(api.removeSettings).not.toHaveBeenCalled();
+
+        await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
+
+        expect(await screen.findByRole('button', { name: 'Sign in with your wallet' })).toBeTruthy();
+        expect(api.removeSettings).toHaveBeenCalledTimes(1);
+        expect(api.logout).not.toHaveBeenCalled();
+        expect(Object.keys(localStorage).filter(key => key.endsWith(ALICE))).toStrictEqual([]);
+        expect(localStorage.getItem('memepool.theme')).toBeNull();
+        expect(document.documentElement.dataset.theme).toBeUndefined();
+        expect(localStorage.getItem(`memepool.seen.${BOB}`)).toBe(JSON.stringify({ seen: [] }));
+    });
+
+    it('does not offer removal while a feed is published, and lists each published feed with links', async () => {
+        const { api, state } = services({ me: granted });
+
+        state.feeds = [{ did: 'did:cid:bagaaierahome', feed: homeOf([], { published: 'did:cid:bagaaierapublic' }), version: 'v0' }];
+        atSettings();
+        render(<App api={api} />);
+        const remove = await section('Remove what this site keeps about you');
+
+        await waitFor(() => expect(within(remove).getByRole('link', { name: 'published feed' }).getAttribute('href')).toBe('/f/did:cid:bagaaierapublic'));
+        expect(within(remove).getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/feeds/did:cid:bagaaierahome');
+        expect(within(remove).queryByRole('button')).toBeNull();
+    });
+
+    it('lists the feeds the service says are published when it refuses, and removes nothing', async () => {
+        const { api, state } = services({ me: granted });
+
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const remove = await section('Remove what this site keeps about you');
+
+        await user.click(within(remove).getByRole('button', { name: 'Remove what this site keeps about you' }));
+        // Published from another browser since this one read the feed, which gave it a new version.
+        state.feeds[0] = { ...state.feeds[0], feed: { ...state.feeds[0].feed!, published: 'did:cid:bagaaierapublic' }, version: 'v9' };
+        await user.click(within(remove).getByRole('button', { name: 'Remove' }));
+
+        await waitFor(() => expect(within(remove).getByRole('link', { name: 'published feed' }).getAttribute('href')).toBe('/f/did:cid:bagaaierapublic'));
+        expect(within(remove).queryByRole('button')).toBeNull();
+        expect(screen.getByRole('link', { name: 'Settings' })).toBeTruthy();
+        expect(state.feeds).toHaveLength(1);
+    });
+});
+
+describe('the admin page', () => {
+    const admin: Me = { ...granted, admin: true };
+    const SITE_LIST = 'did:cid:bagaaierasitelist';
+    const OTHER_LIST = 'did:cid:bagaaieraotherlist';
+    const POST = 'did:cid:bagaaierapostpost';
+    const atAdmin = () => window.history.replaceState(null, '', '/admin');
+    const section = (name: string) => screen.getByRole('region', { name: new RegExp(`^${name}`) });
+    // A site whose own list is applied and lists nobody yet.
+    const applied = (state: ReturnType<typeof services>['state']) => {
+        state.blocklists = { site: { did: SITE_LIST, applied: true, members: [] }, others: [] };
+    };
+
+    it('is linked from the header for an admin, and for nobody else', async () => {
+        const { api } = services({ me: admin });
+        render(<App api={api} />);
+
+        expect((await screen.findByRole('link', { name: 'Admin' })).getAttribute('href')).toBe('/admin');
+        cleanup();
+
+        render(<App api={services({ me: granted }).api} />);
+        await screen.findByRole('link', { name: /^Notifications/ });
+        expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+        cleanup();
+
+        render(<App api={services().api} />);
+        await screen.findByRole('button', { name: /sign in/i });
+        expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+    });
+
+    it('opens from the header link', async () => {
+        const { api } = services({ me: admin });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('link', { name: 'Admin' }));
+
+        expect(await screen.findByRole('heading', { name: 'Admin', level: 2 })).toBeTruthy();
+        expect(window.location.pathname).toBe('/admin');
+    });
+
+    it('tells a signed-in user who is not an admin that there is nothing for them there, and asks the service nothing', async () => {
+        const { api } = services({ me: granted });
+        atAdmin();
+        render(<App api={api} />);
+
+        expect(await screen.findByText('There is nothing for you at this address.')).toBeTruthy();
+        expect(api.admin.status).not.toHaveBeenCalled();
+        expect(api.admin.blocklists).not.toHaveBeenCalled();
+    });
+
+    it('shows a visitor what a visitor is shown at an address that names nothing, and asks the service nothing', async () => {
+        const { api } = services();
+        atAdmin();
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('button', { name: /sign in/i })).toBeTruthy();
+        expect(screen.queryByRole('heading', { name: 'Admin' })).toBeNull();
+        expect(api.admin.status).not.toHaveBeenCalled();
+    });
+
+    it('shows the service\'s status and its recent failures', async () => {
+        const { api, state } = services({ me: admin });
+        state.adminStatus = {
+            ...state.adminStatus,
+            indexer: 'reading',
+            failures: [{ time: '2026-11-21T12:00:00.000Z', method: 'DELETE', route: '/api/v1/objects/:did', status: 500 }],
+        };
+        atAdmin();
+        render(<App api={api} />);
+
+        await screen.findByText('/api/v1/objects/:did', { exact: false });
+        const status = section('Status');
+
+        expect(within(status).getByText(/Still reading the node for the first time/)).toBeTruthy();
+        expect(within(status).getByText('did:cid:bagaaieraservice')).toBeTruthy();
+        expect(within(status).getByText('BTC:mainnet')).toBeTruthy();
+        expect(within(status).getByText('0.16.0 (abcdef0)')).toBeTruthy();
+        expect(within(status).getByText('DELETE /api/v1/objects/:did')).toBeTruthy();
+    });
+
+    it('shows the site\'s settings with the variable behind each, and links the default feed to its page', async () => {
+        const { api, state } = services({ me: admin });
+        state.adminSettings = {
+            feed: 'did:cid:bagaaierasitefeed', featured: [BOB], labellers: [], blocklists: [OTHER_LIST], publicURL: 'https://node.example/memepool', walletURL: '',
+        };
+        state.people[BOB] = { name: 'Bob' };
+        atAdmin();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(within(section('Site settings')).getByText('ARCHON_MEMEPOOL_FEED')).toBeTruthy());
+        const settings = section('Site settings');
+
+        expect(within(settings).getByText(/an environment variable that the service reads when it starts/)).toBeTruthy();
+        expect(settings.querySelector('a[href="/f/did:cid:bagaaierasitefeed"]')).toBeTruthy();
+        expect(await within(settings).findByText('Bob')).toBeTruthy();
+        expect(within(settings).getByText('https://node.example/memepool')).toBeTruthy();
+        // The labellers and the web wallet are not set.
+        expect(within(settings).getAllByText('Not set')).toHaveLength(2);
+        for (const variable of ['ARCHON_MEMEPOOL_FEATURED', 'ARCHON_MEMEPOOL_LABELLERS', 'ARCHON_MEMEPLEX_BLOCKLISTS', 'ARCHON_MEMEPOOL_PUBLIC_URL', 'ARCHON_MEMEPOOL_WALLET_URL']) {
+            expect(within(settings).getByText(variable)).toBeTruthy();
+        }
+    });
+
+    it('shows how much the site is used, and what each number covers', async () => {
+        const { api, state } = services({ me: admin });
+        state.adminUse = { vaults: 12, uploads: { stored: 7, users: 3, atLimit: 1, perUser: 30 }, wallet: { bytes: 3 * 1024 * 1024, aliases: 14 } };
+        atAdmin();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(within(section('Use')).getByText('12')).toBeTruthy());
+        const use = section('Use');
+
+        expect(within(use).getByText(/7 images and files stored for 3 users; 1 user has reached the hourly limit/)).toBeTruthy();
+        expect(within(use).getByText(/Each user may try 30 uploads in an hour, and a failed upload counts against that limit but not as stored/)).toBeTruthy();
+        expect(within(use).getByText('3.0 MB, 14 aliases')).toBeTruthy();
+    });
+
+    it('lists the sessions and ends another user\'s', async () => {
+        const { api, state } = services({ me: admin });
+        state.people[BOB] = { name: 'Bob' };
+        state.sessions = [
+            { id: 'own', did: ALICE, started: '2026-11-21T12:00:00.000Z', used: '2026-11-21T12:05:00.000Z', current: true },
+            { id: 'bobs', did: BOB, started: '2026-11-21T11:00:00.000Z', used: '2026-11-21T11:30:00.000Z', current: false },
+        ];
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: `End the session of ${BOB}` }));
+
+        expect(api.admin.endSession).toHaveBeenCalledWith('bobs');
+        await waitFor(() => expect(within(section('Signed in')).queryByText('Bob')).toBeNull());
+        expect(within(section('Signed in')).getByText('(you)', { exact: false })).toBeTruthy();
+        expect(api.logout).not.toHaveBeenCalled();
+    });
+
+    it('signs the admin out when they end their own session', async () => {
+        const { api, state } = services({ me: admin });
+        state.sessions = [{ id: 'own', did: ALICE, started: '2026-11-21T12:00:00.000Z', used: '2026-11-21T12:05:00.000Z', current: true }];
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        document.documentElement.dataset.theme = 'dark';
+        await user.click(await screen.findByRole('button', { name: 'End your session' }));
+
+        expect(await screen.findByRole('button', { name: /sign in/i })).toBeTruthy();
+        expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+        // Signed out as Sign out does it, in the system's theme.
+        expect(document.documentElement.dataset.theme).toBeUndefined();
+        expect(api.logout).not.toHaveBeenCalled();
+    });
+
+    it('creates the site\'s block list where none of the configured lists is the service\'s, and says it is not applied yet', async () => {
+        const { api, state } = services({ me: admin });
+        state.blocklists = { site: null, others: [{ did: OTHER_LIST, owner: BOB, members: 2 }] };
+        state.people[BOB] = { name: 'Bob' };
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Create this site\'s block list' }));
+
+        const blocked = section('Blocked on this site');
+
+        expect(await within(blocked).findByText(SITE_LIST)).toBeTruthy();
+        expect(within(blocked).getByText(/It is not applied yet\. Add its DID to ARCHON_MEMEPLEX_BLOCKLISTS/)).toBeTruthy();
+        // The other list is shown with its owner, and cannot be changed here.
+        expect(within(blocked).getByText('2 members')).toBeTruthy();
+        expect(within(blocked).getByText('Bob')).toBeTruthy();
+        expect(within(blocked).queryByRole('button', { name: /Unblock/ })).toBeNull();
+    });
+
+    it('reads the block lists again on Refresh, after a first read that failed and after another admin\'s change', async () => {
+        const { api, state } = services({ me: admin });
+        applied(state);
+        vi.mocked(api.admin.blocklists).mockRejectedValueOnce(new ApiError(502, 'the node did not answer'));
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('the node did not answer');
+        expect(within(section('Blocked on this site')).getByText('the node did not answer')).toBeTruthy();
+        await user.click(within(section('Blocked on this site')).getByRole('button', { name: 'Refresh' }));
+        expect(await screen.findByText(/It is applied\./)).toBeTruthy();
+
+        state.blocklists = { ...state.blocklists, site: { ...state.blocklists.site!, members: [{ did: POST, kind: 'asset' }] } };
+        await user.click(within(section('Blocked on this site')).getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(section('Blocked on this site').querySelector(`a[href="/p/${POST}"]`)).toBeTruthy());
+    });
+
+    it('blocks a DID that is entered, lists it, and unblocks it', async () => {
+        const { api, state } = services({ me: admin });
+        applied(state);
+        state.people[BOB] = { name: 'Bob' };
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText(/It is applied\. A change takes effect here within a minute/)).toBeTruthy();
+        await user.type(screen.getByRole('textbox', { name: 'DID to block' }), 'not a DID');
+        await user.click(screen.getByRole('button', { name: 'Block' }));
+        expect(screen.getByRole('alert').textContent).toBe('Enter the DID of an author or a publication.');
+        expect(api.admin.block).not.toHaveBeenCalled();
+
+        await user.clear(screen.getByRole('textbox', { name: 'DID to block' }));
+        await user.type(screen.getByRole('textbox', { name: 'DID to block' }), BOB);
+        await user.click(screen.getByRole('button', { name: 'Block' }));
+        await user.type(screen.getByRole('textbox', { name: 'DID to block' }), POST);
+        await user.click(screen.getByRole('button', { name: 'Block' }));
+
+        const blocked = section('Blocked on this site');
+
+        // An identity is shown as one, and an asset as a link to its publication.
+        expect(await within(blocked).findByText('Bob')).toBeTruthy();
+        expect(await waitFor(() => blocked.querySelector(`a[href="/p/${POST}"]`))).toBeTruthy();
+        expect(api.admin.block).toHaveBeenCalledWith(BOB);
+
+        await user.click(within(blocked).getByRole('button', { name: `Unblock ${BOB}` }));
+        await waitFor(() => expect(within(blocked).queryByText('Bob')).toBeNull());
+        expect(api.admin.unblock).toHaveBeenCalledWith(BOB);
+    });
+
+    it('offers an admin Block on this site on an author\'s page where the site\'s list is applied, and Unblock once they are on it', async () => {
+        const { api, state } = services({ me: admin });
+        applied(state);
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Block on this site' }));
+        expect(api.admin.block).toHaveBeenCalledWith(BOB);
+        await user.click(await screen.findByRole('button', { name: 'Unblock on this site' }));
+        expect(api.admin.unblock).toHaveBeenCalledWith(BOB);
+        expect(await screen.findByRole('button', { name: 'Block on this site' })).toBeTruthy();
+    });
+
+    it('offers no site blocking on an author\'s page where the site\'s list is not applied, or to a user who is not an admin', async () => {
+        const made = services({ me: admin });
+        made.state.blocklists = { site: { did: SITE_LIST, applied: false, members: [] }, others: [] };
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={made.api} />);
+
+        await waitFor(() => expect(made.api.admin.blocklists).toHaveBeenCalled());
+        await screen.findByRole('button', { name: 'Copy DID' });
+        expect(screen.queryByRole('button', { name: 'Block on this site' })).toBeNull();
+        cleanup();
+
+        const other = services({ me: granted });
+        applied(other.state);
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={other.api} />);
+
+        await screen.findByRole('button', { name: 'Copy DID' });
+        expect(screen.queryByRole('button', { name: 'Block on this site' })).toBeNull();
+        expect(other.api.admin.blocklists).not.toHaveBeenCalled();
+    });
+
+    it('offers an admin Block on this site in the menu of an open post where the list is applied, and not on their own post', async () => {
+        const { api, state } = services({ me: admin });
+        applied(state);
+        state.known[POST] = post(POST, BOB, 'From Bob.');
+        state.known['did:cid:mine'] = post('did:cid:mine', ALICE, 'From Alice.');
+        window.history.replaceState(null, '', `/p/${POST}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(api.admin.blocklists).toHaveBeenCalled());
+        await choose(user, 'Block on this site');
+        expect(api.admin.block).toHaveBeenCalledWith(BOB);
+        expect(await screen.findByRole('status')).toHaveTextContent('Blocked on this site');
+        await choose(user, 'Unblock on this site');
+        expect(api.admin.unblock).toHaveBeenCalledWith(BOB);
+        cleanup();
+
+        window.history.replaceState(null, '', '/p/did:cid:mine');
+        render(<App api={api} />);
+        await screen.findByText('From Alice.');
+        expect(await offered(userEvent.setup())).not.toContain('Block on this site');
+    });
+
+    it('offers no site blocking in a post\'s menu to a user who is not an admin', async () => {
+        const { api, state } = services({ me: granted });
+        applied(state);
+        state.known[POST] = post(POST, BOB, 'From Bob.');
+        window.history.replaceState(null, '', `/p/${POST}`);
+        render(<App api={api} />);
+
+        await screen.findByText('From Bob.');
+        expect(await offered(userEvent.setup())).not.toContain('Block on this site');
     });
 });

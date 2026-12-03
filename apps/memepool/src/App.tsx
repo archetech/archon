@@ -3,8 +3,8 @@ import { linkTo, pathOf, routeOf } from './route';
 import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { FeedChanged, FeedConflict } from './api';
-import type { Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, Person, Publication, PublishedFeed, Reply, Responses, Seen, SeenState } from './api';
+import { FeedChanged, FeedConflict, StillPublished } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
@@ -267,6 +267,30 @@ interface Blocking {
 }
 
 const Blocks = createContext<Blocking>({ me: '' });
+
+// An admin's way to block a DID on the whole site, where the site applies a
+// block list of its own: the DIDs on it, and how one is added or removed. A
+// change returns what to tell the admin when it fails. Undefined for anyone
+// else, and where the site's own list is not applied yet.
+interface SiteBlocking {
+    members: ReadonlySet<string>;
+    block: (did: string, on: boolean) => Promise<string | void>;
+}
+
+const SiteBlocks = createContext<SiteBlocking | undefined>(undefined);
+
+// What the menu of an open post offers an admin for its author: Block on this
+// site, or Unblock on this site. Nothing for the admin's own post.
+const siteBlockItems = (site: SiteBlocking | undefined, author: string, me: string) => (site && author !== me
+    ? [{
+        label: site.members.has(author) ? 'Unblock on this site' : 'Block on this site',
+        act: async () => {
+            const on = !site.members.has(author);
+
+            return (await site.block(author, on)) || (on ? 'Blocked on this site' : 'Unblocked on this site');
+        },
+    }]
+    : []);
 
 // The user's changes to the site's labellers, as the browser kept them per
 // user before feeds were kept at the service: `{ added: [DID...], removed:
@@ -700,35 +724,48 @@ const ACTIONS: Record<string, string> = {
 // How long before a grant expires the reader is told that it is about to.
 const EXPIRES_SOON = 7 * 24 * 60 * 60 * 1000;
 
-// The grants Memepool publishes under for the reader: what each allows, the
-// chain what is published under it is anchored on, and when it ends. They are
-// shown and not changed here: a grant is the reader's, made and changed in
-// their wallet, which holds their key.
-//
-// `onChange` asks the service for them anew: when the reader comes back to
-// the page, which they left to change one, and when one comes to within a
-// week of its end or to its end.
-function Granted({ me, onChange }: { me: Me; onChange: () => void }) {
-    const held = me.held ?? [{ did: me.grant!, registry: me.registry ?? '', ...(me.actions ? { actions: me.actions } : {}) }];
-    const [now, setNow] = useState(() => Date.now());
-    const ends = held.map(each => (each.expiresAt ? Date.parse(each.expiresAt) : NaN));
-    const state = (end: number) => {
-        if (Number.isNaN(end)) {
-            return 'lasting';
-        }
-        if (end <= now) {
-            return 'expired';
-        }
+// How a grant's end stands at `now`: no end, within a week of it, or past it.
+type GrantEnd = 'lasting' | 'soon' | 'expired';
 
-        // At the week itself it is soon: the moment that is waited for is the one that says so.
-        return end - now <= EXPIRES_SOON ? 'soon' : 'lasting';
-    };
-    const states = ends.map(state);
-    const said = (states.includes('expired') && 'A grant has expired') || (states.includes('soon') && 'A grant expires soon') || '';
+function endOf(end: number, now: number): GrantEnd {
+    if (Number.isNaN(end)) {
+        return 'lasting';
+    }
+    if (end <= now) {
+        return 'expired';
+    }
+
+    // At the week itself it is soon: the moment that is waited for is the one that says so.
+    return end - now <= EXPIRES_SOON ? 'soon' : 'lasting';
+}
+
+// The grants a user with a grant in force publishes under.
+const heldOf = (me: Me) => me.held ?? [{ did: me.grant!, registry: me.registry ?? '', ...(me.actions ? { actions: me.actions } : {}) }];
+const endsOf = (me: Me) => heldOf(me).map(each => (each.expiresAt ? Date.parse(each.expiresAt) : NaN));
+
+// What is said of the ends of a user's grants, where one has expired or expires soon.
+function grantWarning(me: Me, now: number): string {
+    const states = endsOf(me).map(end => endOf(end, now));
+
+    return (states.includes('expired') && 'A grant has expired') || (states.includes('soon') && 'A grant expires soon') || '';
+}
+
+// The time the grants are shown against on the settings page. It moves on,
+// and `onChange` asks the service for the grants anew, when the user comes back to the page, which
+// they left to change a grant in their wallet, and when a grant comes to
+// within a week of its end or to its end.
+function useGrantClock(me: Me, onChange: () => void): number {
+    const [now, setNow] = useState(() => Date.now());
+    const granted = me.grant !== undefined;
+    const ends = granted ? endsOf(me) : [];
     // The next moment at which what is said of a grant's end changes.
     const next = Math.min(...ends.flatMap(end => [end - EXPIRES_SOON, end]).filter(at => at > now));
 
     useEffect(() => {
+        if (!granted) {
+            return undefined;
+        }
+
         const back = () => {
             if (document.visibilityState === 'visible') {
                 setNow(Date.now());
@@ -739,30 +776,45 @@ function Granted({ me, onChange }: { me: Me; onChange: () => void }) {
         document.addEventListener('visibilitychange', back);
 
         return () => document.removeEventListener('visibilitychange', back);
-    }, [onChange]);
+    }, [granted, onChange]);
 
     useEffect(() => {
         if (!Number.isFinite(next)) {
             return undefined;
         }
 
-        // A timer takes no wait longer than this, and one that long is taken up again when it ends.
-        const timer = setTimeout(() => { setNow(Date.now()); onChange(); }, Math.min(next - now, 2 ** 31 - 1));
+        // The wait is from the present, not from `now`, which may be long past
+        // by the time a grant is first held. A timer takes no wait longer than
+        // this, and one that long is restarted when it ends.
+        const timer = setTimeout(() => { setNow(Date.now()); onChange(); }, Math.min(Math.max(next - Date.now(), 0), 2 ** 31 - 1));
 
         return () => clearTimeout(timer);
     }, [next, now, onChange]);
 
+    return now;
+}
+
+// The grants Memepool publishes under for the user: what each allows, the
+// chain what is published under it is anchored on, and when it ends. They are
+// shown and not changed here: a grant is the user's, made and changed in
+// their wallet, which holds their key.
+function Granted({ me, now }: { me: Me; now: number }) {
+    const held = heldOf(me);
+    const ends = endsOf(me);
+    const states = ends.map(end => endOf(end, now));
+    const said = grantWarning(me, now);
     const registries = [...new Set(held.map(each => each.registry))];
     const all = [...new Set(held.flatMap(each => each.actions ?? Object.keys(ACTIONS)))];
     const missing = Object.keys(ACTIONS).some(action => !all.includes(action));
     const several = held.length > 1;
 
     return (
-        <details className="granted">
-            <summary>
+        <section className="card granted" aria-labelledby="settings-grant">
+            <h3 id="settings-grant">Your grant</h3>
+            <p>
                 Publishing on {registries.join(' and ')}
                 {said && <span className="badge" role="status">{said}</span>}
-            </summary>
+            </p>
             <p className="muted">
                 You have let Memepool publish in your name{several ? `, by ${held.length} grants. New posts go under the first that allows them.` : '.'}
             </p>
@@ -788,7 +840,7 @@ function Granted({ me, onChange }: { me: Me; onChange: () => void }) {
             ))}
             {missing && <p className="muted">What your {several ? 'grants do' : 'grant does'} not allow is not offered here.</p>}
             <p className="muted">Change or revoke {several ? 'them' : 'it'} in your wallet, under Auth, in Grants.</p>
-        </details>
+        </section>
     );
 }
 
@@ -1017,11 +1069,13 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, blocking, reading, children }: {
+function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, blocking, siteBlocking, reading, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
     upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; blocking: Blocking; reading: Reading; children: ReactNode;
+    // How an admin blocks a DID on the site, where they can.
+    siteBlocking?: SiteBlocking;
 }) {
     return (
         <Publications.Provider value={reading}>
@@ -1031,7 +1085,9 @@ function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, b
                         <Goings.Provider value={gone}>
                             <Withdrawn.Provider value={withdrawals}>
                                 <Pendings.Provider value={responding}>
-                                    <Embeds.Provider value={embedding}><Blocks.Provider value={blocking}>{children}</Blocks.Provider></Embeds.Provider>
+                                    <Embeds.Provider value={embedding}>
+                                        <Blocks.Provider value={blocking}><SiteBlocks.Provider value={siteBlocking}>{children}</SiteBlocks.Provider></Blocks.Provider>
+                                    </Embeds.Provider>
                                 </Pendings.Provider>
                             </Withdrawn.Provider>
                         </Goings.Provider>
@@ -1352,6 +1408,7 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     // Whether the post's text is shown as its author wrote it, where it has one.
     const [source, setSource] = useState(false);
     const blocking = useContext(Blocks);
+    const siteBlocking = useContext(SiteBlocks);
 
     if (publication.state === 'withdrawn' || !object) {
         return <article className="post muted">Withdrawn</article>;
@@ -1384,6 +1441,7 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
         { label: 'Copy DID', act: copying(publication.did, `Could not copy. The DID is ${publication.did}`) },
         ...(written ? [{ label: source ? 'Hide source' : 'View source', act: () => setSource(!source) }] : []),
         ...blockItems(blocking, object.author),
+        ...siteBlockItems(siteBlocking, object.author, blocking.me),
     ] : null;
 
     return (
@@ -2991,10 +3049,12 @@ function Edit({ api, publication, blocked = false, onDone }: {
     );
 }
 
-function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, marked }: {
+function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, marked, onlyAtFirst = false }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
     // The reply the thread was opened at, which is marked and scrolled to.
     marked?: string;
+    // Whether the latest version opens showing only the responses to it, as the user prefers.
+    onlyAtFirst?: boolean;
     onPublished: (waiting: Waiting) => void; onDismiss: (did: string) => void; onBack: () => void;
     // Opens the list of the post's boosts, of one version where only that version's responses
     // are shown, under the post as the thread shows it.
@@ -3035,11 +3095,12 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // Whether only what was made of the version shown is shown. What is shown
     // otherwise is all that was made of the post, whichever version each was
     // of: an edit puts nothing out of sight. An earlier version is opened with
-    // what was made of it alone, which is what it is opened for.
-    const [only, setOnly] = useState(false);
+    // what was made of it alone, which is what it is opened for. The latest
+    // version opens as the user prefers.
+    const [only, setOnly] = useState(onlyAtFirst);
     const see = (version: string | null) => {
         setAt(version);
-        setOnly(version !== null);
+        setOnly(version !== null || onlyAtFirst);
     };
     // The same for each reply of the reader's own that the thread shows.
     const [answers, setAnswers] = useState<Record<string, NonNullable<Publication['memeplex']>>>({});
@@ -3741,19 +3802,51 @@ function noticesOf(entries: Publication[]): Notice[] {
     return notices;
 }
 
+// The kinds of notification a user can leave out of the unread count, as
+// `noticesOf` tells them apart. A coauthor tag is its own kind: it is usually a
+// coauthor confirming a paper, which is known only once the paper is read.
+// Ratings are not among them, since the pages show none.
+const NOTICE_KINDS = [
+    ['replied', 'Replies'],
+    ['reviewed', 'Reviews'],
+    ['quoted', 'Quotes'],
+    ['boosted', 'Boosts'],
+    ['liked', 'Likes'],
+    ['thumbs-up', 'Thumbs up'],
+    ['thumbs-down', 'Thumbs down'],
+    ['tagged', 'Tags'],
+    ['coauthor', 'Coauthor confirmations'],
+    ['listed', 'Being listed as a coauthor'],
+] as const;
+
+type NoticeKind = typeof NOTICE_KINDS[number][0];
+
+const kindOf = (notice: Notice): NoticeKind => (notice.tag === 'coauthor' ? 'coauthor' : notice.happened as NoticeKind);
+
+// The preference key that, set to false, leaves a kind out of the unread count.
+const unreadKey = (kind: NoticeKind) => `unread.${kind}`;
+
+// The kinds a user has left out of the unread count.
+const quietKinds = (preferences: Preferences): ReadonlySet<NoticeKind> =>
+    new Set(NOTICE_KINDS.map(([kind]) => kind).filter(kind => preferences[unreadKey(kind)] === false));
+
 // The unread count for the header: grouped items on the first page with at
-// least one unseen entry, or "50+" when the page is full and nothing on it has been seen.
-function unreadCount(firstPage: Publication[], seen: Seen): string {
+// least one unseen entry, of the kinds that count, or "50+" when the page is
+// full and nothing on it has been seen. Where some kinds do not count, a full
+// unseen page is counted by its notices of the kinds that do, with a "+".
+function unreadCount(firstPage: Publication[], seen: Seen, quiet: ReadonlySet<NoticeKind> = new Set()): string {
     const dids = new Set(seen.seen.map(([did]) => did));
     const unseen = (entry: Publication) => !isSeen(dids, seen.cutoff, entry);
+    const counted = noticesOf(firstPage).filter(notice => !quiet.has(kindOf(notice)));
+    const full = firstPage.length >= ACTIVITY_PAGE && firstPage.every(unseen);
 
-    if (firstPage.length >= ACTIVITY_PAGE && firstPage.every(unseen)) {
+    if (full && quiet.size === 0) {
         return `${ACTIVITY_PAGE}+`;
     }
 
-    const count = noticesOf(firstPage).filter(notice => notice.members.some(unseen)).length;
+    const count = counted.filter(notice => notice.members.some(unseen)).length;
 
-    return count > 0 ? String(count) : '';
+    return count > 0 ? `${count}${full ? '+' : ''}` : '';
 }
 
 // The home timeline has its own seen state, with the same shape and limit as
@@ -3829,10 +3922,12 @@ const heldFrom = (list: FeedList, held: HeldFeed[] = []): Feeds => ({
 });
 
 // What the pages keep of a signed-in user at the service, read before their
-// pages are shown: their feeds and their seen state.
+// pages are shown: their feeds, their seen state and their preferences.
+// `preferences` is undefined where they could not be read.
 interface Kept {
     feeds: Feeds;
     seen: SeenState;
+    preferences?: Preferences;
 }
 
 // Reads what the service keeps of the user. A user with no feeds yet is given
@@ -3841,9 +3936,11 @@ interface Kept {
 // neither read nor write those keys, and leave them as they are.
 async function keptFor(api: Api, reader: string, site: SiteDefaults): Promise<Kept> {
     let feeds = await api.feeds();
+    // Read beside the rest. Where they cannot be read, the pages go on without them.
+    const preferences = api.preferences().catch(() => undefined);
 
     if (feeds.feeds.length > 0) {
-        return { feeds: await withCurrent(api, feeds), seen: await api.seen() };
+        return { feeds: await withCurrent(api, feeds), seen: await api.seen(), preferences: await preferences };
     }
 
     // The browser's seen state is added first: adding it again does nothing,
@@ -3874,7 +3971,7 @@ async function keptFor(api: Api, reader: string, site: SiteDefaults): Promise<Ke
         feeds = { feeds: feeds.feeds.filter(each => each.did !== made), current: feeds.current === made ? first : feeds.current };
     }
 
-    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen() };
+    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen(), preferences: await preferences };
 }
 
 // The listed feeds with the current one's document. Where it cannot be read
@@ -5412,6 +5509,692 @@ function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onM
     );
 }
 
+// The site's block lists as an admin sees them, read when the admin's pages
+// open and again after each change. `lists` is undefined until read, and null
+// for anyone who is not an admin.
+function useSiteBlocklists(api: Api, admin: boolean) {
+    const [lists, setLists] = useState<AdminBlocklists | null | undefined>(admin ? undefined : null);
+    const [error, setError] = useState('');
+    const reads = useRef(0);
+
+    const reload = useCallback(async () => {
+        if (!admin) {
+            return;
+        }
+
+        const read = reads.current += 1;
+
+        try {
+            const found = await api.admin.blocklists();
+
+            if (read === reads.current) {
+                setLists(found);
+                setError('');
+            }
+        }
+        catch (failure) {
+            if (read === reads.current) {
+                setError(message(failure));
+            }
+        }
+    }, [api, admin]);
+
+    useEffect(() => { reload(); }, [reload]);
+
+    const block = useCallback(async (did: string, on: boolean): Promise<string | void> => {
+        try {
+            await (on ? api.admin.block(did) : api.admin.unblock(did));
+        }
+        catch (failure) {
+            return message(failure);
+        }
+        await reload();
+
+        return undefined;
+    }, [api, reload]);
+
+    const create = useCallback(async (): Promise<string | void> => {
+        try {
+            await api.admin.createBlocklist();
+        }
+        catch (failure) {
+            return message(failure);
+        }
+        await reload();
+
+        return undefined;
+    }, [api, reload]);
+
+    // Blocking from a post or an author's page is offered only where the
+    // site's own list is applied, so that what is offered takes effect.
+    const site = lists?.site;
+    const members = useMemo(() => new Set(site?.members.map(each => each.did)), [site]);
+    const blocking = useMemo<SiteBlocking | undefined>(() => (site?.applied ? { members, block } : undefined), [site, members, block]);
+
+    return { lists, error, reload, block, create, blocking };
+}
+
+// The environment variable behind each of the site's settings.
+const SETTINGS: [keyof AdminSettings, string, string][] = [
+    ['feed', 'Default feed', 'ARCHON_MEMEPOOL_FEED'],
+    ['featured', 'Featured authors', 'ARCHON_MEMEPOOL_FEATURED'],
+    ['labellers', 'Labellers', 'ARCHON_MEMEPOOL_LABELLERS'],
+    ['blocklists', 'Block lists', 'ARCHON_MEMEPLEX_BLOCKLISTS'],
+    ['publicURL', 'Public address', 'ARCHON_MEMEPOOL_PUBLIC_URL'],
+    ['walletURL', 'Web wallet', 'ARCHON_MEMEPOOL_WALLET_URL'],
+];
+
+const INDEXER: Record<AdminStatus['indexer'], string> = {
+    ready: 'Ready: it has read every DID on the node once.',
+    reading: 'Still reading the node for the first time. Its views answer once it has read every DID.',
+    unreachable: 'Did not answer.',
+    none: 'This site has no indexer (ARCHON_MEMEPLEX_INDEXER_URL).',
+};
+
+// A number of bytes, for a person.
+const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
+// One of the admin page's sections, read when the page opens and again on Refresh.
+function useAdminRead<T>(read: () => Promise<T>): { found: T | undefined; error: string; again: () => void } {
+    const [found, setFound] = useState<T | undefined>(undefined);
+    const [error, setError] = useState('');
+    const reads = useRef(0);
+    const again = useCallback(() => {
+        const mine = reads.current += 1;
+
+        read().then(
+            value => { if (mine === reads.current) { setFound(value); setError(''); } },
+            failure => { if (mine === reads.current) setError(message(failure)); },
+        );
+    }, [read]);
+
+    useEffect(() => { again(); }, [again]);
+
+    return { found, error, again };
+}
+
+// The page for the site's admins: the service's status, the site's block
+// lists, the settings the site runs with, how much it is used, and who is
+// signed in. Anyone else at its address is told there is nothing for them there.
+function AdminPage(props: {
+    api: Api; me: Me; blocklists: ReturnType<typeof useSiteBlocklists>;
+    // Ending the admin's own session signs them out: what the session still
+    // has to send is sent first, and the pages are then shown as signed out.
+    onLeaving: () => Promise<unknown>;
+    onSignedOut: () => void;
+}) {
+    if (!props.me.admin) {
+        return <section className="card"><h2>Admin</h2><p className="muted">There is nothing for you at this address.</p></section>;
+    }
+
+    return <AdminSections {...props} />;
+}
+
+function AdminSections({ api, blocklists, onLeaving, onSignedOut }: {
+    api: Api; blocklists: ReturnType<typeof useSiteBlocklists>; onLeaving: () => Promise<unknown>; onSignedOut: () => void;
+}) {
+    const status = useAdminRead(useCallback(() => api.admin.status(), [api]));
+    const settings = useAdminRead(useCallback(() => api.admin.settings(), [api]));
+    const use = useAdminRead(useCallback(() => api.admin.use(), [api]));
+    const sessions = useAdminRead(useCallback(() => api.admin.sessions(), [api]));
+    const [blocking, setBlocking] = useState('');
+    const [said, setSaid] = useState('');
+    const [busy, setBusy] = useState(false);
+    const { lists, error: listsError } = blocklists;
+    const site = lists?.site;
+    const changing = async (change: () => Promise<string | void>) => {
+        setBusy(true);
+        setSaid((await change()) || '');
+        setBusy(false);
+    };
+    const end = async (id: string, own: boolean) => {
+        try {
+            if (own) {
+                await onLeaving();
+            }
+
+            const { self } = await api.admin.endSession(id);
+
+            if (self) {
+                onSignedOut();
+                return;
+            }
+            sessions.again();
+        }
+        catch (failure) {
+            setSaid(message(failure));
+        }
+    };
+    const failed = (error: string) => error && <p role="alert" className="error">{error}</p>;
+
+    return (
+        <section className="admin">
+            <h2>Admin</h2>
+
+            <section className="card" aria-labelledby="admin-status">
+                <h3 id="admin-status">Status <button className="quiet" onClick={status.again}>Refresh</button></h3>
+                {failed(status.error)}
+                {!status.found && !status.error && <p className="muted">Loading…</p>}
+                {status.found && (
+                    <>
+                        <dl>
+                            <dt>Indexer</dt>
+                            <dd>{INDEXER[status.found.indexer]}</dd>
+                            <dt>Service</dt>
+                            <dd className="mono">{status.found.did}</dd>
+                            <dt>Can publish on</dt>
+                            <dd>{status.found.registries.join(', ') || 'No registry that a grant may be on. The service can ask for no grant.'}</dd>
+                            <dt>Version</dt>
+                            <dd>{status.found.version.version} ({status.found.version.commit})</dd>
+                        </dl>
+                        <h4>Recent failures</h4>
+                        <p className="muted">The last 50 requests the service answered with a server error since it started.</p>
+                        {status.found.failures.length === 0
+                            ? <p className="muted">None.</p>
+                            : (
+                                <ul className="failures">
+                                    {status.found.failures.map((each, index) => (
+                                        <li key={index}>
+                                            <time>{new Date(each.time).toLocaleString()}</time> <span className="mono">{each.method} {each.route}</span> {each.status}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                    </>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="admin-blocked">
+                <h3 id="admin-blocked">Blocked on this site <button className="quiet" onClick={blocklists.reload}>Refresh</button></h3>
+                {failed(listsError)}
+                {said && <p role="alert" className="error">{said}</p>}
+                {lists === undefined && !listsError && <p className="muted">Loading…</p>}
+                {lists && !site && (
+                    <>
+                        <p className="muted">None of the block lists this site applies belongs to its service, so the service can change none of them.</p>
+                        <button disabled={busy} onClick={() => changing(blocklists.create)}>Create this site&apos;s block list</button>
+                    </>
+                )}
+                {site && (
+                    <>
+                        <p>This site&apos;s block list is <span className="mono">{site.did}</span>.</p>
+                        {site.applied
+                            ? <p className="muted">It is applied. A change takes effect here within a minute, when the service next reads its lists, and in the indexer once the indexer sees that the list changed.</p>
+                            : (
+                                <p className="note">
+                                    It is not applied yet. Add its DID to ARCHON_MEMEPLEX_BLOCKLISTS, which the indexer and the service both read,
+                                    and restart them. Until then it can be changed, but blocks nothing.
+                                </p>
+                            )}
+                        <form
+                            className="inline"
+                            onSubmit={event => {
+                                event.preventDefault();
+                                const did = blocking.trim();
+
+                                if (!FEED_DID.test(did)) {
+                                    setSaid('Enter the DID of an author or a publication.');
+                                    return;
+                                }
+                                changing(async () => {
+                                    const failure = await blocklists.block(did, true);
+
+                                    if (!failure) {
+                                        setBlocking('');
+                                    }
+
+                                    return failure;
+                                });
+                            }}
+                        >
+                            <label>
+                                DID to block{' '}
+                                <input value={blocking} onChange={event => setBlocking(event.target.value)} placeholder="did:cid:…" />
+                            </label>{' '}
+                            <button disabled={busy}>Block</button>
+                        </form>
+                        {site.members.length === 0
+                            ? <p className="muted">Nobody and nothing is on it.</p>
+                            : (
+                                <ul className="members">
+                                    {site.members.map(each => (
+                                        <li key={each.did}>
+                                            {each.kind === 'agent'
+                                                ? <Identity did={each.did} />
+                                                : each.kind === 'asset'
+                                                    ? <a className="own" href={pathOf({ publication: each.did })}><span className="mono" title={each.did}>{short(each.did)}</span></a>
+                                                    : <span className="mono" title={each.did}>{short(each.did)}</span>}{' '}
+                                            <button className="quiet" disabled={busy} aria-label={`Unblock ${each.did}`} onClick={() => changing(() => blocklists.block(each.did, false))}>Unblock</button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                    </>
+                )}
+                {lists && lists.others.length > 0 && (
+                    <>
+                        <h4>Other lists this site applies</h4>
+                        <p className="muted">These belong to someone else, who changes them.</p>
+                        <ul className="lists">
+                            {lists.others.map(each => (
+                                <li key={each.did}>
+                                    <span className="mono" title={each.did}>{short(each.did)}</span>{' '}
+                                    {each.owner && <>owned by <Identity did={each.owner} /> </>}
+                                    {each.error ? <span className="error">{each.error === 'not a group' ? 'is not a group' : 'cannot be read'}</span> : <span className="muted">{each.members === 1 ? '1 member' : `${each.members} members`}</span>}
+                                </li>
+                            ))}
+                        </ul>
+                    </>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="admin-settings">
+                <h3 id="admin-settings">Site settings</h3>
+                <p className="muted">Each is an environment variable that the service reads when it starts. To change one, set it and restart the service.</p>
+                {failed(settings.error)}
+                {settings.found && (
+                    <dl>
+                        {SETTINGS.map(([key, label, variable]) => {
+                            const value = settings.found![key];
+                            const empty = Array.isArray(value) ? value.length === 0 : !value;
+
+                            return (
+                                <div key={key}>
+                                    <dt>{label} <span className="mono muted">{variable}</span></dt>
+                                    <dd>
+                                        {empty && <span className="muted">Not set</span>}
+                                        {!empty && key === 'feed' && <a className="own" href={pathOf({ published: value as string })}><span className="mono" title={value as string}>{short(value as string)}</span></a>}
+                                        {!empty && (key === 'featured' || key === 'labellers') && (value as string[]).map(did => <Identity key={did} did={did} />)}
+                                        {!empty && key === 'blocklists' && (value as string[]).map(did => <span key={did} className="mono" title={did}>{short(did)} </span>)}
+                                        {!empty && (key === 'publicURL' || key === 'walletURL') && <span className="mono">{value as string}</span>}
+                                    </dd>
+                                </div>
+                            );
+                        })}
+                    </dl>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="admin-use">
+                <h3 id="admin-use">Use <button className="quiet" onClick={use.again}>Refresh</button></h3>
+                {failed(use.error)}
+                {use.found && (
+                    <dl>
+                        <dt>Users with settings</dt>
+                        <dd>
+                            {use.found.vaults}
+                            <p className="muted">Users for whom the service keeps a settings vault, which it makes the first time a signed-in user&apos;s feeds are read. The service keeps no other record of its users.</p>
+                        </dd>
+                        <dt>Uploads in the last hour</dt>
+                        <dd>
+                            {use.found.uploads.stored} images and files stored for {use.found.uploads.users === 1 ? '1 user' : `${use.found.uploads.users} users`}
+                            {use.found.uploads.atLimit === 1 && '; 1 user has reached the hourly limit'}
+                            {use.found.uploads.atLimit > 1 && `; ${use.found.uploads.atLimit} users have reached the hourly limit`}
+                            <p className="muted">
+                                Each user may try {use.found.uploads.perUser} uploads in an hour, and a failed upload counts against that limit but not as stored.
+                                Both counts are kept in memory and start again when the service restarts. There is no limit for the site as a whole.
+                            </p>
+                        </dd>
+                        <dt>The service&apos;s wallet</dt>
+                        <dd>
+                            {sizeOf(use.found.wallet.bytes)}, {use.found.wallet.aliases} aliases
+                            <p className="muted">The size of the wallet as the service&apos;s Keymaster exports it, encrypted. It holds an alias for each settings vault, and grows with what the service creates.</p>
+                        </dd>
+                    </dl>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="admin-sessions">
+                <h3 id="admin-sessions">Signed in <button className="quiet" onClick={sessions.again}>Refresh</button></h3>
+                <p className="muted">Sessions are kept in memory, so they all end when the service restarts.</p>
+                {failed(sessions.error)}
+                {sessions.found && (
+                    <ul className="sessions">
+                        {sessions.found.map(each => (
+                            <li key={each.id}>
+                                <Identity did={each.did} />{each.current && <span className="muted"> (you)</span>}
+                                <span className="muted"> began {new Date(each.started).toLocaleString()}, last used {new Date(each.used).toLocaleString()}</span>{' '}
+                                <button className="quiet" onClick={() => end(each.id, each.current)} aria-label={each.current ? 'End your session' : `End the session of ${each.did}`}>End session</button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </section>
+        </section>
+    );
+}
+
+// The theme the pages are shown in: the system's, unless the user chose light
+// or dark. The stylesheet follows the system where the root element has no
+// `data-theme`. A copy of the user's choice is kept in this browser under
+// THEME, which index.html applies before the page is first painted.
+const THEME = 'memepool.theme';
+
+type Theme = 'system' | 'light' | 'dark';
+
+const THEMES: [Theme, string][] = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']];
+
+const themeOf = (preferences: Preferences): Theme => (preferences.theme === 'light' || preferences.theme === 'dark' ? preferences.theme : 'system');
+
+function applyTheme(theme: Theme): void {
+    if (theme === 'system') {
+        delete document.documentElement.dataset.theme;
+    }
+    else {
+        document.documentElement.dataset.theme = theme;
+    }
+    try {
+        if (theme === 'system') {
+            localStorage.removeItem(THEME);
+        }
+        else {
+            localStorage.setItem(THEME, theme);
+        }
+    }
+    catch {
+        // A browser that keeps nothing applies the theme once the preferences are read.
+    }
+}
+
+// Removes everything this browser keeps for a user.
+function forgetIn(reader: string): void {
+    for (const key of [WAITING, PENDING, WITHDRAWN, SEEN, SEEN_TIMELINE, LABELLERS]) {
+        try {
+            localStorage.removeItem(key + reader);
+        }
+        catch {
+            // Nothing is kept in a browser that keeps nothing.
+        }
+    }
+    applyTheme('system');
+}
+
+// The user's preferences, as the service keeps them, with each change shown at
+// once. Changes are sent one at a time, each with only the key it changes,
+// which the service merges into what it has. A change that is not saved is
+// undone, and the user is told. `known` says whether the preferences were read,
+// or the user has changed one since.
+function usePreferences(api: Api, kept: Preferences | undefined, sending: boolean) {
+    const [stored, setStored] = useState<Preferences>(kept ?? {});
+    const [pending, setPending] = useState<{ key: string; value: unknown }[]>([]);
+    const [error, setError] = useState('');
+    const [changed, setChanged] = useState(false);
+    const queue = useRef<Promise<void>>(Promise.resolve());
+    // Each change's place in the order it was made, and the last place given
+    // out when a change last failed.
+    const queued = useRef(0);
+    const failedAt = useRef(0);
+    const preferences = useMemo(() => pending.reduce<Preferences>((now, { key, value }) => Object.fromEntries([
+        ...Object.entries(now).filter(([each]) => each !== key),
+        ...(value === null ? [] : [[key, value]]),
+    ]), stored), [stored, pending]);
+
+    const change = useCallback((key: string, value: unknown) => {
+        if (!sending) {
+            return;
+        }
+
+        const entry = { key, value };
+        const place = ++queued.current;
+
+        setChanged(true);
+        setPending(now => [...now, entry]);
+        queue.current = queue.current.then(async () => {
+            try {
+                setStored(await api.setPreferences({ [key]: value }));
+                // A change made before the failure does not clear its
+                // message: the change that failed is still unsaved.
+                if (place > failedAt.current) {
+                    setError('');
+                }
+            }
+            catch (failure) {
+                failedAt.current = queued.current;
+                setError(`Your preference was not saved: ${message(failure)}`);
+            }
+            finally {
+                setPending(now => now.filter(each => each !== entry));
+            }
+        });
+    }, [api, sending]);
+    // Waits for every change sent so far.
+    const flush = useCallback(() => queue.current, []);
+
+    return { preferences, known: kept !== undefined || changed, change, error, flush };
+}
+
+// One thing this browser keeps for the user that waits to be anchored, as the
+// settings page lists it.
+interface KeptItem {
+    key: string;
+    what: string;
+    stop: () => void;
+}
+
+// A short description of something waiting, from its words.
+const gist = (words: string | undefined) => {
+    const flat = (words ?? '').replace(/\s+/g, ' ').trim();
+
+    return flat.length > 60 ? `${flat.slice(0, 60)}…` : flat;
+};
+
+function waitingWhat(each: Waiting): string {
+    const kind = each.target ? (each.verdict !== undefined ? 'Review' : 'Reply') : each.paper ? 'Paper' : each.title !== undefined ? 'Article' : 'Post';
+    const words = gist(each.title ?? each.text);
+
+    return [kind, words && `: ${words}`, each.failed && ' (not published)'].filter(Boolean).join('');
+}
+
+function pendingWhat(each: Pending): string {
+    const made = each.boost ? 'Boost' : each.tag !== undefined ? `Tag ${each.tag}` : 'Response';
+
+    return each.withdrawn
+        ? `Taking back: ${each.what ?? made} on ${short(each.target)}`
+        : `${made} on ${short(each.target)}`;
+}
+
+// The signed-in user's settings: who they are here, their grant, their feeds,
+// how they read, what counts as unread, what this browser keeps for them, and
+// the removal of what this site keeps about them.
+function Settings({ me, now, feeds, site, unstored, preferences, onPreference, kept, onStopAll, onSignOut, onRemove, onMade }: {
+    me: Me; now: number; feeds: FeedControl; site: SiteDefaults;
+    // Why the user's feeds could not be read.
+    unstored?: string;
+    preferences: Preferences;
+    onPreference: (key: string, value: unknown) => void;
+    kept: KeptItem[];
+    onStopAll: () => void;
+    onSignOut: () => void;
+    // Removes what the site keeps about the user. Gives the published feeds
+    // where the service refused for them, or why it failed.
+    onRemove: () => Promise<PublishedOwn[] | string | undefined>;
+    // Shows a feed just made.
+    onMade: (did: string) => void;
+}) {
+    const { load } = feeds;
+    const [making, make] = useMaking(feeds, onMade);
+    const [confirming, setConfirming] = useState(false);
+    const [removing, setRemoving] = useState(false);
+    const [refused, setRefused] = useState<PublishedOwn[]>([]);
+    const [error, setError] = useState('');
+    // Whether each feed is published is in its document, so each is read.
+    const unread = feeds.list.filter(each => each.feed === undefined).map(each => each.did).join(' ');
+
+    useEffect(() => {
+        for (const each of unread ? unread.split(' ') : []) {
+            load(each);
+        }
+    }, [unread, load]);
+
+    // The user's feeds that are published, as their documents say. Where the
+    // service refused for a feed whose document is not held, as it said.
+    const published = [
+        ...feeds.list.flatMap(each => (each.feed?.published ? [{ did: each.did, published: each.feed.published }] : [])),
+        ...refused.filter(each => !feeds.list.some(held => held.did === each.did && held.feed)),
+    ];
+    const remove = async () => {
+        setRemoving(true);
+        setError('');
+
+        const outcome = await onRemove();
+
+        setRemoving(false);
+        if (Array.isArray(outcome)) {
+            setRefused(outcome);
+            setConfirming(false);
+            // The feeds changed elsewhere: each whose version changed is read again.
+            feeds.refresh();
+        }
+        else if (outcome) {
+            setError(`Nothing more was removed: ${outcome}`);
+        }
+    };
+
+    return (
+        <section className="settings">
+            <h2>Settings</h2>
+
+            <section className="card" aria-labelledby="settings-you">
+                <h3 id="settings-you">You</h3>
+                <p><Identity did={me.did} /></p>
+                <p className="did"><span className="mono">{me.did}</span> <Copy text={me.did} label="Copy DID" unable={`Could not copy. The DID is ${me.did}`} /></p>
+                <p className="muted">Your name, picture and address are part of your identity, and are changed in your wallet.</p>
+                <p><button onClick={onSignOut}>Sign out</button></p>
+            </section>
+
+            {me.grant
+                ? <Granted me={me} now={now} />
+                : (
+                    <section className="card" aria-labelledby="settings-grant">
+                        <h3 id="settings-grant">Your grant</h3>
+                        <p className="muted">You have no grant in force, so Memepool does not publish for you.</p>
+                    </section>
+                )}
+
+            <section className="card" aria-labelledby="settings-feeds">
+                <h3 id="settings-feeds">Your feeds</h3>
+                {unstored && <p className="muted">Your feeds could not be read.</p>}
+                {!unstored && feeds.list.length === 0 && <p className="muted">You have no feeds.</p>}
+                {feeds.list.length > 0 && (
+                    <ul className="plain">
+                        {feeds.list.map(each => (
+                            <li key={each.did}>
+                                <a className="own" href={pathOf({ feed: each.did })}>{titleOf(each)}</a>
+                                {feeds.current === each.did && <span className="muted"> (current)</span>}
+                                {each.feed === null && <span className="muted"> could not be read</span>}
+                                {each.feed?.published && <> · published at <a className="own" href={pathOf({ published: each.feed.published })}>its public address</a></>}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                {!unstored && <p><button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', site))}>New feed</button></p>}
+            </section>
+
+            <section className="card" aria-labelledby="settings-reading">
+                <h3 id="settings-reading">Reading</h3>
+                <fieldset>
+                    <legend>Theme</legend>
+                    {THEMES.map(([theme, label]) => (
+                        <label key={theme} className="inline">
+                            <input
+                                type="radio"
+                                name="theme"
+                                checked={themeOf(preferences) === theme}
+                                onChange={() => onPreference('theme', theme === 'system' ? null : theme)}
+                            />
+                            {label}
+                        </label>
+                    ))}
+                </fieldset>
+                <label className="inline">
+                    <input
+                        type="checkbox"
+                        checked={preferences.onlyThisVersion === true}
+                        onChange={event => onPreference('onlyThisVersion', event.target.checked ? true : null)}
+                    />
+                    Open a post showing only the responses to the version shown
+                </label>
+            </section>
+
+            <section className="card" aria-labelledby="settings-notifications">
+                <h3 id="settings-notifications">Notifications</h3>
+                <p className="muted">What counts toward the unread count in the header. Every kind is still listed on the Notifications page.</p>
+                <fieldset className="kinds">
+                    <legend>Count as unread</legend>
+                    {NOTICE_KINDS.map(([kind, label]) => (
+                        <label key={kind} className="inline">
+                            <input
+                                type="checkbox"
+                                checked={preferences[unreadKey(kind)] !== false}
+                                onChange={event => onPreference(unreadKey(kind), event.target.checked ? null : false)}
+                            />
+                            {label}
+                        </label>
+                    ))}
+                </fieldset>
+            </section>
+
+            <section className="card" aria-labelledby="settings-kept">
+                <h3 id="settings-kept">Kept in this browser</h3>
+                <p className="muted">
+                    What you did that waits to be anchored is kept in this browser, so that it is shown before it is.
+                    Stop showing something that is stuck. This does not withdraw anything: what was sent to the node stays sent.
+                </p>
+                {kept.length === 0 ? <p className="muted">Nothing is kept.</p> : (
+                    <>
+                        <ul className="plain">
+                            {kept.map(item => (
+                                <li key={item.key}>
+                                    {item.what}{' '}
+                                    <button className="quiet" aria-label={`Stop showing ${item.what}`} onClick={item.stop}>Stop showing</button>
+                                </li>
+                            ))}
+                        </ul>
+                        <p><button className="quiet" onClick={onStopAll}>Stop showing all</button></p>
+                    </>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="settings-remove">
+                <h3 id="settings-remove">Remove what this site keeps about you</h3>
+                {published.length > 0 ? (
+                    <>
+                        <p>Some of your feeds are published. Withdraw each published feed on its feed&apos;s page first:</p>
+                        <ul className="plain">
+                            {published.map(each => (
+                                <li key={each.did}>
+                                    <a className="own" href={pathOf({ feed: each.did })}>{titleOf(feeds.list.find(held => held.did === each.did))}</a>
+                                    {' '}· <a className="own" href={pathOf({ published: each.published })}>published feed</a>
+                                </li>
+                            ))}
+                        </ul>
+                    </>
+                ) : confirming ? (
+                    <div role="group" aria-label="Remove what this site keeps about you">
+                        <p>This removes from this site:</p>
+                        <ul>
+                            <li>Your feeds{feeds.list.length > 0 ? `: ${feeds.list.map(titleOf).join(', ')}` : ''}</li>
+                            <li>Your settings, including the preferences on this page</li>
+                            <li>Which notifications and timeline posts you have seen</li>
+                        </ul>
+                        <p>
+                            It does not touch what you published, which stays published, or your grant, which you revoke in your wallet.
+                            You are then signed out, and what this browser keeps for you is cleared.
+                        </p>
+                        <button disabled={removing} onClick={remove}>{removing ? 'Removing…' : 'Remove'}</button>{' '}
+                        <button className="quiet" disabled={removing} onClick={() => setConfirming(false)}>Cancel</button>
+                    </div>
+                ) : (
+                    <p>
+                        <button className="quiet" onClick={() => { setRefused([]); setConfirming(true); }}>Remove what this site keeps about you</button>
+                    </p>
+                )}
+                {error && <p role="alert" className="error">{error}</p>}
+            </section>
+        </section>
+    );
+}
+
 // The site's title, which links to the landing address from every page: a
 // user's timeline, or what a visitor is shown first.
 const Title = () => <h1><a className="own home" href={pathOf(null)}>Memepool</a></h1>;
@@ -5500,6 +6283,19 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 }) {
     const visitor = me === VISITOR;
     const feeds = useFeeds(base, stored?.feeds);
+    // The user's preferences, which a visitor has none of.
+    const { preferences, known: preferencesKnown, change: prefer, error: preferenceError, flush: flushPreferences } = usePreferences(base, stored?.preferences, !visitor);
+    const theme = themeOf(preferences);
+
+    // The theme the user chose, once it is known. Until then the copy this
+    // browser keeps, which index.html applied, stays.
+    useLayoutEffect(() => {
+        if (preferencesKnown) {
+            applyTheme(theme);
+        }
+    }, [preferencesKnown, theme]);
+    // The time the user's grants are shown against.
+    const grantNow = useGrantClock(me, onCheck);
     // The published feed whose page is shown, and the published feed what is
     // shown is read through: its page, and a publication opened from it.
     const [publishedPage, setPublishedPage] = useState(() => {
@@ -5569,6 +6365,20 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         return route !== null && 'notifications' in route;
     });
     const [notified, setNotified] = useState(0);
+    // Whether the admin page is shown in place of the timeline.
+    const [adminPage, setAdminPage] = useState(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && 'admin' in route;
+    });
+    // The site's block lists, for an admin.
+    const siteBlocklists = useSiteBlocklists(base, Boolean(me.admin));
+    // Whether the settings page is shown in place of the timeline.
+    const [settingsShown, setSettingsShown] = useState(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && 'settings' in route;
+    });
     // The feed whose page is shown, in place of the timeline.
     const [feedPage, setFeedPage] = useState(() => {
         const route = routeOf(window.location);
@@ -5725,7 +6535,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // it, which may be after it was read under another view. The "New"
     // markers last until the user leaves the timeline. A layout effect, so
     // that the page is never painted without its markers.
-    const onTimeline = !visitor && !author && !guide && !open && !notifying && !arriving && !feedPage && !publishedPage;
+    const onTimeline = !visitor && !author && !guide && !open && !notifying && !settingsShown && !adminPage && !arriving && !feedPage && !publishedPage;
 
     useLayoutEffect(() => {
         if (!onTimeline) {
@@ -5742,7 +6552,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage } : notifying ? { notifications: true } : settingsShown ? { settings: true } : adminPage ? { admin: true } : author ? { author, list: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -5854,7 +6664,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         };
     }, [home, me.did, visitor, refreshSeen, refreshFeeds]);
 
-    const unread = useMemo(() => unreadCount(firstPage, seen), [firstPage, seen]);
+    const quiet = useMemo(() => quietKinds(preferences), [preferences]);
+    const unread = useMemo(() => unreadCount(firstPage, seen, quiet), [firstPage, seen, quiet]);
 
     // A publication opened from anywhere is shown in place of a feed's page.
     useLayoutEffect(() => {
@@ -5933,10 +6744,23 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(true);
             return;
         }
+        if (route && 'admin' in route) {
+            setArriving(false);
+            setGuide(false);
+            setNotifying(false);
+            setOpen(null);
+            setFeedPage(null);
+            setPublishedPage(null);
+            setSettingsShown(false);
+            setAdminPage(true);
+            return;
+        }
         if (route && 'feed' in route) {
             setArriving(false);
             setGuide(false);
             setNotifying(false);
+            setSettingsShown(false);
+            setAdminPage(false);
             setOpen(null);
             setPublishedPage(null);
             setFeedPage(route.feed);
@@ -5946,6 +6770,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setArriving(false);
             setGuide(false);
             setNotifying(false);
+            setSettingsShown(false);
+            setAdminPage(false);
             setOpen(null);
             setFeedPage(null);
             setPublishedPage(route.published);
@@ -5959,7 +6785,18 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             // Clears any author page, so the timeline underneath is the user's
             // own, or what the site shows a visitor.
             list(null, 'posts');
+            setSettingsShown(false);
+            setAdminPage(false);
             setNotifying(true);
+            return;
+        }
+        if (route && 'settings' in route) {
+            setArriving(false);
+            setGuide(false);
+            list(null, 'posts');
+            setNotifying(false);
+            setAdminPage(false);
+            setSettingsShown(true);
             return;
         }
         // The page on getting a wallet is put away with what is shown in its
@@ -5968,6 +6805,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setArriving(false);
             setGuide(false);
             setNotifying(false);
+            setSettingsShown(false);
+            setAdminPage(false);
             list(route ? route.author : null, route ? route.list ?? 'posts' : 'posts');
             return;
         }
@@ -6085,13 +6924,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const visit = (did: string | null) => {
         setGuide(false);
         setNotifying(false);
+        setSettingsShown(false);
+        setAdminPage(false);
         setFeedPage(null);
         setPublishedPage(null);
         setReadingFeed(null);
         // The list shown is already this one's: an open post is closed on it,
         // and it is read anew as it is when a post is closed any other way.
         if (did === author) {
-            if (open || notifying || feedPage || publishedPage) {
+            if (open || notifying || settingsShown || adminPage || feedPage || publishedPage) {
                 setOpen(null);
                 loadTimeline();
             }
@@ -6446,9 +7287,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
     // Signed out only when the service says so: the session is a cookie the
     // page cannot remove, and a reader who is told they are signed out must be.
+    // What is seen, and the changes to the feeds and preferences, are sent while the session still exists.
+    const leaving = () => Promise.all([flushSeen(), feeds.flush(), flushPreferences()]);
+    // Once the session has ended, the pages are shown as to a visitor, in the system's theme.
+    const signedOut = () => {
+        applyTheme('system');
+        onSignedOut();
+    };
     const signOut = async () => {
-        // What is seen, and the changes to the feeds, are sent while the session still exists.
-        await Promise.all([flushSeen(), feeds.flush()]);
+        await leaving();
         try {
             await api.logout();
         }
@@ -6456,16 +7303,51 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setError(`You are still signed in: ${message(failure)}`);
             return;
         }
+        signedOut();
+    };
+
+    // Removes what the site keeps about the user, once every change sent so
+    // far has been saved, so that none of them makes a new settings vault
+    // afterwards. The service signs the user out; this browser then forgets
+    // what it kept for them.
+    const removeAll = async (): Promise<PublishedOwn[] | string | undefined> => {
+        await Promise.all([flushSeen(), feeds.flush(), flushPreferences()]);
+        try {
+            await base.removeSettings();
+        }
+        catch (failure) {
+            return failure instanceof StillPublished ? failure.published : message(failure);
+        }
+        forgetIn(me.did);
         onSignedOut();
+
+        return undefined;
+    };
+
+    // What this browser keeps for the user that waits to be anchored, each
+    // with the way to stop showing it.
+    const keptHere: KeptItem[] = [
+        ...waiting.map((each, at) => ({ key: `waiting ${each.did} ${at}`, what: waitingWhat(each), stop: () => dismiss(each.did) })),
+        ...pendings.map((each, at) => ({
+            key: `pending ${each.did} ${at}`,
+            what: pendingWhat(each),
+            stop: () => change(now => now.filter(one => !(one.did === each.did && one.target === each.target && one.withdrawn === each.withdrawn))),
+        })),
+        ...[...taken].map(did => ({ key: `withdrawn ${did}`, what: `Withdrawal of ${short(did)}`, stop: () => keepTaken(all => all.filter(each => each !== did)) })),
+    ];
+    const stopAll = () => {
+        setWaiting([]);
+        change(() => []);
+        keepTaken(() => []);
     };
 
     // A visitor whose address names nothing has nothing to read, and signs in.
     // The sign-in is at one place in the page wherever the visitor goes, so
     // that one under way is not put away by going somewhere else.
-    const nowhere = visitor && !open && (!author || notifying) && !guide && !publishedPage;
+    const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage;
 
     return (
-        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} reading={reading}>
+        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -6498,8 +7380,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             {feeds.current && <a className="own" href={pathOf({ feed: feeds.current })}>Edit feed</a>}
                         </span>
                     )}
+                    {me.admin && <a className="own" href={pathOf({ admin: true })}>Admin</a>}
                     {!visitor && <Identity did={me.did} />}
-                    {!visitor && <button className="quiet" onClick={signOut}>Sign out</button>}
+                    {!visitor && <a className="own" href={pathOf({ settings: true })}>Settings</a>}
                     {visitor && !nowhere && !signing && <button className="quiet" onClick={() => setSigning(true)}>Sign in</button>}
                 </header>
 
@@ -6522,10 +7405,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 {visitor && onSignedIn && (signing || (nowhere && !arriving)) && <SignIn api={api} onSignedIn={onSignedIn} onStarted={started} pollMs={pollMs ?? 3000} />}
                 {nowhere && arriving && <p className="muted">Loading…</p>}
                 {!visitor && !guide && !me.grant && <GrantPrompt me={me} onChecked={onCheck} />}
-                {!visitor && !guide && me.grant && <Granted me={me} onChange={onCheck} />}
                 {error && <p role="alert" className="error">{error}</p>}
                 {lost && <p role="alert" className="error">{lost}</p>}
                 {feeds.error && <p role="alert" className="error">{feeds.error}</p>}
+                {preferenceError && <p role="alert" className="error">{preferenceError}</p>}
                 {unstored && <p role="alert" className="error">Your feeds could not be read, so your timeline shows only your own posts: {unstored}</p>}
 
                 {guide ? <WalletGuide /> : nowhere ? null : open ? (
@@ -6558,6 +7441,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 }}
                                 onRead={read}
                                 marked={marked?.reply}
+                                onlyAtFirst={preferences.onlyThisVersion === true}
                                 onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
                             />
                         </div>
@@ -6586,8 +7470,25 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onMade={did => { feeds.choose(did); setPublishedPage(null); setReadingFeed(null); setFeedPage(did); }}
                         onOpen={setOpen}
                     />
+                ) : settingsShown ? (
+                    <Settings
+                        me={me}
+                        now={grantNow}
+                        feeds={feeds}
+                        site={site}
+                        unstored={unstored}
+                        preferences={preferences}
+                        onPreference={prefer}
+                        kept={keptHere}
+                        onStopAll={stopAll}
+                        onSignOut={signOut}
+                        onRemove={removeAll}
+                        onMade={did => { feeds.choose(did); setSettingsShown(false); setFeedPage(did); }}
+                    />
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} />
+                ) : adminPage ? (
+                    <AdminPage api={base} me={me} blocklists={siteBlocklists} onLeaving={leaving} onSignedOut={signedOut} />
                 ) : (
                     <>
                         {author && (
@@ -6599,6 +7500,20 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                         : <button className="quiet" onClick={() => follow(author)}>Follow</button>)}
                                     {!visitor && author !== me.did && blocking.hides && !blocking.hides.has(author) && (
                                         <button className="quiet" onClick={() => block(author, true)}>Block</button>
+                                    )}
+                                    {siteBlocklists.blocking && author !== me.did && (
+                                        <button
+                                            className="quiet"
+                                            onClick={async () => {
+                                                const failure = await siteBlocklists.blocking!.block(author, !siteBlocklists.blocking!.members.has(author));
+
+                                                if (failure) {
+                                                    setError(failure);
+                                                }
+                                            }}
+                                        >
+                                            {siteBlocklists.blocking.members.has(author) ? 'Unblock on this site' : 'Block on this site'}
+                                        </button>
                                     )}
                                     {doc && author !== me.did && (
                                         <button className="quiet" onClick={() => trustLabeller(author, !labellers.includes(author))}>

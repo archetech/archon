@@ -53,7 +53,7 @@ through a published feed.
 | `POST /callback` | Where a wallet sends `{ "response": "did:cid:…" }`, its answer, when the challenge names this as its callback. Signs nobody in: the answer is kept for the browser that asked |
 | `POST /login` | Signs in the browser that asked for the challenge. With `{ "response": "did:cid:…" }` it takes the answer directly. With no body it asks whether a wallet has sent an answer to the callback: `202` with `{ "waiting": true }` until one has, then `{ "answered": "did:cid:…" }`, which is who answered and not yet a session. With `{ "confirm": "did:cid:…" }` naming that identity it signs the browser in. Sets the session cookie and returns the DID signed in |
 | `POST /logout` | Ends the session |
-| `GET /me` | The DID signed in, with its `grant` and `registry`, any `others` in force, the `actions` those grants allow between them when every one of them is narrowed, and each grant in force as `held` (its `did`, its `registry`, its own `actions` and `expiresAt` where it has them, and as `narrowed` the actions an earlier anchored scope of it allowed and it no longer does, where there are any); or with the grant `link` to show and any grants still `pending`; or, on a node with no registry a grant may be on, with `unavailable` saying so in place of a link. With no grant in force, `ended` names the reader's grant that ended last, as `{ did, registry, how, at }`, where `how` is `expired` (at its expiry) or `ended` (at the block of the anchored version, not a scope update, that ended it); a grant deleted in the wallet is not found, and is not named |
+| `GET /me` | The DID signed in, with `admin: true` for one of the site's admins, with its `grant` and `registry`, any `others` in force, the `actions` those grants allow between them when every one of them is narrowed, and each grant in force as `held` (its `did`, its `registry`, its own `actions` and `expiresAt` where it has them, and as `narrowed` the actions an earlier anchored scope of it allowed and it no longer does, where there are any); or with the grant `link` to show and any grants still `pending`; or, on a node with no registry a grant may be on, with `unavailable` saying so in place of a link. With no grant in force, `ended` names the reader's grant that ended last, as `{ did, registry, how, at }`, where `how` is `expired` (at its expiry) or `ended` (at the block of the anchored version, not a scope update, that ended it); a grant deleted in the wallet is not found, and is not named |
 | `POST /objects` | Publishes an object. Takes its fields, with `kind`, and for an article its `body`; returns its `did` |
 | `PUT /objects/:did` | Replaces one of the user's objects with another version |
 | `DELETE /objects/:did` | Withdraws one of the user's objects |
@@ -74,11 +74,15 @@ through a published feed.
 | `PUT /settings/current` | Makes `{ "feed": "did:cid:…" }`, one of the user's feeds, the current feed |
 | `GET /settings/seen` | The user's seen state, `{ notifications, timeline }`, each `{ seen: [did, time][], cutoff? }` |
 | `POST /settings/seen` | Adds to the seen state. Takes either or both of `notifications` and `timeline`, merges them with what is stored, and returns the result |
+| `GET /settings/preferences` | The user's preferences, a JSON object, or `{}` when they have none |
+| `PUT /settings/preferences` | Merges the keys of a JSON object into the stored preferences and returns the result. A key sent as `null` is removed, and keys the service does not know are kept. `400` for a body that is not an object |
+| `DELETE /settings` | Removes everything the service keeps for the user, signs them out in every browser and returns `true`: each feed's vault and the settings vault are revoked and the settings alias is removed. `409` with `{ error, published: [{ did, published }] }` while any of the user's feeds is published, and nothing is removed. `502` when a feed's document cannot be read or a revocation fails; the feeds already revoked are first removed from the settings, so a retry continues from what is left. Allowed for an author on the site's block lists |
 | `GET /timeline?feed=` | The indexer's timeline for the user and the feed's effective `follows`, or for `author` alone when given, with the feed's effective lists. Through a published feed, the timeline is of its `follows` alone. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
 | `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. A visitor gives `author`. Takes `kind`, `limit` and `offset` |
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
 | `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
 | `GET /boosts/:did?feed=`, `GET /tags/:did?feed=` | The indexer's boosts and tags, leaving out the feed's `hides` |
+| `/admin/...` | The routes of the admin page. See [The admin page](#the-admin-page) |
 
 The service states an object's `v`, `author` and `grant` itself, from the session
 and the grant, whatever the request carries.
@@ -244,7 +248,20 @@ the same in every browser the user signs in from.
   `settings-` followed by 22 characters of the base64url SHA-256 of the user's
   DID, since an alias is at most 32 characters. It creates the vault the first
   time the user asks for their feeds, with no feeds in it, and creates none for an
-  author on the site's block lists.
+  author on the site's block lists. It also holds the user's `preferences`, a
+  JSON object whose keys the pages choose; the service merges the keys it is
+  sent and keeps those it does not know.
+- **A user can remove everything** the service keeps for them with
+  `DELETE /settings`. The service refuses while one of their feeds is published,
+  since the feed's `published` is the only way to withdraw the published object.
+  Otherwise it revokes each feed's vault, then revokes the settings vault and
+  removes its alias, so that no live vault is left without an alias. It drops
+  the user from its cache and ends every session of theirs. A request of the
+  user's that was waiting behind the removal answers 401 and stores nothing. A
+  user who signs in again starts with no settings, as a new user does. A removal
+  that fails partway can be tried again: it skips the vaults already revoked and
+  continues with what is left, and an alias left naming a revoked settings vault
+  is removed by the next request.
 - **Vaults are on `hyperswarm`**, as embedded images are, whatever registry the
   service's identity is on. They are not Memeplex objects, so a change is fast and
   costs nothing to anchor. Their contents are encrypted to the service and to the
@@ -420,8 +437,10 @@ For a DID on any list, the service:
 
 - answers 403 to every request from a listed author that publishes or stores
   something (`POST`, `PUT` and `DELETE` on `/objects`, `POST /images`,
-  `POST /files`, and every write to `/feeds` and `/settings`), so the site does
-  not pay to anchor or store anything of theirs;
+  `POST /files`, and every write to `/feeds` and `/settings` except
+  `DELETE /settings`), so the site does not pay to anchor or store anything of
+  theirs. `DELETE /settings` is allowed so that a listed author can remove what
+  the site keeps about them;
 - answers 404 from `GET /identities/:did`, `GET /avatars/:did` and
   `GET /images/:did`. An image is an asset of the service that stored it, not of
   the post's author, so an image is blocked by listing the image's own DID.
@@ -434,6 +453,41 @@ For a DID on any list, the service:
 
 A blocked publication's page gets no link preview, since the preview comes from
 the indexer, which applies the same lists.
+
+## The admin page
+
+A site names its admins in `ARCHON_MEMEPOOL_ADMINS`, as DIDs separated by commas.
+An admin signs in with their wallet like any user, `GET /me` says `admin: true`,
+and the pages show them a link to the admin page (`admin`). Who the admins are
+is not written into any page. With no admins, the site has no admin page.
+
+Every route under `/api/v1/admin/` answers `403` to anyone who is not an admin,
+signed in or not.
+
+| Route | Answer |
+|---|---|
+| `GET /admin/status` | `{ did, registries, version, indexer, failures }`: the service's DID, the registries it can publish on now, its version, the indexer's state (`ready` once it has read every DID once, `reading` before that, `unreachable`, or `none` where the site has no indexer), and the last 50 requests the service answered with a 5xx since it started, newest first, each as `{ time, method, route, status }`. `route` is the route's pattern, such as `/api/v1/objects/:did`: no DID, body or cookie is kept |
+| `GET /admin/settings` | The values the site runs with: `{ feed, featured, labellers, blocklists, publicURL, walletURL }`. Each comes from an environment variable read at start |
+| `GET /admin/use` | `{ vaults, uploads, wallet }`: how many users have a settings vault, counted from the aliases in the service's wallet; the uploads of the last hour as `{ stored, users, atLimit, perUser }`: the images and files the node stored and how many users stored them, how many users have reached their hourly limit `perUser` (a failed upload counts against the limit and is not counted as stored; there is no limit for the site as a whole), all kept in memory since the service started; and the size of the service's wallet as `{ bytes, aliases }`, where `bytes` is the size of the encrypted wallet as its Keymaster exports it |
+| `GET /admin/sessions` | The sessions the service holds, most recently used first, each as `{ id, did, started, used, current }`. `id` names the session and is not its cookie; `current` marks the admin's own |
+| `DELETE /admin/sessions/:id` | Ends a session. Returns `{ self }`, which is `true` when it was the admin's own, whose cookie is then cleared. `404` for no such session |
+| `GET /admin/blocklists` | `{ site, others }`. `site` is this site's own block list, `{ did, applied, members }`, or `null`; each member is `{ did, kind }`, where `kind` is `agent`, `asset` or `unknown`. `others` are the other configured lists, each as `{ did, owner, members }` with a member count, or with `error` where it cannot be read or is not a group |
+| `POST /admin/blocklist` | Creates this site's block list, a group the service owns on `hyperswarm`, and returns `{ did, applied }`. `409` when the site already has one. Creation and member changes run one at a time, so of two requests made at once, one creates the list and the other gets `409` |
+| `POST /admin/blocklist/members` | Adds `{ "did": "did:cid:…" }` to this site's block list. `400` for what is not a DID, a DID the node does not know, or the list itself; `404` when the site has no list of its own |
+| `DELETE /admin/blocklist/members/:did` | Removes a DID from this site's block list |
+
+Changing a group takes its owner's key, so the service changes only a list that
+its own identity owns. This site's block list is the first list in
+`ARCHON_MEMEPLEX_BLOCKLISTS` whose controller is the service's DID. Where none
+is, an admin can create one: the service creates a group and keeps it under the
+alias `blocklist` in its wallet. That list is not applied until an operator adds
+its DID to `ARCHON_MEMEPLEX_BLOCKLISTS`, which the indexer reads too, and
+restarts both; until then it can be changed and blocks nothing. The service
+never applies a list that the indexer does not.
+
+A change to the list takes effect as any change to a block list does: the
+service reads its lists every minute, and the indexer reads a list again when
+the group's DID is in the changes it polls.
 
 ## Labels
 
@@ -480,6 +534,7 @@ on the host's loopback address unless `ARCHON_MEMEPOOL_HOST_BIND` says otherwise
 | `ARCHON_MEMEPOOL_LABELLERS` | none | The site's default labellers, as DIDs separated by commas. The service names them in the head of every page it serves, and the pages apply them along with each user's own changes. See [Labels](#labels). At most 1000, which is what the indexer takes: the service does not start with more, with an entry that is no DID, or with one DID twice |
 | `ARCHON_MEMEPOOL_FEED` | none | The site's default feed, the DID of a published feed. The service names it in the head of every page it serves. The landing page shows the timeline through it, a visitor reads through it, and a new user's first feed includes it. When it is set, the pages ignore `ARCHON_MEMEPOOL_FEATURED` and `ARCHON_MEMEPOOL_LABELLERS`. See [A site's default feed](#a-sites-default-feed). The service does not start with a value that is not one DID |
 | `ARCHON_MEMEPLEX_BLOCKLISTS` | none | Block lists the site applies, as group DIDs separated by commas. See [Block lists](#block-lists). The indexer reads the same setting |
+| `ARCHON_MEMEPOOL_ADMINS` | none | The site's admins, as DIDs separated by commas. See [The admin page](#the-admin-page). The service does not start with an entry that is not a DID, or with one DID twice |
 | `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication, a published feed (`f/<DID>`: its title and author) or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set. The image is the first image asset the text embeds, in either form: for `v:<versionId>` the service asks the node for the DID with `resolveVersionId` |
 | `ARCHON_MEMEPOOL_PAGES_DIR` | `public` | The built [pages](../../../apps/memepool/README.md), which the service serves beside its API. The image carries them. Empty serves none |
 | `ARCHON_MEMEPOOL_NAME` | `memepool` | The name of the service's identity, and the name it gives in a grant request |

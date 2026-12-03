@@ -92,6 +92,9 @@ const config = {
     // feed includes. When it is set, the pages use it in place of the featured
     // authors and the site's labellers. Empty, none.
     feed: oneDid('ARCHON_MEMEPOOL_FEED', env.ARCHON_MEMEPOOL_FEED),
+    // The DIDs of the site's admins, who sign in like any user and are shown
+    // the admin page. Empty, the site has no admins.
+    admins: authors('ARCHON_MEMEPOOL_ADMINS', env.ARCHON_MEMEPOOL_ADMINS),
     // Group DIDs whose members the service does not publish for or serve:
     // block lists, as the indexer applies them. Empty means none.
     blocklists: blocklistSetting(env.ARCHON_MEMEPLEX_BLOCKLISTS),

@@ -1,5 +1,6 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import express from 'express';
 import request from 'supertest';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
@@ -86,6 +87,8 @@ function vaultsWith(changed: Partial<FeedKeymaster>): FeedKeymaster {
         revokeDID: did => service.revokeDID(did),
         getAlias: alias => service.getAlias(alias),
         addAlias: (alias, did) => service.addAlias(alias, did),
+        removeAlias: alias => service.removeAlias(alias),
+        resolveDID: did => service.resolveDID(did),
         ...changed,
     };
 }
@@ -403,6 +406,7 @@ describe('a user\'s feeds', () => {
             await agent.delete(`/api/v1/feeds/${bobDid}`),
             await agent.put('/api/v1/settings/current').send({ feed: bobDid }),
             await agent.post('/api/v1/settings/seen').send({ timeline: { seen: [] } }),
+            await agent.put('/api/v1/settings/preferences').send({ theme: 'dark' }),
         ]) {
             expect([answer.status, answer.body]).toStrictEqual([403, { error: 'this site does not publish for you' }]);
         }
@@ -1201,6 +1205,25 @@ describe('published feeds', () => {
         expect((await aliceAgent.delete(`/api/v1/feeds/${home}`)).body).toBe(true);
     }, 240_000);
 
+    it('removes nothing of a user who has a published feed, and names those feeds, until each is withdrawn', async () => {
+        const aliceAgent = await granted(alice);
+        const quiet = (await aliceAgent.post('/api/v1/feeds').send(feedOf([]))).body.did;
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid], { title: 'Published' }))).body.did;
+        const object = await publish(aliceAgent, home);
+        const vault = await service.getAlias(settingsAlias(aliceDid));
+
+        const refused = await aliceAgent.delete('/api/v1/settings');
+
+        expect([refused.status, refused.body]).toStrictEqual([409, { error: 'withdraw your published feeds first', published: [{ did: home, published: object }] }]);
+        expect((await aliceAgent.get('/api/v1/feeds')).body.feeds.map((each: { did: string }) => each.did)).toStrictEqual([quiet, home]);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBe(vault);
+        expect((await service.resolveDID(quiet)).didDocumentMetadata?.deactivated).toBeFalsy();
+
+        expect((await aliceAgent.delete(`/api/v1/feeds/${home}/publish`)).status).toBe(200);
+        expect((await aliceAgent.delete('/api/v1/settings')).body).toBe(true);
+        expect((await service.resolveDID(home)).didDocumentMetadata?.deactivated).toBe(true);
+    }, 240_000);
+
     it('publishes a new object for a feed whose object was withdrawn some other way', async () => {
         const aliceAgent = await granted(alice);
         const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
@@ -1346,6 +1369,262 @@ describe('published feeds', () => {
         expect(await through(subscribed)).toStrictEqual([dave.post]);
         expect(await through(copied)).toStrictEqual([carol.post]);
     }, 300_000);
+});
+
+describe('preferences', () => {
+    it('gives none to a new user, merges the keys sent into what is stored, removes a key sent as null, and keeps keys it does not know', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.get('/api/v1/settings/preferences')).body).toStrictEqual({});
+        expect((await agent.put('/api/v1/settings/preferences').send({ theme: 'dark', future: { nested: [1, 'two'] } })).body)
+            .toStrictEqual({ theme: 'dark', future: { nested: [1, 'two'] } });
+        expect((await agent.put('/api/v1/settings/preferences').send({ theme: null, onlyThisVersion: true })).body)
+            .toStrictEqual({ future: { nested: [1, 'two'] }, onlyThisVersion: true });
+        expect((await agent.get('/api/v1/settings/preferences')).body).toStrictEqual({ future: { nested: [1, 'two'] }, onlyThisVersion: true });
+
+        // Kept in the settings vault, beside the user's feeds and seen state, which are unchanged.
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        expect(JSON.parse((await alice.getVaultItem(vault, 'settings'))!.toString())).toMatchObject({
+            feeds: [], preferences: { future: { nested: [1, 'two'] }, onlyThisVersion: true },
+        });
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+        expect((await agent.get('/api/v1/settings/seen')).body).toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [] } });
+    }, 120_000);
+
+    it('merges what two browsers write at once, so that neither undoes the other', async () => {
+        const [one, other] = [await signIn(alice), await signIn(alice)];
+
+        await Promise.all([
+            one.put('/api/v1/settings/preferences').send({ theme: 'light' }),
+            other.put('/api/v1/settings/preferences').send({ onlyThisVersion: true }),
+        ]);
+
+        expect((await one.get('/api/v1/settings/preferences')).body).toStrictEqual({ theme: 'light', onlyThisVersion: true });
+    }, 120_000);
+
+    it('refuses preferences that are not a JSON object', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.put('/api/v1/settings/preferences').send(['dark'])).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/preferences').set('Content-Type', 'application/json').send('"dark"')).status).toBe(400);
+        expect((await agent.get('/api/v1/settings/preferences')).body).toStrictEqual({});
+    }, 120_000);
+});
+
+describe('removing what the service keeps about a user', () => {
+    it('revokes every vault of the user\'s, removes the alias, signs them out everywhere, and starts them as a new user when they sign in again', async () => {
+        const [agent, elsewhere] = [await signIn(alice), await signIn(alice)];
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const quiet = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Quiet' }))).body.did;
+
+        await agent.post('/api/v1/settings/seen').send({ notifications: { seen: [[bobDid, '2026-11-02T00:00:00.000Z']] } });
+        await agent.put('/api/v1/settings/preferences').send({ theme: 'dark' });
+
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+        const removed = await agent.delete('/api/v1/settings');
+
+        expect([removed.status, removed.body]).toStrictEqual([200, true]);
+        expect(removed.headers['set-cookie']).toContainEqual(expect.stringMatching(/^memepool_session=;/));
+        for (const did of [home, quiet, vault]) {
+            expect((await service.resolveDID(did)).didDocumentMetadata?.deactivated).toBe(true);
+        }
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+        // Every session of the user's is ended, in this browser and another.
+        expect((await elsewhere.get('/api/v1/me')).status).toBe(401);
+        expect((await elsewhere.post('/api/v1/settings/seen').send({ timeline: { seen: [] } })).status).toBe(401);
+
+        // Signed in again to the same instance, whose cache held their settings, they have nothing.
+        const again = await signIn(alice);
+
+        expect((await again.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+        expect((await again.get('/api/v1/settings/preferences')).body).toStrictEqual({});
+        expect((await again.get('/api/v1/settings/seen')).body).toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [] } });
+        expect(await service.getAlias(settingsAlias(aliceDid))).not.toBe(vault);
+    }, 120_000);
+
+    it('signs out a user who has nothing stored, and creates no vault for them', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.delete('/api/v1/settings')).body).toBe(true);
+        expect((await agent.get('/api/v1/me')).status).toBe(401);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+    }, 120_000);
+
+    it('fails when a revocation fails, keeps only what is left, and removes the rest on a retry', async () => {
+        let refused = '';
+        const failing = serviceApp(service, vaultsWith({
+            revokeDID: async did => (did === refused ? false : service.revokeDID(did)),
+        }));
+        const agent = await signIn(alice, failing);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const quiet = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Quiet' }))).body.did;
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        // The second feed is not revoked: the first is gone from the settings, and the user stays signed in.
+        refused = quiet;
+        expect([(await agent.delete('/api/v1/settings')).status]).toStrictEqual([502]);
+        expect((await service.resolveDID(home)).didDocumentMetadata?.deactivated).toBe(true);
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [entry(quiet, feedOf([], { title: 'Quiet' }))], current: quiet });
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBe(vault);
+
+        // The settings vault is not revoked: its alias is kept, and the settings name no feed.
+        refused = vault;
+        expect((await agent.delete('/api/v1/settings')).status).toBe(502);
+        expect((await service.resolveDID(quiet)).didDocumentMetadata?.deactivated).toBe(true);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBe(vault);
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+
+        refused = '';
+        expect((await agent.delete('/api/v1/settings')).body).toBe(true);
+        expect((await service.resolveDID(vault)).didDocumentMetadata?.deactivated).toBe(true);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+    }, 120_000);
+
+    it('skips a feed whose vault an earlier removal revoked, and still fails for one that cannot be read and is not revoked', async () => {
+        const agent = await signIn(alice);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const quiet = (await agent.post('/api/v1/feeds').send(feedOf([], { title: 'Quiet' }))).body.did;
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        // An earlier removal revoked the first feed and failed to store the settings without it.
+        await service.revokeDID(home);
+
+        // Another instance of the service, with nothing cached. A feed that cannot be read and is not revoked may be published.
+        const unreadable = await signIn(alice, serviceApp(service, vaultsWith({
+            getVaultItem: async (did, name) => (did === quiet ? Promise.reject(new Error('unreachable')) : service.getVaultItem(did, name)),
+        })));
+
+        expect((await unreadable.delete('/api/v1/settings')).status).toBe(502);
+        expect((await service.resolveDID(quiet)).didDocumentMetadata?.deactivated).toBeFalsy();
+
+        const retry = await signIn(alice, serviceApp(service));
+
+        expect((await retry.delete('/api/v1/settings')).body).toBe(true);
+        for (const did of [quiet, vault]) {
+            expect((await service.resolveDID(did)).didDocumentMetadata?.deactivated).toBe(true);
+        }
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+        expect((await (await signIn(alice, serviceApp(service))).get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+    }, 120_000);
+
+    it('takes an alias that names a revoked settings vault as no settings, for a removal and for a read that creates them', async () => {
+        const agent = await signIn(alice);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        // An earlier removal revoked every vault, and the call that revoked the settings vault failed, so the alias was put back.
+        await service.revokeDID(home);
+        await service.revokeDID(vault);
+
+        const retry = await signIn(alice, serviceApp(service));
+
+        expect((await retry.delete('/api/v1/settings')).body).toBe(true);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+        expect((await (await signIn(alice, serviceApp(service))).get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+        expect(await service.getAlias(settingsAlias(aliceDid))).not.toBe(vault);
+
+        // The same state, met by a read that creates settings: the user is given a new, empty settings vault.
+        const fresh = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        await service.revokeDID(fresh);
+        expect((await (await signIn(alice, serviceApp(service))).get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+        expect([vault, fresh]).not.toContain(await service.getAlias(settingsAlias(aliceDid)));
+    }, 120_000);
+
+    it('refuses a request queued behind a removal that succeeds, creates no vault for it, and lets the user sign in again afresh', async () => {
+        let release!: () => void;
+        let reached!: () => void;
+        let arrived!: () => void;
+        const gate = new Promise<void>(go => { release = go; });
+        const revoking = new Promise<void>(go => { reached = go; });
+        const queued = new Promise<void>(go => { arrived = go; });
+        const slow = serviceApp(service, vaultsWith({
+            revokeDID: async did => {
+                reached();
+                await gate;
+
+                return service.revokeDID(did);
+            },
+        }));
+        // Says when the write has arrived, with its body already read, on its way to the user's queue.
+        const site = express()
+            .use(express.json())
+            .use((req, _res, next) => { if (req.method === 'PUT') arrived(); next(); })
+            .use(slow);
+        const [agent, other] = [await signIn(alice, site), await signIn(alice, site)];
+
+        await agent.post('/api/v1/feeds').send(feedOf([bobDid]));
+
+        const removing = agent.delete('/api/v1/settings').then(answer => answer);
+
+        await revoking;
+
+        const writing = other.put('/api/v1/settings/preferences').send({ theme: 'dark' }).then(answer => answer);
+
+        await queued;
+        for (let turn = 0; turn < 10; turn += 1) {
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        release();
+
+        const [removed, written] = await Promise.all([removing, writing]);
+
+        expect(removed.body).toBe(true);
+        expect([written.status, written.body]).toStrictEqual([401, { error: 'not signed in' }]);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+
+        const again = await signIn(alice, site);
+
+        expect((await again.get('/api/v1/settings/preferences')).body).toStrictEqual({});
+        expect((await again.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+    }, 120_000);
+
+    it('revokes the settings vault before removing its alias, and clears an alias left naming it on a retry or the next sign-in', async () => {
+        let refuse = false;
+        const failing = serviceApp(service, vaultsWith({ removeAlias: async alias => (refuse ? false : service.removeAlias(alias)) }));
+
+        // The alias is not removed after the settings vault is revoked; a retry finishes.
+        const agent = await signIn(alice, failing);
+
+        await agent.post('/api/v1/feeds').send(feedOf([bobDid]));
+
+        const first = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        refuse = true;
+        expect((await agent.delete('/api/v1/settings')).status).toBe(502);
+        expect((await service.resolveDID(first)).didDocumentMetadata?.deactivated).toBe(true);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBe(first);
+        refuse = false;
+        expect((await agent.delete('/api/v1/settings')).body).toBe(true);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+
+        // The same state, met by an ordinary sign-in instead of a retry.
+        const next = await signIn(alice, failing);
+
+        await next.post('/api/v1/feeds').send(feedOf([]));
+
+        const second = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        refuse = true;
+        expect((await next.delete('/api/v1/settings')).status).toBe(502);
+        refuse = false;
+        expect((await (await signIn(alice, failing)).get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+        expect([first, second]).not.toContain(await service.getAlias(settingsAlias(aliceDid)));
+        expect((await service.resolveDID(second)).didDocumentMetadata?.deactivated).toBe(true);
+    }, 120_000);
+
+    it('lets an author on the site\'s block lists remove what the service keeps about them', async () => {
+        const agent = await signIn(alice);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([]))).body.did;
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        blockedDids.add(aliceDid);
+        expect((await agent.delete('/api/v1/settings')).body).toBe(true);
+        expect((await service.resolveDID(home)).didDocumentMetadata?.deactivated).toBe(true);
+        expect((await service.resolveDID(vault)).didDocumentMetadata?.deactivated).toBe(true);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+    }, 120_000);
 });
 
 describe('seen state', () => {
