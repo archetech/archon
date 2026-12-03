@@ -4,6 +4,7 @@ from base64 import b64decode, b64encode, urlsafe_b64decode, urlsafe_b64encode
 import hashlib
 import json
 import os
+import re
 from typing import Any
 
 from bip_utils import Bip32Slip10Ed25519, Bech32Decoder, Bech32Encoder, Bip32Secp256k1, Bip39SeedGenerator
@@ -147,12 +148,24 @@ def sign_hash(msg_hash: str, private_jwk: dict[str, str]) -> str:
     return (r.to_bytes(32, "big") + s.to_bytes(32, "big")).hex()
 
 
+_SECP256K1_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+_COMPACT_SIG = re.compile(r"[0-9a-fA-F]{128}")
+
+
 def verify_sig(msg_hash: str, sig_hex: str, public_jwk: dict[str, str]) -> bool:
-    if len(sig_hex) != 128:
-        return False
+    # Follows @noble/secp256k1: Signature.fromCompact raises for anything other
+    # than 64 bytes of hex with r and s in [1, n), and verify returns False for
+    # a high-S signature, since (r, n - s) is a second signature over the same
+    # message.
+    if not isinstance(sig_hex, str) or not _COMPACT_SIG.fullmatch(sig_hex):
+        raise ValueError("signature must be 64 bytes of hex")
     raw = bytes.fromhex(sig_hex)
     r = int.from_bytes(raw[:32], "big")
     s = int.from_bytes(raw[32:], "big")
+    if not (0 < r < _SECP256K1_ORDER and 0 < s < _SECP256K1_ORDER):
+        raise ValueError("signature r and s must be in [1, n)")
+    if s > _SECP256K1_ORDER >> 1:
+        return False
     der = utils.encode_dss_signature(r, s)
     public_key = jwk_to_public_key(public_jwk)
     try:

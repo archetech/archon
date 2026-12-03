@@ -4,6 +4,7 @@ import pytest
 
 from keymaster import KeymasterError
 from keymaster import didcomm_crypto as dc
+from keymaster.crypto import b64url, ub64url
 
 from .helpers import MOCK_SCHEMA, run
 
@@ -408,6 +409,19 @@ def test_add_proof_emits_one_proof_until_an_assertion_key_is_published(testbed):
     assert signed["proof"]["type"] == "DataIntegrityProof"
     assert signed["proof"]["cryptosuite"] == "archon-ecdsa-secp256k1-jcs-2026"
     assert run(km.verify_proof(signed)) is True
+
+
+def test_verify_proof_rejects_the_high_s_form_of_a_valid_proof(testbed):
+    km = testbed.keymaster
+    run(km.create_id("Alice", {"registry": "local"}))
+    signed = run(km.add_proof({"hello": "world"}))
+
+    order = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+    sig = ub64url(signed["proof"]["proofValue"])
+    high_s = sig[:32] + (order - int.from_bytes(sig[32:], "big")).to_bytes(32, "big")
+    altered = {**signed, "proof": {**signed["proof"], "proofValue": b64url(high_s)}}
+
+    assert run(km.verify_proof(altered)) is False
 
 
 def test_add_proof_emits_both_proofs_once_published_and_each_verifies_alone(testbed):

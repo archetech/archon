@@ -1,0 +1,132 @@
+{
+  "_comment": [
+    "Shared by tests/cipher/ecdsa-signature-vectors.test.ts and",
+    "python/keymaster/tests/test_ecdsa_signature_vectors.py. Each signature is",
+    "checked with verifySig / verify_sig against publicJwk: \"valid\" and",
+    "\"invalid\" are the boolean results, and \"error\" means the verifier throws",
+    "because the signature is not 64 bytes of hex with r and s in [1, n).",
+    "The key was generated for this file and is used nowhere else."
+  ],
+  "publicJwk": {
+    "kty": "EC",
+    "crv": "secp256k1",
+    "x": "30A_-LZ4IIrd8B-SXVT4YkW0aFRSgwhYre_NAVT1m04",
+    "y": "D-SSPQd3LYrZ5bw9MJcDCxI4NGRBZanpeKv_voHE7DI"
+  },
+  "vectors": [
+    {
+      "description": "a low-S signature",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea662ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a54287301",
+      "result": "valid"
+    },
+    {
+      "description": "the same signature in uppercase hex",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "B31C7491081E485DB93AF7C2686051FEE2642792A3816FE2C626351BA5417EA662EBAA1AE4C814849F62FC47311FF324C4472AB46BC405F6F02FB40A54287301",
+      "result": "valid"
+    },
+    {
+      "description": "the high-S twin of that signature (s replaced by n - s)",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea69d1455e51b37eb7b609d03b8cee00cd9f667b23243849a44cfa2aa827c0dce40",
+      "result": "invalid"
+    },
+    {
+      "description": "the low-S signature over another message hash",
+      "msgHash": "28ea0f231192a65711a644003b0cb3a049bfaf43397b36c8beed63137374ed97",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea662ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a54287301",
+      "result": "invalid"
+    },
+    {
+      "description": "a signature whose s is (n - 1) / 2, the largest low value",
+      "msgHash": "a855b41cf93cd1fec55e2c5982d31132dc78f0312176f4e6f3bcba651489b19e",
+      "signature": "a7ce36e33dcb753d846e13fe0e3e63f1a2f14b6cfec5895078e4b5fdde9187307fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0",
+      "result": "valid"
+    },
+    {
+      "description": "its twin, whose s is (n + 1) / 2, the smallest high value",
+      "msgHash": "a855b41cf93cd1fec55e2c5982d31132dc78f0312176f4e6f3bcba651489b19e",
+      "signature": "a7ce36e33dcb753d846e13fe0e3e63f1a2f14b6cfec5895078e4b5fdde9187307fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a1",
+      "result": "invalid"
+    },
+    {
+      "description": "r is zero",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "000000000000000000000000000000000000000000000000000000000000000062ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a54287301",
+      "result": "error"
+    },
+    {
+      "description": "s is zero",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea60000000000000000000000000000000000000000000000000000000000000000",
+      "result": "error"
+    },
+    {
+      "description": "r is the curve order",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd036414162ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a54287301",
+      "result": "error"
+    },
+    {
+      "description": "s is the curve order",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea6fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+      "result": "error"
+    },
+    {
+      "description": "r is above the curve order",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff62ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a54287301",
+      "result": "error"
+    },
+    {
+      "description": "s is above the curve order",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "result": "error"
+    },
+    {
+      "description": "an empty signature",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "",
+      "result": "error"
+    },
+    {
+      "description": "a signature of 63 bytes",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea662ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a542873",
+      "result": "error"
+    },
+    {
+      "description": "a signature of 65 bytes",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea662ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a5428730100",
+      "result": "error"
+    },
+    {
+      "description": "an odd number of hex digits",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea662ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a5428730",
+      "result": "error"
+    },
+    {
+      "description": "a non-hex character",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea662ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a542873zz",
+      "result": "error"
+    },
+    {
+      "description": "whitespace between the bytes",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "b31c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea6 62ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a542873",
+      "result": "error"
+    },
+    {
+      "description": "a 0x prefix",
+      "msgHash": "34899d6bef2389446f8a6290ca9dc6d616ff09442622376d6b58ffe7c662ed85",
+      "signature": "0x1c7491081e485db93af7c2686051fee2642792a3816fe2c626351ba5417ea662ebaa1ae4c814849f62fc47311ff324c4472ab46bc405f6f02fb40a54287301",
+      "result": "error"
+    }
+  ]
+}
