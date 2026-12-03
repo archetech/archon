@@ -403,6 +403,7 @@ describe('a user\'s feeds', () => {
             await agent.delete(`/api/v1/feeds/${bobDid}`),
             await agent.put('/api/v1/settings/current').send({ feed: bobDid }),
             await agent.post('/api/v1/settings/seen').send({ timeline: { seen: [] } }),
+            await agent.put('/api/v1/settings/preferences').send({ theme: 'dark' }),
         ]) {
             expect([answer.status, answer.body]).toStrictEqual([403, { error: 'this site does not publish for you' }]);
         }
@@ -1346,6 +1347,47 @@ describe('published feeds', () => {
         expect(await through(subscribed)).toStrictEqual([dave.post]);
         expect(await through(copied)).toStrictEqual([carol.post]);
     }, 300_000);
+});
+
+describe('preferences', () => {
+    it('gives none to a new user, merges the keys sent into what is stored, removes a key sent as null, and keeps keys it does not know', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.get('/api/v1/settings/preferences')).body).toStrictEqual({});
+        expect((await agent.put('/api/v1/settings/preferences').send({ theme: 'dark', future: { nested: [1, 'two'] } })).body)
+            .toStrictEqual({ theme: 'dark', future: { nested: [1, 'two'] } });
+        expect((await agent.put('/api/v1/settings/preferences').send({ theme: null, onlyThisVersion: true })).body)
+            .toStrictEqual({ future: { nested: [1, 'two'] }, onlyThisVersion: true });
+        expect((await agent.get('/api/v1/settings/preferences')).body).toStrictEqual({ future: { nested: [1, 'two'] }, onlyThisVersion: true });
+
+        // Kept in the settings vault, beside the user's feeds and seen state, which are unchanged.
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        expect(JSON.parse((await alice.getVaultItem(vault, 'settings'))!.toString())).toMatchObject({
+            feeds: [], preferences: { future: { nested: [1, 'two'] }, onlyThisVersion: true },
+        });
+        expect((await agent.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+        expect((await agent.get('/api/v1/settings/seen')).body).toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [] } });
+    }, 120_000);
+
+    it('merges what two browsers write at once, so that neither undoes the other', async () => {
+        const [one, other] = [await signIn(alice), await signIn(alice)];
+
+        await Promise.all([
+            one.put('/api/v1/settings/preferences').send({ theme: 'light' }),
+            other.put('/api/v1/settings/preferences').send({ onlyThisVersion: true }),
+        ]);
+
+        expect((await one.get('/api/v1/settings/preferences')).body).toStrictEqual({ theme: 'light', onlyThisVersion: true });
+    }, 120_000);
+
+    it('refuses preferences that are not a JSON object', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.put('/api/v1/settings/preferences').send(['dark'])).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/preferences').set('Content-Type', 'application/json').send('"dark"')).status).toBe(400);
+        expect((await agent.get('/api/v1/settings/preferences')).body).toStrictEqual({});
+    }, 120_000);
 });
 
 describe('seen state', () => {

@@ -2,8 +2,8 @@
 // given to someone else: a publication of any kind by its DID, and an author
 // by theirs, with the author's articles, papers, replies and published feeds
 // each apart from their posts, the page on getting a wallet by `wallet`, the
-// page of one of the user's feeds by `feeds/<DID>`, and a published feed by
-// `f/<DID>`.
+// signed-in user's settings by `settings`, the page of one of the user's feeds
+// by `feeds/<DID>`, and a published feed by `f/<DID>`.
 //
 // The thread of a publication can also be opened at one of its replies, which
 // is marked and scrolled to: `p/<DID>/r/<reply DID>`.
@@ -26,6 +26,8 @@ export type Route =
     | { wallet: true }
     // The signed-in user's notifications.
     | { notifications: true }
+    // The signed-in user's settings.
+    | { settings: true }
     // The page of one of the signed-in user's feeds.
     | { feed: string }
     // A published feed, read by anyone.
@@ -50,6 +52,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (kind === 'notifications' && parts.length === 1) {
         return { notifications: true };
+    }
+    if (kind === 'settings' && parts.length === 1) {
+        return { settings: true };
     }
     if (more.length > (kind === 'p' && rest === 'r' ? 1 : 0) || !DID.test(did ?? '')) {
         return null;
@@ -108,6 +113,9 @@ export function pathOf(route: Route): string {
     }
     if ('notifications' in route) {
         return `${root}notifications`;
+    }
+    if ('settings' in route) {
+        return `${root}settings`;
     }
     if ('feed' in route) {
         return `${root}feeds/${route.feed}`;

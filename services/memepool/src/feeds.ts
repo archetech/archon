@@ -119,11 +119,16 @@ export interface Seen {
     cutoff?: string;
 }
 
+// A user's preferences: whatever the pages store, as a JSON object. The service
+// checks only that it is an object.
+export type Preferences = Record<string, unknown>;
+
 interface Settings {
     settings: 1;
     feeds: string[];
     current?: string;
     seen: { notifications: Seen; timeline: Seen };
+    preferences: Preferences;
     [field: string]: unknown;
 }
 
@@ -266,7 +271,27 @@ function settingsFrom(value: unknown): Settings {
         feeds,
         current: typeof stored.current === 'string' && feeds.includes(stored.current) ? stored.current : feeds[0],
         seen: { ...seen, notifications: storedSeen(seen.notifications), timeline: storedSeen(seen.timeline) },
+        preferences: isObject(stored.preferences) ? stored.preferences : {},
     };
+}
+
+// Merges changed preferences into the stored ones: a key sent as null is
+// removed, and any other key is set to the value sent.
+// Built with Object.fromEntries, which defines each key as an own property,
+// so that a key such as `__proto__` is stored like any other.
+export function mergePreferences(current: Preferences, changes: Preferences): Preferences {
+    const merged = new Map(Object.entries(current));
+
+    for (const [key, value] of Object.entries(changes)) {
+        if (value === null) {
+            merged.delete(key);
+        }
+        else {
+            merged.set(key, value);
+        }
+    }
+
+    return Object.fromEntries(merged);
 }
 
 // The settings and feed documents kept in memory, bounded by their size in
@@ -796,6 +821,26 @@ export class FeedStore {
         });
     }
 
+    // A user's preferences. A user with no settings has none.
+    preferences(user: string): Promise<Preferences> {
+        return this.serial(user, async () => (await this.load(user, false))?.settings.preferences ?? {});
+    }
+
+    // Merges changed preferences into a user's stored ones (`mergePreferences`),
+    // and gives the preferences as they then are.
+    setPreferences(user: string, changes: Preferences): Promise<Preferences> {
+        return this.serial(user, async () => {
+            const { vault, settings } = await this.load(user, true);
+            const preferences = mergePreferences(settings.preferences, changes);
+
+            if (JSON.stringify(preferences) !== JSON.stringify(settings.preferences)) {
+                await this.save(user, vault, { ...settings, preferences });
+            }
+
+            return preferences;
+        });
+    }
+
     // The effective lists of one of a user's feeds: its own and those of every
     // feed it includes, transitively, each list the union of theirs. An
     // included feed is one of the user's own, which may include more, or a
@@ -1198,6 +1243,21 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
             return;
         }
         res.json(true);
+    }));
+
+    router.get('/settings/preferences', guarded(async (req, res) => {
+        res.json(await store.preferences(userOf(req)));
+    }));
+
+    // Merges the keys sent into the stored preferences, so that two browsers
+    // changing different preferences do not undo each other. A key sent as
+    // null is removed. Keys the service does not know are kept.
+    router.put('/settings/preferences', guarded(async (req, res) => {
+        if (!isObject(req.body)) {
+            res.status(400).json({ error: 'preferences are a JSON object' });
+            return;
+        }
+        res.json(await store.setPreferences(userOf(req), req.body));
     }));
 
     router.get('/settings/seen', guarded(async (req, res) => {

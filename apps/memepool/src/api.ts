@@ -149,6 +149,10 @@ export interface SeenState {
     timeline: Seen;
 }
 
+// A user's preferences as the service keeps them: a JSON object whose keys
+// the pages choose.
+export type Preferences = Record<string, unknown>;
+
 export class ApiError extends Error {
     constructor(readonly status: number, message: string) {
         super(message);
@@ -261,6 +265,11 @@ export interface Api {
     published(did: string): Promise<PublishedFeed | undefined>;
     // One page of the feeds an author has published, newest first.
     feedsBy(author: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
+    // The user's preferences as the service keeps them.
+    preferences(): Promise<Preferences>;
+    // Merges changed preferences into the user's stored ones, a key given as
+    // null removing it, and gives the preferences as they then are.
+    setPreferences(changes: Preferences): Promise<Preferences>;
     // The user's seen state as the service keeps it.
     seen(): Promise<SeenState>;
     // Adds to the user's seen state at the service and gives the state as it
@@ -613,6 +622,8 @@ export function createApi(
 
             return json(await call(bases.memeplex, `/feeds?${query}`));
         },
+        preferences: async () => json(await call(bases.memepool, '/settings/preferences')),
+        setPreferences: async changes => json(await post('/settings/preferences', changes, 'PUT')),
         seen: async () => json(await call(bases.memepool, '/settings/seen')),
         addSeen: async (added, leaving) => json(await call(bases.memepool, '/settings/seen', {
             method: 'POST',
