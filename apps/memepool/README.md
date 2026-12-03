@@ -150,6 +150,14 @@ of their own that includes the published one and follows its changes, or
 **Copy**, which makes one with the same lists that does not. Each author's page
 lists their published feeds on its Feeds tab, at `a/<DID>/feeds`.
 
+A site can name one published feed as its default. A visitor then reads
+through it: the landing page shows the timeline through it, and everything a
+visitor opens is read through it. A new user's first feed, "Home", and a feed
+made with **New feed** include it, so the user starts with its follows,
+labellers and hiding labels and can remove it from the feed's page. Where the
+site's feed cannot be read, a visitor reads without it and the landing page
+shows no publications.
+
 ## Running it
 
 ```sh

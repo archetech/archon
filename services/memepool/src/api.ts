@@ -77,6 +77,9 @@ export interface MemepoolOptions {
     featured?: string[];
     // The site's default labellers, which every page it serves names.
     labellers?: string[];
+    // The site's default feed, a published feed's DID, which every page it
+    // serves names.
+    feed?: string;
     version: { version: string; commit: string };
     // The registries the service's node supports, as a list or as a way to ask
     // the node. The permitted ones among them are where the service can
@@ -1357,7 +1360,7 @@ export function createMemepoolApp(options: MemepoolOptions): express.Express {
     });
     if (options.pagesDir) {
         app.use(pageRoutes({
-            pagesDir: options.pagesDir, site: 'Memepool', publicURL: options.publicURL, walletURL: options.walletURL, featured: options.featured, labellers: options.labellers, previews: options.previews, isDid,
+            pagesDir: options.pagesDir, site: 'Memepool', publicURL: options.publicURL, walletURL: options.walletURL, featured: options.featured, labellers: options.labellers, feed: options.feed, previews: options.previews, isDid,
             blocked: options.blocked,
         }));
         // The pages are files a browser may keep; the page that names them is

@@ -44,6 +44,7 @@ describe('the Memepool service\'s settings', () => {
             walletURL: '',
             featured: [],
             labellers: [],
+            feed: '',
             blocklists: [],
             indexerURL: '',
             pagesDir: 'public',
@@ -67,6 +68,7 @@ describe('the Memepool service\'s settings', () => {
             ARCHON_MEMEPOOL_WALLET_URL: 'https://wallet.example',
             ARCHON_MEMEPOOL_FEATURED: 'did:cid:alice',
             ARCHON_MEMEPOOL_LABELLERS: 'did:cid:labeller',
+            ARCHON_MEMEPOOL_FEED: 'did:cid:feed',
             ARCHON_MEMEPLEX_BLOCKLISTS: 'did:cid:list',
             ARCHON_MEMEPLEX_INDEXER_URL: 'http://indexer:4233',
             ARCHON_MEMEPOOL_PAGES_DIR: '',
@@ -86,6 +88,7 @@ describe('the Memepool service\'s settings', () => {
             walletURL: 'https://wallet.example',
             featured: ['did:cid:alice'],
             labellers: ['did:cid:labeller'],
+            feed: 'did:cid:feed',
             blocklists: ['did:cid:list'],
             indexerURL: 'http://indexer:4233',
             // Set and empty: the service serves no pages.
@@ -142,6 +145,13 @@ describe('the Memepool service\'s settings', () => {
             .toThrow('ARCHON_MEMEPOOL_LABELLERS must list DIDs separated by commas, and "spam" is not one');
     });
 
+    it('takes the site\'s feed as one DID, and none where it is unset or empty', async () => {
+        expect((await memepool({ ARCHON_MEMEPOOL_FEED: ' did:cid:feed ' })).feed).toBe('did:cid:feed');
+        expect((await memepool()).feed).toBe('');
+        expect((await memepool({ ARCHON_MEMEPOOL_FEED: '' })).feed).toBe('');
+        expect((await memepool({ ARCHON_MEMEPOOL_FEED: '  ' })).feed).toBe('');
+    });
+
     it.each([
         ['ARCHON_MEMEPOOL_PORT', '0', /ARCHON_MEMEPOOL_PORT must be a positive integer, not "0"/],
         ['ARCHON_MEMEPOOL_PORT', '80.5', /must be a positive integer/],
@@ -157,6 +167,9 @@ describe('the Memepool service\'s settings', () => {
         ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:alice,,did:cid:bob', /and "" is not one/],
         ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:al ice', /and "did:cid:al ice" is not one/],
         ['ARCHON_MEMEPOOL_FEATURED', 'did:cid:alice, did:cid:bob ,did:cid:alice', /ARCHON_MEMEPOOL_FEATURED names did:cid:alice twice/],
+        ['ARCHON_MEMEPOOL_FEED', 'feed', /ARCHON_MEMEPOOL_FEED must be one DID, and "feed" is not one/],
+        ['ARCHON_MEMEPOOL_FEED', 'did:cid:one,did:cid:two', /ARCHON_MEMEPOOL_FEED must be one DID, and "did:cid:one,did:cid:two" is not one/],
+        ['ARCHON_MEMEPOOL_FEED', 'did:cid:a feed', /and "did:cid:a feed" is not one/],
     ])('does not load with %s set to %s', async (name, value, message) => {
         await expect(memepool({ [name]: value })).rejects.toThrow(message);
     });

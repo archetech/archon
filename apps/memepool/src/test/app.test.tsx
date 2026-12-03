@@ -10477,3 +10477,242 @@ describe('published feeds', () => {
         await waitFor(() => expect(state.feeds[0].feed).toStrictEqual(homeOf([BOB], { includes: [PUBLISHED] })));
     });
 });
+
+describe('the feed a site names', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    const DAVE = 'did:cid:bagaaieradavedavedavedavedavedavedavedavedavedavedavedave';
+    const SITE = 'did:cid:bagaaierasitefeed';
+    const posts = () => [postAt('did:cid:b1', BOB, 3, 'From Bob.'), postAt('did:cid:c1', CAROL, 2, 'From Carol.'), postAt('did:cid:a1', ALICE, 1, 'From Alice.')];
+    // The site's feed, which follows Bob and Carol, blocks Carol, and uses Dave's labels.
+    const siteFeed = (): PublishedFeed => ({
+        did: SITE, author: DAVE, title: 'The site reads', version: 'bafysite', follows: [BOB, CAROL], hides: [CAROL], labellers: [DAVE], hideLabels: ['spam'],
+    });
+    // The service names this in the page's head.
+    const naming = (name: string, content: string) => {
+        const tag = document.createElement('meta');
+
+        tag.name = name;
+        tag.content = content;
+        document.head.append(tag);
+    };
+    // A site that names its feed, and featured authors and labellers as well.
+    const site = () => {
+        naming('memepool:feed', SITE);
+        naming('memepool:featured', `${ALICE},${CAROL}`);
+        naming('memepool:labellers', CAROL);
+    };
+    const landing = () => screen.queryByRole('heading', { name: 'Published here' })?.closest('section') ?? null;
+    const section = (heading: string) => screen.getByRole('heading', { name: heading }).closest('section') as HTMLElement;
+
+    afterEach(() => {
+        for (const name of ['feed', 'featured', 'labellers']) {
+            document.head.querySelectorAll(`meta[name="memepool:${name}"]`).forEach(tag => tag.remove());
+        }
+    });
+
+    it('shows a visitor at the landing address the timeline through the site\'s feed, in place of the featured authors', async () => {
+        site();
+        const { api, state } = services({ timeline: posts() });
+        state.publishedFeeds[SITE] = siteFeed();
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(within(landing()!).getByText('From Bob.')).toBeTruthy();
+        expect(screen.queryByText('From Carol.')).toBeNull();
+        expect(screen.queryByText('From Alice.')).toBeNull();
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[BOB], 0, POSTS]]);
+        expect(new Set(state.feedReads)).toStrictEqual(new Set([SITE]));
+        expect(api.labelledBy).not.toHaveBeenCalled();
+        expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('leaves the landing section out, with no error, where the site\'s feed cannot be read, its timeline cannot be read, or it is empty', async () => {
+        for (const read of ['is not published', 'fails', 'is empty']) {
+            site();
+            const { api, state } = services({ timeline: read === 'is empty' ? [] : posts() });
+            if (read !== 'is not published') {
+                state.publishedFeeds[SITE] = siteFeed();
+            }
+            if (read === 'fails') {
+                vi.mocked(api.timeline).mockRejectedValue(new Error('the indexer is down'));
+            }
+            render(<App api={api} />);
+
+            await screen.findByRole('button', { name: 'Sign in with your wallet' });
+            await waitFor(() => expect(api.published).toHaveBeenCalledWith(SITE));
+            if (read !== 'is not published') {
+                await waitFor(() => expect(api.timeline).toHaveBeenCalled());
+            }
+            await waitFor(() => expect([read, landing()]).toStrictEqual([read, null]));
+            expect([read, screen.queryByRole('alert')]).toStrictEqual([read, null]);
+            // The featured authors are not shown in its place.
+            expect([read, screen.queryByText('From Alice.')]).toStrictEqual([read, null]);
+            expect(screen.getByRole('heading', { name: 'What this is' })).toBeTruthy();
+            cleanup();
+            for (const name of ['feed', 'featured', 'labellers']) {
+                document.head.querySelectorAll(`meta[name="memepool:${name}"]`).forEach(tag => tag.remove());
+            }
+        }
+    });
+
+    it('reads everything a visitor opens through the site\'s feed', async () => {
+        site();
+        const { api, state } = services({ timeline: posts() });
+        state.publishedFeeds[SITE] = siteFeed();
+        state.known['did:cid:b1'] = state.timeline[0];
+        window.history.replaceState(null, '', '/p/did:cid:b1');
+        render(<App api={api} />);
+
+        await screen.findByRole('button', { name: 'Back' });
+        await waitFor(() => expect(api.thread).toHaveBeenCalledWith('did:cid:b1'));
+        await waitFor(() => expect(api.responses).toHaveBeenCalledWith('did:cid:b1'));
+
+        // The mock counts a read through the feed before it asks the indexer, and every read was one.
+        const direct = vi.mocked(api.timeline).mock.calls.length + vi.mocked(api.thread).mock.calls.length
+            + vi.mocked(api.responses).mock.calls.length + vi.mocked(api.publication).mock.calls.length + vi.mocked(api.revision).mock.calls.length;
+        expect(state.feedReads).toHaveLength(direct);
+        expect(new Set(state.feedReads)).toStrictEqual(new Set([SITE]));
+        expect(api.labelledBy).not.toHaveBeenCalled();
+    });
+
+    it('shows a visitor none of the posts of an author the site\'s feed blocks', async () => {
+        site();
+        const { api, state } = services({ timeline: posts() });
+        state.publishedFeeds[SITE] = siteFeed();
+        window.history.replaceState(null, '', `/a/${CAROL}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(api.timeline).toHaveBeenCalled());
+        await waitFor(() => expect(state.feedReads).toContain(SITE));
+        expect(screen.queryByText('From Carol.')).toBeNull();
+    });
+
+    it('reads the indexer directly, with no labellers, where the site\'s feed cannot be read', async () => {
+        site();
+        const { api } = services({ timeline: posts() });
+        window.history.replaceState(null, '', `/a/${CAROL}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+        expect(api.published).toHaveBeenCalledWith(SITE);
+        expect(api.through).not.toHaveBeenCalled();
+        expect(api.labelledBy).not.toHaveBeenCalled();
+    });
+
+    it('reads the indexer directly where the service cannot say whether the site\'s feed can be read', async () => {
+        site();
+        const { api } = services({ timeline: posts() });
+        vi.mocked(api.published).mockRejectedValue(new ApiError(502, 'the indexer did not answer'));
+        window.history.replaceState(null, '', `/a/${CAROL}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+        expect(api.through).not.toHaveBeenCalled();
+        expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('gives a new user a Home that includes the site\'s feed, with the follows this browser kept and none of the site\'s labellers', async () => {
+        site();
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        localStorage.setItem(`memepool.labellers.${ALICE}`, JSON.stringify({ added: [BOB], removed: [CAROL] }));
+        const { api, state } = services({ me: granted, timeline: posts() });
+        state.publishedFeeds[SITE] = siteFeed();
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        expect(state.feeds).toStrictEqual([{ did: 'did:cid:bagaaierafeed1', feed: homeOf([BOB], { labellers: [BOB], includes: [SITE] }), version: 'v1' }]);
+        // Carol is followed by the site's feed and blocked by it too.
+        expect(screen.queryByText('From Carol.')).toBeNull();
+        expect(new Set(state.feedReads)).toStrictEqual(new Set(['did:cid:bagaaierafeed1']));
+
+        // The feed's page shows the site's labeller as coming from the site's feed.
+        window.history.replaceState(null, '', '/feeds/did:cid:bagaaierafeed1');
+        cleanup();
+        render(<App api={api} />);
+        const labellers = await waitFor(() => {
+            const found = section('Labellers');
+
+            within(found).getByRole('link', { name: 'The site reads' });
+            return found;
+        });
+        expect(within(labellers).queryByText(/From this site/)).toBeNull();
+        expect(within(section('Includes')).getByRole('link', { name: 'The site reads' })).toBeTruthy();
+    });
+
+    it('includes the site\'s feed in a new user\'s Home where it cannot be read', async () => {
+        site();
+        const { api, state } = services({ me: granted, timeline: posts() });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(state.feeds).toStrictEqual([{ did: 'did:cid:bagaaierafeed1', feed: homeOf([], { includes: [SITE] }), version: 'v1' }]);
+    });
+
+    it('includes the site\'s feed in a new feed, with no labellers of its own', async () => {
+        site();
+        const { api, state } = services({ me: granted, timeline: posts() });
+        state.publishedFeeds[SITE] = siteFeed();
+        state.feeds = [{ did: HOME_FEED, feed: homeOf([BOB]), version: 'v0' }];
+        state.current = HOME_FEED;
+        window.history.replaceState(null, '', `/feeds/${HOME_FEED}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'New feed' }));
+        expect(await screen.findByRole('heading', { name: 'New feed' })).toBeTruthy();
+        expect(state.feeds[1].feed).toStrictEqual(homeOf([], { title: 'New feed', includes: [SITE] }));
+    });
+
+    it('adds nothing to the feeds of a user who already has some, and asks nothing about the site\'s feed', async () => {
+        site();
+        const { api, state } = services({ me: granted, timeline: posts() });
+        state.publishedFeeds[SITE] = siteFeed();
+        state.feeds = [{ did: HOME_FEED, feed: homeOf([CAROL]), version: 'v0' }];
+        state.current = HOME_FEED;
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+        expect(api.createFeed).not.toHaveBeenCalled();
+        expect(api.saveFeed).not.toHaveBeenCalled();
+        expect(api.published).not.toHaveBeenCalled();
+        expect(new Set(state.feedReads)).toStrictEqual(new Set([HOME_FEED]));
+    });
+
+    it('reads a signed-in user\'s own posts through the site\'s feed where their feeds cannot be read', async () => {
+        site();
+        const { api, state } = services({ me: granted, timeline: posts() });
+        state.publishedFeeds[SITE] = siteFeed();
+        vi.mocked(api.feeds).mockRejectedValue(new ApiError(502, 'the node did not answer'));
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(screen.queryByText('From Bob.')).toBeNull();
+        expect(screen.getByRole('alert').textContent).toMatch(/Your feeds could not be read/);
+        expect(new Set(state.feedReads)).toStrictEqual(new Set([SITE]));
+        expect(api.createFeed).not.toHaveBeenCalled();
+    });
+
+    it('is not used where what the site names is not a DID, and the featured authors and labellers are used as before', async () => {
+        naming('memepool:feed', 'not a feed');
+        naming('memepool:featured', ALICE);
+        naming('memepool:labellers', CAROL);
+        const { api, state } = services({ timeline: posts() });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(api.published).not.toHaveBeenCalled();
+        expect(api.through).not.toHaveBeenCalled();
+        expect(state.labellers).toContainEqual([CAROL]);
+    });
+
+    it('gives a new user a Home with the site\'s labellers and no includes where the site names no feed', async () => {
+        naming('memepool:featured', ALICE);
+        naming('memepool:labellers', CAROL);
+        const { api, state } = services({ me: granted, timeline: posts() });
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Alice.')).toBeTruthy();
+        expect(state.feeds).toStrictEqual([{ did: 'did:cid:bagaaierafeed1', feed: homeOf([], { labellers: [CAROL] }), version: 'v1' }]);
+        expect(api.published).not.toHaveBeenCalled();
+    });
+});
