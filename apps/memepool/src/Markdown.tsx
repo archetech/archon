@@ -19,8 +19,10 @@ import { unified } from 'unified';
 //   fetched by every reader's browser, which tells its host who is reading, so
 //   it is shown as a link the reader may follow.
 //
-// An embed is an image whose address is a `did:` URL that names a version:
-// `![words](did:cid:…?versionId=…)`. What it shows depends on what the DID is.
+// An embed is an image whose address is a `did:` URL that names a version,
+// `![words](did:cid:…?versionId=…)`, or the version ID alone after `v:`,
+// `![words](v:…)`. The short form is resolved through the node, which gives
+// the DID that version belongs to. What an embed shows depends on what the DID is.
 // An object is shown as a card, with what that version said. An image asset is
 // shown as the image, which the pages' own service serves. Anything else, and
 // a DID with no version, is shown by its words.
@@ -41,11 +43,19 @@ export function safeUrl(url: string): string {
 }
 
 // What an embed is of, where an address is one an embed can have: a DID and a
-// version of it, and nothing more.
-export function embedOf(url: string): { did: string; version: string } | undefined {
-    const found = /^(did:[a-z0-9]+:[A-Za-z0-9._:%-]+)\?versionId=([A-Za-z0-9]+)$/.exec(url.trim());
+// version of it, and nothing more, or `v:` and a version ID and nothing more.
+// The short form gives no DID; the node is asked for it when the embed is shown.
+export function embedOf(url: string): { did?: string; version: string } | undefined {
+    const trimmed = url.trim();
+    const full = /^(did:[a-z0-9]+:[A-Za-z0-9._:%-]+)\?versionId=([A-Za-z0-9]+)$/.exec(trimmed);
 
-    return found ? { did: found[1], version: found[2] } : undefined;
+    if (full) {
+        return { did: full[1], version: full[2] };
+    }
+
+    const short = /^v:(b[a-z2-7]{20,})$/.exec(trimmed);
+
+    return short ? { version: short[1] } : undefined;
 }
 
 // How many embeds of one text are shown as what they are. The rest are shown
@@ -60,6 +70,10 @@ export interface Embedding {
     object: (did: string, version: string) => Promise<unknown | 'no-revision' | undefined>;
     // Where an image asset at a version is served from.
     image: (did: string, version: string) => string;
+    // The DID a version belongs to, for an embed written in the short form.
+    // Nothing where the node has no such version or cannot be reached. Without
+    // it, a short-form embed cannot be shown.
+    owner?: (version: string) => Promise<string | undefined>;
     // The card for an object that `object` gave.
     card: (object: unknown) => ReactNode;
     // Counts the reads of what the text is shown in. An embed is read anew at
@@ -126,7 +140,12 @@ const liftEmbeds = (limit: number) => () => (tree: Node) => {
                 if (embeds(each) && lifted < limit) {
                     lifted += 1;
                     end();
-                    parts.push({ type: 'image', url: addressOf(each), alt: each.alt, data: { ...each.data, hProperties: { ...each.data?.hProperties, 'data-embed': 'true' } } });
+                    // The renderer's `urlTransform` empties an image's `src`
+                    // when its scheme is not one a link may use, which a `v:`
+                    // address is not. The address is passed in `data-embed`,
+                    // which is not a URL attribute and is not transformed;
+                    // only an address that `embedOf` accepted is passed.
+                    parts.push({ type: 'image', url: addressOf(each), alt: each.alt, data: { ...each.data, hProperties: { ...each.data?.hProperties, 'data-embed': addressOf(each) } } });
                 }
                 else {
                     run.push(each);
@@ -325,30 +344,39 @@ const markMath = () => (tree: Node, file: unknown) => {
 // a macro may expand only so far.
 const MATH = [[rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 500, maxSize: 20 }]];
 
-// One embed, as what its DID turns out to be.
-function Embed({ did, version, words }: { did: string; version: string; words: string }) {
+// One embed, as what its DID turns out to be. `named` is the DID the embed
+// gives, which the short form does not: the node is then asked which DID the
+// version belongs to.
+function Embed({ did: named, version, words }: { did?: string; version: string; words: string }) {
     const embeds = useContext(Embeds);
-    // What was found for the embed named: an object, a version that is not in
-    // an object's history, or no object, which may be an image.
-    const [held, setHeld] = useState<{ of: string; found: unknown } | undefined>(undefined);
+    // What was found for the embed named: the DID, where one is known, and an
+    // object, a version that is not in an object's history, or no object,
+    // which may be an image.
+    const [held, setHeld] = useState<{ of: string; did?: string; found: unknown } | undefined>(undefined);
     const [imageless, setImageless] = useState(false);
-    const of = `${did} ${version}`;
+    const of = `${named ?? ''} ${version}`;
     const read = embeds?.read;
     const object = embeds?.object;
+    const owner = embeds?.owner;
 
     useEffect(() => {
         let current = true;
+        const finding = named !== undefined ? Promise.resolve(named) : owner ? owner(version) : Promise.resolve(undefined);
 
         setImageless(false);
-        (object ? object(did, version) : Promise.resolve(undefined)).then(
-            found => { if (current) setHeld({ of, found }); },
-            () => { if (current) setHeld({ of, found: undefined }); },
-        );
+        finding
+            .then((did): { did?: string; found: unknown } | Promise<{ did?: string; found: unknown }> => (did === undefined || !object
+                ? { did, found: undefined }
+                : object(did, version).then(found => ({ did, found }), () => ({ did, found: undefined }))))
+            .then(
+                ({ did, found }) => { if (current) setHeld({ of, did, found }); },
+                () => { if (current) setHeld({ of, did: undefined, found: undefined }); },
+            );
 
         return () => { current = false; };
-    }, [object, read, did, version, of]);
+    }, [object, owner, read, named, version, of]);
 
-    const address = `${did}?versionId=${version}`;
+    const address = named !== undefined ? `${named}?versionId=${version}` : `v:${version}`;
     const byWords = <span className="muted" title={address}>{words}</span>;
 
     if (!embeds) {
@@ -364,14 +392,16 @@ function Embed({ did, version, words }: { did: string; version: string; words: s
         return <div className="embed card">{embeds.card(held.found)}</div>;
     }
     // Neither an object this reader can see nor an image: a post whose author
-    // the feed blocks is one of these.
-    if (imageless) {
+    // the feed blocks is one of these. A short-form embed whose version the
+    // node does not have, or that the node could not be asked about, is shown
+    // the same way.
+    if (held.did === undefined || imageless) {
         return <p className="embed muted">{byWords}: this cannot be shown.</p>;
     }
 
     return (
         <p className="embed">
-            <img src={embeds.image(did, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={() => setImageless(true)} />
+            <img src={embeds.image(held.did, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={() => setImageless(true)} />
         </p>
     );
 }
@@ -380,11 +410,13 @@ function Embed({ did, version, words }: { did: string; version: string; words: s
 // link's description, and is not made a link of its own inside it.
 const InLink = createContext(false);
 
-function Image({ src, alt, lifted }: { src?: unknown; alt?: string; lifted?: boolean }) {
+// `lifted` is the address of an embed that `liftEmbeds` took out of its
+// paragraph, which is the only place an embed is shown as what it is.
+function Image({ src, alt, lifted }: { src?: unknown; alt?: string; lifted?: string }) {
     const linked = useContext(InLink);
     const address = typeof src === 'string' ? src : '';
     const words = alt || 'image';
-    const embed = lifted ? embedOf(address) : undefined;
+    const embed = lifted !== undefined ? embedOf(lifted) : undefined;
 
     if (embed) {
         return <Embed did={embed.did} version={embed.version} words={words} />;
@@ -416,7 +448,11 @@ const components: Components = {
 
         return <a href={href} target="_blank" rel="noreferrer noopener">{words}</a>;
     },
-    img: ({ src, alt, ...rest }) => <Image src={src} alt={alt} lifted={(rest as Record<string, unknown>)['data-embed'] === 'true'} />,
+    img: ({ src, alt, ...rest }) => {
+        const lifted = (rest as Record<string, unknown>)['data-embed'];
+
+        return <Image src={src} alt={alt} lifted={typeof lifted === 'string' ? lifted : undefined} />;
+    },
 };
 
 // `embeds` says whether the text's embeds are shown as what they are. What is

@@ -102,7 +102,7 @@ describe('what a stranger cannot do with text', () => {
     });
 
     it('loads no image, from anywhere', () => {
-        const page = shown('![a chart](https://tracker.example/chart.png) ![a photo](did:cid:bagaaieraphoto?versionId=bafyreiaaaa) ![](data:image/png;base64,AAAA) ![local](/x.png)');
+        const page = shown('![a chart](https://tracker.example/chart.png) ![a photo](did:cid:bagaaieraphoto?versionId=bafyreiaaaa) ![a drawing](v:bagaaieradrawingdrawingdrawing) ![](data:image/png;base64,AAAA) ![local](/x.png)');
 
         // Nothing a browser would fetch.
         expect(page.querySelector('img')).toBeNull();
@@ -111,6 +111,7 @@ describe('what a stranger cannot do with text', () => {
         expect(screen.getByRole('link', { name: 'a chart' }).getAttribute('href')).toBe('https://tracker.example/chart.png');
         // An embed is shown by its description, and the rest by a word for what was there.
         expect(screen.getByText('a photo').getAttribute('title')).toBe('did:cid:bagaaieraphoto?versionId=bafyreiaaaa');
+        expect(screen.getByText('a drawing').getAttribute('title')).toBe('v:bagaaieradrawingdrawingdrawing');
         expect(screen.getByText('local')).toBeTruthy();
         expect(screen.getAllByText('image')).toHaveLength(1);
     });
@@ -121,15 +122,29 @@ describe('what a stranger cannot do with text', () => {
 describe('an embed', () => {
     const POST = 'did:cid:bagaaierapostpostpostpost';
     const IMAGE = 'did:cid:bagaaieraimageimageimage';
-    const embedding = (objects: Record<string, unknown> = {}) => {
+    // Version IDs for the short form, which names a version alone.
+    const V1 = 'bagaaierapostversionone';
+    const V2 = 'bagaaieraimageversiontwo';
+    const embedding = (objects: Record<string, unknown> = {}, owners: Record<string, string | Error> = { [V1]: POST, [V2]: IMAGE }) => {
         const asked: string[] = [];
+        const looked: string[] = [];
         const value: Embedding = {
             object: async (did, version) => { asked.push(`${did} ${version}`); return objects[`${did} ${version}`]; },
             image: (did, version) => `/images/${did}?versionId=${version}`,
             card: object => <blockquote>{String((object as { text: string }).text)}</blockquote>,
+            owner: async version => {
+                looked.push(version);
+                const owner = owners[version];
+
+                if (owner instanceof Error) {
+                    throw owner;
+                }
+
+                return owner;
+            },
         };
 
-        return { value, asked };
+        return { value, asked, looked };
     };
     const shownWith = (text: string, value: Embedding, embeds = true) =>
         render(<Embeds.Provider value={value}><Markdown text={text} embeds={embeds} /></Embeds.Provider>).container;
@@ -138,6 +153,15 @@ describe('an embed', () => {
         expect(embedOf(`${POST}?versionId=bafyv1`)).toStrictEqual({ did: POST, version: 'bafyv1' });
 
         for (const not of [POST, `${POST}?versionId=`, `${POST}?versionId=a&x=1`, `${POST}?versionId=a#b`, `${POST}/path?versionId=a`, `https://example.org/?versionId=a`, `${POST}?version=a`]) {
+            expect(embedOf(not)).toBeUndefined();
+        }
+    });
+
+    it('is told from other addresses by `v:` and a version ID, and nothing more', () => {
+        expect(embedOf(`v:${V1}`)).toStrictEqual({ version: V1 });
+        expect(embedOf(` v:${V1} `)).toStrictEqual({ version: V1 });
+
+        for (const not of ['v:', 'v:bafyv1', `v:${V1.toUpperCase()}`, `V:${V1}`, `v: ${V1}`, `v:${V1}?x=1`, `v:${V1}#b`, `v:${V1}/path`, `v:${POST}`, `vv:${V1}`, `v:${V1}0`, `x:${V1}`]) {
             expect(embedOf(not)).toBeUndefined();
         }
     });
@@ -244,11 +268,113 @@ describe('an embed', () => {
     });
 
     it('is shown by its words where embeds are not shown, as inside a card, and where nothing shows them', () => {
-        const { value, asked } = embedding({ [`${POST} bafyv1`]: { text: 'Quoted.' } });
-        const inside = shownWith(`![a post](${POST}?versionId=bafyv1)`, value, false);
+        const { value, asked, looked } = embedding({ [`${POST} bafyv1`]: { text: 'Quoted.' }, [`${POST} ${V1}`]: { text: 'Quoted.' } });
+        const inside = shownWith(`![a post](${POST}?versionId=bafyv1)\n\n![a short post](v:${V1})`, value, false);
 
         expect(inside.querySelector('.card')).toBeNull();
         expect(screen.getByText('a post')).toBeTruthy();
+        expect(screen.getByText('a short post')).toBeTruthy();
         expect(asked).toStrictEqual([]);
+        expect(looked).toStrictEqual([]);
+    });
+
+    describe('written by its version ID alone', () => {
+        it('shows an object as a card, read at the version from the DID the node gives for it', async () => {
+            const { value, asked, looked } = embedding({ [`${POST} ${V1}`]: { text: 'What was said.' } });
+            const page = shownWith(`Before.\n\n![a post](v:${V1})\n\nAfter.`, value);
+
+            expect((await screen.findByText('What was said.')).closest('.embed.card')).not.toBeNull();
+            expect(looked).toStrictEqual([V1]);
+            expect(asked).toStrictEqual([`${POST} ${V1}`]);
+            expect(page.querySelector('img')).toBeNull();
+            expect([...page.querySelectorAll('.markdown > p')].map(each => each.textContent)).toStrictEqual(['Before.', 'After.']);
+        });
+
+        it('shows an image asset as the image, from the service, at the DID the node gives for it', async () => {
+            const { value } = embedding();
+            const page = shownWith(`![a chart](v:${V2})`, value);
+            await waitFor(() => expect(page.querySelector('img')).not.toBeNull());
+            const image = page.querySelector('img') as HTMLImageElement;
+
+            expect(image.getAttribute('src')).toBe(`/images/${IMAGE}?versionId=${V2}`);
+            expect(image.getAttribute('alt')).toBe('a chart');
+
+            fireEvent.error(image);
+            expect(page.querySelector('img')).toBeNull();
+            expect(screen.getByText('a chart').getAttribute('title')).toBe(`v:${V2}`);
+        });
+
+        it('says it cannot be shown when the node has no such version, and asks no one else', async () => {
+            const { value, asked } = embedding();
+            const page = shownWith('![a post](v:bagaaieranosuchversionanywhere)', value);
+
+            expect(await screen.findByText(/: this cannot be shown/)).toBeTruthy();
+            expect(screen.getByText('a post').getAttribute('title')).toBe('v:bagaaieranosuchversionanywhere');
+            expect(page.querySelector('img')).toBeNull();
+            expect(asked).toStrictEqual([]);
+        });
+
+        it('says it cannot be shown when the node cannot be asked, and asks again when what it is shown in is read again', async () => {
+            const owners: Record<string, string | Error> = { [V1]: new Error('the node answered 502') };
+            const { value, looked } = embedding({ [`${POST} ${V1}`]: { text: 'Quoted.' } }, owners);
+            const text = `![a post](v:${V1})`;
+            const view = render(<Embeds.Provider value={{ ...value, read: 1 }}><Markdown text={text} /></Embeds.Provider>);
+
+            expect(await screen.findByText(/: this cannot be shown/)).toBeTruthy();
+            expect(view.container.querySelector('img')).toBeNull();
+
+            owners[V1] = POST;
+            view.rerender(<Embeds.Provider value={{ ...value, read: 2 }}><Markdown text={text} /></Embeds.Provider>);
+            expect(await screen.findByText('Quoted.')).toBeTruthy();
+            expect(looked).toStrictEqual([V1, V1]);
+        });
+
+        it('is not an embed when what follows `v:` is not a version ID, and is shown by its words', async () => {
+            const { value, asked, looked } = embedding();
+            const page = shownWith('![not one](v:bafyv1) ![nor this](v:bagaaierapostversionone?x=1)', value);
+
+            expect(screen.getByText('not one')).toBeTruthy();
+            expect(screen.getByText('nor this')).toBeTruthy();
+            expect(page.querySelector('img')).toBeNull();
+            expect(page.querySelector('.embed')).toBeNull();
+            expect(page.querySelectorAll('[src]')).toHaveLength(0);
+            expect(asked).toStrictEqual([]);
+            expect(looked).toStrictEqual([]);
+        });
+
+        it('is shown beside an embed in the full form, each as what it is', async () => {
+            const { value, asked } = embedding({ [`${POST} ${V1}`]: { text: 'Short.' }, [`${POST} bafyv1`]: { text: 'Full.' } });
+            const page = shownWith(`![one](${POST}?versionId=bafyv1) and ![two](v:${V1}) and ![three](v:${V2})`, value);
+
+            expect(await screen.findByText('Full.')).toBeTruthy();
+            expect(await screen.findByText('Short.')).toBeTruthy();
+            await waitFor(() => expect(page.querySelector('img')?.getAttribute('src')).toBe(`/images/${IMAGE}?versionId=${V2}`));
+            expect(asked).toStrictEqual([`${POST} bafyv1`, `${POST} ${V1}`, `${IMAGE} ${V2}`]);
+        });
+
+        it('is shown by its words in a heading, a table or the words of a link, and given apart from itself is an embed', async () => {
+            const { value, asked, looked } = embedding({ [`${POST} ${V1}`]: { text: 'Quoted.' } });
+            const embed = `![a post](v:${V1})`;
+            const page = shownWith(`# ${embed}\n\n| a |\n|---|\n| ${embed} |\n\n[${embed}](https://example.org/)`, value);
+
+            await waitFor(() => expect(screen.getAllByText('a post').length).toBeGreaterThanOrEqual(2));
+            expect(page.querySelector('.card')).toBeNull();
+            expect(asked).toStrictEqual([]);
+            expect(looked).toStrictEqual([]);
+
+            const apart = shownWith(`![the post][short]\n\n[short]: v:${V1}`, value);
+
+            await waitFor(() => expect(apart.querySelector('.embed.card')).not.toBeNull());
+            expect(looked).toStrictEqual([V1]);
+        });
+
+        it('counts towards how many embeds of one text are shown as what they are', async () => {
+            const { value, looked } = embedding({}, Object.fromEntries(Array.from({ length: EMBED_LIMIT + 3 }, (_, index) => [`bagaaieraimageversion${'abcdefghijklmnopqrstuvwxyz'[index]}`, IMAGE])));
+            const page = shownWith(Array.from({ length: EMBED_LIMIT + 3 }, (_, index) => `![image ${index}](v:bagaaieraimageversion${'abcdefghijklmnopqrstuvwxyz'[index]})`).join('\n\n'), value);
+
+            await waitFor(() => expect(page.querySelectorAll('img')).toHaveLength(EMBED_LIMIT));
+            expect(looked).toHaveLength(EMBED_LIMIT);
+            expect(screen.getByText(`image ${EMBED_LIMIT + 2}`)).toBeTruthy();
+        });
     });
 });

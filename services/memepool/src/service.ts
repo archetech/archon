@@ -225,6 +225,13 @@ export async function startMemepool(
                 // One the service serves at the address the page gives for it.
                 return imageFile(await keymaster.resolveDID(did, { versionId }), EMBEDDED) !== null;
             },
+            // The node resolves a version alone; the DID is the document's id.
+            owner: async versionId => {
+                const found = await gatekeeper.resolveVersionId(versionId);
+                const did = found.didDocument?.id;
+
+                return typeof did === 'string' && found.didDocumentMetadata?.versionId === versionId ? did : undefined;
+            },
             name: async did => {
                 const name = ((await keymaster.resolveDID(did)).didDocumentData as { name?: unknown } | undefined)?.name;
 

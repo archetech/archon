@@ -100,25 +100,31 @@ its own emphasis and links, and math that comes after a dollar that is not math 
 still math.
 
 An embed is an image whose address is a DID and a version of it,
-`![words](did:cid:…?versionId=…)`, and what it shows depends on what the DID is:
+`![words](did:cid:…?versionId=…)`, or a version ID alone after `v:`,
+`![words](v:<versionId>)`. For the short form the pages ask the node which DID the
+version belongs to (`GET /api/v1/versions/:versionId`) and keep the answer while the
+page is open; a version the node does not have, or a node that cannot be asked, is
+shown as an embed that cannot be shown, and is asked again when what holds it is read
+again. What an embed shows depends on what the DID is:
 
 - **An object** is shown as a card: who wrote it, when, and what it said at that
   version, whatever it says since, with the way to open it as it is. This is how one
   post quotes another. A card's own embeds are shown by their words, so that no card
   is inside another.
 - **An image asset** is shown as the image, which the Memepool service serves.
-- **Anything else**, a DID with no version, and an embed in a heading, a table, the
-  words of a link or inside emphasis, is shown by its words. So is every embed past the twentieth in
-  one text.
+- **Anything else**, a DID with no version, `v:` followed by anything but a version
+  ID, and an embed in a heading, a table, the words of a link or inside emphasis, is
+  shown by its words. So is every embed past the twentieth in one text.
 
 Wherever a reader who has granted the service writes text there is **Add image**:
 the service stores the image chosen, makes an asset of it, and the pages put its
-embed where the reader was writing, named by the file for the reader to change to
-what the image shows.
+embed, `![<file name>](v:<versionId>)`, where the reader was writing, named by the
+file for the reader to change to what the image shows.
 
 A version that is no longer in an object's history is said to be, and no other is
 shown in its place. Each post has **Copy embed**, which gives the Markdown that
-embeds the version shown; pasted into a post, the preview shows the card.
+embeds the version shown, `![<words>](v:<versionId>)`; pasted into a post, the
+preview shows the card.
 
 Follows, labellers and the labels that hide a post are kept in the user's feeds,
 which the Memepool service keeps for them in vaults on the node, private until
