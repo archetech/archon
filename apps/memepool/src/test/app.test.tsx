@@ -10436,6 +10436,19 @@ describe('published feeds', () => {
         expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
     });
 
+    it('offers the author a feed they published through another site to subscribe to and copy', async () => {
+        const OWN = 'did:cid:bagaaieraalicespublished';
+        const { api, state } = keeping([[HOME, homeOf([BOB])], [WORK, homeOf([CAROL], { title: 'Work' })]]);
+        state.publishedFeeds[OWN] = { did: OWN, author: ALICE, title: 'Elsewhere', version: 'bafyone', follows: [CAROL], hides: [], labellers: [], hideLabels: [], pending: false };
+        window.history.replaceState(null, '', `/f/${OWN}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('button', { name: 'Subscribe' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy();
+        expect(screen.getByText(/^You published this feed through another site/)).toBeTruthy();
+        expect(screen.queryByRole('link', { name: /which this is published from$/ })).toBeNull();
+    });
+
     it('lists an author\'s published feeds on their Feeds tab, each linking to its page', async () => {
         const { api, state } = keeping([[HOME, homeOf([BOB])]]);
         state.feedObjects = [post(PUBLISHED, BOB, '', { memeplex: { kind: 'feed', author: BOB, title: 'Bob reads' } })];

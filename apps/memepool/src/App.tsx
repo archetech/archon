@@ -5274,6 +5274,11 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
     // The user's feed it was published from, for its author.
     const from = own ? feeds.list.find(each => each.feed?.published === did) : undefined;
     const unread = own && !from ? feeds.list.filter(each => each.feed === undefined).map(each => each.did).join(' ') : '';
+    // The author's own feeds are looked through for the one this was published
+    // from. Where none is, it was published through another site, and here
+    // it is subscribed to and copied like anyone's.
+    const looking = Boolean(own && !from && unread);
+    const offered = !visitor && !from && !looking;
     const { load: loadFeed } = feeds;
 
     useEffect(() => {
@@ -5308,7 +5313,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                     It follows {count(found.follows, 'author')}, blocks {count(found.hides, 'author')}, and uses the labels of {count(found.labellers, 'labeller')}.
                 </p>
                 <p className="actions">
-                    {!visitor && !own && (
+                    {offered && (
                         <>
                             <button
                                 disabled={making}
@@ -5328,7 +5333,8 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                     {own && from && <a className="own" href={pathOf({ feed: from.did })}>Your feed {titleOf(from)}, which this is published from</a>}
                     <Copy text={linkTo({ published: did })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ published: did })}`} />
                 </p>
-                {!visitor && !own && (
+                {own && offered && <p className="muted">You published this feed through another site, which is where it is changed and withdrawn.</p>}
+                {offered && (
                     <p className="muted">
                         Subscribing makes a feed of yours that takes in this one&apos;s lists, and their changes. A copy has the same lists, and does not change with this one.
                     </p>
