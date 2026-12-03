@@ -141,6 +141,20 @@ describe('shareDb', () => {
         expect(exportOperations).toHaveBeenCalledTimes(1);
     });
 
+    it('counts nothing as sent when the connection closes while operations are read', async () => {
+        const { deps } = setup(EXPORT_DID_BATCH);
+        const conn = new Connection();
+        const onSent = jest.fn();
+        const exportOperations = async (batch: string[]) => {
+            conn.destroy();
+            return ops(0, batch.length);
+        };
+
+        await expect(shareDb(conn, { ...deps, exportOperations, onSent })).resolves.toEqual({ sent: 0, complete: false });
+        expect(conn.written).toEqual([]);
+        expect(onSent).not.toHaveBeenCalled();
+    });
+
     it('stops when the connection fails while it waits', async () => {
         const { deps, exportOperations } = setup(EXPORT_DID_BATCH * 3);
         const conn = new Connection();

@@ -106,6 +106,10 @@ export interface ShareResult {
 export async function sendOperations<Op>(conn: WritableConnection, operations: Op[], deps: ShareDeps<Op>): Promise<ShareResult> {
     const message = deps.encode(operations);
 
+    if (conn.destroyed) {
+        return { sent: 0, complete: false };
+    }
+
     if (message.length < MAX_MESSAGE_LENGTH) {
         const open = await send(conn, message, deps.timeoutMs);
         deps.onSent(operations.length, message.length);
