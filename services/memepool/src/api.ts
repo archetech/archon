@@ -664,12 +664,14 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         },
         uploads: () => {
             const since = now() - 60 * 60_000;
-            const counts = [...stored.values()].map(times => times.filter(at => at > since).length).filter(count => count > 0);
+            const recent = uploaded.filter(each => each.at > since);
+            // Attempts count against the limit whether or not they were stored.
+            const attempts = [...stored.values()].map(times => times.filter(at => at > since).length);
 
             return {
-                stored: counts.reduce((sum, count) => sum + count, 0),
-                users: counts.length,
-                atLimit: counts.filter(count => count >= hourly).length,
+                stored: recent.length,
+                users: new Set(recent.map(each => each.user)).size,
+                atLimit: attempts.filter(count => count >= hourly).length,
                 perUser: hourly,
             };
         },
@@ -1145,6 +1147,13 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // may embed, by what the bytes themselves say.
     const stored = new Map<string, number[]>();
     const hourly = options.imagesPerHour ?? 30;
+    // What the node actually stored in the last hour, for the admin page: who
+    // and when. `stored` above counts attempts against the limit, including
+    // those that failed.
+    let uploaded: { user: string; at: number }[] = [];
+    const uploadedBy = (user: string) => {
+        uploaded = [...uploaded.filter(each => each.at > now() - 60 * 60_000), { user, at: now() }];
+    };
     // Whether a user may have one thing more stored this hour, which counts it
     // where they may. An image and a paper's file are counted together: each
     // is pinned for good.
@@ -1247,6 +1256,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             try {
                 const reference = { cid: await options.files.add(req.body), type, bytes: req.body.length };
 
+                uploadedBy(user);
+
                 filed.set(`${user} ${kind} ${reference.cid}`, reference);
                 res.json(reference);
             }
@@ -1305,6 +1316,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             }
 
             const did = await keymaster.createImage(req.body, { registry: options.imageRegistry ?? 'hyperswarm' });
+
+            uploadedBy(user);
             const versionId = (await keymaster.resolveDID(did)).didDocumentMetadata?.versionId;
 
             if (typeof versionId !== 'string') {

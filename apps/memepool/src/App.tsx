@@ -5632,7 +5632,7 @@ function AdminSections({ api, blocklists, onSignedOut }: {
             </section>
 
             <section className="card" aria-labelledby="admin-blocked">
-                <h3 id="admin-blocked">Blocked on this site</h3>
+                <h3 id="admin-blocked">Blocked on this site <button className="quiet" onClick={blocklists.reload}>Refresh</button></h3>
                 {failed(listsError)}
                 {said && <p role="alert" className="error">{said}</p>}
                 {lists === undefined && !listsError && <p className="muted">Loading…</p>}
@@ -5754,9 +5754,13 @@ function AdminSections({ api, blocklists, onSignedOut }: {
                         </dd>
                         <dt>Uploads in the last hour</dt>
                         <dd>
-                            {use.found.uploads.stored} images and files from {use.found.uploads.users === 1 ? '1 user' : `${use.found.uploads.users} users`}
-                            {use.found.uploads.atLimit > 0 && `, ${use.found.uploads.atLimit} of them at the limit`}
-                            <p className="muted">Each user may store {use.found.uploads.perUser} in an hour. The count is kept in memory and starts again when the service restarts. There is no limit for the site as a whole.</p>
+                            {use.found.uploads.stored} images and files stored for {use.found.uploads.users === 1 ? '1 user' : `${use.found.uploads.users} users`}
+                            {use.found.uploads.atLimit === 1 && '; 1 user has reached the hourly limit'}
+                            {use.found.uploads.atLimit > 1 && `; ${use.found.uploads.atLimit} users have reached the hourly limit`}
+                            <p className="muted">
+                                Each user may try {use.found.uploads.perUser} uploads in an hour, and a failed upload counts against that limit but not as stored.
+                                Both counts are kept in memory and start again when the service restarts. There is no limit for the site as a whole.
+                            </p>
                         </dd>
                         <dt>The service&apos;s wallet</dt>
                         <dd>

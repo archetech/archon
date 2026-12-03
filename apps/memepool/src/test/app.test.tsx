@@ -11042,8 +11042,8 @@ describe('the admin page', () => {
         await waitFor(() => expect(within(section('Use')).getByText('12')).toBeTruthy());
         const use = section('Use');
 
-        expect(within(use).getByText(/7 images and files from 3 users, 1 of them at the limit/)).toBeTruthy();
-        expect(within(use).getByText(/Each user may store 30 in an hour/)).toBeTruthy();
+        expect(within(use).getByText(/7 images and files stored for 3 users; 1 user has reached the hourly limit/)).toBeTruthy();
+        expect(within(use).getByText(/Each user may try 30 uploads in an hour, and a failed upload counts against that limit but not as stored/)).toBeTruthy();
         expect(within(use).getByText('3.0 MB, 14 aliases')).toBeTruthy();
     });
 
@@ -11097,6 +11097,24 @@ describe('the admin page', () => {
         expect(within(blocked).getByText('2 members')).toBeTruthy();
         expect(within(blocked).getByText('Bob')).toBeTruthy();
         expect(within(blocked).queryByRole('button', { name: /Unblock/ })).toBeNull();
+    });
+
+    it('reads the block lists again on Refresh, after a first read that failed and after another admin\'s change', async () => {
+        const { api, state } = services({ me: admin });
+        applied(state);
+        vi.mocked(api.admin.blocklists).mockRejectedValueOnce(new ApiError(502, 'the node did not answer'));
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('the node did not answer');
+        expect(within(section('Blocked on this site')).getByText('the node did not answer')).toBeTruthy();
+        await user.click(within(section('Blocked on this site')).getByRole('button', { name: 'Refresh' }));
+        expect(await screen.findByText(/It is applied\./)).toBeTruthy();
+
+        state.blocklists = { ...state.blocklists, site: { ...state.blocklists.site!, members: [{ did: POST, kind: 'asset' }] } };
+        await user.click(within(section('Blocked on this site')).getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(section('Blocked on this site').querySelector(`a[href="/p/${POST}"]`)).toBeTruthy());
     });
 
     it('blocks a DID that is entered, lists it, and unblocks it', async () => {

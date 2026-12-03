@@ -266,6 +266,13 @@ describe('the site\'s use', () => {
         expect(after.wallet.bytes).toBeGreaterThan(before.wallet.bytes);
         expect(after.wallet.aliases).toBe(before.wallet.aliases + 2);
 
+        // An upload the node did not store is not counted, though it counts against the user's limit.
+        const failing = jest.spyOn(service, 'createImage').mockRejectedValueOnce(new Error('no node'));
+
+        expect((await user.post('/api/v1/images').type('application/octet-stream').send(png)).status).toBe(502);
+        failing.mockRestore();
+        expect((await agent.get('/api/v1/admin/use')).body.uploads).toStrictEqual({ stored: 2, users: 1, atLimit: 0, perUser: 30 });
+
         // An upload is counted for the hour after it. The session lasts an hour too.
         clock += 60 * 60_000 + 1;
         expect((await (await signIn(admin)).get('/api/v1/admin/use')).body.uploads).toStrictEqual({ stored: 0, users: 0, atLimit: 0, perUser: 30 });
@@ -388,6 +395,17 @@ describe('the site\'s block list', () => {
         expect((await agent.delete(`/api/v1/admin/blocklist/members/${aliceDid}`)).body).toBe(true);
         expect((await listOf(agent)).site.members).toStrictEqual([{ did: post, kind: 'asset' }]);
         expect((await bob.getGroup(others))?.members).toStrictEqual([]);
+    });
+
+    it('creates one list for two requests made at once, and refuses the second', async () => {
+        const agent = await signIn(admin);
+        const owned = async () => (await service.listAssets()).length;
+        const before = await owned();
+        const answers = await Promise.all([agent.post('/api/v1/admin/blocklist'), agent.post('/api/v1/admin/blocklist')]);
+
+        expect(answers.map(answer => answer.status).sort()).toStrictEqual([200, 409]);
+        expect(await owned()).toBe(before + 1);
+        expect(await service.getAlias(BLOCKLIST_ALIAS)).toBe(answers.find(answer => answer.status === 200)!.body.did);
     });
 
     it('adds the members of two requests made at once', async () => {

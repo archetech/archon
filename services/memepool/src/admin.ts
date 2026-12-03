@@ -89,7 +89,9 @@ export interface AdminContext extends AdminOptions {
     // Ends a session by its ID. Returns whether there was one, and whether it
     // was the request's own.
     endSession(req: Request, res: Response, id: string): { ended: boolean; self: boolean };
-    // Images and files stored in the last hour, and the limit for each user.
+    // Images and files the node stored in the last hour and how many users
+    // stored them; how many users have reached their hourly limit, which
+    // counts failed attempts too; and that limit.
     uploads(): { stored: number; users: number; atLimit: number; perUser: number };
     did(): Promise<string>;
     registries(): Promise<string[]>;
@@ -259,14 +261,28 @@ export function adminRouter(context: AdminContext): Router {
         });
     }));
 
+    // Changes to the list, and its creation, one at a time. Keymaster reads a
+    // group and writes it back, so two changes at once could lose one of them,
+    // and it creates a group before it adds the alias, so two creations at
+    // once would both find no list and make two.
+    let queue: Promise<unknown> = Promise.resolve();
+    const serial = <T>(change: () => Promise<T>): Promise<T> => {
+        const done = queue.then(change);
+
+        queue = done.catch(() => undefined);
+
+        return done;
+    };
+
     router.post('/blocklist', guarded(async (_req, res) => {
-        if (await own()) {
+        const did = await serial(async () => (await own()
+            ? undefined
+            : keymaster.createGroup('Memepool block list', { registry: context.registry ?? 'hyperswarm', alias: BLOCKLIST_ALIAS })));
+
+        if (!did) {
             res.status(409).json({ error: 'this site already has a block list' });
             return;
         }
-
-        const did = await keymaster.createGroup('Memepool block list', { registry: context.registry ?? 'hyperswarm', alias: BLOCKLIST_ALIAS });
-
         res.json({ did, applied: context.blocklists.includes(did) });
     }));
 
@@ -280,18 +296,11 @@ export function adminRouter(context: AdminContext): Router {
         return value;
     };
 
-    // Changes to the list one at a time: Keymaster reads the group and writes
-    // it back, so two changes at once could lose one of them.
-    let queue: Promise<unknown> = Promise.resolve();
-
     // Keymaster's refusal of a member, such as a DID that does not resolve,
     // is the request's to correct.
     const changing = async (res: Response, change: () => Promise<unknown>): Promise<void> => {
-        const done = queue.then(change);
-
-        queue = done.catch(() => undefined);
         try {
-            await done;
+            await serial(change);
             res.json(true);
         }
         catch (error) {

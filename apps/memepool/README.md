@@ -172,7 +172,7 @@ header. It opens the admin page, at `admin`, with five sections:
 - **Status**: whether the indexer has read every DID once, the service's DID,
   the registries it can publish on, its version, and the requests it answered
   with a server error since it started.
-- **Blocked on this site**: the members of the site's own block list, each
+- **Blocked on this site**: with Refresh, the members of the site's own block list, each
   author as an identity and each object as a link to it, with Unblock, and a
   field to block a DID. Where none of the configured lists belongs to the
   service, the page offers to create one, and says it is not applied until its
@@ -181,7 +181,8 @@ header. It opens the admin page, at `admin`, with five sections:
 - **Site settings**: the default feed, the featured authors, the labellers, the
   block lists and the public and wallet addresses, each with the environment
   variable it comes from.
-- **Use**: users with a settings vault, uploads in the last hour, and the size
+- **Use**: users with a settings vault, uploads stored in the last hour and the
+  users who have reached their hourly limit, and the size
   of the service's wallet, each with what it covers.
 - **Signed in**: the sessions the service holds, with End session. Ending the
   admin's own session signs them out.
