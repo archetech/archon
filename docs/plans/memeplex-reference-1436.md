@@ -9,8 +9,11 @@ The core is the single definition of attribution and publication state.
 ## Object format
 
 An object is an asset with a `memeplex` member in `didDocumentData`. The six
-[kinds](memeplex-1436.md#a-small-vocabulary) share one attribution rule. Responses
-use the [version-pinned references](memeplex-1436.md#references-remember-what-was-read)
+[kinds](memeplex-1436.md#a-small-vocabulary) share one attribution rule. A
+**response** is an object that names one version of another object as its
+`target` and `targetVersion`: every reply, rating and tag, and a post that has a
+target. Responses use the
+[version-pinned references](memeplex-1436.md#references-remember-what-was-read)
 defined in the core. Examples below show asset data with abbreviated identifiers.
 
 ### Fields
