@@ -4845,9 +4845,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             : siteLabellers.length > 0 ? base.labelledBy(siteLabellers, DEFAULT_HIDE_LABELS) : base),
         // `revision` and the feeds' versions are not read here, but each change
         // to a feed makes a new `api`, so what is shown is read again. Every
-        // feed's version counts, since the current feed may include it.
+        // feed counts, by its DID and version, since the current feed may
+        // include it, and a version is the same for two feeds with the same document.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [base, feeds.current, feeds.revision, feeds.list.map(each => each.version).join(' '), siteLabellers],
+        [base, feeds.current, feeds.revision, feeds.list.map(each => `${each.did} ${each.version}`).join(' '), siteLabellers],
     );
     const follows = doc?.follows ?? [];
     // The feed the user reads through, if any.
