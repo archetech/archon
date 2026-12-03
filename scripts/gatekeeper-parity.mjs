@@ -977,6 +977,21 @@ async function runVersionReadParity() {
     console.log('ok version read parity: both ports resolve a version ID as /did resolves that versionId, and refuse the same requests');
 }
 
+// Returns a function that adds a proof signed with `keypair` to an operation.
+function proofSigner(keypair) {
+    const sign = signerFor(keypair);
+    return (op, verificationMethod, created) => ({
+        ...op,
+        proof: {
+            type: 'EcdsaSecp256k1Signature2019',
+            created,
+            verificationMethod,
+            proofPurpose: 'authentication',
+            proofValue: sign(op),
+        },
+    });
+}
+
 // A Gatekeeper stores every create, update and delete it accepts in IPFS,
 // under the operation's ID, on every registry (#1977). The two services share
 // one IPFS node, so each operation is submitted to one port only: reading it
@@ -989,17 +1004,7 @@ async function runOperationStorageParity() {
     for (const registry of ['local', 'hyperswarm']) {
         for (const [port, baseUrl] of ports) {
             const keypair = cipher.generateRandomJwk();
-            const sign = signerFor(keypair);
-            const signed = (op, verificationMethod, created) => ({
-                ...op,
-                proof: {
-                    type: 'EcdsaSecp256k1Signature2019',
-                    created,
-                    verificationMethod,
-                    proofPurpose: 'authentication',
-                    proofValue: sign(op),
-                },
-            });
+            const signed = proofSigner(keypair);
             const submit = async (op) => {
                 const response = await request(baseUrl, post('/api/v1/did', op));
                 if (response.status !== 200) {
@@ -1042,6 +1047,56 @@ async function runOperationStorageParity() {
     console.log('ok operation storage parity: both ports store each create and update they accept in IPFS under its versionId, on local and hyperswarm');
 }
 
+// A Gatekeeper also stores an operation it receives over Hyperswarm, whose
+// event carries no opid, when it processes the event (#1977). As above, each
+// operation is sent to one port only, then read back through both.
+async function runImportedOperationStorageParity() {
+    const post = (path, body) => ({ method: 'POST', path, body, requiresAdminKey: true, headers: { 'content-type': 'application/json' } });
+    const get = path => ({ method: 'GET', path, requiresAdminKey: true });
+
+    for (const [port, baseUrl] of [['TypeScript', tsBaseUrl], ['Rust', rustBaseUrl]]) {
+        const keypair = cipher.generateRandomJwk();
+        const signed = proofSigner(keypair);
+        const createOp = signed({
+            type: 'create',
+            created: '2026-05-03T12:00:00Z',
+            publicJwk: keypair.publicJwk,
+            registration: { version: 1, type: 'agent', registry: 'hyperswarm' },
+        }, '#key-1', '2026-05-03T12:00:00Z');
+        const createId = await generateCID(createOp, { canonical: true });
+        const did = `did:cid:${createId}`;
+        const updateOp = signed(
+            { type: 'update', did, previd: createId, doc: { didDocumentData: { received: true } } },
+            `${did}#key-1`,
+            '2026-05-03T12:01:00Z',
+        );
+        const updateId = await generateCID(updateOp, { canonical: true });
+        const events = [createOp, updateOp].map((operation, index) => ({
+            registry: 'hyperswarm',
+            time: operation.proof.created,
+            ordinal: [1777800000000, index],
+            operation,
+        }));
+
+        const imported = await request(baseUrl, post('/api/v1/batch/import', events));
+        assertEqual(`imported operation storage parity: ${port} queued`, imported.body?.queued, 2);
+        const processed = await request(baseUrl, post('/api/v1/events/process', {}));
+        assertEqual(`imported operation storage parity: ${port} added`, processed.body?.added, 2);
+
+        for (const [op, id] of [[createOp, createId], [updateOp, updateId]]) {
+            const path = `/api/v1/ipfs/json/${id}`;
+            const [ts, rust] = await Promise.all([request(tsBaseUrl, get(path)), request(rustBaseUrl, get(path))]);
+            assertEqual(`imported operation storage parity: ${path} status`, ts.status, rust.status);
+            assertEqual(`imported operation storage parity: ${path}`, normalizeJson(ts.body), normalizeJson(rust.body));
+            if (ts.status !== 200) {
+                throw new Error(`imported operation storage parity: the ${op.type} that ${port} received is not in IPFS (${ts.status})`);
+            }
+            assertEqual(`imported operation storage parity: ${path} content`, normalizeJson(ts.body), normalizeJson(op));
+        }
+    }
+    console.log('ok imported operation storage parity: both ports store each operation they receive over Hyperswarm in IPFS under its ID');
+}
+
 await resetServiceState(tsBaseUrl);
 await resetServiceState(rustBaseUrl);
 await runConfirmParity();
@@ -1051,6 +1106,9 @@ await runVersionReadParity();
 await resetServiceState(tsBaseUrl);
 await resetServiceState(rustBaseUrl);
 await runOperationStorageParity();
+await resetServiceState(tsBaseUrl);
+await resetServiceState(rustBaseUrl);
+await runImportedOperationStorageParity();
 await resetServiceState(tsBaseUrl);
 await resetServiceState(rustBaseUrl);
 await runBackdatingParity();

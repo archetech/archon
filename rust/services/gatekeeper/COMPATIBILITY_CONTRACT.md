@@ -33,7 +33,7 @@ The TypeScript service exposes these public routes under `/api/v1`:
 | `GET` | `/registries` | Returns the active supported registries. |
 | `GET` | `/db/reset` | Admin protected and forbidden in production. |
 | `GET` | `/db/verify` | Admin protected. |
-| `POST` | `/events/process` | Admin protected. |
+| `POST` | `/events/process` | Admin protected. Stores each operation it processes in IPFS under its CID, before authorization, unless the event's `opid` is already that CID or the candidate journal holds it; an IPFS error leaves the event queued (Rust defers it; TypeScript fails the request). |
 | `POST` | `/ipfs/json` | Add JSON and return a CID string. |
 | `GET` | `/ipfs/json/:cid` | Return JSON payload. |
 | `POST` | `/ipfs/text` | Add text and return a CID string. |

@@ -105,7 +105,9 @@ async fn batch_content_survives_publisher_invalidation_and_restart() -> Result<(
                 }
             }
         }),
-    );
+    )
+    // Received operations are stored in IPFS; the stand-in accepts them.
+    .route("/block/put", post(|| async { Json(json!({})) }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let env = [(
         "ARCHON_IPFS_URL",
