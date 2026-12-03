@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedChanged, FeedConflict } from '../api';
-import type { Api, Coauthor, FeedDocument, Label, Me, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
+import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, FeedDocument, Label, Me, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 
 const ALICE = 'did:cid:bagaaieraalicealicealicealicealicealicealicealicealicealice';
@@ -154,8 +154,46 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         unavailable: {} as Record<string, string[]>,
         // The feeds the user published, in order, each with the lists it was published with.
         publishes: [] as { feed: string; did: string }[],
+        // What the admin routes answer.
+        adminStatus: {
+            did: 'did:cid:bagaaieraservice', registries: ['BTC:mainnet'], version: { version: '0.16.0', commit: 'abcdef0' }, indexer: 'ready', failures: [],
+        } as AdminStatus,
+        adminSettings: { feed: '', featured: [], labellers: [], blocklists: [], publicURL: '', walletURL: '' } as AdminSettings,
+        adminUse: { vaults: 0, uploads: { stored: 0, users: 0, atLimit: 0, perUser: 30 }, wallet: { bytes: 2048, aliases: 0 } } as AdminUse,
+        sessions: [] as AdminSession[],
+        blocklists: { site: null, others: [] } as AdminBlocklists,
     };
     const api: Api = {
+        admin: {
+            status: vi.fn(async () => state.adminStatus),
+            settings: vi.fn(async () => state.adminSettings),
+            use: vi.fn(async () => state.adminUse),
+            sessions: vi.fn(async () => state.sessions),
+            endSession: vi.fn(async (id: string) => {
+                const ended = state.sessions.find(each => each.id === id);
+
+                state.sessions = state.sessions.filter(each => each.id !== id);
+
+                return { self: Boolean(ended?.current) };
+            }),
+            blocklists: vi.fn(async () => state.blocklists),
+            createBlocklist: vi.fn(async () => {
+                state.blocklists = { ...state.blocklists, site: { did: 'did:cid:bagaaierasitelist', applied: false, members: [] } };
+
+                return { did: 'did:cid:bagaaierasitelist', applied: false };
+            }),
+            // An identity is one the service has heard of; anything else is an asset.
+            block: vi.fn(async (did: string) => {
+                const site = state.blocklists.site!;
+
+                state.blocklists = { ...state.blocklists, site: { ...site, members: [...site.members, { did, kind: state.people[did] ? 'agent' : 'asset' }] } };
+            }),
+            unblock: vi.fn(async (did: string) => {
+                const site = state.blocklists.site!;
+
+                state.blocklists = { ...state.blocklists, site: { ...site, members: site.members.filter(each => each.did !== did) } };
+            }),
+        },
         me: vi.fn(async () => state.me),
         challenge: vi.fn(async () => ({ challenge: 'did:cid:challenge', link: 'archon://auth?challenge=did%3Acid%3Achallenge' })),
         login: vi.fn(async () => ({ waiting: true as const })),
@@ -6983,6 +7021,11 @@ describe('the address of what is shown', () => {
         expect(pathOf({ wallet: true })).toBe('/wallet');
         expect(at('/notifications')).toStrictEqual({ notifications: true });
         expect(pathOf({ notifications: true })).toBe('/notifications');
+        expect(at('/admin')).toStrictEqual({ admin: true });
+        expect(pathOf({ admin: true })).toBe('/admin');
+        for (const path of ['/admin/', '/admin/more']) {
+            expect([path, at(path)]).toStrictEqual([path, null]);
+        }
         expect(at(`/feeds/${BOB}`)).toStrictEqual({ feed: BOB });
         expect(pathOf({ feed: BOB })).toBe(`/feeds/${BOB}`);
         for (const path of ['/feeds', '/feeds/', '/feeds/not-a-did', `/feeds/${BOB}/`, `/feeds/${BOB}/more`]) {
@@ -10884,5 +10927,276 @@ describe('the feed a site names', () => {
         expect(await screen.findByText('From Alice.')).toBeTruthy();
         expect(state.feeds).toStrictEqual([{ did: 'did:cid:bagaaierafeed1', feed: homeOf([], { labellers: [CAROL] }), version: 'v1' }]);
         expect(api.published).not.toHaveBeenCalled();
+    });
+});
+
+describe('the admin page', () => {
+    const admin: Me = { ...granted, admin: true };
+    const SITE_LIST = 'did:cid:bagaaierasitelist';
+    const OTHER_LIST = 'did:cid:bagaaieraotherlist';
+    const POST = 'did:cid:bagaaierapostpost';
+    const atAdmin = () => window.history.replaceState(null, '', '/admin');
+    const section = (name: string) => screen.getByRole('region', { name: new RegExp(`^${name}`) });
+    // A site whose own list is applied and lists nobody yet.
+    const applied = (state: ReturnType<typeof services>['state']) => {
+        state.blocklists = { site: { did: SITE_LIST, applied: true, members: [] }, others: [] };
+    };
+
+    it('is linked from the header for an admin, and for nobody else', async () => {
+        const { api } = services({ me: admin });
+        render(<App api={api} />);
+
+        expect((await screen.findByRole('link', { name: 'Admin' })).getAttribute('href')).toBe('/admin');
+        cleanup();
+
+        render(<App api={services({ me: granted }).api} />);
+        await screen.findByRole('link', { name: /^Notifications/ });
+        expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+        cleanup();
+
+        render(<App api={services().api} />);
+        await screen.findByRole('button', { name: /sign in/i });
+        expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+    });
+
+    it('opens from the header link', async () => {
+        const { api } = services({ me: admin });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('link', { name: 'Admin' }));
+
+        expect(await screen.findByRole('heading', { name: 'Admin', level: 2 })).toBeTruthy();
+        expect(window.location.pathname).toBe('/admin');
+    });
+
+    it('tells a signed-in user who is not an admin that there is nothing for them there, and asks the service nothing', async () => {
+        const { api } = services({ me: granted });
+        atAdmin();
+        render(<App api={api} />);
+
+        expect(await screen.findByText('There is nothing for you at this address.')).toBeTruthy();
+        expect(api.admin.status).not.toHaveBeenCalled();
+        expect(api.admin.blocklists).not.toHaveBeenCalled();
+    });
+
+    it('shows a visitor what a visitor is shown at an address that names nothing, and asks the service nothing', async () => {
+        const { api } = services();
+        atAdmin();
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('button', { name: /sign in/i })).toBeTruthy();
+        expect(screen.queryByRole('heading', { name: 'Admin' })).toBeNull();
+        expect(api.admin.status).not.toHaveBeenCalled();
+    });
+
+    it('shows the service\'s status and its recent failures', async () => {
+        const { api, state } = services({ me: admin });
+        state.adminStatus = {
+            ...state.adminStatus,
+            indexer: 'reading',
+            failures: [{ time: '2026-11-21T12:00:00.000Z', method: 'DELETE', route: '/api/v1/objects/:did', status: 500 }],
+        };
+        atAdmin();
+        render(<App api={api} />);
+
+        await screen.findByText('/api/v1/objects/:did', { exact: false });
+        const status = section('Status');
+
+        expect(within(status).getByText(/Still reading the node for the first time/)).toBeTruthy();
+        expect(within(status).getByText('did:cid:bagaaieraservice')).toBeTruthy();
+        expect(within(status).getByText('BTC:mainnet')).toBeTruthy();
+        expect(within(status).getByText('0.16.0 (abcdef0)')).toBeTruthy();
+        expect(within(status).getByText('DELETE /api/v1/objects/:did')).toBeTruthy();
+    });
+
+    it('shows the site\'s settings with the variable behind each, and links the default feed to its page', async () => {
+        const { api, state } = services({ me: admin });
+        state.adminSettings = {
+            feed: 'did:cid:bagaaierasitefeed', featured: [BOB], labellers: [], blocklists: [OTHER_LIST], publicURL: 'https://node.example/memepool', walletURL: '',
+        };
+        state.people[BOB] = { name: 'Bob' };
+        atAdmin();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(within(section('Site settings')).getByText('ARCHON_MEMEPOOL_FEED')).toBeTruthy());
+        const settings = section('Site settings');
+
+        expect(within(settings).getByText(/an environment variable that the service reads when it starts/)).toBeTruthy();
+        expect(settings.querySelector('a[href="/f/did:cid:bagaaierasitefeed"]')).toBeTruthy();
+        expect(await within(settings).findByText('Bob')).toBeTruthy();
+        expect(within(settings).getByText('https://node.example/memepool')).toBeTruthy();
+        // The labellers and the web wallet are not set.
+        expect(within(settings).getAllByText('Not set')).toHaveLength(2);
+        for (const variable of ['ARCHON_MEMEPOOL_FEATURED', 'ARCHON_MEMEPOOL_LABELLERS', 'ARCHON_MEMEPLEX_BLOCKLISTS', 'ARCHON_MEMEPOOL_PUBLIC_URL', 'ARCHON_MEMEPOOL_WALLET_URL']) {
+            expect(within(settings).getByText(variable)).toBeTruthy();
+        }
+    });
+
+    it('shows how much the site is used, and what each number covers', async () => {
+        const { api, state } = services({ me: admin });
+        state.adminUse = { vaults: 12, uploads: { stored: 7, users: 3, atLimit: 1, perUser: 30 }, wallet: { bytes: 3 * 1024 * 1024, aliases: 14 } };
+        atAdmin();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(within(section('Use')).getByText('12')).toBeTruthy());
+        const use = section('Use');
+
+        expect(within(use).getByText(/7 images and files from 3 users, 1 of them at the limit/)).toBeTruthy();
+        expect(within(use).getByText(/Each user may store 30 in an hour/)).toBeTruthy();
+        expect(within(use).getByText('3.0 MB, 14 aliases')).toBeTruthy();
+    });
+
+    it('lists the sessions and ends another user\'s', async () => {
+        const { api, state } = services({ me: admin });
+        state.people[BOB] = { name: 'Bob' };
+        state.sessions = [
+            { id: 'own', did: ALICE, started: '2026-11-21T12:00:00.000Z', used: '2026-11-21T12:05:00.000Z', current: true },
+            { id: 'bobs', did: BOB, started: '2026-11-21T11:00:00.000Z', used: '2026-11-21T11:30:00.000Z', current: false },
+        ];
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: `End the session of ${BOB}` }));
+
+        expect(api.admin.endSession).toHaveBeenCalledWith('bobs');
+        await waitFor(() => expect(within(section('Signed in')).queryByText('Bob')).toBeNull());
+        expect(within(section('Signed in')).getByText('(you)', { exact: false })).toBeTruthy();
+        expect(api.logout).not.toHaveBeenCalled();
+    });
+
+    it('signs the admin out when they end their own session', async () => {
+        const { api, state } = services({ me: admin });
+        state.sessions = [{ id: 'own', did: ALICE, started: '2026-11-21T12:00:00.000Z', used: '2026-11-21T12:05:00.000Z', current: true }];
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'End your session' }));
+
+        expect(await screen.findByRole('button', { name: /sign in/i })).toBeTruthy();
+        expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
+    });
+
+    it('creates the site\'s block list where none of the configured lists is the service\'s, and says it is not applied yet', async () => {
+        const { api, state } = services({ me: admin });
+        state.blocklists = { site: null, others: [{ did: OTHER_LIST, owner: BOB, members: 2 }] };
+        state.people[BOB] = { name: 'Bob' };
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Create this site\'s block list' }));
+
+        const blocked = section('Blocked on this site');
+
+        expect(await within(blocked).findByText(SITE_LIST)).toBeTruthy();
+        expect(within(blocked).getByText(/It is not applied yet\. Add its DID to ARCHON_MEMEPLEX_BLOCKLISTS/)).toBeTruthy();
+        // The other list is shown with its owner, and cannot be changed here.
+        expect(within(blocked).getByText('2 members')).toBeTruthy();
+        expect(within(blocked).getByText('Bob')).toBeTruthy();
+        expect(within(blocked).queryByRole('button', { name: /Unblock/ })).toBeNull();
+    });
+
+    it('blocks a DID that is entered, lists it, and unblocks it', async () => {
+        const { api, state } = services({ me: admin });
+        applied(state);
+        state.people[BOB] = { name: 'Bob' };
+        atAdmin();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText(/It is applied\. A change takes effect here within a minute/)).toBeTruthy();
+        await user.type(screen.getByRole('textbox', { name: 'DID to block' }), 'not a DID');
+        await user.click(screen.getByRole('button', { name: 'Block' }));
+        expect(screen.getByRole('alert').textContent).toBe('Enter the DID of an author or a publication.');
+        expect(api.admin.block).not.toHaveBeenCalled();
+
+        await user.clear(screen.getByRole('textbox', { name: 'DID to block' }));
+        await user.type(screen.getByRole('textbox', { name: 'DID to block' }), BOB);
+        await user.click(screen.getByRole('button', { name: 'Block' }));
+        await user.type(screen.getByRole('textbox', { name: 'DID to block' }), POST);
+        await user.click(screen.getByRole('button', { name: 'Block' }));
+
+        const blocked = section('Blocked on this site');
+
+        // An identity is shown as one, and an asset as a link to its publication.
+        expect(await within(blocked).findByText('Bob')).toBeTruthy();
+        expect(await waitFor(() => blocked.querySelector(`a[href="/p/${POST}"]`))).toBeTruthy();
+        expect(api.admin.block).toHaveBeenCalledWith(BOB);
+
+        await user.click(within(blocked).getByRole('button', { name: `Unblock ${BOB}` }));
+        await waitFor(() => expect(within(blocked).queryByText('Bob')).toBeNull());
+        expect(api.admin.unblock).toHaveBeenCalledWith(BOB);
+    });
+
+    it('offers an admin Block on this site on an author\'s page where the site\'s list is applied, and Unblock once they are on it', async () => {
+        const { api, state } = services({ me: admin });
+        applied(state);
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Block on this site' }));
+        expect(api.admin.block).toHaveBeenCalledWith(BOB);
+        await user.click(await screen.findByRole('button', { name: 'Unblock on this site' }));
+        expect(api.admin.unblock).toHaveBeenCalledWith(BOB);
+        expect(await screen.findByRole('button', { name: 'Block on this site' })).toBeTruthy();
+    });
+
+    it('offers no site blocking on an author\'s page where the site\'s list is not applied, or to a user who is not an admin', async () => {
+        const made = services({ me: admin });
+        made.state.blocklists = { site: { did: SITE_LIST, applied: false, members: [] }, others: [] };
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={made.api} />);
+
+        await waitFor(() => expect(made.api.admin.blocklists).toHaveBeenCalled());
+        await screen.findByRole('button', { name: 'Copy DID' });
+        expect(screen.queryByRole('button', { name: 'Block on this site' })).toBeNull();
+        cleanup();
+
+        const other = services({ me: granted });
+        applied(other.state);
+        window.history.replaceState(null, '', `/a/${BOB}`);
+        render(<App api={other.api} />);
+
+        await screen.findByRole('button', { name: 'Copy DID' });
+        expect(screen.queryByRole('button', { name: 'Block on this site' })).toBeNull();
+        expect(other.api.admin.blocklists).not.toHaveBeenCalled();
+    });
+
+    it('offers an admin Block on this site in the menu of an open post where the list is applied, and not on their own post', async () => {
+        const { api, state } = services({ me: admin });
+        applied(state);
+        state.known[POST] = post(POST, BOB, 'From Bob.');
+        state.known['did:cid:mine'] = post('did:cid:mine', ALICE, 'From Alice.');
+        window.history.replaceState(null, '', `/p/${POST}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(api.admin.blocklists).toHaveBeenCalled());
+        await choose(user, 'Block on this site');
+        expect(api.admin.block).toHaveBeenCalledWith(BOB);
+        expect(await screen.findByRole('status')).toHaveTextContent('Blocked on this site');
+        await choose(user, 'Unblock on this site');
+        expect(api.admin.unblock).toHaveBeenCalledWith(BOB);
+        cleanup();
+
+        window.history.replaceState(null, '', '/p/did:cid:mine');
+        render(<App api={api} />);
+        await screen.findByText('From Alice.');
+        expect(await offered(userEvent.setup())).not.toContain('Block on this site');
+    });
+
+    it('offers no site blocking in a post\'s menu to a user who is not an admin', async () => {
+        const { api, state } = services({ me: granted });
+        applied(state);
+        state.known[POST] = post(POST, BOB, 'From Bob.');
+        window.history.replaceState(null, '', `/p/${POST}`);
+        render(<App api={api} />);
+
+        await screen.findByText('From Bob.');
+        expect(await offered(userEvent.setup())).not.toContain('Block on this site');
     });
 });

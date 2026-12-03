@@ -573,6 +573,14 @@ These rules apply to coding agents working in this repository.
 - A post embedded in a text whose author the feed blocks is neither an object the reader can see nor an image, so the embed shows one line, "<words>: this cannot be shown."
 - See `docs/plans/memepool-feeds.md`, decision 4.
 
+### Moderation: the admin page
+
+- `ARCHON_MEMEPOOL_ADMINS` lists the site's admins. They sign in like any user; `/me` says `admin: true`, and every route under `/api/v1/admin/` (`services/memepool/src/admin.ts`) answers 403 to anyone else, signed in or not, and to everyone on a site with no admins. The list is not written into the page head.
+- The service changes only a block list it owns: the first group in `ARCHON_MEMEPLEX_BLOCKLISTS` whose controller is the service's DID. A list it creates is kept under the wallet alias `blocklist` and is not applied until an operator adds it to `ARCHON_MEMEPLEX_BLOCKLISTS` and restarts both services, because the indexer and the service must apply the same lists. Changes take effect at the existing reads; there is no faster path.
+- Changes to the list go through one queue, since `addGroupMember` reads the group and writes it back.
+- The failure log keeps the route pattern, never the path, so no DID from a request is stored. A session has an ID for the admin page that is separate from its cookie token.
+- The pages offer Block on this site (author pages and the menu of an open post) only to an admin, and only while the site's own list is applied.
+
 ### Moderation: labels
 
 - A label is an ordinary word tag applied by a DID the user trusts (a labeller). There is no new object kind and no Report button.

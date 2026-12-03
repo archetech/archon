@@ -164,6 +164,33 @@ labellers and hiding labels and can remove it from the feed's page. Where the
 site's feed cannot be read, a visitor reads without it and the landing page
 shows no publications.
 
+## The admin page
+
+A site's admins, named in `ARCHON_MEMEPOOL_ADMINS`, see an Admin link in the
+header. It opens the admin page, at `admin`, with five sections:
+
+- **Status**: whether the indexer has read every DID once, the service's DID,
+  the registries it can publish on, its version, and the requests it answered
+  with a server error since it started.
+- **Blocked on this site**: the members of the site's own block list, each
+  author as an identity and each object as a link to it, with Unblock, and a
+  field to block a DID. Where none of the configured lists belongs to the
+  service, the page offers to create one, and says it is not applied until its
+  DID is added to `ARCHON_MEMEPLEX_BLOCKLISTS` and the indexer and the service
+  are restarted. The other configured lists are shown with their owners.
+- **Site settings**: the default feed, the featured authors, the labellers, the
+  block lists and the public and wallet addresses, each with the environment
+  variable it comes from.
+- **Use**: users with a settings vault, uploads in the last hour, and the size
+  of the service's wallet, each with what it covers.
+- **Signed in**: the sessions the service holds, with End session. Ending the
+  admin's own session signs them out.
+
+Where the site's own list is applied, an admin also sees **Block on this site**
+(or **Unblock on this site**) on an author's page and in the menu of an open
+post, for its author. Anyone who is not an admin is told there is nothing for
+them at the address.
+
 ## Running it
 
 ```sh
