@@ -131,7 +131,8 @@ it('lets a signed-in user keep feeds and settings through the mount, by each met
     expect((await browser.get(`/memepool/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: renamed, version: expect.any(String), unavailable: [] });
     // Publishing reaches the service, which refuses a user with no grant, and
     // withdrawing a feed that is not published.
-    expect((await browser.post(`/memepool/api/v1/feeds/${did}/publish`)).body).toStrictEqual({ error: 'no grant to publish under' });
+    expect((await browser.post(`/memepool/api/v1/feeds/${did}/publish`).send({ follows: [walletDid], hides: [], labellers: [], hideLabels: ['spam', 'nsfw'] })).body)
+        .toStrictEqual({ error: 'no grant to publish under' });
     expect((await browser.delete(`/memepool/api/v1/feeds/${did}/publish`)).body).toStrictEqual({ error: 'this feed is not published' });
 }, 60_000);
 

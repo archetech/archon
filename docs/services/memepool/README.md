@@ -65,7 +65,7 @@ through a published feed.
 | `GET /avatars/:did` | An identity's avatar, as the image it is, or 404 when it has none the service serves |
 | `GET /feeds` | The user's feeds, as `{ feeds: [{ did, title, version }], current }`: each feed's title and version, without its document (both `null` if the document cannot be read), and `current`, the DID of the current feed or `null`. Creates the user's settings vault on first use |
 | `GET /feeds/:did` | One of the user's feeds, as `{ feed, version, unavailable }`, where `unavailable` lists the DIDs in its `includes`, transitively, that were left out of its effective lists. `404` when the DID is not one of the user's feeds, and `502` when its document cannot be read |
-| `POST /feeds/:did/publish` | Publishes one of the user's feeds, or publishes it again, as a `feed` object under the user's grant. No body. Returns `{ did, feed, version }`: the DID of the `feed` object, and the user's feed as it then is, with that DID as `published`. `403` when the user has no grant in force that allows a feed, `404` for a DID that is not one of the user's feeds, `409` while the same feed is being published or withdrawn |
+| `POST /feeds/:did/publish` | Publishes one of the user's feeds, or publishes it again, as a `feed` object under the user's grant. The body is `{ follows, hides, labellers, hideLabels }`, the lists the user reviewed and confirmed; `400` without all four. The feed is published only when its effective lists have the same entries, in any order; otherwise nothing is published and the answer is `409` with `{ error: 'the feed has changed since you reviewed it', follows, hides, labellers, hideLabels }`, the lists as they are now. Returns `{ did, feed, version }`: the DID of the `feed` object, and the user's feed as it then is, with that DID as `published`. `403` when the user has no grant in force that allows a feed, `404` for a DID that is not one of the user's feeds, `409` while the same feed is being published or withdrawn |
 | `DELETE /feeds/:did/publish` | Withdraws the published feed of one of the user's feeds. Returns `{ feed, version }`, the user's feed without `published`. `404` when the feed is not published |
 | `GET /published/:did` | A published feed, as `{ did, author, title, version, follows, hides, labellers, hideLabels }` from its attributed version, with `pending`, whether a later version waits to be anchored, for its author only. `404` for anything that is not a published feed the service can read through. Open to a visitor |
 | `POST /feeds` | Creates a feed from a feed document, sent as the body, and returns `{ did, version }`. A user's first feed becomes current |
@@ -276,8 +276,11 @@ the same in every browser the user signs in from.
 A user publishes one of their feeds so that anyone can read through it
 (decision 7 of [the plan](../../plans/memepool-feeds.md)).
 
-- **Publishing writes out the effective lists.** `POST /feeds/:did/publish`
-  works out the feed's effective lists as they are at that moment, writes the
+- **Publishing writes out the effective lists the user confirmed.**
+  `POST /feeds/:did/publish` takes the lists the user was shown, works out the
+  feed's effective lists as they are at that moment, and refuses with `409` and
+  those lists when they differ, since the page and the service work them out
+  separately. Otherwise it writes the
   document `{ "feed": 1, title, follows, hides, labellers, hideLabels }`, with no
   `includes`, to the node as `application/json` content, which the node pins,
   and publishes a `feed` object `{ kind: "feed", title, content: { cid, type,

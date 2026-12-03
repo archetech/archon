@@ -372,7 +372,7 @@ describe('a user\'s feeds', () => {
                 await other.put(`/api/v1/feeds/${target}`).send({ version: versionFor(feedOf([bobDid])), feed: feedOf([]) }),
                 await other.delete(`/api/v1/feeds/${target}`),
                 await other.put('/api/v1/settings/current').send({ feed: target }),
-                await other.post(`/api/v1/feeds/${target}/publish`),
+                await other.post(`/api/v1/feeds/${target}/publish`).send({ follows: [], hides: [], labellers: [], hideLabels: [] }),
                 await other.delete(`/api/v1/feeds/${target}/publish`),
             ]) {
                 expect([answer.status, answer.body]).toStrictEqual([404, notYours]);
@@ -838,9 +838,26 @@ describe('published feeds', () => {
     const documentOf = async (did: string) => JSON.parse((await gatekeeper.getText((await objectOf(did)).content.cid))!);
     const listsOf = (feed: Record<string, unknown>) => ({ follows: feed.follows, hides: feed.hides, labellers: feed.labellers, hideLabels: feed.hideLabels });
 
+    const NO_LISTS = { follows: [], hides: [], labellers: [], hideLabels: [] };
+    const carolOf = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+
+    // Asks to publish a feed as the pages do: with the lists the user confirmed,
+    // which are those the service answers with when it is sent others.
+    async function publishing(agent: ReturnType<typeof request.agent>, feed: string) {
+        const first = await agent.post(`/api/v1/feeds/${feed}/publish`).send(NO_LISTS);
+
+        if (first.status !== 409 || !Array.isArray(first.body.follows)) {
+            return first;
+        }
+
+        const { follows, hides, labellers, hideLabels } = first.body;
+
+        return agent.post(`/api/v1/feeds/${feed}/publish`).send({ follows, hides, labellers, hideLabels });
+    }
+
     // Publishes a feed, and gives the DID of its object.
     async function publish(agent: ReturnType<typeof request.agent>, feed: string) {
-        const answer = await agent.post(`/api/v1/feeds/${feed}/publish`);
+        const answer = await publishing(agent, feed);
 
         expect(answer.status).toBe(200);
 
@@ -860,7 +877,7 @@ describe('published feeds', () => {
 
         const included = (await aliceAgent.post('/api/v1/feeds').send(feedOf([carol.did], { title: 'Included', labellers: [carol.did] }))).body.did;
         const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bob.did], { hides: [dave.did], hideLabels: ['spam'], includes: [included] }))).body.did;
-        const answer = await aliceAgent.post(`/api/v1/feeds/${home}/publish`);
+        const answer = await publishing(aliceAgent, home);
         const lists = { follows: [bob.did, carol.did], hides: [dave.did], labellers: [carol.did], hideLabels: ['spam', 'nsfw'] };
         const object = answer.body.did;
 
@@ -920,6 +937,37 @@ describe('published feeds', () => {
         expect((await bob.agent.get(`/api/v1/published/${object}`)).body).toStrictEqual(shown);
     }, 300_000);
 
+    it('publishes only the lists the user confirmed, and answers with the lists as they are when they differ', async () => {
+        const aliceAgent = await granted(alice);
+        const included = (await aliceAgent.post('/api/v1/feeds').send(feedOf([carolOf], { title: 'Included' }))).body.did;
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid], { hides: [carolOf], includes: [included] }))).body.did;
+        const current = { follows: [bobDid, carolOf], hides: [carolOf], labellers: [], hideLabels: ['spam', 'nsfw'] };
+
+        // What the user was shown left out what the included feed adds.
+        const stale = await aliceAgent.post(`/api/v1/feeds/${home}/publish`).send({ ...current, follows: [bobDid] });
+
+        expect([stale.status, stale.body]).toStrictEqual([409, { error: 'the feed has changed since you reviewed it', ...current }]);
+        expect((await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBeUndefined();
+        expect(await gatekeeper.getQueue(REGISTRY)).toStrictEqual([]);
+
+        for (const sent of [undefined, {}, { ...current, hides: undefined }, { ...current, labellers: [7] }]) {
+            const refused = await aliceAgent.post(`/api/v1/feeds/${home}/publish`).send(sent as object);
+
+            expect([JSON.stringify(sent), refused.status]).toStrictEqual([JSON.stringify(sent), 400]);
+        }
+
+        // The same entries in another order are the same lists.
+        const published = await aliceAgent.post(`/api/v1/feeds/${home}/publish`).send({ ...current, follows: [carolOf, bobDid], hideLabels: ['nsfw', 'spam'] });
+
+        expect(published.status).toBe(200);
+        expect(await documentOf(published.body.did)).toStrictEqual({ feed: 1, title: 'Home', ...current });
+
+        // Editing it is checked the same way.
+        await edit(aliceAgent, home, { ...(await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed, follows: [] });
+        expect((await aliceAgent.post(`/api/v1/feeds/${home}/publish`).send(current)).status).toBe(409);
+        expect((await documentOf(published.body.did)).follows).toStrictEqual(current.follows);
+    }, 240_000);
+
     it('lets a visitor read through a published feed, and see what it is', async () => {
         const aliceAgent = await granted(alice);
         const bob = await author('bob');
@@ -944,7 +992,7 @@ describe('published feeds', () => {
         expect((await visitor.get(`/api/v1/activity?feed=${object}`)).status).toBe(400);
         expect((await visitor.get(`/api/v1/activity?feed=${object}&author=${bob.did}`)).status).toBe(200);
         expect((await visitor.get(`/api/v1/feeds/${home}`)).status).toBe(401);
-        expect((await visitor.post(`/api/v1/feeds/${home}/publish`)).status).toBe(401);
+        expect((await visitor.post(`/api/v1/feeds/${home}/publish`).send(NO_LISTS)).status).toBe(401);
     }, 240_000);
 
     it('publishes a feed again as a new version of the same object, and reads it only once that version is attributed', async () => {
@@ -1047,7 +1095,7 @@ describe('published feeds', () => {
         const agent = await signIn(alice, failing);
         const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
 
-        expect((await agent.post(`/api/v1/feeds/${home}/publish`)).status).toBe(502);
+        expect((await publishing(agent, home)).status).toBe(502);
         expect(refused).toMatch(/^did:cid:/);
         expect((await service.resolveDID(refused!)).didDocumentMetadata?.deactivated).toBe(true);
         expect((await agent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBeUndefined();
@@ -1083,7 +1131,7 @@ describe('published feeds', () => {
         await anchor();
         unreachable.add(object);
         expect((await agent.delete(`/api/v1/feeds/${home}/publish`)).status).toBe(502);
-        expect((await agent.post(`/api/v1/feeds/${home}/publish`)).status).toBe(502);
+        expect((await publishing(agent, home)).status).toBe(502);
         expect((await agent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBe(object);
         expect((await service.resolveDID(object)).didDocumentMetadata?.deactivated).toBeFalsy();
         expect(await gatekeeper.getQueue(REGISTRY)).toStrictEqual([]);
@@ -1108,7 +1156,7 @@ describe('published feeds', () => {
         expect((await new IndexerClient(indexerURL).publication(object))!.versions.map(each => each.outcome)).toStrictEqual(['attributed', 'attributed']);
 
         const other = (await aliceAgent.post('/api/v1/feeds').send(feedOf([], { title: 'Other' }))).body.did;
-        const refused = await aliceAgent.post(`/api/v1/feeds/${other}/publish`);
+        const refused = await publishing(aliceAgent, other);
 
         expect([refused.status, refused.body]).toStrictEqual([403, { error: 'your grant does not allow a feed' }]);
     }, 240_000);
@@ -1242,7 +1290,7 @@ describe('published feeds', () => {
         await anchor();
 
         const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
-        const answer = await agent.post(`/api/v1/feeds/${home}/publish`);
+        const answer = await publishing(agent, home);
 
         expect([answer.status, answer.body]).toStrictEqual([403, { error: 'your grant does not allow a feed' }]);
         expect((await agent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBeUndefined();

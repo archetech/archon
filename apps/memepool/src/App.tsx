@@ -3,7 +3,7 @@ import { linkTo, pathOf, routeOf } from './route';
 import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { FeedConflict } from './api';
+import { FeedChanged, FeedConflict } from './api';
 import type { Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, Person, Publication, PublishedFeed, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
@@ -4276,9 +4276,10 @@ interface FeedControl {
     choose: (did: string) => void;
     create: (doc: FeedDocument) => Promise<string | undefined>;
     remove: (did: string) => void;
-    // Publishes a feed, or publishes it again, and gives the DID it is
-    // published as, or why it was not.
-    publish: (did: string) => Promise<{ did: string } | { error: string }>;
+    // Publishes a feed, or publishes it again, with the lists the user
+    // confirmed, and gives the DID it is published as, the lists as they are
+    // now where they are not those, or why it was not published.
+    publish: (did: string, lists: FeedLists) => Promise<{ did: string } | { changed: FeedLists } | { error: string }>;
     // Withdraws a feed's published feed, and gives why it was not withdrawn, if it was not.
     withdraw: (did: string) => Promise<string | undefined>;
     // Reads a feed's document, where it has not been read.
@@ -4564,25 +4565,29 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
 
     // Shown as being published until the service answers. A refusal is the
     // page's to show, and is not taken as a failed write.
-    const publish = useCallback(async (did: string) => {
-        let refused = 'the service did not answer';
+    const publish = useCallback(async (did: string, lists: FeedLists) => {
+        let refused: string | FeedLists = 'the service did not answer';
         const publishing = (state: Feeds): Feeds => ({ ...state, feeds: state.feeds.map(each => (each.did === did ? { ...each, publishing: true as const } : each)) });
         const published = await pending(publishing, write(async () => {
             try {
-                const done = await api.publishFeed(did);
+                const done = await api.publishFeed(did, lists);
 
                 stored(did, done.feed, done.version);
 
                 return done.did;
             }
             catch (failure) {
-                refused = message(failure);
+                refused = failure instanceof FeedChanged ? failure.lists : message(failure);
 
                 return false;
             }
         }));
 
-        return typeof published === 'string' ? { did: published } : { error: refused };
+        if (typeof published === 'string') {
+            return { did: published };
+        }
+
+        return typeof refused === 'string' ? { error: refused } : { changed: refused };
     }, [api, pending, stored, write]);
 
     // Shown as withdrawn at once, and as published again where the service refuses.
@@ -4795,8 +4800,12 @@ function Publishing({ api, me, did, entry, lists, ready, feeds }: {
     const [withdrawing, setWithdrawing] = useState(false);
     const [error, setError] = useState('');
     const [standing, setStanding] = useState<Standing>(undefined);
+    // The lists as the service has them, where they changed since the user
+    // reviewed them: shown in the confirmation in place of the page's.
+    const [changed, setChanged] = useState<FeedLists | null>(null);
+    const shown = changed ?? lists;
     // Counts the reasons to read where the published feed stands again: a
-    // publish, a withdrawal, and each poll while it waits to be anchored.
+    // publish, a withdrawal, and each poll while the feed is published.
     const [checks, setChecks] = useState(0);
     // The first publish needs a grant that allows a feed. Publishing again
     // edits the object, which its own grant allows whatever its scope says now.
@@ -4824,25 +4833,34 @@ function Publishing({ api, me, did, entry, lists, ready, feeds }: {
     const found = standing && 'found' in standing ? standing.found : undefined;
     const waiting = standing !== undefined && ('waiting' in standing ? standing.waiting : standing.found.pending === true);
 
-    // While the last publish waits to be anchored, where it stands is read again now and then.
+    // While the feed is published, where it stands is read again now and
+    // then: right after a publish, the indexer may not have seen it yet.
     useEffect(() => {
-        if (!waiting) {
+        if (!published) {
             return undefined;
         }
 
         const timer = setInterval(() => setChecks(count => count + 1), STANDING_POLL_MS);
 
         return () => clearInterval(timer);
-    }, [waiting]);
+    }, [published]);
 
     const publish = async () => {
+        const confirmed = shown;
+
         setConfirming(false);
+        setChanged(null);
         setError('');
 
-        const done = await feeds.publish(did);
+        const done = await feeds.publish(did, confirmed);
 
         if ('error' in done) {
             setError(`Your feed was not published: ${done.error}`);
+        }
+        // The user reviews the lists as they are now, and publishes only when they confirm those.
+        if ('changed' in done) {
+            setChanged(done.changed);
+            setConfirming(true);
         }
         setChecks(count => count + 1);
     };
@@ -4857,7 +4875,7 @@ function Publishing({ api, me, did, entry, lists, ready, feeds }: {
         }
         setChecks(count => count + 1);
     };
-    const changed = found && !waiting && !(['follows', 'hides', 'labellers', 'hideLabels'] as const).every(list => sameEntries(found[list], lists[list]));
+    const differs = found && !waiting && !(['follows', 'hides', 'labellers', 'hideLabels'] as const).every(list => sameEntries(found[list], lists[list]));
 
     if (!published && !allowed) {
         return null;
@@ -4874,7 +4892,7 @@ function Publishing({ api, me, did, entry, lists, ready, feeds }: {
                         <Copy text={linkTo({ published })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ published })}`} />
                     </p>
                     {waiting && <p className="muted">{WAITS}. Until then, readers see the version published before, if there is one.</p>}
-                    {changed && <p className="muted">This feed has changed since it was published.</p>}
+                    {differs && <p className="muted">This feed has changed since it was published.</p>}
                     <p className="muted">Changes to this feed are not published until you publish it again.</p>
                     {!ready && <p className="muted">Loading the feeds this one includes…</p>}
                     <p className="actions">
@@ -4898,18 +4916,19 @@ function Publishing({ api, me, did, entry, lists, ready, feeds }: {
             )}
             {confirming && ready && (
                 <div role="group" aria-label="Publish this feed" className="confirm">
+                    {changed && <p role="alert">The lists changed since you reviewed them. These are the lists that will be published now.</p>}
                     <p>Publishing makes these lists public, including what the feeds it includes add. Anyone can read them.</p>
                     <h3>Following</h3>
-                    {lists.follows.length === 0 ? <p className="muted">Nobody.</p> : lists.follows.map(each => <p key={each}><Identity did={each} /></p>)}
+                    {shown.follows.length === 0 ? <p className="muted">Nobody.</p> : shown.follows.map(each => <p key={each}><Identity did={each} /></p>)}
                     <h3>Blocked</h3>
-                    {lists.hides.length === 0 ? <p className="muted">Nobody.</p> : lists.hides.map(each => <p key={each}><Identity did={each} /></p>)}
+                    {shown.hides.length === 0 ? <p className="muted">Nobody.</p> : shown.hides.map(each => <p key={each}><Identity did={each} /></p>)}
                     <p className="muted">
-                        Whose labels it uses ({lists.labellers.length === 1 ? '1 labeller' : `${lists.labellers.length} labellers`}) and the labels that hide a post
-                        {lists.hideLabels.length > 0 ? ` (${lists.hideLabels.join(', ')})` : ''} are published too.
+                        Whose labels it uses ({shown.labellers.length === 1 ? '1 labeller' : `${shown.labellers.length} labellers`}) and the labels that hide a post
+                        {shown.hideLabels.length > 0 ? ` (${shown.hideLabels.join(', ')})` : ''} are published too.
                     </p>
                     <p>
                         <button onClick={publish}>{published ? 'Publish again' : 'Publish feed'}</button>{' '}
-                        <button className="quiet" onClick={() => setConfirming(false)}>Cancel</button>
+                        <button className="quiet" onClick={() => { setConfirming(false); setChanged(null); }}>Cancel</button>
                     </p>
                 </div>
             )}
@@ -5026,7 +5045,8 @@ function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDele
     const renamed = feedTitle(title);
     const word = tagWord(label);
     // What the service could not apply, which a published feed that reads as none is as well.
-    const unavailable = new Set([...entry.unavailable ?? [], ...others.filter(each => published[each] === null)]);
+    // A published feed read since the service last listed it as unavailable is applied.
+    const unavailable = new Set([...(entry.unavailable ?? []).filter(each => !published[each]), ...others.filter(each => published[each] === null)]);
     const sources = [
         ...included.map(ownSource),
         ...others.flatMap(each => (published[each] && !unavailable.has(each) ? [publishedSource(published[each]!)] : [])),
@@ -5036,8 +5056,8 @@ function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDele
     const labellers = entriesOf(doc, sources, 'labellers');
     const hideLabels = entriesOf(doc, sources, 'hideLabels');
     const effective = { follows: follows.map(each => each.did), hides: hides.map(each => each.did), labellers: labellers.map(each => each.did), hideLabels: hideLabels.map(each => each.did) };
-    // Whether every feed it includes has been read, or is known not to apply.
-    const ready = included.every(each => each.feed !== undefined) && others.every(each => published[each] !== undefined || unavailable.has(each));
+    // Whether every feed it includes has been read: its own feeds from their vaults, and each published one by the service.
+    const ready = included.every(each => each.feed !== undefined) && others.every(each => published[each] !== undefined);
 
     return (
         <section className="feed-page">
@@ -5205,6 +5225,14 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
     const load = useCallback(async (older?: { shown: Publication[]; from: number }) => {
         const mine = reads.current += 1;
 
+        // The feed itself is read again with the first page, since its author
+        // may have published it again; what was read stays where this fails.
+        if (!older) {
+            base.published(did).then(
+                read => { if (mine === reads.current) setFound(read ?? null); },
+                () => undefined,
+            );
+        }
         try {
             const page = await api.timeline(null, older?.from ?? 0, ['post', 'paper']);
 
@@ -5227,15 +5255,17 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                 setError(message(failure));
             }
         }
-    }, [api]);
+    }, [api, base, did]);
+
+    const exists = Boolean(found);
 
     useEffect(() => {
-        if (found) {
+        if (exists) {
             load();
         }
 
         return () => { reads.current += 1; };
-    }, [found, load]);
+    }, [exists, load]);
 
     const own = found && found.author === me.did;
     // The user's feed it was published from, for its author.
@@ -5306,7 +5336,8 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                 {error && <p role="alert" className="error">{error}</p>}
                 {timeline === null && <p className="muted">Loading…</p>}
                 {listed?.length === 0 && <p className="muted">Nothing here yet.</p>}
-                {listed?.map(each => (
+                {/* What a post here embeds or boosts is read again with each read of this list. */}
+                <Reads.Provider value={loads}>{listed?.map(each => (
                     <Post
                         key={each.did}
                         publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
@@ -5314,7 +5345,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                         answers
                         onOpen={opened => onOpen(opened)}
                     />
-                ))}
+                ))}</Reads.Provider>
                 {timeline && fetched < total && (
                     <button className="quiet" onClick={() => load({ shown: timeline, from: fetched })}>Older</button>
                 )}
@@ -6443,18 +6474,16 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onDeleted={() => visit(null)}
                     />
                 ) : publishedPage ? (
-                    <Reads.Provider value={refreshes}>
-                        <PublishedFeedPage
-                            key={publishedPage}
-                            base={base}
-                            api={api}
-                            me={me}
-                            did={publishedPage}
-                            feeds={feeds}
-                            onMade={did => { feeds.choose(did); setPublishedPage(null); setReadingFeed(null); setFeedPage(did); }}
-                            onOpen={setOpen}
-                        />
-                    </Reads.Provider>
+                    <PublishedFeedPage
+                        key={publishedPage}
+                        base={base}
+                        api={api}
+                        me={me}
+                        did={publishedPage}
+                        feeds={feeds}
+                        onMade={did => { feeds.choose(did); setPublishedPage(null); setReadingFeed(null); setFeedPage(did); }}
+                        onOpen={setOpen}
+                    />
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} onBack={() => visit(null)} />
                 ) : (

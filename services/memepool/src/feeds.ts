@@ -873,6 +873,25 @@ export class FeedStore {
     }
 }
 
+// The four lists in a request, or undefined when any is missing or not a list of strings.
+function listsIn(sent: unknown): FeedLists | undefined {
+    if (!isObject(sent)) {
+        return undefined;
+    }
+
+    const valid = LISTS.every(list => Array.isArray(sent[list]) && (sent[list] as unknown[]).every(each => typeof each === 'string'));
+
+    return valid ? sent as unknown as FeedLists : undefined;
+}
+
+// Whether two lists hold the same entries, in whatever order.
+const sameEntries = (one: string[], other: string[]): boolean => {
+    const first = new Set(one);
+    const second = new Set(other);
+
+    return first.size === second.size && [...first].every(each => second.has(each));
+};
+
 type Signed = Request & { user: string };
 
 const userOf = (req: Request) => (req as Signed).user;
@@ -958,12 +977,21 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
     // refers to it. A feed published before is published again as a new
     // version of the same object. The answer is the object's DID with the
     // user's feed as it then is, which names the object as `published`.
-    router.post('/feeds/:did/publish', guarded(async (req, res) => {
+    //
+    // The body is the four lists the user was shown and confirmed. The feed is
+    // published only when its effective lists have the same entries; otherwise
+    // the answer is 409 with the lists as they are now, for the user to review.
+    router.post('/feeds/:did/publish', body, guarded(async (req, res) => {
         const user = userOf(req);
         const did = String(req.params.did);
+        const confirmed = listsIn(req.body);
 
         if (!publisher) {
             res.status(501).json({ error: 'this service publishes no feeds' });
+            return;
+        }
+        if (!confirmed) {
+            res.status(400).json({ error: 'send the lists you confirmed as `follows`, `hides`, `labellers` and `hideLabels`, each a list of strings' });
             return;
         }
         if (publishing.has(did)) {
@@ -983,6 +1011,11 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
 
             if (!effective) {
                 res.status(404).json(NOT_YOURS);
+                return;
+            }
+
+            if (!LISTS.every(list => sameEntries(effective.lists[list], confirmed[list]))) {
+                res.status(409).json({ error: 'the feed has changed since you reviewed it', ...effective.lists });
                 return;
             }
 

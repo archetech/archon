@@ -128,6 +128,14 @@ export class FeedConflict extends Error {
     }
 }
 
+// The service refused to publish a feed because its effective lists are no
+// longer those the user confirmed. It carries the lists as they are now.
+export class FeedChanged extends Error {
+    constructor(readonly lists: FeedLists) {
+        super('the feed has changed since you reviewed it');
+    }
+}
+
 // Which entries of a list the user has seen, as `[did, time]`, and the time
 // at or before which everything counts as seen.
 export interface Seen {
@@ -237,9 +245,11 @@ export interface Api {
     deleteFeed(did: string): Promise<void>;
     // Makes one of the user's feeds current.
     chooseFeed(did: string): Promise<void>;
-    // Publishes one of the user's feeds, or publishes it again, and gives the
-    // DID of the published feed with the user's feed as it then is.
-    publishFeed(did: string): Promise<FeedAt & { did: string }>;
+    // Publishes one of the user's feeds, or publishes it again, with the lists
+    // the user confirmed, and gives the DID of the published feed with the
+    // user's feed as it then is. Throws FeedChanged where the feed's lists are
+    // no longer those.
+    publishFeed(did: string, lists: FeedLists): Promise<FeedAt & { did: string }>;
     // Withdraws the published feed of one of the user's feeds, and gives the
     // user's feed as it then is.
     withdrawFeed(did: string): Promise<FeedAt>;
@@ -538,7 +548,21 @@ export function createApi(
         async chooseFeed(did) {
             await json(await post('/settings/current', { feed: did }, 'PUT'));
         },
-        publishFeed: async did => json(await post(`/feeds/${encodeURIComponent(did)}/publish`)),
+        async publishFeed(did, lists) {
+            const response = await post(`/feeds/${encodeURIComponent(did)}/publish`, lists);
+
+            if (response.status === 409) {
+                const current = await response.json().catch(() => undefined) as Partial<FeedLists> & { error?: string } | undefined;
+                const all = ['follows', 'hides', 'labellers', 'hideLabels'] as const;
+
+                if (current && all.every(list => Array.isArray(current[list]))) {
+                    throw new FeedChanged({ follows: current.follows!, hides: current.hides!, labellers: current.labellers!, hideLabels: current.hideLabels! });
+                }
+                throw new ApiError(409, current?.error ?? 'the service answered 409');
+            }
+
+            return json(response);
+        },
         withdrawFeed: async did => json(await post(`/feeds/${encodeURIComponent(did)}/publish`, undefined, 'DELETE')),
         async published(did) {
             const response = await call(bases.memepool, `/published/${encodeURIComponent(did)}`);

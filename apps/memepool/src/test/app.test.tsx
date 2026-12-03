@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
-import { ApiError, createApi, FeedConflict } from '../api';
+import { ApiError, createApi, FeedChanged, FeedConflict } from '../api';
 import type { Api, Coauthor, FeedDocument, Label, Me, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 
@@ -243,7 +243,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         }),
         chooseFeed: vi.fn(async (did: string) => { state.current = did; }),
         // Publishing gives the feed a published DID, the same one each time it is published again.
-        publishFeed: vi.fn(async (did: string) => {
+        publishFeed: vi.fn(async (did: string, _lists: unknown) => {
             const stored = state.feeds.find(each => each.did === did);
 
             if (!stored?.feed) {
@@ -10033,7 +10033,7 @@ describe('published feeds', () => {
         expect(api.publishFeed).not.toHaveBeenCalled();
 
         await user.click(within(confirm).getByRole('button', { name: 'Publish feed' }));
-        await waitFor(() => expect(api.publishFeed).toHaveBeenCalledWith(HOME));
+        await waitFor(() => expect(api.publishFeed).toHaveBeenCalledWith(HOME, { follows: [BOB, CAROL], hides: [DAVE, ALICE], labellers: [], hideLabels: ['spam', 'nsfw'] }));
 
         const published = await screen.findByRole('heading', { name: 'Published' });
         const card = published.closest('section') as HTMLElement;
@@ -10072,7 +10072,7 @@ describe('published feeds', () => {
         expect(names(screen.getByRole('group', { name: 'Publish this feed' }))).toStrictEqual([BOB, CAROL]);
         await user.click(within(screen.getByRole('group', { name: 'Publish this feed' })).getByRole('button', { name: 'Publish again' }));
 
-        await waitFor(() => expect(api.publishFeed).toHaveBeenCalledWith(HOME));
+        await waitFor(() => expect(api.publishFeed).toHaveBeenCalledWith(HOME, { follows: [BOB, CAROL], hides: [], labellers: [], hideLabels: ['spam', 'nsfw'] }));
         expect(await screen.findByText(/^Waiting to be anchored\. Until then/)).toBeTruthy();
         expect(screen.queryByText('This feed has changed since it was published.')).toBeNull();
         expect(state.publishes).toStrictEqual([{ feed: HOME, did: OWN }]);
@@ -10106,6 +10106,98 @@ describe('published feeds', () => {
         await waitFor(() => expect(api.withdrawFeed).toHaveBeenCalledWith(HOME));
         expect(await screen.findByRole('button', { name: 'Publish…' })).toBeTruthy();
         expect(state.feeds[0].feed).toStrictEqual(homeOf([BOB]));
+    });
+
+    it('shows the lists again when the service says they changed since they were reviewed, and publishes them once confirmed', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        const now = { follows: [BOB, CAROL], hides: [DAVE], labellers: [], hideLabels: ['spam', 'nsfw'] };
+        vi.mocked(api.publishFeed).mockRejectedValueOnce(new FeedChanged(now));
+        window.history.replaceState(null, '', `/feeds/${HOME}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Publish…' }));
+        await user.click(screen.getByRole('button', { name: 'Publish feed' }));
+
+        const confirm = await screen.findByRole('group', { name: 'Publish this feed' });
+
+        expect(within(confirm).getByRole('alert').textContent).toBe('The lists changed since you reviewed them. These are the lists that will be published now.');
+        expect(names(confirm)).toStrictEqual([BOB, CAROL, DAVE]);
+        expect(state.publishes).toStrictEqual([]);
+
+        await user.click(within(confirm).getByRole('button', { name: 'Publish feed' }));
+        await waitFor(() => expect(api.publishFeed).toHaveBeenLastCalledWith(HOME, now));
+        expect(await screen.findByRole('heading', { name: 'Published' })).toBeTruthy();
+        expect(screen.queryByRole('group', { name: 'Publish this feed' })).toBeNull();
+    });
+
+    it('applies an included published feed that the service read now, though it listed it before as not applied', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB], { includes: [PUBLISHED] })]]);
+        state.unavailable[HOME] = [PUBLISHED];
+        window.history.replaceState(null, '', `/feeds/${HOME}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Publish…' }));
+        await waitFor(() => expect(names(screen.getByRole('group', { name: 'Publish this feed' }))).toStrictEqual([BOB, CAROL, DAVE]));
+        expect(section('Includes').textContent).not.toContain('Not applied');
+    });
+
+    it('reads where the published feed stands again while it is published, though it does not show as waiting', async () => {
+        const OWN = 'did:cid:bagaaieraalicespublished';
+        const { api, state } = keeping([[HOME, homeOf([BOB, CAROL], { published: OWN })]]);
+        state.publishedFeeds[OWN] = { did: OWN, author: ALICE, title: 'Home', version: 'bafyone', follows: [BOB], hides: [], labellers: [], hideLabels: ['spam', 'nsfw'], pending: false };
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+        try {
+            window.history.replaceState(null, '', `/feeds/${HOME}`);
+            render(<App api={api} />);
+
+            fireEvent.click(await screen.findByRole('button', { name: 'Publish again' }));
+            fireEvent.click(within(screen.getByRole('group', { name: 'Publish this feed' })).getByRole('button', { name: 'Publish again' }));
+            await waitFor(() => expect(state.publishes).toHaveLength(1));
+            // The indexer has not seen the edit yet, and says nothing waits.
+            expect(await screen.findByText('This feed has changed since it was published.')).toBeTruthy();
+
+            state.publishedFeeds[OWN] = { ...state.publishedFeeds[OWN], version: 'bafytwo', follows: [BOB, CAROL] };
+            await act(async () => { vi.advanceTimersByTime(STANDING_POLL_MS); });
+            await waitFor(() => expect(screen.queryByText('This feed has changed since it was published.')).toBeNull());
+        }
+        finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('reads a published feed\'s own details again with its timeline, and copies them as they are then', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        window.history.replaceState(null, '', `/f/${PUBLISHED}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByRole('heading', { name: 'Bob reads' })).toBeTruthy();
+        state.publishedFeeds[PUBLISHED] = bobs({ title: 'Bob reads more', follows: [CAROL, ALICE] });
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+        expect(await screen.findByRole('heading', { name: 'Bob reads more' })).toBeTruthy();
+        expect(screen.getByText(/^It follows 2 authors/)).toBeTruthy();
+        await user.click(screen.getByRole('button', { name: 'Copy' }));
+        await waitFor(() => expect(state.feeds[1]?.feed).toStrictEqual({ feed: 1, title: 'Bob reads more (copy)', follows: [CAROL, ALICE], hides: [DAVE], labellers: [], hideLabels: ['spam'] }));
+    });
+
+    it('reads what a boost on a published feed\'s timeline shows again when the timeline is refreshed', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        const QUOTED = 'did:cid:bagaaieraquotedquoted';
+        state.timeline = [post('did:cid:c2', CAROL, '', { memeplex: { kind: 'post', author: CAROL, target: QUOTED, targetVersion: 'bafyquoted' } })];
+        window.history.replaceState(null, '', `/f/${PUBLISHED}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: 'Bob reads' });
+        await waitFor(() => expect(api.revision).toHaveBeenCalledWith(QUOTED, 'bafyquoted'));
+        expect(screen.queryByText('The post Carol boosted.')).toBeNull();
+
+        state.revisions[`${QUOTED} bafyquoted`] = post(QUOTED, BOB, 'The post Carol boosted.');
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        expect(await screen.findByText('The post Carol boosted.')).toBeTruthy();
     });
 
     it('does not offer to delete a published feed, and says it has to be withdrawn first', async () => {
