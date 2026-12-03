@@ -128,6 +128,12 @@ timeline posts the user has seen is kept there too, so all of this is the same i
 every browser the user signs in from. The indexer does see which authors a
 timeline is asked for.
 
+A user blocks an author in the current feed, which adds them to its hidden
+authors. A blocked author's publications are left out of everything read through
+the feed, and the author's page says which feeds block them, with a way to
+unblock in each. A feed can include the user's other feeds, whose lists are
+added to its own.
+
 ## Running it
 
 ```sh

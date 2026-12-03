@@ -247,36 +247,17 @@ function readFollows(): string[] {
     }
 }
 
-// The authors a user muted, stored per user as a JSON list of DIDs. Nothing is
-// published and the service is not told.
-const MUTED = 'memepool.muted.';
-
-// Malformed or unreadable storage is read as nobody muted.
-function readMuted(reader: string): string[] {
-    if (!reader) {
-        return [];
-    }
-    try {
-        const stored = JSON.parse(localStorage.getItem(MUTED + reader) ?? '[]');
-
-        return Array.isArray(stored) ? stored.filter((each): each is string => typeof each === 'string') : [];
-    }
-    catch {
-        return [];
-    }
-}
-
-// `muted` is the user's whole muted list. `hidden` is the authors whose content
-// is collapsed or left out on the page shown: all of them, except the author
-// whose own page is shown. `mute` is undefined for a visitor, who mutes nobody.
-interface Muting {
+// Who is reading, and how they block an author. `hides` holds the authors the
+// current feed itself hides, and is undefined where its document is not held.
+// `block` adds an author to the current feed's hides or removes them, and is
+// undefined for a visitor, who blocks nobody.
+interface Blocking {
     me: string;
-    muted: ReadonlySet<string>;
-    hidden: ReadonlySet<string>;
-    mute?: (did: string, on: boolean) => void;
+    hides?: ReadonlySet<string>;
+    block?: (did: string, on: boolean) => void;
 }
 
-const Muted = createContext<Muting>({ me: '', muted: new Set(), hidden: new Set() });
+const Blocks = createContext<Blocking>({ me: '' });
 
 // The user's changes to the site's labellers, as the browser kept them per
 // user before feeds were kept at the service: `{ added: [DID...], removed:
@@ -387,25 +368,23 @@ function Labels({ publication }: { publication: Publication }) {
         : null;
 }
 
-// Content collapsed to one line with a Show button: content by a muted author
-// (`author`), or a publication (`publication`) that a labeller in effect has
-// labelled spam or nsfw. Show lasts as long as this component is mounted and
-// shows the same version: an edited publication is collapsed again.
-function Collapsed({ author, publication, what, children }: { author?: string; publication?: Publication; what: string; children: ReactNode }) {
-    const { me, hidden } = useContext(Muted);
-    const shown = `${publication?.did ?? ''} ${publication?.versions[publication.current ?? 0]?.opid ?? ''}`;
+// A publication collapsed to one line with a Show button, where a labeller in
+// effect has applied a label that the feed hides. Show lasts as long as this
+// component is mounted and shows the same version: an edited publication is
+// collapsed again.
+function Collapsed({ publication, what, children }: { publication: Publication; what: string; children: ReactNode }) {
+    const { me } = useContext(Blocks);
+    const shown = `${publication.did ?? ''} ${publication.versions[publication.current ?? 0]?.opid ?? ''}`;
     const [revealed, setRevealed] = useState<string | null>(null);
-    const showing = revealed === shown;
-    const muted = author !== undefined && hidden.has(author);
     const labels = collapsingLabels(publication, me);
 
-    if (showing || (!muted && labels.length === 0)) {
+    if (revealed === shown || labels.length === 0) {
         return <>{children}</>;
     }
 
     return (
         <p className="muted note collapsed">
-            {muted ? <span>{what} from an author you muted</span> : <span>{what} labelled <LabelList labels={labels} /></span>}{' '}
+            <span>{what} labelled <LabelList labels={labels} /></span>{' '}
             <button className="quiet" onClick={() => setRevealed(shown)}>Show</button>
         </p>
     );
@@ -1017,13 +996,13 @@ const IMAGE_BYTES = 10_000_000;
 
 // What a reader's pages are given to go by: the way to an author's posts, the
 // way to open a publication, how an embed is shown, and what of the reader's
-// responses waits, who the reader muted, and how publications are read with
+// responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, muting, reading, children }: {
+function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, blocking, reading, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
-    upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; muting: Muting; reading: Reading; children: ReactNode;
+    upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; blocking: Blocking; reading: Reading; children: ReactNode;
 }) {
     return (
         <Publications.Provider value={reading}>
@@ -1033,7 +1012,7 @@ function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, m
                         <Goings.Provider value={gone}>
                             <Withdrawn.Provider value={withdrawals}>
                                 <Pendings.Provider value={responding}>
-                                    <Embeds.Provider value={embedding}><Muted.Provider value={muting}>{children}</Muted.Provider></Embeds.Provider>
+                                    <Embeds.Provider value={embedding}><Blocks.Provider value={blocking}>{children}</Blocks.Provider></Embeds.Provider>
                                 </Pendings.Provider>
                             </Withdrawn.Provider>
                         </Goings.Provider>
@@ -1085,7 +1064,7 @@ function Quoted({ publication }: { publication: Publication }) {
     // A click on the card is the card's: it opens what the card shows where
     // that can be opened, and never what the card is in.
     return (
-        <Collapsed author={object.author} publication={publication} what={whatIs(object)}>
+        <Collapsed publication={publication} what={whatIs(object)}>
             <div
                 className={opens ? 'quoted opens' : 'quoted'}
                 onClick={event => {
@@ -1236,7 +1215,7 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
                 </p>
             )}
             {shown && (
-                <Collapsed author={shown.memeplex!.author} publication={shown} what={whatIs(shown.memeplex!)}>
+                <Collapsed publication={shown} what={whatIs(shown.memeplex!)}>
                     <div className="original">
                         <header>
                             <Identity did={shown.memeplex!.author} />
@@ -1328,6 +1307,12 @@ function Answered({ did, version }: { did: string; version?: string }) {
 
 // `answers` says whether a reply is shown with what it answers: it is where a
 // reply is read apart from its thread, and not in the thread itself.
+// What the menu of an open post offers for blocking its author in the
+// current feed: Block, or Unblock. Nothing for a visitor or for the user's own post.
+const blockItems = ({ me, hides, block }: Blocking, author: string) => (block && hides && author !== me
+    ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
+    : []);
+
 function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, waiting, reader, past, unread }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
     // How a boost of the reader's own is undone, where it is listed.
@@ -1347,7 +1332,7 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     const object = publication.memeplex;
     // Whether the post's text is shown as its author wrote it, where it has one.
     const [source, setSource] = useState(false);
-    const muting = useContext(Muted);
+    const blocking = useContext(Blocks);
 
     if (publication.state === 'withdrawn' || !object) {
         return <article className="post muted">Withdrawn</article>;
@@ -1379,9 +1364,7 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
             : []),
         { label: 'Copy DID', act: copying(publication.did, `Could not copy. The DID is ${publication.did}`) },
         ...(written ? [{ label: source ? 'Hide source' : 'View source', act: () => setSource(!source) }] : []),
-        ...(muting.mute && object.author !== muting.me
-            ? [{ label: muting.muted.has(object.author) ? 'Unmute' : 'Mute', act: () => muting.mute!(object.author, !muting.muted.has(object.author)) }]
-            : []),
+        ...blockItems(blocking, object.author),
     ] : null;
 
     return (
@@ -3284,15 +3267,13 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                             <button className="quiet" onClick={() => see(each.publication.memeplex?.targetVersion === latest ? null : String(each.publication.memeplex?.targetVersion))}>See that version</button>
                         </p>
                     )}
-                    <Collapsed author={each.publication.memeplex?.author} what="Reply">
-                        <Post
-                            publication={taken.dids.has(each.publication.did ?? '')
-                                ? { ...each.publication, state: 'withdrawn' }
-                                : answers[each.publication.did ?? ''] ? { ...each.publication, memeplex: answers[each.publication.did ?? ''] } : each.publication}
-                            waiting={Boolean(answers[each.publication.did ?? ''])}
-                            onOpen={open && each.publication.did ? () => open(each.publication) : undefined}
-                        />
-                    </Collapsed>
+                    <Post
+                        publication={taken.dids.has(each.publication.did ?? '')
+                            ? { ...each.publication, state: 'withdrawn' }
+                            : answers[each.publication.did ?? ''] ? { ...each.publication, memeplex: answers[each.publication.did ?? ''] } : each.publication}
+                        waiting={Boolean(answers[each.publication.did ?? ''])}
+                        onOpen={open && each.publication.did ? () => open(each.publication) : undefined}
+                    />
                 </div>
             ))}
             <div hidden={Boolean(looking)}>
@@ -3422,9 +3403,7 @@ function BoostList({ api, me, target, shown, version, onBack }: {
                         </article>
                     )
                     : (
-                        <Collapsed key={each.did} author={object.author} what={whatIs(object)}>
-                            <LabelledQuote api={api} me={me} publication={each} onOpen={open} />
-                        </Collapsed>
+                        <LabelledQuote key={each.did} api={api} me={me} publication={each} onOpen={open} />
                     );
             })}
         </section>
@@ -4046,7 +4025,7 @@ function NoticeItem({ notice, unread, targetOf }: {
     const onOpen = useContext(Opens);
     const gone = useContext(Goings);
     const withdrawn = useContext(Withdrawn);
-    const { me: reader } = useContext(Muted);
+    const { me: reader } = useContext(Blocks);
     const [unopened, setUnopened] = useState(false);
     const newest = notice.members[0];
     const object = newest.memeplex!;
@@ -4152,7 +4131,6 @@ function Notifications({ api, me, seen, onShown, onBack }: {
     api: Api; me: Me; seen: Seen; onShown: (entries: Publication[], first: boolean) => void; onBack: () => void;
 }) {
     const read = useContext(Publications);
-    const { muted } = useContext(Muted);
     const [entries, setEntries] = useState<Publication[] | null>(null);
     const [fetched, setFetched] = useState(0);
     const [total, setTotal] = useState(0);
@@ -4220,7 +4198,7 @@ function Notifications({ api, me, seen, onShown, onBack }: {
         return () => { loads.current += 1; };
     }, [load]);
 
-    const notices = useMemo(() => noticesOf((entries ?? []).filter(each => !muted.has(each.memeplex?.author ?? ''))), [entries, muted]);
+    const notices = useMemo(() => noticesOf(entries ?? []), [entries]);
 
     return (
         <section>
@@ -4410,14 +4388,18 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
     }, [readFeed, write]);
 
     const shown = view();
-    // The current feed's document is read whenever it is not held.
+    // The documents of the current feed and of the feeds it includes are read
+    // whenever they are not held: what the pages show as blocked comes from all
+    // of them.
     const currentFeed = shown.feeds.find(each => each.did === shown.current);
+    const unread = (currentFeed ? [currentFeed, ...includedBy(shown.feeds, currentFeed.did)] : [])
+        .filter(each => each.feed === undefined).map(each => each.did).join(' ');
 
     useEffect(() => {
-        if (currentFeed && currentFeed.feed === undefined) {
-            load(currentFeed.did);
+        for (const did of unread ? unread.split(' ') : []) {
+            load(did);
         }
-    }, [currentFeed, load]);
+    }, [unread, load]);
 
     const change = useCallback((did: string, changing: Change) => {
         if (!view().feeds.find(each => each.did === did)?.feed) {
@@ -4473,7 +4455,8 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         }));
     }, [api, pending, readFeed, stored, view, write]);
 
-    // Shown current at once; made current in what the service gave when the service has it.
+    // Shown current at once; made current in what the service gave when the
+    // service has it.
     const choose = useCallback((did: string) => {
         const now = view();
 
@@ -4494,7 +4477,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         const { did, version } = await api.createFeed(doc);
         const now = latest.current;
 
-        show({ feeds: [...now.feeds, { did, title: doc.title, feed: doc, version: version ?? null }], current: now.current ?? did });
+        show({ ...now, feeds: [...now.feeds, { did, title: doc.title, feed: doc, version: version ?? null }], current: now.current ?? did });
 
         return did;
     }), [api, show, write]);
@@ -4531,6 +4514,9 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         pending(removed, write(async () => {
             await api.deleteFeed(did);
             show(removed(latest.current));
+            // Another feed may have included this one, and what was read
+            // through it while the service still had this one is read again.
+            setRevision(count => count + 1);
         }));
     }, [api, pending, show, view, write]);
 
@@ -4552,10 +4538,82 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
 
 const titleOf = (held: { title: string | null; feed?: FeedDocument | null } | undefined) => (held?.feed?.title ?? held?.title)?.trim() || 'Untitled feed';
 
+// The feeds that a feed includes, transitively, each once and in the order the
+// service reads them. An included DID that is not one of the user's feeds is
+// left out, and a feed whose document is not held adds nothing further.
+function includedBy(list: HeldFeed[], did: string): HeldFeed[] {
+    const reached = new Set([did]);
+    const found: HeldFeed[] = [];
+    const waiting = [list.find(each => each.did === did)?.feed];
+
+    while (waiting.length > 0) {
+        for (const included of waiting.shift()?.includes ?? []) {
+            const held = list.find(each => each.did === included);
+
+            if (reached.has(included) || !held) {
+                continue;
+            }
+            reached.add(included);
+            found.push(held);
+            waiting.push(held.feed);
+        }
+    }
+
+    return found;
+}
+
 const without = (list: string[], item: string) => list.filter(each => each !== item);
 
-// The page of one of the user's feeds: what is in it, each entry removable,
-// and the ways to rename, copy and delete it, and to make a new one.
+// One entry of a list on a feed's page: the feed's own, which can be removed
+// there, or one that a feed it includes adds, with that feed (`from`). `did`
+// is the entry itself: an author's DID, or a label.
+interface Entry {
+    did: string;
+    from?: HeldFeed;
+}
+
+// The entries of one list of a feed: its own first, then what the feeds it
+// includes add, each once, with the first feed that adds it.
+function entriesOf(doc: FeedDocument, included: HeldFeed[], list: 'follows' | 'hides' | 'labellers' | 'hideLabels'): Entry[] {
+    const listed = new Set(doc[list]);
+    const added: Entry[] = [];
+
+    for (const from of included) {
+        for (const did of from.feed?.[list] ?? []) {
+            if (!listed.has(did)) {
+                listed.add(did);
+                added.push({ did, from });
+            }
+        }
+    }
+
+    return [...doc[list].map(did => ({ did })), ...added];
+}
+
+// A link to the page of one of the user's feeds.
+const FeedLink = ({ feed }: { feed: HeldFeed }) => <a className="own" href={pathOf({ feed: feed.did })}>{titleOf(feed)}</a>;
+
+// The entries of one list of a feed, each an identity: an entry of the feed's
+// own with a Remove button, and one from an included feed with the feed it
+// comes from. `note` adds to an entry of the feed's own.
+function EntryList({ entries, onRemove, note }: { entries: Entry[]; onRemove: (did: string) => void; note?: (did: string) => ReactNode }) {
+    return (
+        <>
+            {entries.map(({ did, from }) => (
+                <p key={did}>
+                    <Identity did={did} />{' '}
+                    {from
+                        ? <span className="muted">From <FeedLink feed={from} /></span>
+                        : <>{note?.(did)}<button className="quiet" onClick={() => onRemove(did)}>Remove</button></>}
+                </p>
+            ))}
+        </>
+    );
+}
+
+// The page of one of the user's feeds: what is in it, each entry of its own
+// removable, what the feeds it includes add, and the ways to rename, copy and
+// delete it, and to make a new one.
 function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
     did: string; feeds: FeedControl; siteLabellers: string[];
     // Makes a feed current and shows the timeline through it.
@@ -4572,14 +4630,15 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
     const [label, setLabel] = useState('');
     const [deleting, setDeleting] = useState(false);
     const [making, setMaking] = useState(false);
-    const unread = entry !== undefined && entry.feed === undefined;
+    const included = includedBy(feeds.list, did);
+    // The documents of the feed and of the feeds it includes are read when its page is opened.
+    const unread = [...(entry ? [entry] : []), ...included].filter(each => each.feed === undefined).map(each => each.did).join(' ');
 
-    // The feed's document is read when its page is opened.
     useEffect(() => {
-        if (unread) {
-            load(did);
+        for (const each of unread ? unread.split(' ') : []) {
+            load(each);
         }
-    }, [unread, did, load]);
+    }, [unread, load]);
 
     if (!entry) {
         return <section className="card"><h2>Feed</h2><p className="muted">You have no feed at this address.</p></section>;
@@ -4591,8 +4650,10 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
         return <section className="card"><h2>{titleOf(entry)}</h2><p className="muted">This feed could not be read.</p></section>;
     }
 
-    const title = editing ?? doc.title;
     const change = (changing: (doc: FeedDocument) => FeedDocument) => feeds.change(did, changing);
+    const unhide = (author: string) => change(now => ({ ...now, hides: without(now.hides, author) }));
+
+    const title = editing ?? doc.title;
     const renamed = feedTitle(title);
     const word = tagWord(label);
     const make = async (made: FeedDocument) => {
@@ -4605,6 +4666,10 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
             onMade(created);
         }
     };
+    const follows = entriesOf(doc, included, 'follows');
+    const hides = entriesOf(doc, included, 'hides');
+    const labellers = entriesOf(doc, included, 'labellers');
+    const hideLabels = entriesOf(doc, included, 'hideLabels');
 
     return (
         <section className="feed-page">
@@ -4633,7 +4698,8 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                 <p className="actions">
                     <button className="quiet" disabled={making} onClick={() => make({ ...doc, title: feedTitle(`${titleOf(entry)} (copy)`) })}>Copy</button>
                     <button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', siteLabellers))}>New feed</button>
-                    {feeds.list.length > 1 && !deleting && <button className="quiet" onClick={() => setDeleting(true)}>Delete</button>}
+                    {feeds.list.length > 1 && !deleting
+                        && <button className="quiet" onClick={() => setDeleting(true)}>Delete</button>}
                 </p>
                 {deleting && (
                     <p role="group" aria-label="Delete this feed">
@@ -4646,36 +4712,38 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
 
             <section className="card" aria-labelledby="feed-follows">
                 <h2 id="feed-follows">Following</h2>
-                {doc.follows.length === 0 && <p className="muted">Nobody yet. Follow an author from their page.</p>}
-                {doc.follows.map(each => (
-                    <p key={each}>
-                        <Identity did={each} />{' '}
-                        <button className="quiet" onClick={() => change(now => ({ ...now, follows: without(now.follows, each) }))}>Remove</button>
-                    </p>
-                ))}
+                {follows.length === 0 && <p className="muted">Nobody yet. Follow an author from their page.</p>}
+                <EntryList entries={follows} onRemove={each => change(now => ({ ...now, follows: without(now.follows, each) }))} />
+            </section>
+
+            <section className="card" aria-labelledby="feed-hides">
+                <h2 id="feed-hides">Blocked</h2>
+                <p className="muted">Their posts, replies and reactions are left out of everything read through this feed.</p>
+                {hides.length === 0 && <p className="muted">Nobody. Block an author from their page.</p>}
+                <EntryList entries={hides} onRemove={unhide} />
             </section>
 
             <section className="card" aria-labelledby="feed-labellers">
                 <h2 id="feed-labellers">Labellers</h2>
                 <p className="muted">Their tags are shown as labels on a post, and the labels below collapse it.</p>
-                {doc.labellers.length === 0 && <p className="muted">None. Use an author's labels from their page.</p>}
-                {doc.labellers.map(each => (
-                    <p key={each}>
-                        <Identity did={each} />{' '}
-                        {siteLabellers.includes(each) && <span className="muted">From this site </span>}
-                        <button className="quiet" onClick={() => change(now => ({ ...now, labellers: without(now.labellers, each) }))}>Remove</button>
-                    </p>
-                ))}
+                {labellers.length === 0 && <p className="muted">None. Use an author's labels from their page.</p>}
+                <EntryList
+                    entries={labellers}
+                    onRemove={each => change(now => ({ ...now, labellers: without(now.labellers, each) }))}
+                    note={each => siteLabellers.includes(each) && <span className="muted">From this site </span>}
+                />
             </section>
 
             <section className="card" aria-labelledby="feed-labels">
                 <h2 id="feed-labels">Labels that hide a post</h2>
-                {doc.hideLabels.length === 0 && <p className="muted">None. No label collapses a post.</p>}
+                {hideLabels.length === 0 && <p className="muted">None. No label collapses a post.</p>}
                 <p className="labels-list">
-                    {doc.hideLabels.map(each => (
+                    {hideLabels.map(({ did: each, from }) => (
                         <span key={each} className="label">
                             <span className="tag">{each}</span>
-                            <button className="quiet" aria-label={`Remove ${each}`} onClick={() => change(now => ({ ...now, hideLabels: without(now.hideLabels, each) }))}>×</button>
+                            {from
+                                ? <span className="muted"> from <FeedLink feed={from} /></span>
+                                : <button className="quiet" aria-label={`Remove ${each}`} onClick={() => change(now => ({ ...now, hideLabels: without(now.hideLabels, each) }))}>×</button>}
                         </span>
                     ))}
                 </p>
@@ -4695,6 +4763,23 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                     <button disabled={!word}>Add</button>
                 </form>
             </section>
+
+            {(doc.includes ?? []).length > 0 && <section className="card" aria-labelledby="feed-includes">
+                <h2 id="feed-includes">Includes</h2>
+                <p className="muted">The lists of these feeds are added to this one's.</p>
+                {(doc.includes ?? []).map(each => {
+                    const held = feeds.list.find(one => one.did === each);
+
+                    return (
+                        <p key={each}>
+                            {held
+                                ? <><FeedLink feed={held} />{held.feed === null && <span className="muted"> could not be read</span>}</>
+                                : <>Unavailable feed <span className="mono" title={each}>{short(each)}</span></>}{' '}
+                            <button className="quiet" onClick={() => change(now => ({ ...now, includes: without(now.includes ?? [], each) }))}>Remove</button>
+                        </p>
+                    );
+                })}
+            </section>}
         </section>
     );
 }
@@ -4758,10 +4843,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         () => (feeds.current
             ? base.through(feeds.current)
             : siteLabellers.length > 0 ? base.labelledBy(siteLabellers, DEFAULT_HIDE_LABELS) : base),
-        // `revision` and the current feed's version are not read here, but each
-        // change to the feed makes a new `api`, so what is shown is read again.
+        // `revision` and the feeds' versions are not read here, but each change
+        // to a feed makes a new `api`, so what is shown is read again. Every
+        // feed counts, by its DID and version, since the current feed may
+        // include it, and a version is the same for two feeds with the same document.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [base, feeds.current, feeds.revision, feeds.list.find(each => each.did === feeds.current)?.version, siteLabellers],
+        [base, feeds.current, feeds.revision, feeds.list.map(each => `${each.did} ${each.version}`).join(' '), siteLabellers],
     );
     const follows = doc?.follows ?? [];
     // The feed the user reads through, if any.
@@ -4807,22 +4894,19 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
         return route !== null && 'feed' in route ? route.feed : null;
     });
-    const [muted, setMuted] = useState<string[]>(() => readMuted(me.did));
-    // Each change is applied to what is stored, which another page may have changed.
-    const mute = useCallback((did: string, on: boolean) => {
-        const changing = (all: string[]) => (on ? (all.includes(did) ? all : [...all, did]) : all.filter(each => each !== did));
-
-        try {
-            const next = changing(readMuted(me.did));
-
-            localStorage.setItem(MUTED + me.did, JSON.stringify(next));
-            setMuted(next);
+    // Blocking an author adds them to the current feed's hides.
+    const { change: changeFeed, current: currentFeed } = feeds;
+    const block = useCallback((did: string, on: boolean) => {
+        if (currentFeed && FEED_DID.test(did) && did !== me.did) {
+            changeFeed(currentFeed, now => (on
+                ? (now.hides.includes(did) ? now : { ...now, hides: [...now.hides, did] })
+                : { ...now, hides: without(now.hides, did) }));
         }
-        catch {
-            // Without storage, the change lasts until the page is left.
-            setMuted(current => changing(current));
-        }
-    }, [me.did]);
+    }, [changeFeed, currentFeed, me.did]);
+    // The current feed and the feeds it includes, which is where an author is blocked.
+    const currentHeld = feeds.list.filter(each => each.did === feeds.current);
+    const blockedIn = (did: string) => [...currentHeld, ...(feeds.current ? includedBy(feeds.list, feeds.current) : [])]
+        .filter(each => each.feed?.hides.includes(did));
     const [timeline, setTimeline] = useState<Publication[] | null>(null);
     // How many publications the indexer has given, which is where its next page
     // starts, and how many it has in all. Neither is the number shown: a
@@ -5072,11 +5156,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         };
     }, [api, me.did, visitor, refreshSeen, refreshFeeds]);
 
-    // A muted author's activity is not counted.
-    const unread = useMemo(
-        () => unreadCount(firstPage.filter(each => !muted.includes(each.memeplex?.author ?? '')), seen),
-        [firstPage, seen, muted],
-    );
+    const unread = useMemo(() => unreadCount(firstPage, seen), [firstPage, seen]);
 
     // A publication opened from anywhere is shown in place of a feed's page.
     useLayoutEffect(() => {
@@ -5379,21 +5459,22 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const pending = author
         ? (author !== me.did ? [] : waiting.filter(each => belongs(each) === listing))
         : waiting.filter(each => !each.target);
-    // A muted author's content is hidden everywhere except on that author's
-    // own page, which the reader went to on purpose.
-    const muting = useMemo<Muting>(() => ({
+    const currentHides = feeds.doc?.hides;
+    const blocking = useMemo<Blocking>(() => ({
         me: me.did,
-        muted: new Set(muted),
-        hidden: new Set(author && !open && !notifying ? muted.filter(did => did !== author) : muted),
-        mute: visitor ? undefined : mute,
-    }), [me.did, muted, author, open, notifying, visitor, mute]);
+        ...(currentHides ? { hides: new Set(currentHides) } : {}),
+        ...(visitor ? {} : { block }),
+    }), [me.did, currentHides, visitor, block]);
+    // The feeds that block the author whose page is shown. Their publications
+    // are not listed, from the moment the user blocks them.
+    const blockers = author && author !== me.did ? blockedIn(author) : [];
     // What the list shows of what the indexer gave: none of what the reader has
-    // withdrawn, which the indexer shows until that is anchored, and no post by
-    // a muted author, though the reader follows them.
-    const listed = timeline?.filter(each => !withdrawals.dids.has(each.did ?? '') && !undoing.has(each.did ?? '')
-        && !muting.hidden.has(each.memeplex?.author ?? ''));
+    // withdrawn, which the indexer shows until that is anchored.
+    const listed = blockers.length > 0
+        ? []
+        : timeline?.filter(each => !withdrawals.dids.has(each.did ?? '') && !undoing.has(each.did ?? ''));
     // The count in the Timeline heading covers only the new posts that are
-    // listed, so a muted author's post is not announced above a list without it.
+    // listed.
     const listedFresh = listed?.filter(each => fresh.dids.has(each.did ?? '')).length ?? 0;
     const freshCount = listedFresh === fresh.dids.size ? fresh.count : listedFresh ? String(listedFresh) : '';
     // The reader's boosts that wait to be anchored, which are kept with their
@@ -5496,9 +5577,6 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
                 settle(holding.current.tookBack.filter(did => !still.has(did)));
                 setPendings(stored);
-            }
-            if (event.key === MUTED + me.did) {
-                setMuted(readMuted(me.did));
             }
             if (event.key === WITHDRAWN + me.did) {
                 const stored = new Set(readWithdrawn(me.did));
@@ -5701,7 +5779,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying) && !guide;
 
     return (
-        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} muting={muting} reading={reading}>
+        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -5820,8 +5898,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     {doc && author !== me.did && (follows.includes(author)
                                         ? <button className="quiet" onClick={() => unfollow(author)}>Unfollow</button>
                                         : <button className="quiet" onClick={() => follow(author)}>Follow</button>)}
-                                    {!visitor && author !== me.did && (
-                                        <button className="quiet" onClick={() => mute(author, !muted.includes(author))}>{muted.includes(author) ? 'Unmute' : 'Mute'}</button>
+                                    {!visitor && author !== me.did && blocking.hides && !blocking.hides.has(author) && (
+                                        <button className="quiet" onClick={() => block(author, true)}>Block</button>
                                     )}
                                     {doc && author !== me.did && (
                                         <button className="quiet" onClick={() => trustLabeller(author, !labellers.includes(author))}>
@@ -5838,6 +5916,20 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     onSelect={list}
                                     panel="author-list"
                                 />
+                            </section>
+                        )}
+                        {blockers.length > 0 && (
+                            <section className="card" aria-labelledby="blocked-by">
+                                <h2 id="blocked-by">Blocked</h2>
+                                <p className="muted">Nothing of theirs is shown while they are blocked in your feed or a feed it includes.</p>
+                                {blockers.map(each => (
+                                    <p key={each.did}>
+                                        Blocked in <FeedLink feed={each} />{' '}
+                                        <button className="quiet" aria-label={`Unblock in ${titleOf(each)}`} onClick={() => changeFeed(each.did, now => ({ ...now, hides: without(now.hides, author!) }))}>
+                                            Unblock
+                                        </button>
+                                    </p>
+                                ))}
                             </section>
                         )}
                         {!author && may(me, 'memeplex:post') && !writing && (
@@ -5879,7 +5971,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
                             {timeline === null && <p className="muted">Loading…</p>}
-                            {listed?.length === 0 && pending.length === 0 && boosts.length === 0 && <p className="muted">Nothing here yet.</p>}
+                            {listed?.length === 0 && pending.length === 0 && boosts.length === 0 && blockers.length === 0 && <p className="muted">Nothing here yet.</p>}
                             <Reads.Provider value={refreshes}>{boosts.map(each => (
                                 <Boost
                                     key={each.did}
@@ -5903,23 +5995,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                         : undefined}
                                 />
                             ))}</Reads.Provider>
-                            {timeline && fetched < total && (
+                            {timeline && fetched < total && blockers.length === 0 && (
                                 <button className="quiet" onClick={() => loadTimeline({ shown: timeline, from: fetched })}>Older</button>
                             )}
                         </section>
-
-                        {!visitor && author === me.did && muted.length > 0 && (
-                            <section className="card">
-                                <h2>Muted</h2>
-                                <p className="muted">Kept in this browser and published nowhere.</p>
-                                {muted.map(did => (
-                                    <p key={did}>
-                                        <Identity did={did} />{' '}
-                                        <button className="quiet" onClick={() => mute(did, false)}>Unmute</button>
-                                    </p>
-                                ))}
-                            </section>
-                        )}
 
                         {!author && doc && <section className="card">
                             <h2>Following</h2>

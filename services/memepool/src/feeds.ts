@@ -14,6 +14,9 @@ import type { IndexerClient } from '@didcid/memeplex/client';
 // item `settings`: the DIDs of their feeds, which one is current, and the seen
 // state of their notifications and timeline. The service finds a user's
 // settings vault by an alias in its own wallet (`settingsAlias`).
+//
+// A feed may include other feeds of the user's. A read through a feed uses its
+// effective lists: its own and those of every feed it includes, transitively.
 
 // The part of a Keymaster that keeps feeds and settings. The vaults are created
 // as the Keymaster's current identity, which is the service's.
@@ -51,8 +54,20 @@ export interface FeedDocument {
     hides: string[];
     labellers: string[];
     hideLabels: string[];
+    // Other feeds of the user's whose lists are added to this one's.
+    includes?: string[];
     [field: string]: unknown;
 }
+
+// The lists a read through a feed is made with.
+export interface FeedLists {
+    follows: string[];
+    hides: string[];
+    labellers: string[];
+    hideLabels: string[];
+}
+
+const LISTS = ['follows', 'hides', 'labellers', 'hideLabels'] as const;
 
 // Seen state as the pages keep it: `[did, time]` entries and the time at or
 // before which everything counts as seen.
@@ -121,6 +136,9 @@ export function feedProblem(doc: unknown): string | undefined {
     }
     if (!Array.isArray(doc.hideLabels) || !doc.hideLabels.every(isLabel)) {
         return '`hideLabels` is a list of non-empty strings';
+    }
+    if (doc.includes !== undefined && (!Array.isArray(doc.includes) || !doc.includes.every(isDid))) {
+        return '`includes` is a list of DIDs';
     }
 
     return undefined;
@@ -557,9 +575,13 @@ export class FeedStore {
         });
     }
 
-    // One of a user's feeds, or undefined when the DID is not one of the
-    // user's feeds or not a feed at all.
-    async feedOf(user: string, did: string): Promise<FeedDocument | undefined> {
+    // The effective lists of one of a user's feeds: its own and those of every
+    // feed it includes, transitively, each list the union of theirs. Each feed
+    // is read once, so feeds that include each other are fine. An included
+    // DID that is not one of the user's feeds, or whose document cannot be
+    // read, is left out. Undefined when `did` is not one of the user's feeds
+    // or not a feed at all; throws when its own document cannot be read.
+    async listsOf(user: string, did: string): Promise<FeedLists | undefined> {
         const held = this.cache.get<Loaded>(settingsKey(user));
         const settings = held ? held.settings : (await this.serial(user, () => this.load(user, false)))?.settings;
 
@@ -567,7 +589,36 @@ export class FeedStore {
             return undefined;
         }
 
-        return (this.cache.get<StoredFeed>(feedKey(did)) ?? await this.serial(user, () => this.document(did)))?.feed;
+        const read = async (feed: string) => (this.cache.get<StoredFeed>(feedKey(feed)) ?? await this.serial(user, () => this.document(feed)))?.feed;
+        const root = await read(did);
+
+        if (!root) {
+            return undefined;
+        }
+
+        const lists = { follows: new Set<string>(), hides: new Set<string>(), labellers: new Set<string>(), hideLabels: new Set<string>() };
+        const visited = new Set([did]);
+        const waiting = [root];
+
+        for (let doc = waiting.shift(); doc; doc = waiting.shift()) {
+            for (const list of LISTS) {
+                doc[list].forEach(each => lists[list].add(each));
+            }
+            for (const included of doc.includes ?? []) {
+                if (visited.has(included) || !settings.feeds.includes(included)) {
+                    continue;
+                }
+                visited.add(included);
+
+                const found = await read(included).catch(() => undefined);
+
+                if (found) {
+                    waiting.push(found);
+                }
+            }
+        }
+
+        return { follows: [...lists.follows], hides: [...lists.hides], labellers: [...lists.labellers], hideLabels: [...lists.hideLabels] };
     }
 }
 
@@ -730,8 +781,8 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
     }));
 
     // A read through one of the user's feeds, named by `feed`: the indexer is
-    // asked with the feed's lists, and its answer is passed on as it is.
-    const through = (read: (feed: FeedDocument, req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
+    // asked with the feed's effective lists, and its answer is passed on as it is.
+    const through = (read: (feed: FeedLists, req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
         if (!indexer) {
             res.status(501).json({ error: 'this service reads through no indexer' });
             return;
@@ -744,10 +795,10 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
             return;
         }
 
-        let feed: FeedDocument | undefined;
+        let feed: FeedLists | undefined;
 
         try {
-            feed = await store.feedOf(userOf(req), named);
+            feed = await store.listsOf(userOf(req), named);
         }
         catch {
             res.status(502).json({ error: 'the node did not answer' });
@@ -774,7 +825,7 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
         }
     };
 
-    const lists = (feed: FeedDocument) => ({ hides: feed.hides, labellers: feed.labellers, hideLabels: feed.hideLabels });
+    const lists = (feed: FeedLists) => ({ hides: feed.hides, labellers: feed.labellers, hideLabels: feed.hideLabels });
 
     // The page of a list a read asks for, or undefined after answering 400.
     const paging = (req: Request, res: Response): { limit?: number; offset?: number; kinds?: string[] } | undefined => {

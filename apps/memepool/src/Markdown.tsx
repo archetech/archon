@@ -363,8 +363,10 @@ function Embed({ did, version, words }: { did: string; version: string; words: s
     if (held.found !== undefined) {
         return <div className="embed card">{embeds.card(held.found)}</div>;
     }
+    // Neither an object this reader can see nor an image: a post whose author
+    // the feed blocks is one of these.
     if (imageless) {
-        return <p className="embed">{byWords}</p>;
+        return <p className="embed muted">{byWords}: this cannot be shown.</p>;
     }
 
     return (

@@ -67,6 +67,8 @@ export interface FeedDocument {
     hides: string[];
     labellers: string[];
     hideLabels: string[];
+    // Other feeds of the user's whose lists are added to this one's.
+    includes?: string[];
     [field: string]: unknown;
 }
 
