@@ -253,14 +253,10 @@ the same in every browser the user signs in from.
 - **A user can remove everything** the service keeps for them with
   `DELETE /settings`. The service refuses while one of their feeds is published,
   since the feed's `published` is the only way to withdraw the published object.
-  It also refuses, with `409`, while one of their feeds is being published or
-  withdrawn, since a feed published during a removal would be left with no
-  private feed to withdraw it by.
   Otherwise it revokes each feed's vault, then revokes the settings vault and
   removes its alias, so that no live vault is left without an alias. It drops
   the user from its cache and ends every session of theirs. A request of the
-  user's that was signed in before the removal finished answers 401 and stores
-  nothing, even if it was still sending its body. A
+  user's that was waiting behind the removal answers 401 and stores nothing. A
   user who signs in again starts with no settings, as a new user does. A removal
   that fails partway can be tried again: it skips the vaults already revoked and
   continues with what is left, and an alias left naming a revoked settings vault

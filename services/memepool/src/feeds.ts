@@ -56,14 +56,6 @@ export class SettingsRemoved extends Error {
     }
 }
 
-// Who a piece of the store's work is for: a user, and the epoch of their data
-// when their request was signed in (`FeedStore.epochOf`). Work whose epoch is
-// no longer the user's does not run.
-export interface Caller {
-    user: string;
-    epoch: number;
-}
-
 // Why a feed could not be published or withdrawn, with the status to answer.
 export class FeedRefusal extends Error {
     readonly status: number;
@@ -524,29 +516,17 @@ export class FeedStore {
         this.cache = cache;
     }
 
-    // The epoch of a user's data: how many times it has been removed.
-    epochOf(user: string): number {
-        return this.epochs.get(user) ?? 0;
-    }
-
-    // Throws SettingsRemoved where the user's data was removed after the
-    // caller's request was signed in.
-    private current(who: Caller): void {
-        if (this.epochOf(who.user) !== who.epoch) {
-            throw new SettingsRemoved();
-        }
-    }
-
     // Runs `work` after every earlier piece of work for the same user. Work
-    // for a request signed in before a removal of the user's data that has
-    // since succeeded fails with SettingsRemoved instead of running, however
-    // late it is queued: it would otherwise make a new settings vault for a
-    // user whose sessions have all been ended.
-    private serial<T>(who: Caller, work: () => Promise<T>): Promise<T> {
-        const { user } = who;
+    // queued before a removal of the user's data that has since succeeded
+    // fails with SettingsRemoved instead of running: it would otherwise make
+    // a new settings vault for a user whose sessions have all been ended.
+    private serial<T>(user: string, work: () => Promise<T>): Promise<T> {
         const before = this.queues.get(user) ?? Promise.resolve();
+        const epoch = this.epochs.get(user) ?? 0;
         const run = before.then(() => {
-            this.current(who);
+            if ((this.epochs.get(user) ?? 0) !== epoch) {
+                throw new SettingsRemoved();
+            }
 
             return work();
         });
@@ -675,10 +655,8 @@ export class FeedStore {
     //
     // Each feed is listed by its title and version, not its document: the
     // documents are read one at a time, so that a listing holds at most one.
-    list(who: Caller, create = true): Promise<{ feeds: { did: string; title: string | null; version: string | null }[]; current: string | null }> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    list(user: string, create = true): Promise<{ feeds: { did: string; title: string | null; version: string | null }[]; current: string | null }> {
+        return this.serial(user, async () => {
             const loaded = create ? await this.load(user, true) : await this.load(user, false);
 
             if (!loaded) {
@@ -702,10 +680,8 @@ export class FeedStore {
 
     // One of a user's feeds as stored, with its version. 'none' when the user
     // has no such feed. Throws when its document cannot be read.
-    read(who: Caller, did: string): Promise<StoredFeed | 'none'> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    read(user: string, did: string): Promise<StoredFeed | 'none'> {
+        return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
             if (!loaded?.settings.feeds.includes(did)) {
@@ -724,14 +700,12 @@ export class FeedStore {
 
     // Creates a feed, which becomes current when the user has no other.
     // A new feed is published nowhere, whatever the document says.
-    create(who: Caller, sent: FeedDocument): Promise<{ did: string; version: string }> {
-        const { user } = who;
-
+    create(user: string, sent: FeedDocument): Promise<{ did: string; version: string }> {
         const { published: _published, ...doc } = sent;
 
         void _published;
 
-        return this.serial(who, async () => {
+        return this.serial(user, async () => {
             const { vault, settings } = await this.load(user, true);
             const did = await this.vault(user, 'feed', doc);
 
@@ -747,10 +721,8 @@ export class FeedStore {
     // the user has no such feed.
     //
     // The stored `published` is kept, whatever the new document says.
-    replace(who: Caller, did: string, sent: FeedDocument, from: string): Promise<'none' | { version: string } | { conflict: StoredFeed | null }> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    replace(user: string, did: string, sent: FeedDocument, from: string): Promise<'none' | { version: string } | { conflict: StoredFeed | null }> {
+        return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
             if (!loaded?.settings.feeds.includes(did)) {
@@ -782,10 +754,8 @@ export class FeedStore {
     // Records the `feed` object a feed was published as, or with undefined
     // that it is published no more. Gives the feed as it then is, or 'none'
     // when the user has no such feed. Throws when its document cannot be read.
-    setPublished(who: Caller, did: string, published: string | undefined): Promise<StoredFeed | 'none'> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    setPublished(user: string, did: string, published: string | undefined): Promise<StoredFeed | 'none'> {
+        return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
             if (!loaded?.settings.feeds.includes(did)) {
@@ -817,10 +787,8 @@ export class FeedStore {
     // The user's last feed is not deleted.
     // A published feed is not deleted ('published'): its `published` is the
     // only way to withdraw or edit the published object.
-    remove(who: Caller, did: string): Promise<'deleted' | 'none' | 'last' | 'published'> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    remove(user: string, did: string): Promise<'deleted' | 'none' | 'last' | 'published'> {
+        return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
             if (!loaded?.settings.feeds.includes(did)) {
@@ -855,10 +823,8 @@ export class FeedStore {
     }
 
     // Makes one of a user's feeds current. False when the user has no such feed.
-    choose(who: Caller, did: string): Promise<boolean> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    choose(user: string, did: string): Promise<boolean> {
+        return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
             if (!loaded?.settings.feeds.includes(did)) {
@@ -873,10 +839,8 @@ export class FeedStore {
     }
 
     // A user's seen state. A user with no settings has seen nothing.
-    seen(who: Caller): Promise<{ notifications: Seen; timeline: Seen }> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    seen(user: string): Promise<{ notifications: Seen; timeline: Seen }> {
+        return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
             return loaded
@@ -886,10 +850,8 @@ export class FeedStore {
     }
 
     // Adds to a user's seen state, and gives the state as it then is.
-    addSeen(who: Caller, added: { notifications?: Seen; timeline?: Seen }): Promise<{ notifications: Seen; timeline: Seen }> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    addSeen(user: string, added: { notifications?: Seen; timeline?: Seen }): Promise<{ notifications: Seen; timeline: Seen }> {
+        return this.serial(user, async () => {
             const { vault, settings } = await this.load(user, true);
             const notifications = added.notifications ? mergeSeen(settings.seen.notifications, added.notifications) : settings.seen.notifications;
             const timeline = added.timeline ? mergeSeen(settings.seen.timeline, added.timeline) : settings.seen.timeline;
@@ -903,18 +865,14 @@ export class FeedStore {
     }
 
     // A user's preferences. A user with no settings has none.
-    preferences(who: Caller): Promise<Preferences> {
-        const { user } = who;
-
-        return this.serial(who, async () => (await this.load(user, false))?.settings.preferences ?? {});
+    preferences(user: string): Promise<Preferences> {
+        return this.serial(user, async () => (await this.load(user, false))?.settings.preferences ?? {});
     }
 
     // Merges changed preferences into a user's stored ones (`mergePreferences`),
     // and gives the preferences as they then are.
-    setPreferences(who: Caller, changes: Preferences): Promise<Preferences> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    setPreferences(user: string, changes: Preferences): Promise<Preferences> {
+        return this.serial(user, async () => {
             const { vault, settings } = await this.load(user, true);
             const preferences = mergePreferences(settings.preferences, changes);
 
@@ -947,10 +905,8 @@ export class FeedStore {
     //
     // Once a removal succeeds, work for the user that was queued behind it
     // fails with SettingsRemoved (`serial`).
-    removeAll(who: Caller): Promise<'removed' | { published: { did: string; published: string }[] }> {
-        const { user } = who;
-
-        return this.serial(who, async () => {
+    removeAll(user: string): Promise<'removed' | { published: { did: string; published: string }[] }> {
+        return this.serial(user, async () => {
             const loaded = await this.load(user, false);
             const removed = () => {
                 this.epochs.set(user, (this.epochs.get(user) ?? 0) + 1);
@@ -1033,22 +989,18 @@ export class FeedStore {
     // the user's feeds or not a feed at all; throws when its own document
     // cannot be read.
     async listsOf(
-        who: Caller,
+        user: string,
         did: string,
         published: (did: string) => Promise<FeedLists | undefined> = async () => undefined,
     ): Promise<{ lists: FeedLists; unavailable: string[] } | undefined> {
-        const { user } = who;
-
-        this.current(who);
-
         const held = this.cache.get<Loaded>(settingsKey(user));
-        const settings = held ? held.settings : (await this.serial(who, () => this.load(user, false)))?.settings;
+        const settings = held ? held.settings : (await this.serial(user, () => this.load(user, false)))?.settings;
 
         if (!settings?.feeds.includes(did)) {
             return undefined;
         }
 
-        const read = async (feed: string) => (this.cache.get<StoredFeed>(feedKey(feed)) ?? await this.serial(who, () => this.document(feed)))?.feed;
+        const read = async (feed: string) => (this.cache.get<StoredFeed>(feedKey(feed)) ?? await this.serial(user, () => this.document(feed)))?.feed;
         const root = await read(did);
 
         if (!root) {
@@ -1120,8 +1072,7 @@ const sameEntries = (one: string[], other: string[]): boolean => {
     return first.size === second.size && [...first].every(each => second.has(each));
 };
 
-// `epoch` is the epoch of the user's data when the request was signed in.
-type Signed = Request & { user: string; epoch?: number };
+type Signed = Request & { user: string };
 
 const userOf = (req: Request) => (req as Signed).user;
 
@@ -1159,46 +1110,12 @@ export function feedRoutes(
     const { indexer, publisher } = options;
     const cache = options.cache ?? new FeedCache();
     const store = new FeedStore(options.keymaster, options.registry, cache);
-
-    // Notes the epoch of a signed-in user's data before any route reads the
-    // request's body, so that a request signed in before a removal is refused
-    // however late its body arrives (`FeedStore.serial`).
-    router.use((req, _res, next) => {
-        const user = userOf(req);
-
-        if (user) {
-            (req as Signed).epoch = store.epochOf(user);
-        }
-        next();
-    });
-
-    // Who the store's work for a request is for.
-    const callerOf = (req: Request): Caller => ({ user: userOf(req), epoch: (req as Signed).epoch ?? store.epochOf(userOf(req)) });
     const published = new PublishedFeeds(indexer, options.content, cache, blocked);
     const publishedLists = (did: string) => published.lists(did);
     const body = express.json({ limit: FEED_REQUEST_LIMIT });
     // The user's feeds that are being published or withdrawn, so that two
     // requests at once do not create two objects for one feed.
     const publishing = new Set<string>();
-    // How many of each user's feeds are being published or withdrawn. Their
-    // data is not removed meanwhile: a feed published during a removal would
-    // be left with no private feed to withdraw it by.
-    const busy = new Map<string, number>();
-    const began = (user: string, did: string) => {
-        publishing.add(did);
-        busy.set(user, (busy.get(user) ?? 0) + 1);
-    };
-    const ended = (user: string, did: string) => {
-        const left = (busy.get(user) ?? 1) - 1;
-
-        publishing.delete(did);
-        if (left > 0) {
-            busy.set(user, left);
-        }
-        else {
-            busy.delete(user);
-        }
-    };
 
     // A route whose failures to reach the node answer 502, and whose work
     // that a removal of the user's data stopped answers 401.
@@ -1229,21 +1146,21 @@ export function feedRoutes(
 
     // A listed author is shown what they have and given no new vault.
     router.get('/feeds', guarded(async (req, res) => {
-        res.json(await store.list(callerOf(req), !blocked(userOf(req))));
+        res.json(await store.list(userOf(req), !blocked(userOf(req))));
     }));
 
     // One of the user's feeds, with the DIDs in its `includes`, transitively,
     // that are left out of its effective lists (`unavailable`).
     router.get('/feeds/:did', guarded(async (req, res) => {
         const did = String(req.params.did);
-        const found = await store.read(callerOf(req), did);
+        const found = await store.read(userOf(req), did);
 
         if (found === 'none') {
             res.status(404).json(NOT_YOURS);
             return;
         }
 
-        const effective = await store.listsOf(callerOf(req), did, publishedLists);
+        const effective = await store.listsOf(userOf(req), did, publishedLists);
 
         res.json({ ...found, unavailable: effective?.unavailable ?? [] });
     }));
@@ -1259,7 +1176,6 @@ export function feedRoutes(
     // the answer is 409 with the lists as they are now, for the user to review.
     router.post('/feeds/:did/publish', body, guarded(async (req, res) => {
         const user = userOf(req);
-        const who = callerOf(req);
         const did = String(req.params.did);
         const confirmed = listsIn(req.body);
 
@@ -1275,16 +1191,16 @@ export function feedRoutes(
             res.status(409).json({ error: 'this feed is already being published or withdrawn' });
             return;
         }
-        began(user, did);
+        publishing.add(did);
         try {
-            const found = await store.read(who, did);
+            const found = await store.read(user, did);
 
             if (found === 'none') {
                 res.status(404).json(NOT_YOURS);
                 return;
             }
 
-            const effective = await store.listsOf(who, did, publishedLists);
+            const effective = await store.listsOf(user, did, publishedLists);
 
             if (!effective) {
                 res.status(404).json(NOT_YOURS);
@@ -1303,7 +1219,7 @@ export function feedRoutes(
             let saved: StoredFeed | 'none';
 
             try {
-                saved = await store.setPublished(who, did, object);
+                saved = await store.setPublished(user, did, object);
             }
             catch (error) {
                 // A new object that the feed does not name could never be
@@ -1331,7 +1247,7 @@ export function feedRoutes(
             res.status(error.status).json({ error: error.message });
         }
         finally {
-            ended(user, did);
+            publishing.delete(did);
         }
     }));
 
@@ -1339,7 +1255,6 @@ export function feedRoutes(
     // published no more. The answer is the user's feed as it then is.
     router.delete('/feeds/:did/publish', guarded(async (req, res) => {
         const user = userOf(req);
-        const who = callerOf(req);
         const did = String(req.params.did);
 
         if (!publisher) {
@@ -1350,9 +1265,9 @@ export function feedRoutes(
             res.status(409).json({ error: 'this feed is already being published or withdrawn' });
             return;
         }
-        began(user, did);
+        publishing.add(did);
         try {
-            const found = await store.read(who, did);
+            const found = await store.read(user, did);
 
             if (found === 'none') {
                 res.status(404).json(NOT_YOURS);
@@ -1364,7 +1279,7 @@ export function feedRoutes(
             }
             await publisher.withdraw(user, found.feed.published);
 
-            const saved = await store.setPublished(who, did, undefined);
+            const saved = await store.setPublished(user, did, undefined);
 
             if (saved === 'none') {
                 res.status(404).json(NOT_YOURS);
@@ -1379,7 +1294,7 @@ export function feedRoutes(
             res.status(error.status).json({ error: error.message });
         }
         finally {
-            ended(user, did);
+            publishing.delete(did);
         }
     }));
 
@@ -1410,7 +1325,7 @@ export function feedRoutes(
         const doc = documentIn(req.body, res);
 
         if (doc) {
-            res.json(await store.create(callerOf(req), doc));
+            res.json(await store.create(userOf(req), doc));
         }
     }));
 
@@ -1433,7 +1348,7 @@ export function feedRoutes(
             return;
         }
 
-        const outcome = await store.replace(callerOf(req), String(req.params.did), doc, sent.version);
+        const outcome = await store.replace(userOf(req), String(req.params.did), doc, sent.version);
 
         if (outcome === 'none') {
             res.status(404).json(NOT_YOURS);
@@ -1451,7 +1366,7 @@ export function feedRoutes(
     }));
 
     router.delete('/feeds/:did', guarded(async (req, res) => {
-        const outcome = await store.remove(callerOf(req), String(req.params.did));
+        const outcome = await store.remove(userOf(req), String(req.params.did));
 
         if (outcome === 'none') {
             res.status(404).json(NOT_YOURS);
@@ -1471,7 +1386,7 @@ export function feedRoutes(
     router.put('/settings/current', guarded(async (req, res) => {
         const feed = isObject(req.body) ? req.body.feed : undefined;
 
-        if (!isDid(feed) || !await store.choose(callerOf(req), feed)) {
+        if (!isDid(feed) || !await store.choose(userOf(req), feed)) {
             res.status(404).json(NOT_YOURS);
             return;
         }
@@ -1479,7 +1394,7 @@ export function feedRoutes(
     }));
 
     router.get('/settings/preferences', guarded(async (req, res) => {
-        res.json(await store.preferences(callerOf(req)));
+        res.json(await store.preferences(userOf(req)));
     }));
 
     // Merges the keys sent into the stored preferences, so that two browsers
@@ -1490,22 +1405,14 @@ export function feedRoutes(
             res.status(400).json({ error: 'preferences are a JSON object' });
             return;
         }
-        res.json(await store.setPreferences(callerOf(req), req.body));
+        res.json(await store.setPreferences(userOf(req), req.body));
     }));
 
     // Removes the user's feeds and settings, and signs them out everywhere.
     // Refused with 409 while any of their feeds is published, with those feeds.
     router.delete('/settings', guarded(async (req, res) => {
         const user = userOf(req);
-
-        // A publish that begins after this is queued behind the removal, and
-        // refused when it comes to run.
-        if (busy.has(user)) {
-            res.status(409).json({ error: 'one of your feeds is being published or withdrawn: try again when that has finished' });
-            return;
-        }
-
-        const outcome = await store.removeAll(callerOf(req));
+        const outcome = await store.removeAll(user);
 
         if (outcome !== 'removed') {
             res.status(409).json({ error: 'withdraw your published feeds first', published: outcome.published });
@@ -1516,7 +1423,7 @@ export function feedRoutes(
     }));
 
     router.get('/settings/seen', guarded(async (req, res) => {
-        res.json(await store.seen(callerOf(req)));
+        res.json(await store.seen(userOf(req)));
     }));
 
     // Adds to what has been seen: the entries are merged with those stored,
@@ -1537,7 +1444,7 @@ export function feedRoutes(
             }
         }
 
-        res.json(await store.addSeen(callerOf(req), added));
+        res.json(await store.addSeen(userOf(req), added));
     }));
 
     // A read through a feed named by `feed`: one of the user's feeds, or a
@@ -1562,7 +1469,7 @@ export function feedRoutes(
 
         try {
             const user = userOf(req);
-            const effective = user ? await store.listsOf(callerOf(req), named, publishedLists) : undefined;
+            const effective = user ? await store.listsOf(user, named, publishedLists) : undefined;
 
             own = effective !== undefined;
             feed = effective?.lists ?? (await published.read(named))?.lists;
