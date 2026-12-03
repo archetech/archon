@@ -47,6 +47,15 @@ export interface FeedContent {
     text(cid: string): Promise<string | null>;
 }
 
+// Work for a user that was queued before their data was removed, and does not
+// run. The session it came with has been ended, so the routes answer 401.
+export class SettingsRemoved extends Error {
+    constructor() {
+        super('not signed in');
+        this.name = 'SettingsRemoved';
+    }
+}
+
 // Why a feed could not be published or withdrawn, with the status to answer.
 export class FeedRefusal extends Error {
     readonly status: number;
@@ -497,6 +506,9 @@ export class FeedStore {
     private readonly registry: string;
     private readonly cache: FeedCache;
     private readonly queues = new Map<string, Promise<void>>();
+    // How many times each user's data has been removed. Work queued before a
+    // removal does not run after it.
+    private readonly epochs = new Map<string, number>();
 
     constructor(keymaster: FeedKeymaster, registry = 'hyperswarm', cache = new FeedCache()) {
         this.keymaster = keymaster;
@@ -504,10 +516,20 @@ export class FeedStore {
         this.cache = cache;
     }
 
-    // Runs `work` after every earlier piece of work for the same user.
+    // Runs `work` after every earlier piece of work for the same user. Work
+    // queued before a removal of the user's data that has since succeeded
+    // fails with SettingsRemoved instead of running: it would otherwise make
+    // a new settings vault for a user whose sessions have all been ended.
     private serial<T>(user: string, work: () => Promise<T>): Promise<T> {
         const before = this.queues.get(user) ?? Promise.resolve();
-        const run = before.then(work);
+        const epoch = this.epochs.get(user) ?? 0;
+        const run = before.then(() => {
+            if ((this.epochs.get(user) ?? 0) !== epoch) {
+                throw new SettingsRemoved();
+            }
+
+            return work();
+        });
         const done = run.then(() => undefined, () => undefined);
 
         this.queues.set(user, done);
@@ -875,16 +897,25 @@ export class FeedStore {
     //
     // A revocation that fails fails the request. The feeds already revoked are
     // first removed from the settings, so that a retry starts from what is
-    // left. The alias is removed before the settings vault is revoked, and put
-    // back where that revocation fails. A retry also succeeds from the states
-    // a failed save or a failed call can leave: a feed whose vault is revoked
-    // is skipped, and a settings vault that is revoked counts as none (`load`).
+    // left. The settings vault is revoked before its alias is removed, so that
+    // no live vault is left unnamed. A retry also succeeds from the states a
+    // failed save or a failed call can leave: a feed whose vault is revoked
+    // is skipped, and an alias that names a revoked settings vault counts as
+    // no settings and is removed (`load`).
+    //
+    // Once a removal succeeds, work for the user that was queued behind it
+    // fails with SettingsRemoved (`serial`).
     removeAll(user: string): Promise<'removed' | { published: { did: string; published: string }[] }> {
         return this.serial(user, async () => {
             const loaded = await this.load(user, false);
+            const removed = () => {
+                this.epochs.set(user, (this.epochs.get(user) ?? 0) + 1);
+
+                return 'removed' as const;
+            };
 
             if (!loaded) {
-                return 'removed';
+                return removed();
             }
 
             const { vault, settings } = loaded;
@@ -929,20 +960,19 @@ export class FeedStore {
                 left = left.filter(each => each !== did);
             }
 
-            const alias = settingsAlias(user);
-
             this.cache.delete(settingsKey(user));
-            if (!await this.keymaster.removeAlias(alias).catch(() => false)) {
-                await keepLeft();
-                throw new Error('the settings alias was not removed');
-            }
             if (!await revoked(vault)) {
-                await this.keymaster.addAlias(alias, vault).catch(() => false);
                 await keepLeft();
                 throw new Error('the node did not revoke the settings vault');
             }
+            // Removed after the vault is revoked, so that a live vault is
+            // always named. An alias left naming a revoked vault is removed
+            // by the next `load`.
+            if (!await this.keymaster.removeAlias(settingsAlias(user)).catch(() => false)) {
+                throw new Error('the settings alias was not removed');
+            }
 
-            return 'removed';
+            return removed();
         });
     }
 
@@ -1087,12 +1117,17 @@ export function feedRoutes(
     // requests at once do not create two objects for one feed.
     const publishing = new Set<string>();
 
-    // A route whose failures to reach the node answer 502.
+    // A route whose failures to reach the node answer 502, and whose work
+    // that a removal of the user's data stopped answers 401.
     const guarded = (handler: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
         try {
             await handler(req, res);
         }
-        catch {
+        catch (error) {
+            if (error instanceof SettingsRemoved) {
+                res.status(401).json({ error: error.message });
+                return;
+            }
             res.status(502).json({ error: 'the node did not answer' });
         }
     };
@@ -1439,7 +1474,11 @@ export function feedRoutes(
             own = effective !== undefined;
             feed = effective?.lists ?? (await published.read(named))?.lists;
         }
-        catch {
+        catch (error) {
+            if (error instanceof SettingsRemoved) {
+                res.status(401).json({ error: error.message });
+                return;
+            }
             res.status(502).json({ error: 'the node did not answer' });
             return;
         }

@@ -1,5 +1,6 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import express from 'express';
 import request from 'supertest';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
@@ -1529,6 +1530,88 @@ describe('removing what the service keeps about a user', () => {
         await service.revokeDID(fresh);
         expect((await (await signIn(alice, serviceApp(service))).get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
         expect([vault, fresh]).not.toContain(await service.getAlias(settingsAlias(aliceDid)));
+    }, 120_000);
+
+    it('refuses a request queued behind a removal that succeeds, creates no vault for it, and lets the user sign in again afresh', async () => {
+        let release!: () => void;
+        let reached!: () => void;
+        let arrived!: () => void;
+        const gate = new Promise<void>(go => { release = go; });
+        const revoking = new Promise<void>(go => { reached = go; });
+        const queued = new Promise<void>(go => { arrived = go; });
+        const slow = serviceApp(service, vaultsWith({
+            revokeDID: async did => {
+                reached();
+                await gate;
+
+                return service.revokeDID(did);
+            },
+        }));
+        // Says when the write has arrived, with its body already read, on its way to the user's queue.
+        const site = express()
+            .use(express.json())
+            .use((req, _res, next) => { if (req.method === 'PUT') arrived(); next(); })
+            .use(slow);
+        const [agent, other] = [await signIn(alice, site), await signIn(alice, site)];
+
+        await agent.post('/api/v1/feeds').send(feedOf([bobDid]));
+
+        const removing = agent.delete('/api/v1/settings').then(answer => answer);
+
+        await revoking;
+
+        const writing = other.put('/api/v1/settings/preferences').send({ theme: 'dark' }).then(answer => answer);
+
+        await queued;
+        for (let turn = 0; turn < 10; turn += 1) {
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        release();
+
+        const [removed, written] = await Promise.all([removing, writing]);
+
+        expect(removed.body).toBe(true);
+        expect([written.status, written.body]).toStrictEqual([401, { error: 'not signed in' }]);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+
+        const again = await signIn(alice, site);
+
+        expect((await again.get('/api/v1/settings/preferences')).body).toStrictEqual({});
+        expect((await again.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+    }, 120_000);
+
+    it('revokes the settings vault before removing its alias, and clears an alias left naming it on a retry or the next sign-in', async () => {
+        let refuse = false;
+        const failing = serviceApp(service, vaultsWith({ removeAlias: async alias => (refuse ? false : service.removeAlias(alias)) }));
+
+        // The alias is not removed after the settings vault is revoked; a retry finishes.
+        const agent = await signIn(alice, failing);
+
+        await agent.post('/api/v1/feeds').send(feedOf([bobDid]));
+
+        const first = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        refuse = true;
+        expect((await agent.delete('/api/v1/settings')).status).toBe(502);
+        expect((await service.resolveDID(first)).didDocumentMetadata?.deactivated).toBe(true);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBe(first);
+        refuse = false;
+        expect((await agent.delete('/api/v1/settings')).body).toBe(true);
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+
+        // The same state, met by an ordinary sign-in instead of a retry.
+        const next = await signIn(alice, failing);
+
+        await next.post('/api/v1/feeds').send(feedOf([]));
+
+        const second = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        refuse = true;
+        expect((await next.delete('/api/v1/settings')).status).toBe(502);
+        refuse = false;
+        expect((await (await signIn(alice, failing)).get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
+        expect([first, second]).not.toContain(await service.getAlias(settingsAlias(aliceDid)));
+        expect((await service.resolveDID(second)).didDocumentMetadata?.deactivated).toBe(true);
     }, 120_000);
 
     it('lets an author on the site\'s block lists remove what the service keeps about them', async () => {
