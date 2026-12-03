@@ -1180,6 +1180,25 @@ export function feedRoutes(
     // The user's feeds that are being published or withdrawn, so that two
     // requests at once do not create two objects for one feed.
     const publishing = new Set<string>();
+    // How many of each user's feeds are being published or withdrawn. Their
+    // data is not removed meanwhile: a feed published during a removal would
+    // be left with no private feed to withdraw it by.
+    const busy = new Map<string, number>();
+    const began = (user: string, did: string) => {
+        publishing.add(did);
+        busy.set(user, (busy.get(user) ?? 0) + 1);
+    };
+    const ended = (user: string, did: string) => {
+        const left = (busy.get(user) ?? 1) - 1;
+
+        publishing.delete(did);
+        if (left > 0) {
+            busy.set(user, left);
+        }
+        else {
+            busy.delete(user);
+        }
+    };
 
     // A route whose failures to reach the node answer 502, and whose work
     // that a removal of the user's data stopped answers 401.
@@ -1256,7 +1275,7 @@ export function feedRoutes(
             res.status(409).json({ error: 'this feed is already being published or withdrawn' });
             return;
         }
-        publishing.add(did);
+        began(user, did);
         try {
             const found = await store.read(who, did);
 
@@ -1312,7 +1331,7 @@ export function feedRoutes(
             res.status(error.status).json({ error: error.message });
         }
         finally {
-            publishing.delete(did);
+            ended(user, did);
         }
     }));
 
@@ -1331,7 +1350,7 @@ export function feedRoutes(
             res.status(409).json({ error: 'this feed is already being published or withdrawn' });
             return;
         }
-        publishing.add(did);
+        began(user, did);
         try {
             const found = await store.read(who, did);
 
@@ -1360,7 +1379,7 @@ export function feedRoutes(
             res.status(error.status).json({ error: error.message });
         }
         finally {
-            publishing.delete(did);
+            ended(user, did);
         }
     }));
 
@@ -1478,6 +1497,14 @@ export function feedRoutes(
     // Refused with 409 while any of their feeds is published, with those feeds.
     router.delete('/settings', guarded(async (req, res) => {
         const user = userOf(req);
+
+        // A publish that begins after this is queued behind the removal, and
+        // refused when it comes to run.
+        if (busy.has(user)) {
+            res.status(409).json({ error: 'one of your feeds is being published or withdrawn: try again when that has finished' });
+            return;
+        }
+
         const outcome = await store.removeAll(callerOf(req));
 
         if (outcome !== 'removed') {

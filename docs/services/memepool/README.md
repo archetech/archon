@@ -253,6 +253,9 @@ the same in every browser the user signs in from.
 - **A user can remove everything** the service keeps for them with
   `DELETE /settings`. The service refuses while one of their feeds is published,
   since the feed's `published` is the only way to withdraw the published object.
+  It also refuses, with `409`, while one of their feeds is being published or
+  withdrawn, since a feed published during a removal would be left with no
+  private feed to withdraw it by.
   Otherwise it revokes each feed's vault, then revokes the settings vault and
   removes its alias, so that no live vault is left without an alias. It drops
   the user from its cache and ends every session of theirs. A request of the

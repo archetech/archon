@@ -1206,6 +1206,44 @@ describe('published feeds', () => {
         expect((await aliceAgent.delete(`/api/v1/feeds/${home}`)).body).toBe(true);
     }, 240_000);
 
+    it('removes nothing while one of the user\'s feeds is being published', async () => {
+        const aliceAgent = await granted(alice);
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid], { title: 'Slow' }))).body.did;
+        const adding = gatekeeper.addText.bind(gatekeeper);
+        let reached!: () => void;
+        let release!: () => void;
+        const held = new Promise<void>(resolve => { reached = resolve; });
+        const gate = new Promise<void>(resolve => { release = resolve; });
+
+        // The publish waits where it stores the feed's document.
+        gatekeeper.addText = async (...given: Parameters<typeof adding>) => {
+            reached();
+            await gate;
+
+            return adding(...given);
+        };
+        try {
+            const publish = publishing(aliceAgent, home).then(answer => answer);
+
+            await held;
+
+            const refused = await aliceAgent.delete('/api/v1/settings');
+
+            expect([refused.status, refused.body]).toStrictEqual([409, { error: 'one of your feeds is being published or withdrawn: try again when that has finished' }]);
+            release();
+            expect((await publish).status).toBe(200);
+        }
+        finally {
+            release();
+            gatekeeper.addText = adding;
+        }
+
+        // The feed is published and still named by the user's private feed, so it can be withdrawn.
+        expect((await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed.published).toMatch(/^did:/);
+        expect((await aliceAgent.delete(`/api/v1/feeds/${home}/publish`)).status).toBe(200);
+        expect((await aliceAgent.delete('/api/v1/settings')).status).toBe(200);
+    });
+
     it('removes nothing of a user who has a published feed, and names those feeds, until each is withdrawn', async () => {
         const aliceAgent = await granted(alice);
         const quiet = (await aliceAgent.post('/api/v1/feeds').send(feedOf([]))).body.did;
