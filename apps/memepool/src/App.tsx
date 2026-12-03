@@ -4547,13 +4547,19 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
                 : { feeds: left, current: state.current === did ? left[0].did : state.current };
         };
 
-        pending(removed, write(async () => {
+        const work = write(async () => {
             await api.deleteFeed(did);
             show(removed(latest.current));
             // Another feed may have included this one, and what was read
             // through it while the service still had this one is read again.
             setRevision(count => count + 1);
-        }));
+        });
+
+        // The service refuses to delete a published feed, so one is not shown
+        // as deleted before it answers.
+        if (!now.feeds.find(each => each.did === did)?.feed?.published) {
+            pending(removed, work);
+        }
     }, [api, pending, show, view, write]);
 
     // Shown as being published until the service answers. A refusal is the
@@ -4994,10 +5000,11 @@ function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDele
                         make({ ...copied, title: feedTitle(`${titleOf(entry)} (copy)`) });
                     }}>Copy</button>
                     <button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', siteLabellers))}>New feed</button>
-                    {feeds.list.length > 1 && !deleting
+                    {feeds.list.length > 1 && !deleting && !doc.published
                         && <button className="quiet" onClick={() => setDeleting(true)}>Delete</button>}
                 </p>
-                {deleting && (
+                {feeds.list.length > 1 && doc.published && <p className="muted">To delete this feed, withdraw its published feed first.</p>}
+                {deleting && !doc.published && (
                     <p role="group" aria-label="Delete this feed">
                         Delete {titleOf(entry)}? This cannot be undone.{' '}
                         <button onClick={() => { feeds.remove(did); setDeleting(false); onDeleted(); }}>Delete feed</button>{' '}

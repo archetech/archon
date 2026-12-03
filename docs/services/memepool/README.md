@@ -70,7 +70,7 @@ through a published feed.
 | `GET /published/:did` | A published feed, as `{ did, author, title, version, follows, hides, labellers, hideLabels }` from its attributed version, with `pending`, whether a later version waits to be anchored, for its author only. `404` for anything that is not a published feed the service can read through. Open to a visitor |
 | `POST /feeds` | Creates a feed from a feed document, sent as the body, and returns `{ did, version }`. A user's first feed becomes current |
 | `PUT /feeds/:did` | Replaces one of the user's feeds. The body is `{ version, feed }`: the version the new document was made from and the document. Returns `{ version }`, the new version. `409` with `{ error, feed, version }`, the feed as it is now, when the feed is no longer at that version, and nothing is changed; `400` without a `version` |
-| `DELETE /feeds/:did` | Deletes one of the user's feeds and revokes its vault. `409` for the user's last feed. When the current feed is deleted, the first remaining feed becomes current |
+| `DELETE /feeds/:did` | Deletes one of the user's feeds and revokes its vault. `409` for the user's last feed, and `409` with `{ error: 'withdraw the published feed before deleting this feed' }` for a feed that is published, since its `published` is the only way to withdraw or edit the published object. When the current feed is deleted, the first remaining feed becomes current |
 | `PUT /settings/current` | Makes `{ "feed": "did:cid:…" }`, one of the user's feeds, the current feed |
 | `GET /settings/seen` | The user's seen state, `{ notifications, timeline }`, each `{ seen: [did, time][], cutoff? }` |
 | `POST /settings/seen` | Adds to the seen state. Takes either or both of `notifications` and `timeline`, merges them with what is stored, and returns the result |
@@ -292,6 +292,10 @@ A user publishes one of their feeds so that anyone can read through it
   object was withdrawn some other way, publishing creates a new object.
 - **Withdrawing** with `DELETE /feeds/:did/publish` withdraws the object, as
   `DELETE /objects/:did` does, and removes `published` from the user's feed.
+  A published feed cannot be deleted until it is withdrawn.
+- **No published object is left unnamed.** When publishing creates a new object
+  and the user's feed then cannot be made to name it, the service withdraws the
+  object, as far as it can, before failing the request.
 - **A grant must allow a feed.** A grant that lists `actions` without
   `memeplex:feed` gets `403`. The generic `POST /objects` still refuses a `feed`
   object, since it refers to content the service did not store.

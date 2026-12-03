@@ -1028,6 +1028,55 @@ describe('published feeds', () => {
         expect(again).not.toBe(object);
     }, 240_000);
 
+    it('withdraws a new published object that the feed could not be made to name, so that a later publish makes one object', async () => {
+        let refused: string | undefined;
+        const failing = serviceApp(service, vaultsWith({
+            addVaultItem: async (vault, name, buffer) => {
+                const named = JSON.parse(buffer.toString()).published;
+
+                if (name === 'feed' && named && !refused) {
+                    refused = named;
+                    return false;
+                }
+                return service.addVaultItem(vault, name, buffer);
+            },
+        }));
+
+        await granted(alice);
+
+        const agent = await signIn(alice, failing);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+
+        expect((await agent.post(`/api/v1/feeds/${home}/publish`)).status).toBe(502);
+        expect(refused).toMatch(/^did:cid:/);
+        expect((await service.resolveDID(refused!)).didDocumentMetadata?.deactivated).toBe(true);
+        expect((await agent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBeUndefined();
+
+        const object = await publish(agent, home);
+
+        await anchor();
+        expect(object).not.toBe(refused);
+        expect((await new IndexerClient(indexerURL).feeds(aliceDid)).publications.map(each => each.did)).toStrictEqual([object]);
+    }, 240_000);
+
+    it('refuses to delete a feed that is published until its published feed is withdrawn', async () => {
+        const aliceAgent = await granted(alice);
+
+        await aliceAgent.post('/api/v1/feeds').send(feedOf([]));
+
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid], { title: 'Published' }))).body.did;
+
+        await publish(aliceAgent, home);
+
+        const refused = await aliceAgent.delete(`/api/v1/feeds/${home}`);
+
+        expect([refused.status, refused.body]).toStrictEqual([409, { error: 'withdraw the published feed before deleting this feed' }]);
+        expect((await aliceAgent.get('/api/v1/feeds')).body.feeds.map((each: { did: string }) => each.did)).toContain(home);
+
+        expect((await aliceAgent.delete(`/api/v1/feeds/${home}/publish`)).status).toBe(200);
+        expect((await aliceAgent.delete(`/api/v1/feeds/${home}`)).body).toBe(true);
+    }, 240_000);
+
     it('publishes a new object for a feed whose object was withdrawn some other way', async () => {
         const aliceAgent = await granted(alice);
         const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;

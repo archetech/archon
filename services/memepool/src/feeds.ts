@@ -717,7 +717,9 @@ export class FeedStore {
 
     // Deletes a feed: it leaves the user's settings and its vault is revoked.
     // The user's last feed is not deleted.
-    remove(user: string, did: string): Promise<'deleted' | 'none' | 'last'> {
+    // A published feed is not deleted ('published'): its `published` is the
+    // only way to withdraw or edit the published object.
+    remove(user: string, did: string): Promise<'deleted' | 'none' | 'last' | 'published'> {
         return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
@@ -726,6 +728,9 @@ export class FeedStore {
             }
             if (loaded.settings.feeds.length === 1) {
                 return 'last';
+            }
+            if ((await this.document(did).catch(() => undefined))?.feed.published !== undefined) {
+                return 'published';
             }
 
             const feeds = loaded.settings.feeds.filter(each => each !== did);
@@ -978,9 +983,25 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
             const document = JSON.stringify({ feed: 1, title, ...effective.lists });
             const before = isDid(found.feed.published) ? found.feed.published : undefined;
             const object = await publisher.publish(user, title, document, before);
-            const saved = await store.setPublished(user, did, object);
+            let saved: StoredFeed | 'none';
+
+            try {
+                saved = await store.setPublished(user, did, object);
+            }
+            catch (error) {
+                // A new object that the feed does not name could never be
+                // withdrawn or edited, so it is withdrawn now, as far as it can be.
+                if (object !== before) {
+                    await publisher.withdraw(user, object).catch(() => undefined);
+                }
+                throw error;
+            }
 
             if (saved === 'none') {
+                // The feed was deleted meanwhile, and nothing names the object.
+                if (object !== before) {
+                    await publisher.withdraw(user, object).catch(() => undefined);
+                }
                 res.status(404).json(NOT_YOURS);
                 return;
             }
@@ -1120,6 +1141,10 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
         }
         if (outcome === 'last') {
             res.status(409).json({ error: 'the last feed cannot be deleted' });
+            return;
+        }
+        if (outcome === 'published') {
+            res.status(409).json({ error: 'withdraw the published feed before deleting this feed' });
             return;
         }
         res.json(true);

@@ -10105,6 +10105,35 @@ describe('published feeds', () => {
         expect(state.feeds[0].feed).toStrictEqual(homeOf([BOB]));
     });
 
+    it('does not offer to delete a published feed, and says it has to be withdrawn first', async () => {
+        const OWN = 'did:cid:bagaaieraalicespublished';
+        const { api } = keeping([[HOME, homeOf([BOB], { published: OWN })], [WORK, homeOf([CAROL], { title: 'Work' })]]);
+        window.history.replaceState(null, '', `/feeds/${HOME}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('To delete this feed, withdraw its published feed first.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    });
+
+    it('takes away the delete confirmation, and deletes nothing, when another browser publishes the feed', async () => {
+        const OWN = 'did:cid:bagaaieraalicespublished';
+        const { api, state } = keeping([[HOME, homeOf([BOB])], [WORK, homeOf([CAROL], { title: 'Work' })]]);
+        window.history.replaceState(null, '', `/feeds/${HOME}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Delete' }));
+        expect(screen.getByRole('group', { name: 'Delete this feed' })).toBeTruthy();
+
+        state.feeds[0] = { did: HOME, feed: homeOf([BOB], { published: OWN }), version: 'v9' };
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+
+        expect(await screen.findByText('To delete this feed, withdraw its published feed first.')).toBeTruthy();
+        expect(screen.queryByRole('group', { name: 'Delete this feed' })).toBeNull();
+        expect(api.deleteFeed).not.toHaveBeenCalled();
+        expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy();
+    });
+
     it('shows a visitor a published feed\'s title, author and timeline, read through the feed, with nothing to subscribe to', async () => {
         const { api, state } = services({ timeline: posts() });
         state.publishedFeeds[PUBLISHED] = bobs();
