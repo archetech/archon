@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import express from 'express';
+import { FailureLog, adminRouter } from './admin.js';
+import type { AdminOptions } from './admin.js';
 import { FeedRefusal, feedRoutes } from './feeds.js';
 import type { FeedOptions, FeedPublisher } from './feeds.js';
 import { pageRoutes } from './pages.js';
@@ -126,6 +128,12 @@ export interface MemepoolOptions {
     // Where users' feeds and settings are kept, and the indexer that is read
     // through a feed. Without it the service keeps no feeds.
     feeds?: FeedOptions;
+    // The site's admins and what their page reads and changes. Without it the
+    // site has no admins.
+    admin?: AdminOptions;
+    // Where the requests answered with a server error are kept for the admin
+    // page. The app makes one; the router alone keeps none.
+    failures?: FailureLog;
     // Milliseconds a challenge may wait for its answer, and a session lasts.
     challengeLifetime?: number;
     sessionLifetime?: number;
@@ -243,6 +251,11 @@ class Expiring<V> {
         return dropped;
     }
 
+    // The entries that have not ended.
+    entries(): [string, V][] {
+        return [...this.held].filter(([, { ends }]) => ends > this.now()).map(([key, { value }]) => [key, value]);
+    }
+
     // Removes an entry, and says whether it was there and had not ended.
     take(key: string): boolean {
         const live = this.get(key) !== undefined;
@@ -306,6 +319,15 @@ function cookieOf(req: Request, wanted = COOKIE): string | undefined {
 
 type Signed = Request & { user: string };
 
+// A signed-in session: who, its ID as the admin page names it (the cookie's
+// token is never shown), and when it began and was last used.
+interface Session {
+    user: string;
+    id: string;
+    started: number;
+    used: number;
+}
+
 export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     const { client, keymaster, name, version, content, images, addresses } = options;
     const blocked = options.blocked ?? (() => false);
@@ -337,7 +359,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     let verifying = 0;
     const perMinute = options.challengesPerMinute ?? 60;
     let issued: number[] = [];
-    const sessions = new Expiring<string>(options.sessionLifetime ?? 24 * 60 * 60_000, now);
+    const sessions = new Expiring<Session>(options.sessionLifetime ?? 24 * 60 * 60_000, now);
     const router = express.Router();
 
     // An object may carry an article's body, and a feed's lists have no limit
@@ -348,6 +370,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     const under = (req: Request, path: string) => req.path === path || req.path.startsWith(`${path}/`);
 
     router.use((req, res, next) => {
+        // The mount of the route that answers, for the label of a failure.
+        res.locals.base = req.baseUrl;
         if (under(req, '/feeds')) {
             next();
             return;
@@ -574,7 +598,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
         const token = randomBytes(32).toString('base64url');
 
-        sessions.set(token, responder);
+        sessions.set(token, { user: responder, id: randomBytes(12).toString('base64url'), started: now(), used: now() });
         res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: req.secure, path: '/' });
         res.json({ did: responder });
     });
@@ -592,7 +616,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // Ends every session of a user, in every browser, and clears this browser's cookie.
     const signOutEverywhere = (user: string, res: Response) => {
-        for (const token of sessions.drop(each => each === user)) {
+        for (const token of sessions.drop(each => each.user === user)) {
             asked.take(token);
         }
         res.clearCookie(COOKIE, { path: '/' });
@@ -606,9 +630,82 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     const open = (req: Request): boolean => req.method === 'GET'
         && (/^\/(identities|avatars|images|published|publications|threads|boosts|tags)\/[^/]+$/.test(req.path) || /^\/(timeline|activity)$/.test(req.path));
 
-    router.use((req: Request, res: Response, next: NextFunction) => {
+    // The DID signed in with a request's session cookie, which marks the
+    // session as used.
+    const userOf = (req: Request): string | undefined => {
         const token = cookieOf(req);
-        const user = token ? sessions.get(token) : undefined;
+        const session = token ? sessions.get(token) : undefined;
+
+        if (session) {
+            session.used = now();
+        }
+
+        return session?.user;
+    };
+
+    // The admin routes are refused to anyone who is not an admin, and on a
+    // site with no admins, to everyone.
+    const adminRoutes = options.admin && adminRouter({
+        ...options.admin,
+        userOf,
+        sessions: req => {
+            const token = cookieOf(req);
+
+            return sessions.entries()
+                .sort(([, one], [, other]) => other.used - one.used)
+                .map(([key, session]) => ({
+                    id: session.id,
+                    did: session.user,
+                    started: new Date(session.started).toISOString(),
+                    used: new Date(session.used).toISOString(),
+                    current: key === token,
+                }));
+        },
+        endSession: (req, res, id) => {
+            const found = sessions.entries().find(([, session]) => session.id === id);
+
+            if (!found) {
+                return { ended: false, self: false };
+            }
+
+            const [token] = found;
+            const self = token === cookieOf(req);
+
+            sessions.take(token);
+            asked.take(token);
+            if (self) {
+                res.clearCookie(COOKIE, { path: '/' });
+            }
+
+            return { ended: true, self };
+        },
+        uploads: () => {
+            const since = now() - 60 * 60_000;
+            const recent = uploaded.filter(each => each.at > since);
+            // Attempts count against the limit whether or not they were stored.
+            const attempts = [...stored.values()].map(times => times.filter(at => at > since).length);
+
+            return {
+                stored: recent.length,
+                users: new Set(recent.map(each => each.user)).size,
+                atLimit: attempts.filter(count => count >= hourly).length,
+                perUser: hourly,
+            };
+        },
+        did: () => client.did(),
+        registries: registriesNow,
+        version,
+        failures: options.failures ?? new FailureLog(),
+        settings: {
+            feed: options.feed, featured: options.featured, labellers: options.labellers, publicURL: options.publicURL, walletURL: options.walletURL,
+        },
+        isDid,
+    });
+
+    router.use('/admin', adminRoutes || ((_req: Request, res: Response) => { res.status(403).json({ error: 'for the site\'s admins only' }); }));
+
+    router.use((req: Request, res: Response, next: NextFunction) => {
+        const user = userOf(req);
 
         if (!user && open(req)) {
             next();
@@ -664,6 +761,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // Who is signed in, and their grant or the link that asks for one. A user is
     // known by signing in, so their grants are found by who made them. With
     // more than one in force, new objects go under the earliest.
+    const admin = (user: string) => (options.admin?.admins.includes(user) ? { admin: true } : {});
+
     router.get('/me', async (req, res) => {
         const { user } = req as Signed;
         const found = await client.grantsFrom(user);
@@ -678,6 +777,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
             res.json({
                 did: user,
+                ...admin(user),
                 grant: grant.did,
                 registry: grant.registry,
                 ...(others.length ? { others: others.map(each => each.did) } : {}),
@@ -708,7 +808,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         const ended = found
             .map(each => endOf(each, now()))
             .reduce<ReturnType<typeof endOf>>((last, each) => (each && (!last || Date.parse(each.at) > Date.parse(last.at)) ? each : last), undefined);
-        const said = { did: user, pending, ...(ended ? { ended } : {}) };
+        const said = { did: user, ...admin(user), pending, ...(ended ? { ended } : {}) };
 
         // A request names where the service can publish. On a node with no
         // registry a grant may be on, there is nothing to ask for.
@@ -1067,6 +1167,13 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // may embed, by what the bytes themselves say.
     const stored = new Map<string, number[]>();
     const hourly = options.imagesPerHour ?? 30;
+    // What the node actually stored in the last hour, for the admin page: who
+    // and when. `stored` above counts attempts against the limit, including
+    // those that failed.
+    let uploaded: { user: string; at: number }[] = [];
+    const uploadedBy = (user: string) => {
+        uploaded = [...uploaded.filter(each => each.at > now() - 60 * 60_000), { user, at: now() }];
+    };
     // Whether a user may have one thing more stored this hour, which counts it
     // where they may. An image and a paper's file are counted together: each
     // is pinned for good.
@@ -1169,6 +1276,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             try {
                 const reference = { cid: await options.files.add(req.body), type, bytes: req.body.length };
 
+                uploadedBy(user);
+
                 filed.set(`${user} ${kind} ${reference.cid}`, reference);
                 res.json(reference);
             }
@@ -1227,6 +1336,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             }
 
             const did = await keymaster.createImage(req.body, { registry: options.imageRegistry ?? 'hyperswarm' });
+
+            uploadedBy(user);
             const versionId = (await keymaster.resolveDID(did)).didDocumentMetadata?.versionId;
 
             if (typeof versionId !== 'string') {
@@ -1372,8 +1483,23 @@ export const isDid = (did: string): boolean => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1
 
 export function createMemepoolApp(options: MemepoolOptions): express.Express {
     const app = express();
+    const failures = options.failures ?? new FailureLog();
+    const now = options.now ?? Date.now;
 
-    app.use('/api/v1', createMemepoolRouter(options));
+    // Each request answered with a server error is kept for the admin page by
+    // its route pattern, so no DID from the path is kept.
+    app.use((req, res, next) => {
+        res.on('finish', () => {
+            if (res.statusCode >= 500) {
+                const pattern = req.route?.path;
+                const route = pattern === undefined ? '/:unrouted' : `${String(res.locals.base ?? '')}${Array.isArray(pattern) ? pattern.join(',') : String(pattern)}`;
+
+                failures.add({ time: new Date(now()).toISOString(), method: req.method, route, status: res.statusCode });
+            }
+        });
+        next();
+    });
+    app.use('/api/v1', createMemepoolRouter({ ...options, failures }));
     // A path under the API that is no route of it is not a page.
     app.use('/api', (_req, res) => {
         res.status(404).json({ error: 'no such route' });

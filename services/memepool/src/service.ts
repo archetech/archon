@@ -23,6 +23,8 @@ export interface MemepoolSettings {
     feed?: string;
     // Group DIDs whose members the service does not publish for or serve.
     blocklists?: string[];
+    // The DIDs of the site's admins, who are shown the admin page.
+    admins?: string[];
     indexerURL?: string;
     pagesDir: string;
     dataDir: string;
@@ -254,6 +256,12 @@ export async function startMemepool(
             indexer: settings.indexerURL
                 ? new IndexerClient(settings.indexerURL, (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(FEED_READ_WAIT) }), { post: true })
                 : undefined,
+        },
+        admin: {
+            admins: settings.admins ?? [],
+            keymaster,
+            blocklists: blocklists.lists as string[],
+            indexer,
         },
         version,
         challengesPerMinute: settings.challengesPerMinute,
