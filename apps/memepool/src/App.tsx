@@ -5279,6 +5279,9 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
     // it is subscribed to and copied like anyone's.
     const looking = Boolean(own && !from && unread);
     const offered = !visitor && !from && !looking;
+    // The author's feeds that could not be read, any of which may be the one
+    // this was published from.
+    const unreadable = own && !from ? feeds.list.filter(each => each.feed === null) : [];
     const { load: loadFeed } = feeds;
 
     useEffect(() => {
@@ -5333,7 +5336,13 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                     {own && from && <a className="own" href={pathOf({ feed: from.did })}>Your feed {titleOf(from)}, which this is published from</a>}
                     <Copy text={linkTo({ published: did })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ published: did })}`} />
                 </p>
-                {own && offered && <p className="muted">You published this feed through another site, which is where it is changed and withdrawn.</p>}
+                {own && offered && unreadable.length === 0 && <p className="muted">You published this feed through another site, which is where it is changed and withdrawn.</p>}
+                {unreadable.length > 0 && (
+                    <p className="muted">
+                        Some of your feeds could not be read, so it is not known whether this one was published from here.{' '}
+                        <button className="quiet" onClick={() => unreadable.forEach(each => loadFeed(each.did))}>Try again</button>
+                    </p>
+                )}
                 {offered && (
                     <p className="muted">
                         Subscribing makes a feed of yours that takes in this one&apos;s lists, and their changes. A copy has the same lists, and does not change with this one.
