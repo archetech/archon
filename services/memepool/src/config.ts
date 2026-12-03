@@ -56,6 +56,15 @@ function authors(name: string, value: string | undefined): string[] {
     return listed;
 }
 
+function oneDid(name: string, value: string | undefined): string {
+    const did = value?.trim() ?? '';
+
+    if (did && !isDid(did)) {
+        throw new Error(`${name} must be one DID, and "${did}" is not one`);
+    }
+    return did;
+}
+
 const env = process.env;
 
 const config = {
@@ -78,6 +87,11 @@ const config = {
     // The site's default labellers, whose word tags the pages show as labels
     // and whose spam and nsfw labels collapse a publication. Empty, none.
     labellers: authors('ARCHON_MEMEPOOL_LABELLERS', env.ARCHON_MEMEPOOL_LABELLERS),
+    // The site's default feed: a published feed whose timeline the landing
+    // page shows, which a visitor reads through, and which a new user's first
+    // feed includes. When it is set, the pages use it in place of the featured
+    // authors and the site's labellers. Empty, none.
+    feed: oneDid('ARCHON_MEMEPOOL_FEED', env.ARCHON_MEMEPOOL_FEED),
     // Group DIDs whose members the service does not publish for or serve:
     // block lists, as the indexer applies them. Empty means none.
     blocklists: blocklistSetting(env.ARCHON_MEMEPLEX_BLOCKLISTS),

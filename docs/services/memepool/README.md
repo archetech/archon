@@ -324,6 +324,30 @@ A user publishes one of their feeds so that anyone can read through it
   `GET /published/:did` need no session for a published feed; a private feed
   still needs its owner's session.
 
+## A site's default feed
+
+A site can name one published feed in `ARCHON_MEMEPOOL_FEED` (decision 9 of
+[the plan](../../plans/memepool-feeds.md)). The service writes its DID into the
+head of every page it serves as `memepool:feed` and does nothing else with it.
+When it is set, the pages use it in place of `ARCHON_MEMEPOOL_FEATURED` and
+`ARCHON_MEMEPOOL_LABELLERS`:
+
+- the landing page shows a visitor the timeline through the feed, where it
+  would otherwise show the featured authors;
+- a visitor reads everything through the feed, so they get its labellers and
+  hiding labels and see nothing it hides;
+- a new user's "Home", and a feed made with **New feed**, include the feed
+  (`includes: [DID]`) and copy none of the site's labellers, so the user starts
+  with the feed's follows, labellers and hiding labels and can remove it on the
+  feed's page. Feeds that already exist are not changed.
+
+Before reading as a visitor, the pages ask `GET /published/:did` whether the
+feed can be read. Where it cannot (it is not published, is withdrawn, is
+blocked or is not a valid feed, or the request fails), the landing page leaves
+the section out and a visitor reads the indexer directly, with no labellers. A
+new user's Home still includes the feed, and the feed's page marks it as not
+applied.
+
 ## Sessions
 
 A session is a random token in a cookie that scripts cannot read and that is sent
@@ -421,7 +445,9 @@ The service does nothing else with them. The pages:
 
 - apply, for a signed-in user, the labellers and hiding labels of their current
   feed, which starts with the site's labellers and `spam` and `nsfw`. A visitor
-  gets the site's list;
+  gets the site's list. A site that names a default feed (see
+  [A site's default feed](#a-sites-default-feed)) uses its labellers instead,
+  and the pages ignore `memepool:labellers`;
 - ask the [indexer](../memeplex-indexer/README.md#6-labels) for the labels of
   those labellers on every read of publications (through the feed for a
   signed-in user), and read again when the list changes;
@@ -450,6 +476,7 @@ on the host's loopback address unless `ARCHON_MEMEPOOL_HOST_BIND` says otherwise
 | `ARCHON_MEMEPOOL_WALLET_URL` | none | The web wallet the site sends its users to, such as `https://wallet.example`. The service names it in the head of every page it serves, and the pages list it among the kinds of wallet on their page on getting one (`wallet`, beside the pages' own address) and offer a challenge and a grant request at it as `?challenge=` and `?grant=`. An `http` or `https` address: the service does not start with another. Without it, the pages name no wallet |
 | `ARCHON_MEMEPOOL_FEATURED` | none | The authors whose posts the landing page shows, as DIDs separated by commas, such as `did:cid:…,did:cid:…`: the site's front page, which is its operator's choice. The service names them in the head of every page it serves, and the pages show those authors' posts, articles and papers to a visitor at the landing address, read from the indexer as any timeline is. At most 1000, which is what the indexer's timeline takes: the service does not start with more, with an entry that is no DID, or with one DID twice. Without it, the landing page shows no publications |
 | `ARCHON_MEMEPOOL_LABELLERS` | none | The site's default labellers, as DIDs separated by commas. The service names them in the head of every page it serves, and the pages apply them along with each user's own changes. See [Labels](#labels). At most 1000, which is what the indexer takes: the service does not start with more, with an entry that is no DID, or with one DID twice |
+| `ARCHON_MEMEPOOL_FEED` | none | The site's default feed, the DID of a published feed. The service names it in the head of every page it serves. The landing page shows the timeline through it, a visitor reads through it, and a new user's first feed includes it. When it is set, the pages ignore `ARCHON_MEMEPOOL_FEATURED` and `ARCHON_MEMEPOOL_LABELLERS`. See [A site's default feed](#a-sites-default-feed). The service does not start with a value that is not one DID |
 | `ARCHON_MEMEPLEX_BLOCKLISTS` | none | Block lists the site applies, as group DIDs separated by commas. See [Block lists](#block-lists). The indexer reads the same setting |
 | `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication, a published feed (`f/<DID>`: its title and author) or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set |
 | `ARCHON_MEMEPOOL_PAGES_DIR` | `public` | The built [pages](../../../apps/memepool/README.md), which the service serves beside its API. The image carries them. Empty serves none |
