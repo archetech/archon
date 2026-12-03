@@ -64,6 +64,15 @@ function labellersNamed(): string[] {
     return [...new Set(named.split(',').filter(each => LABELLER_DID.test(each)))].slice(0, TIMELINE_AUTHORS);
 }
 
+// The site's default feed, the DID of a published feed, as the service names
+// it in the page's head, or undefined where it names none or what it names is
+// not a DID a feed can include.
+function feedNamed(): string | undefined {
+    const named = document.head.querySelector('meta[name="memepool:feed"]')?.getAttribute('content') ?? '';
+
+    return FEED_DID.test(named) ? named : undefined;
+}
+
 // The web wallet's address with what a wallet link hands a wallet: a
 // challenge or a grant request, which it takes as the same parameter.
 function atWallet(wallet: string, link: string, kind: 'challenge' | 'grant'): string | undefined {
@@ -307,27 +316,37 @@ const FEED_TITLE = 300;
 
 const feedTitle = (title: string) => [...title.trim()].slice(0, FEED_TITLE).join('');
 
-// A feed with nothing in it but the site's labellers and the default hiding labels.
-const emptyFeed = (title: string, siteLabellers: string[]): FeedDocument => ({
+// What a site gives a new feed: its labellers, or its default feed, which a
+// new feed includes. A site with a default feed names no labellers here.
+interface SiteDefaults {
+    labellers: string[];
+    feed?: string;
+}
+
+// A new feed with the default hiding labels and the site's defaults: the
+// site's feed included where it names one, and its labellers otherwise.
+const emptyFeed = (title: string, site: SiteDefaults): FeedDocument => ({
     feed: 1,
     title,
     follows: [],
     hides: [],
-    labellers: siteLabellers.filter(did => FEED_DID.test(did)),
+    labellers: site.labellers.filter(did => FEED_DID.test(did)),
     hideLabels: [...DEFAULT_HIDE_LABELS],
+    ...(site.feed ? { includes: [site.feed] } : {}),
 });
 
 // The user's first feed, "Home", made from what this browser kept for them
 // before feeds were kept at the service: the follows, and the site's
-// labellers with the user's changes. Anything the service would refuse is
-// left out.
-function homeFeed(reader: string, siteLabellers: string[]): FeedDocument {
+// labellers with the user's changes. Where the site names a default feed,
+// Home includes it and the labellers are only the user's own additions.
+// Anything the service would refuse is left out.
+function homeFeed(reader: string, site: SiteDefaults): FeedDocument {
     const follows = [...new Set(readFollows())].filter(did => did !== reader && FEED_DID.test(did));
 
     return {
-        ...emptyFeed('Home', []),
+        ...emptyFeed('Home', site),
         follows,
-        labellers: labellersIn(siteLabellers, readLabellers(reader)).filter(did => FEED_DID.test(did)),
+        labellers: labellersIn(site.labellers, readLabellers(reader)).filter(did => FEED_DID.test(did)),
     };
 }
 
@@ -3820,7 +3839,7 @@ interface Kept {
 // their first, "Home", made from what this browser kept, and the seen state
 // this browser kept is added to theirs at the service. After that the pages
 // neither read nor write those keys, and leave them as they are.
-async function keptFor(api: Api, reader: string, siteLabellers: string[]): Promise<Kept> {
+async function keptFor(api: Api, reader: string, site: SiteDefaults): Promise<Kept> {
     let feeds = await api.feeds();
 
     if (feeds.feeds.length > 0) {
@@ -3841,7 +3860,7 @@ async function keptFor(api: Api, reader: string, siteLabellers: string[]): Promi
     const seen = notifications || timeline
         ? await api.addSeen({ ...(notifications ? { notifications } : {}), ...(timeline ? { timeline } : {}) })
         : undefined;
-    const { did: made } = await api.createFeed(homeFeed(reader, siteLabellers));
+    const { did: made } = await api.createFeed(homeFeed(reader, site));
 
     feeds = await api.feeds();
 
@@ -5000,8 +5019,8 @@ function useMaking(feeds: FeedControl, onMade: (did: string) => void): [boolean,
 // The page of one of the user's feeds: what is in it, each entry of its own
 // removable, what the feeds it includes add, and the ways to rename, copy,
 // publish and delete it, and to make a new one.
-function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
-    api: Api; me: Me; did: string; feeds: FeedControl; siteLabellers: string[];
+function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
+    api: Api; me: Me; did: string; feeds: FeedControl; site: SiteDefaults;
     // Makes a feed current and shows the timeline through it.
     onChoose: (did: string) => void;
     // Shows a feed just made.
@@ -5090,7 +5109,7 @@ function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDele
                         void _published;
                         make({ ...copied, title: feedTitle(`${titleOf(entry)} (copy)`) });
                     }}>Copy</button>
-                    <button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', siteLabellers))}>New feed</button>
+                    <button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', site))}>New feed</button>
                     {feeds.list.length > 1 && !deleting && !doc.published
                         && <button className="quiet" onClick={() => setDeleting(true)}>Delete</button>}
                 </p>
@@ -5126,7 +5145,7 @@ function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDele
                 <EntryList
                     entries={labellers}
                     onRemove={each => change(now => ({ ...now, labellers: without(now.labellers, each) }))}
-                    note={each => siteLabellers.includes(each) && <span className="muted">From this site </span>}
+                    note={each => site.labellers.includes(each) && <span className="muted">From this site </span>}
                 />
             </section>
 
@@ -5365,42 +5384,79 @@ type ReaderProps = {
     api: Api; me: Me; onCheck: () => Promise<boolean>; onSignedOut: () => void;
     // How a visitor signs in, from wherever they are.
     onSignedIn?: (did: string) => void; pollMs?: number;
-    // The authors whose posts a visitor is shown where the address names nothing.
+    // The authors whose posts a visitor is shown where the address names
+    // nothing. None where the site names a default feed.
     featured: string[];
-    // The site's default labellers.
-    siteLabellers: string[];
+    // The site's default labellers, or its default feed.
+    site: SiteDefaults;
 };
+
+// The site's feed where the service can read through it, or undefined where
+// the site names none or it cannot be read: not published, withdrawn, blocked,
+// or the service did not answer.
+const readableSiteFeed = async (api: Api, site: SiteDefaults): Promise<string | undefined> =>
+    (site.feed && await api.published(site.feed).catch(() => undefined) ? site.feed : undefined);
+
+// A visitor's pages, once it is known whether the site's feed can be read
+// through. Until then nothing is read, so that nothing the feed hides is shown.
+function Visiting(props: ReaderProps) {
+    const { api, site } = props;
+    const [readable, setReadable] = useState<{ feed?: string } | undefined>(site.feed ? undefined : {});
+
+    useEffect(() => {
+        let current = true;
+
+        if (site.feed) {
+            readableSiteFeed(api, site).then(feed => { if (current) setReadable({ feed }); });
+        }
+
+        return () => { current = false; };
+    }, [api, site]);
+
+    if (!readable) {
+        return <main><h1>Memepool</h1><p className="muted">Loading…</p></main>;
+    }
+
+    return <Reader {...props} siteReads={readable.feed} />;
+}
 
 // A signed-in user's pages, once what the service keeps of them has been read.
 // Where it cannot be read, the pages say so and read as a visitor's do, with
 // the user's own posts for a timeline.
 function Signed(props: ReaderProps) {
-    const { api, me, siteLabellers } = props;
-    const [kept, setKept] = useState<{ found?: Kept; failure?: string } | undefined>(undefined);
+    const { api, me, site } = props;
+    const [kept, setKept] = useState<{ found?: Kept; failure?: string; siteReads?: string } | undefined>(undefined);
 
     useEffect(() => {
         let current = true;
 
-        keptFor(api, me.did, siteLabellers).then(
+        keptFor(api, me.did, site).then(
             found => { if (current) setKept({ found }); },
-            failure => { if (current) setKept({ failure: message(failure) }); },
+            async failure => {
+                const siteReads = await readableSiteFeed(api, site);
+
+                if (current) setKept({ failure: message(failure), siteReads });
+            },
         );
 
         return () => { current = false; };
-    }, [api, me.did, siteLabellers]);
+    }, [api, me.did, site]);
 
     if (!kept) {
         return <main><h1>Memepool</h1><p className="muted">Loading…</p></main>;
     }
 
-    return <Reader {...props} stored={kept.found} unstored={kept.failure} />;
+    return <Reader {...props} stored={kept.found} unstored={kept.failure} siteReads={kept.siteReads} />;
 }
 
-function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featured, siteLabellers, stored, unstored }: ReaderProps & {
+function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featured, site, siteReads, stored, unstored }: ReaderProps & {
     // What the service keeps of a signed-in user: their feeds and seen state.
     stored?: Kept;
     // Why that could not be read.
     unstored?: string;
+    // The site's feed, where it can be read through: what someone with no
+    // feed of their own reads through.
+    siteReads?: string;
 }) {
     const visitor = me === VISITOR;
     const feeds = useFeeds(base, stored?.feeds);
@@ -5416,20 +5472,22 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const refreshFeeds = stored ? feeds.refresh : undefined;
     const doc = feeds.doc;
     // A visitor's labellers are the site's. A signed-in user's are their current feed's.
-    const labellers = doc ? doc.labellers : siteLabellers;
+    const labellers = doc ? doc.labellers : site.labellers;
     // A signed-in user reads through their current feed, and is read again
-    // whenever the feed changes. A visitor reads the indexer, with the site's
+    // whenever the feed changes. A visitor reads through the site's feed, or
+    // where there is none to read through, the indexer, with the site's
     // labellers.
     const home = useMemo(
         () => (feeds.current
             ? base.through(feeds.current)
-            : siteLabellers.length > 0 ? base.labelledBy(siteLabellers, DEFAULT_HIDE_LABELS) : base),
+            : siteReads ? base.through(siteReads)
+                : site.labellers.length > 0 ? base.labelledBy(site.labellers, DEFAULT_HIDE_LABELS) : base),
         // `revision` and the feeds' versions are not read here, but each change
         // to a feed makes a new `api`, so what is shown is read again. Every
         // feed counts, by its DID and version, since the current feed may
         // include it, and a version is the same for two feeds with the same document.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [base, feeds.current, feeds.revision, feeds.list.map(each => `${each.did} ${each.version}`).join(' '), siteLabellers],
+        [base, feeds.current, feeds.revision, feeds.list.map(each => `${each.did} ${each.version}`).join(' '), site, siteReads],
     );
     // What is opened from a published feed's page is read through that feed.
     const api = useMemo(() => (readingFeed ? base.through(readingFeed) : home), [base, home, readingFeed]);
@@ -5558,9 +5616,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         }
 
         // A visitor has no timeline: they follow nobody the service knows of.
-        // Where the address names nothing they are shown the site's featured
-        // authors in its place, or nothing where it names none.
-        if (visitor && !author && featured.length === 0) {
+        // Where the address names nothing they are shown the timeline through
+        // the site's feed in its place, or the site's featured authors, or
+        // nothing where the site names neither.
+        if (visitor && !author && !siteReads && featured.length === 0) {
             setTimeline([]);
             return;
         }
@@ -5569,7 +5628,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             // An author's published feeds are listed by the indexer, and no feed applies to them.
             const page: { total: number; publications: Publication[]; read?: number } = author && listing === 'feeds' ? await base.feedsBy(author, older?.from ?? 0) : await api.timeline(
                 // A signed-in user's timeline is their feed's.
-                author ? [author] : visitor ? featured : through ? null : [me.did],
+                author ? [author] : visitor ? (siteReads ? null : featured) : through ? null : [me.did],
                 older?.from ?? 0,
                 // An author's posts, articles, papers and replies are each
                 // listed apart. A reader's timeline is all but the replies.
@@ -5615,7 +5674,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 setError(message(failure));
             }
         }
-    }, [api, base, me.did, visitor, featured, through, author, listing, seeTimeline]);
+    }, [api, base, me.did, visitor, featured, siteReads, through, author, listing, seeTimeline]);
 
     useEffect(() => {
         loadTimeline();
@@ -5859,7 +5918,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setArriving(false);
             setGuide(false);
             // Clears any author page, so the timeline underneath is the user's
-            // own, or the featured authors for a visitor.
+            // own, or what the site shows a visitor.
             list(null, 'posts');
             setNotifying(true);
             return;
@@ -6407,7 +6466,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
                 {nowhere && !arriving && (
                     <Introduction>
-                        {(timeline?.length !== 0 || fetched < total) && featured.length > 0 && (
+                        {(timeline?.length !== 0 || fetched < total) && (featured.length > 0 || siteReads) && (
                             <section>
                                 <h2>Published here</h2>
                                 {timeline === null && <p className="muted">Loading…</p>}
@@ -6471,7 +6530,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         me={me}
                         did={feedPage}
                         feeds={feeds}
-                        siteLabellers={siteLabellers}
+                        site={site}
                         onChoose={readThrough}
                         onMade={did => { feeds.choose(did); setFeedPage(did); }}
                         onDeleted={() => visit(null)}
@@ -6632,7 +6691,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 }
 
 // A visitor's pages, or a signed-in user's once their feeds are read.
-const Pages = (props: ReaderProps) => (props.me === VISITOR ? <Reader {...props} /> : <Signed {...props} />);
+const Pages = (props: ReaderProps) => (props.me === VISITOR ? <Visiting {...props} /> : <Signed {...props} />);
 
 export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number }) {
     const reading = useMemo(() => ({ at: api.revision, now: api.publication }), [api]);
@@ -6653,10 +6712,13 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
     }, [api]);
     // The web wallet the site names, read from the page's head once.
     const [wallet] = useState(walletNamed);
+    // The site's default feed, read from the page's head once. Where the site
+    // names one, its featured authors and its labellers are not used.
+    const [siteFeed] = useState(feedNamed);
     // The authors the site features, read from the page's head once.
-    const [featured] = useState(featuredNamed);
-    // The site's default labellers, read from the page's head once.
-    const [siteLabellers] = useState(labellersNamed);
+    const [featured] = useState(() => (siteFeed ? [] : featuredNamed()));
+    // The site's defaults for a new feed: its labellers, or its feed.
+    const [site] = useState<SiteDefaults>(() => (siteFeed ? { labellers: [], feed: siteFeed } : { labellers: labellersNamed() }));
     const [me, setMe] = useState<Me | null | undefined>(undefined);
     const [error, setError] = useState('');
     // Counts sign-outs, so that an answer about who was signed in before one is
@@ -6716,7 +6778,7 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
                             me={me ?? VISITOR}
                             pollMs={pollMs}
                             featured={featured}
-                            siteLabellers={siteLabellers}
+                            site={site}
                             onSignedIn={did => { setMe({ did }); loadMe(); }}
                             onCheck={loadMe}
                             onSignedOut={() => {

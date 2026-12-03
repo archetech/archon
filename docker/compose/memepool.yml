@@ -31,6 +31,10 @@ services:
       - ARCHON_MEMEPOOL_FEATURED=${ARCHON_MEMEPOOL_FEATURED:-}
       # The site's default labellers, as DIDs separated by commas. Unset, none.
       - ARCHON_MEMEPOOL_LABELLERS=${ARCHON_MEMEPOOL_LABELLERS:-}
+      # The site's default feed, the DID of a published feed. When set, the
+      # pages use it in place of the featured authors and the labellers.
+      # Unset, none.
+      - ARCHON_MEMEPOOL_FEED=${ARCHON_MEMEPOOL_FEED:-}
       # Block lists the site applies, as group DIDs separated by commas, the
       # same setting the indexer reads. Unset, none.
       - ARCHON_MEMEPLEX_BLOCKLISTS=${ARCHON_MEMEPLEX_BLOCKLISTS:-}

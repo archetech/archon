@@ -48,7 +48,7 @@ const previews: Previews = {
 
 const isDid = (did: string) => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200}$/.test(did);
 
-function app(options: { publicURL?: string; previews?: Previews; walletURL?: string; featured?: string[]; labellers?: string[]; blocked?: (did: string) => boolean } ={ publicURL: 'https://node.example/memepool', previews }) {
+function app(options: { publicURL?: string; previews?: Previews; walletURL?: string; featured?: string[]; labellers?: string[]; feed?: string; blocked?: (did: string) => boolean } ={ publicURL: 'https://node.example/memepool', previews }) {
     const made = express();
 
     made.use(pageRoutes({ pagesDir: dir, site: 'Memepool', isDid, ...options }));
@@ -555,6 +555,35 @@ describe('the labellers a site names', () => {
                 expect([path, (await request(page).get(path)).text.includes('memepool:labellers')]).toStrictEqual([path, false]);
             }
         }
+    });
+});
+
+describe('the feed a site names', () => {
+    it('is in the head of every page, written as no markup', async () => {
+        const named = app({ publicURL: 'https://node.example/memepool', previews, feed: 'did:cid:"site"<' });
+
+        for (const path of ['/', `/p/${ARTICLE}`, '/p/did:cid:nothing', `/a/${ALICE}`, `/f/${FEED}`, '/wallet']) {
+            const page = (await request(named).get(path)).text;
+
+            expect([path, tag(page, 'memepool:feed')]).toStrictEqual([path, 'did:cid:&quot;site&quot;&lt;']);
+            expect([path, page.split('memepool:feed"').length]).toStrictEqual([path, 2]);
+        }
+    });
+
+    it('is not in any page where the site names none', async () => {
+        for (const feed of [undefined, '']) {
+            const page = app({ publicURL: 'https://node.example/memepool', previews, feed });
+
+            for (const path of ['/', `/p/${ARTICLE}`, `/a/${ALICE}`]) {
+                expect([path, (await request(page).get(path)).text.includes('memepool:feed"')]).toStrictEqual([path, false]);
+            }
+        }
+    });
+
+    it('is written beside the featured authors and the labellers the site names', async () => {
+        const page = (await request(app({ publicURL: 'https://node.example/memepool', previews, featured: [ALICE], labellers: [ALICE], feed: FEED })).get('/')).text;
+
+        expect([tag(page, 'memepool:featured'), tag(page, 'memepool:labellers'), tag(page, 'memepool:feed')]).toStrictEqual([ALICE, ALICE, FEED]);
     });
 });
 

@@ -1,11 +1,13 @@
 # Memepool: feeds
 
-Status: plan; partly implemented.
+Status: implemented.
 
-Steps 1 to 5 are implemented. Steps 2, 3 and 5 are implemented in the
+Every step in "Order of work" is done. Steps 2, 3 and 5 are implemented in the
 Memepool service (`services/memepool/src/feeds.ts`) and in the pages. A private
 feed can include the user's other private feeds and published feeds. Step 6, a
-site's default feed, is not built yet.
+site's default feed, is `ARCHON_MEMEPOOL_FEED`, which the service names in the
+head of every page and the pages apply (`docs/services/memepool/README.md`, "A
+site's default feed").
 
 A feed is a named way of reading Memepool: who to show, who to hide, whose
 labels to trust, and which labels hide a post. A user can keep several feeds
