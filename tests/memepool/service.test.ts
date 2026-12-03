@@ -234,6 +234,24 @@ describe('a started service', () => {
         expect(page.text).toContain('Alice A.');
     }, 60_000);
 
+    it('names as a page\'s image one that the text embeds by its version ID alone, at the DID the node gives for it', async () => {
+        const wallet = await userWallet();
+        const alice = (await wallet.resolveDID('Alice')).didDocument!.id!;
+        const image = await wallet.createImage(PIXEL, { registry: 'hyperswarm' });
+        const versionId = (await wallet.resolveDID(image)).didDocumentMetadata!.versionId!;
+        const indexer = await indexerSaying({
+            state: 'published',
+            memeplex: { kind: 'post', author: alice, text: `No such version: ![gone](v:bagaaieranosuchversionanywhere)\n\n![a pixel](v:${versionId})` },
+        });
+        const pages = dataDir();
+        writeFileSync(join(pages, 'index.html'), '<!doctype html><html><head><title>Memepool</title></head><body></body></html>');
+        const { url } = await start({ indexerURL: indexer.url, pagesDir: pages, publicURL: 'https://node.example/memepool' });
+
+        const page = await request(url).get(`/p/${alice}`);
+
+        expect(page.text).toContain(`<meta property="og:image" content="https://node.example/memepool/api/v1/images/${encodeURIComponent(image)}?versionId=${versionId}" />`);
+    }, 60_000);
+
     it('keeps a user\'s feeds in vaults of its own wallet, and reads through a feed by a POST to the indexer', async () => {
         const wallet = await userWallet();
         const indexer = await indexerSaying({ total: 0, publications: [] });

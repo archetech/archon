@@ -33,6 +33,10 @@ export interface Previews {
     // embeds a publication the same way, which is shown as a card and is no
     // image. Without it, a page names no image a text embeds.
     image?(did: string, version: string): Promise<boolean>;
+    // The DID a version belongs to, for an embed that names the version
+    // alone. Nothing where the node has no such version. Without it, a page
+    // names no image that a text embeds in that form.
+    owner?(version: string): Promise<string | undefined>;
 }
 
 export interface PageOptions {
@@ -107,12 +111,14 @@ export function wordsOf(markdown: string): string {
 }
 
 // What a text embeds, in the order it does: each a DID at a version, which is
-// an image or a publication. Code is not read, since what is written in it
-// is shown as it is written and embeds nothing.
+// an image or a publication, or a version alone, whose DID the node knows.
+// Code is not read, since what is written in it is shown as it is written and
+// embeds nothing.
 //
-// The text is gone over once. An embed ends in `](<DID>?versionId=<version>)`,
-// which is looked for, and is one where a `![` opens the words before it.
-export function embedsIn(markdown: string, most = EMBEDS): { did: string; version: string }[] {
+// The text is gone over once. An embed ends in `](<DID>?versionId=<version>)`
+// or `](v:<version>)`, which is looked for, and is one where a `![` opens the
+// words before it.
+export function embedsIn(markdown: string, most = EMBEDS): { did?: string; version: string }[] {
     // A fence opens on a line of three or more backticks or tildes, and is
     // closed by a line of as many of the same or more, with nothing after
     // them. A shorter run inside it is part of the code.
@@ -131,8 +137,8 @@ export function embedsIn(markdown: string, most = EMBEDS): { did: string; versio
 
         return !fence;
     }).join('\n');
-    const ends = /\]\(\s*(did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200})\?versionId=([A-Za-z0-9]{1,200})\s*\)/g;
-    const found: { did: string; version: string }[] = [];
+    const ends = /\]\(\s*(?:(did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200})\?versionId=([A-Za-z0-9]{1,200})|v:(b[a-z2-7]{20,200}))\s*\)/g;
+    const found: { did?: string; version: string }[] = [];
     let from = 0;
 
     for (let end = ends.exec(text); end && found.length < most; end = ends.exec(text)) {
@@ -140,7 +146,7 @@ export function embedsIn(markdown: string, most = EMBEDS): { did: string; versio
         const opens = words.lastIndexOf('![');
 
         if (opens !== -1 && !words.slice(opens + 2).includes(']')) {
-            found.push({ did: end[1], version: end[2] });
+            found.push(end[3] !== undefined ? { version: end[3] } : { did: end[1], version: end[2] });
         }
         from = end.index + end[0].length;
     }
@@ -183,8 +189,10 @@ async function publicationAt(did: string, site: string, previews: Previews): Pro
 
     // The first of what it embeds that is an image, and not a publication.
     for (const embed of previews.image ? embedsIn(written) : []) {
-        if (await previews.image!(embed.did, embed.version).catch(() => false)) {
-            image = `/api/v1/images/${encodeURIComponent(embed.did)}?versionId=${embed.version}`;
+        const did = embed.did ?? await previews.owner?.(embed.version).catch(() => undefined);
+
+        if (did !== undefined && await previews.image!(did, embed.version).catch(() => false)) {
+            image = `/api/v1/images/${encodeURIComponent(did)}?versionId=${embed.version}`;
             break;
         }
     }

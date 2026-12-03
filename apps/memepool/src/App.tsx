@@ -872,7 +872,7 @@ const versionKey = (publication: Publication) => `${publication.current ?? 0} ${
 const embedFor = (publication: Publication) => {
     const words = String(publication.memeplex?.title ?? publication.memeplex?.kind ?? 'post').replace(/[[\]\\\n]/g, ' ').trim();
 
-    return `![${words}](${publication.did}?versionId=${shownVersion(publication)})`;
+    return `![${words}](v:${shownVersion(publication)})`;
 };
 
 // The version of a publication that is shown: the last one attributed.
@@ -1833,7 +1833,7 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
 
         setStoring(true);
         try {
-            const { did, versionId } = await upload!(image);
+            const { versionId } = await upload!(image);
 
             if (!here.current) {
                 return;
@@ -1850,7 +1850,7 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
             onChange([
                 before,
                 before.trim() && !/\n\s*$/.test(before) ? '\n\n' : '',
-                `![${words}](${did}?versionId=${versionId})`,
+                `![${words}](v:${versionId})`,
                 after.trim() && !/^\s*\n/.test(after) ? '\n\n' : '',
                 after,
             ].join(''));
@@ -6439,6 +6439,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const embedding = useMemo<Embedding>(() => ({
         object: api.revision,
         image: api.image,
+        owner: api.owner,
         card: object => <Quoted publication={object as Publication} />,
         read: refreshes,
     }), [api, refreshes]);

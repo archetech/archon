@@ -198,6 +198,10 @@ export interface Api {
     // to it cites. 'no-revision' when that version is not in its history: no
     // other version stands in for it.
     revision(did: string, versionId: string): Promise<Publication | 'no-revision' | undefined>;
+    // The DID a version belongs to, read from the node, which resolves the
+    // version alone. Nothing where the node answers that it has no such
+    // version in an accepted history. Throws where the node cannot be read.
+    owner(versionId: string): Promise<string | undefined>;
     // The body of an article, read from the node by the CID its entry gives,
     // or nothing when the node has none.
     content(cid: string): Promise<string | undefined>;
@@ -293,6 +297,10 @@ export function createApi(
     labellers: string[] = [],
     hideLabels: string[] = [],
     feed?: string,
+    // The DIDs that versions were found to belong to. A version belongs to
+    // one DID for good, so what is found is kept while the page is open, and
+    // shared with the Api instances that `labelledBy` and `through` make.
+    owners: Map<string, string> = new Map(),
 ): Api {
     // The `labellers` and `hideLabels` query parameters, added to an indexer read's query.
     const labelling = (query: URLSearchParams) => {
@@ -468,6 +476,33 @@ export function createApi(
             // not know the question answers with the publication as it is.
             return publication.versions?.[publication.current ?? -1]?.opid === versionId ? publication : undefined;
         },
+        async owner(versionId) {
+            const known = owners.get(versionId);
+
+            if (known !== undefined) {
+                return known;
+            }
+
+            const response = await fetcher(`${bases.node ?? ''}/api/v1/versions/${encodeURIComponent(versionId)}`);
+
+            if (response.status === 404) {
+                return undefined;
+            }
+            if (!response.ok) {
+                throw new ApiError(response.status, `the node answered ${response.status}`);
+            }
+
+            const doc = await response.json() as { didDocument?: { id?: unknown }; didDocumentMetadata?: { versionId?: unknown } };
+            const did = doc.didDocument?.id;
+
+            // An answer has to be of the version asked for, and name a DID.
+            if (typeof did !== 'string' || !/^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/.test(did) || doc.didDocumentMetadata?.versionId !== versionId) {
+                return undefined;
+            }
+            owners.set(versionId, did);
+
+            return did;
+        },
         async content(cid) {
             // The node serves what is on IPFS itself, to anyone, by its CID,
             // and reads no more of it than it is asked for.
@@ -514,8 +549,8 @@ export function createApi(
 
             return { name: typeof name === 'string' ? name : undefined, address: typeof address === 'string' ? address : undefined };
         },
-        labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding),
-        through: did => createApi(bases, fetcher, [], [], did),
+        labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding, undefined, owners),
+        through: did => createApi(bases, fetcher, [], [], did, owners),
         feeds: async () => json(await call(bases.memepool, '/feeds')),
         feed: async did => json(await call(bases.memepool, `/feeds/${encodeURIComponent(did)}`)),
         async createFeed(doc) {

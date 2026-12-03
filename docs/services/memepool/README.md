@@ -134,7 +134,8 @@ Anything else is a 404, and the pages show a figure in the avatar's place.
 The client that publishes an object pins what the object embeds, so the service
 stores an image a user means to embed, as it stores an article's body. `POST /images`
 takes the bytes and makes an image asset of them, which the node's IPFS pins, and
-answers with the DID and version that an embed names.
+answers with the DID and version of the asset. The pages embed it by the version
+ID alone, `![words](v:<versionId>)`.
 
 - **The asset is the service's own**, made on `hyperswarm`. An image is an Archon
   asset and not a Memeplex object, so it is under no grant and on no grant's
@@ -151,8 +152,9 @@ The service does not count an animation's frames.
 
 ### Embedded images
 
-Text may embed an image asset at a version, `![words](did:cid:…?versionId=…)`, and
-the pages show it from `GET /images/:did?versionId=`, on their own origin. It is
+Text may embed an image asset at a version, `![words](did:cid:…?versionId=…)` or
+`![words](v:<versionId>)`, and the pages show it from `GET /images/:did?versionId=`,
+on their own origin, with the DID the node gives for the version in the short form. It is
 served under the rules Text formatting gives for images:
 
 - **PNG, JPEG, WebP or GIF**, with a header that tells a browser to take it for
@@ -478,7 +480,7 @@ on the host's loopback address unless `ARCHON_MEMEPOOL_HOST_BIND` says otherwise
 | `ARCHON_MEMEPOOL_LABELLERS` | none | The site's default labellers, as DIDs separated by commas. The service names them in the head of every page it serves, and the pages apply them along with each user's own changes. See [Labels](#labels). At most 1000, which is what the indexer takes: the service does not start with more, with an entry that is no DID, or with one DID twice |
 | `ARCHON_MEMEPOOL_FEED` | none | The site's default feed, the DID of a published feed. The service names it in the head of every page it serves. The landing page shows the timeline through it, a visitor reads through it, and a new user's first feed includes it. When it is set, the pages ignore `ARCHON_MEMEPOOL_FEATURED` and `ARCHON_MEMEPOOL_LABELLERS`. See [A site's default feed](#a-sites-default-feed). The service does not start with a value that is not one DID |
 | `ARCHON_MEMEPLEX_BLOCKLISTS` | none | Block lists the site applies, as group DIDs separated by commas. See [Block lists](#block-lists). The indexer reads the same setting |
-| `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication, a published feed (`f/<DID>`: its title and author) or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set |
+| `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication, a published feed (`f/<DID>`: its title and author) or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set. The image is the first image asset the text embeds, in either form: for `v:<versionId>` the service asks the node for the DID with `resolveVersionId` |
 | `ARCHON_MEMEPOOL_PAGES_DIR` | `public` | The built [pages](../../../apps/memepool/README.md), which the service serves beside its API. The image carries them. Empty serves none |
 | `ARCHON_MEMEPOOL_NAME` | `memepool` | The name of the service's identity, and the name it gives in a grant request |
 | `ARCHON_MEMEPOOL_REGISTRY` | `hyperswarm` | The registry the service's own identity is created on. Not `local`: the service does not start with that setting, or with a wallet whose identity is on `local`, since such an identity can publish only on `local` |

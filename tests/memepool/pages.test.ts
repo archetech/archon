@@ -38,12 +38,16 @@ let bodies: Record<string, string>;
 let names: Record<string, string>;
 let asked: string[];
 let checked: string[];
+let looked: string[];
+// The DID each version ID belongs to, as the node finds it.
+let owners: Record<string, string>;
 
 const previews: Previews = {
     publication: async did => { asked.push(did); return known[did]; },
     body: async cid => bodies[cid],
     name: async did => names[did],
     image: async (did, version) => { checked.push(`${did} ${version}`); return did === IMAGE; },
+    owner: async version => { looked.push(version); return owners[version]; },
 };
 
 const isDid = (did: string) => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200}$/.test(did);
@@ -64,6 +68,8 @@ beforeEach(() => {
     writeFileSync(join(dir, 'index.html'), BUILT);
     asked = [];
     checked = [];
+    looked = [];
+    owners = { bagaaierapostversionone: POST, bagaaierachartversionone: IMAGE };
     bodies = { bafybody: `# Heading\n\nThe *first* line of the [body](https://example.org), at length.\n\n![a chart](${IMAGE}?versionId=bafyversion)\n` };
     names = { [ALICE]: 'Alice A.' };
     known = {
@@ -122,6 +128,27 @@ describe('the page at the address of a publication', () => {
         expect(tag((await request(app()).get(`/p/${ARTICLE}`)).text, 'og:image')).toBeUndefined();
     });
 
+    it('takes for its image one that the text embeds by its version ID alone, at the DID the node gives for it', async () => {
+        bodies.bafybody = [
+            '![a post](v:bagaaierapostversionone)',
+            '![no such version](v:bagaaieranosuchversionanywhere)',
+            '![not a version ID](v:bafyv1)',
+            '![the chart](v:bagaaierachartversionone)',
+        ].join('\n\n');
+
+        const answer = (await request(app()).get(`/p/${ARTICLE}`)).text;
+
+        expect(tag(answer, 'og:image')).toBe(`https://node.example/memepool/api/v1/images/${encodeURIComponent(IMAGE)}?versionId=bagaaierachartversionone`);
+        expect(looked).toStrictEqual(['bagaaierapostversionone', 'bagaaieranosuchversionanywhere', 'bagaaierachartversionone']);
+        expect(checked).toStrictEqual([`${POST} bagaaierapostversionone`, `${IMAGE} bagaaierachartversionone`]);
+
+        // A node that cannot be asked, and a service that cannot ask, give no image.
+        const failing = app({ publicURL: 'https://node.example/memepool', previews: { ...previews, owner: async () => { throw new Error('no node'); } } });
+        expect(tag((await request(failing).get(`/p/${ARTICLE}`)).text, 'og:image')).toBeUndefined();
+        const { owner: _owner, ...unasking } = previews;
+        expect(tag((await request(app({ publicURL: 'https://node.example/memepool', previews: unasking })).get(`/p/${ARTICLE}`)).text, 'og:image')).toBeUndefined();
+    });
+
     it('is served at the address of its list of boosts, described as the publication is, with its files found from there', async () => {
         const answer = await request(app()).get(`/p/${ARTICLE}/boosts`);
 
@@ -143,7 +170,7 @@ describe('the page at the address of a publication', () => {
     it('reads a text made to be slow to read no slower than any other', async () => {
         const started = Date.now();
 
-        for (const hostile of ['!['.repeat(100_000), '['.repeat(200_000), '```'.repeat(60_000), `${'*'.repeat(100_000)}](`, '](did:cid:x?versionId='.repeat(8_000)]) {
+        for (const hostile of ['!['.repeat(100_000), '['.repeat(200_000), '```'.repeat(60_000), `${'*'.repeat(100_000)}](`, '](did:cid:x?versionId='.repeat(8_000), `](v:b${'a'.repeat(300)}`.repeat(500)]) {
             bodies.bafybody = hostile;
             known[ARTICLE].memeplex = { ...known[ARTICLE].memeplex, subtitle: undefined };
             expect((await request(app()).get(`/p/${ARTICLE}`)).status).toBe(200);
@@ -615,6 +642,19 @@ describe('what a line about a text says', () => {
         expect(embedsIn(`\`\`\`\n![in code](${IMAGE}?versionId=bafycode)`)).toStrictEqual([]);
         // No more than a few are taken, however many there are.
         expect(embedsIn(`![x](${IMAGE}?versionId=v) `.repeat(50))).toHaveLength(5);
+    });
+
+    it('finds what a text embeds by a version ID alone, beside what it embeds in full', () => {
+        expect(embedsIn(`![one](v:bagaaierachartversionone) and ![two](${POST}?versionId=bafytwo) and ![three]( v:bagaaierapostversionone )`)).toStrictEqual([
+            { version: 'bagaaierachartversionone' }, { did: POST, version: 'bafytwo' }, { version: 'bagaaierapostversionone' },
+        ]);
+        // What follows `v:` is a version ID and nothing more.
+        for (const not of ['v:', 'v:bafyv1', 'v:BAGAAIERACHARTVERSIONONE', 'v:bagaaierachartversionone?x=1', 'v: bagaaierachartversionone', `v:${POST}`, 'V:bagaaierachartversionone']) {
+            expect([not, embedsIn(`![x](${not})`)]).toStrictEqual([not, []]);
+        }
+        expect(embedsIn('[a link](v:bagaaierachartversionone)')).toStrictEqual([]);
+        expect(embedsIn('```\n![in code](v:bagaaierachartversionone)\n```')).toStrictEqual([]);
+        expect(embedsIn('![x](v:bagaaierachartversionone) '.repeat(50))).toHaveLength(5);
     });
 
     it('is written into a head with nothing of it as markup', () => {

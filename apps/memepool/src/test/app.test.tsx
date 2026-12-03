@@ -135,6 +135,9 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         states: {} as Record<string, { state: Publication['state']; registry?: string }>,
         // Publications as they were at a version, by DID and version.
         revisions: {} as Record<string, Publication>,
+        // The DID each version belongs to, as the node finds it, beside the
+        // versions of the publications the indexer has.
+        owners: { bagaaieraimagestoredversion: 'did:cid:bagaaieraimage' } as Record<string, string>,
         // What other people did to the user's publications, newest first.
         activity: [] as Publication[],
         // The labels on each publication, by DID, from every labeller.
@@ -173,10 +176,12 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         responses: vi.fn(async () => state.responses),
         publication: vi.fn(async (did: string) => state.known[did]),
         state: vi.fn(async (did: string) => state.states[did]),
-        upload: vi.fn(async () => ({ did: 'did:cid:bagaaieraimage', versionId: 'bafyimage' })),
+        upload: vi.fn(async () => ({ did: 'did:cid:bagaaieraimage', versionId: 'bagaaieraimagestoredversion' })),
         file: vi.fn(async (kind: 'pdf' | 'source', file: Blob) => ({ cid: `bafy${kind}`, type: kind === 'pdf' ? 'application/pdf' : 'application/x-tex', bytes: file.size })),
         download: (file: { cid: string }, name: string) => `/api/v1/ipfs/stream/${file.cid}?filename=${encodeURIComponent(name)}`,
         revision: vi.fn(async (did: string, version: string) => state.revisions[`${did} ${version}`] ?? (state.known[did] ? 'no-revision' as const : undefined)),
+        owner: vi.fn(async (version: string) => state.owners[version]
+            ?? [...state.timeline, ...Object.values(state.known), ...Object.values(state.revisions)].find(each => each.versions.some(at => at.opid === version))?.did),
         content: vi.fn(async (cid: string) => state.bodies[cid]),
         // The node has every object, at the version shown unless a test says it has a later one.
         unanchored: vi.fn(async (did: string) => {
@@ -4482,7 +4487,7 @@ describe('adding an image to what is written', () => {
         expect(styles).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important/);
     });
 
-    const EMBED = '![a chart](did:cid:bagaaieraimage?versionId=bafyimage)';
+    const EMBED = '![a chart](v:bagaaieraimagestoredversion)';
     const file = (name: string, type: string, bytes = 100) => new File([new Uint8Array(bytes)], name, { type });
     const chooser = (label: string) => screen.getByLabelText('An image to add to ' + label) as HTMLInputElement;
 
@@ -4504,6 +4509,22 @@ describe('adding an image to what is written', () => {
         await waitFor(() => expect(state.published).toStrictEqual([{ kind: 'post', text: 'Before.\n\n' + EMBED + '\n\n After.' }]));
     });
 
+    it('shows the image in the preview, from the service at the DID the node gives for the version', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const area = await screen.findByLabelText('Post') as HTMLTextAreaElement;
+
+        await user.upload(chooser('Post'), file('a chart.png', 'image/png'));
+        await waitFor(() => expect(area.value).toBe(EMBED));
+        await user.click(screen.getAllByRole('tab', { name: 'Preview' })[0]);
+        const preview = screen.getByRole('tabpanel', { name: 'Post preview' });
+
+        await waitFor(() => expect(preview.querySelector('.embed img')).not.toBeNull());
+        expect(preview.querySelector('.embed img')!.getAttribute('src')).toBe(`/memepool/api/v1/images/${encodeURIComponent('did:cid:bagaaieraimage')}?versionId=bagaaieraimagestoredversion`);
+        expect(api.owner).toHaveBeenCalledWith('bagaaieraimagestoredversion');
+    });
+
     it('puts an image into an empty text alone, and names it by its file with nothing that would end the embed', async () => {
         const { api } = services({ me: granted });
         render(<App api={api} />);
@@ -4511,7 +4532,7 @@ describe('adding an image to what is written', () => {
         const area = await screen.findByLabelText('Post') as HTMLTextAreaElement;
 
         await user.upload(chooser('Post'), file('a [odd] name.final.jpg', 'image/jpeg'));
-        await waitFor(() => expect(area.value).toBe('![a  odd  name.final](did:cid:bagaaieraimage?versionId=bafyimage)'));
+        await waitFor(() => expect(area.value).toBe('![a  odd  name.final](v:bagaaieraimagestoredversion)'));
     });
 
     it('sends nothing that is not an image text may embed, and says why', async () => {
@@ -4538,7 +4559,7 @@ describe('adding an image to what is written', () => {
         area.setSelectionRange(7, 7);
         fireEvent.paste(area, { clipboardData: { items: [{ kind: 'file', getAsFile: () => file('image.png', 'image/png') }] } });
 
-        await waitFor(() => expect(area.value).toBe('Before.\n\n![image](did:cid:bagaaieraimage?versionId=bafyimage)\n\n After.'));
+        await waitFor(() => expect(area.value).toBe('Before.\n\n![image](v:bagaaieraimagestoredversion)\n\n After.'));
         expect(vi.mocked(api.upload).mock.calls[0][0]).toBeInstanceOf(File);
 
         // Nothing of the paste reaches the text box as its own content.
@@ -4546,7 +4567,7 @@ describe('adding an image to what is written', () => {
 
         // It is published as the reader left it.
         await user.click(screen.getByRole('button', { name: 'Publish' }));
-        await waitFor(() => expect(state.published).toStrictEqual([{ kind: 'post', text: 'Before.\n\n![image](did:cid:bagaaieraimage?versionId=bafyimage)\n\n After.' }]));
+        await waitFor(() => expect(state.published).toStrictEqual([{ kind: 'post', text: 'Before.\n\n![image](v:bagaaieraimagestoredversion)\n\n After.' }]));
     });
 
     // A spreadsheet or a document copies a picture of the selection beside its words.
@@ -4567,7 +4588,7 @@ describe('adding an image to what is written', () => {
         // An image copied from a page has its markup beside it and no words, and is taken.
         expect(fireEvent.paste(area, { clipboardData: { items: [markup, picture] } })).toBe(false);
         await waitFor(() => expect(api.upload).toHaveBeenCalledTimes(1));
-        await waitFor(() => expect(area.value).toContain('![image](did:cid:bagaaieraimage?versionId=bafyimage)'));
+        await waitFor(() => expect(area.value).toContain('![image](v:bagaaieraimagestoredversion)'));
     });
 
     it('leaves text pasted into the text box alone, and stores no image for what is no file', async () => {
@@ -4602,7 +4623,7 @@ describe('adding an image to what is written', () => {
         const { api, state } = services({ me: granted });
         // Each image being stored, for the test to say when it has been.
         const storing: ((image: { did: string; versionId: string }) => void)[] = [];
-        const stored = () => storing.shift()?.({ did: 'did:cid:bagaaieraimage', versionId: 'bafyimage' });
+        const stored = () => storing.shift()?.({ did: 'did:cid:bagaaieraimage', versionId: 'bagaaieraimagestoredversion' });
         vi.mocked(api.upload).mockImplementation(() => new Promise(resolve => { storing.push(resolve); }));
         render(<App api={api} />);
         const user = userEvent.setup();
@@ -4655,7 +4676,7 @@ describe('adding an image to what is written', () => {
         await user.type(area, 'New ', { initialSelectionStart: 0, initialSelectionEnd: 0 });
         expect(area.value).toBe('New Before. After.');
         area.setSelectionRange(11, 11);
-        storing.shift()?.({ did: 'did:cid:bagaaieraimage', versionId: 'bafyimage' });
+        storing.shift()?.({ did: 'did:cid:bagaaieraimage', versionId: 'bagaaieraimagestoredversion' });
 
         // No word is split: the embed is where the reader left off.
         await waitFor(() => expect(area.value).toBe('New Before.\n\n' + EMBED + '\n\n After.'));
@@ -4678,7 +4699,7 @@ describe('adding an image to what is written', () => {
         // The text box is gone while the preview is shown, and the image is stored meanwhile.
         await user.click(screen.getByRole('tab', { name: 'Preview' }));
         expect(screen.queryByLabelText('Post')).toBeNull();
-        storing.shift()?.({ did: 'did:cid:bagaaieraimage', versionId: 'bafyimage' });
+        storing.shift()?.({ did: 'did:cid:bagaaieraimage', versionId: 'bagaaieraimagestoredversion' });
 
         await user.click(screen.getByRole('tab', { name: 'Write' }));
         const back = await screen.findByLabelText('Post') as HTMLTextAreaElement;
@@ -4727,6 +4748,8 @@ describe('a post embedded in another', () => {
     const at = (did: string, author: string, text: string, opid = 'bafyv1'): Publication =>
         ({ ...post(did, author, text), versions: [{ opid, type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } }] });
     const embed = (version = 'bafyv1') => `![what Bob wrote](${QUOTED}?versionId=${version})`;
+    // A version ID, which an embed in the short form names alone.
+    const SHORT = 'bagaaieraquotedversiontwo';
     const has = (state: ReturnType<typeof services>['state'], publication: Publication) => {
         state.known[publication.did!] = publication;
         state.revisions[`${publication.did} ${publication.versions[0].opid}`] = publication;
@@ -4833,10 +4856,10 @@ describe('a post embedded in another', () => {
         expect(image.getAttribute('alt')).toBe('a chart');
     });
 
-    it('is what a post\'s Copy embed gives, at the version shown, and is shown in a preview', async () => {
+    it('is what a post\'s Copy embed gives, by the version shown alone, and is shown in a preview', async () => {
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, 'Mine.')] });
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
-        has(state, { ...at(QUOTED, BOB, 'What Bob wrote.'), memeplex: { kind: 'post', author: BOB, text: 'What Bob wrote.', title: 'On [DIDs]' } });
+        has(state, { ...at(QUOTED, BOB, 'What Bob wrote.', SHORT), memeplex: { kind: 'post', author: BOB, text: 'What Bob wrote.', title: 'On [DIDs]' } });
         state.timeline.push(state.known[QUOTED]);
         const user = userEvent.setup();
         const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
@@ -4845,7 +4868,7 @@ describe('a post embedded in another', () => {
         await user.click((await screen.findByText('What Bob wrote.')).closest('article')!);
         await choose(user, 'Copy embed');
 
-        const copied = `![On  DIDs](${QUOTED}?versionId=bafyv1)`;
+        const copied = `![On  DIDs](v:${SHORT})`;
         expect(write).toHaveBeenCalledWith(copied);
         await user.click(screen.getByRole('button', { name: 'Back' }));
 
@@ -4856,6 +4879,22 @@ describe('a post embedded in another', () => {
         const preview = screen.getByRole('tabpanel', { name: 'Post preview' });
 
         expect((await within(preview).findByText('What Bob wrote.')).closest('.embed.card')).not.toBeNull();
+        expect(api.owner).toHaveBeenCalledWith(SHORT);
+        expect(api.revision).toHaveBeenCalledWith(QUOTED, SHORT);
+    });
+
+    it('is shown as a card whether it names the DID and the version or the version alone', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, `In full:\n\n${embed()}\n\nBy version:\n\n![the edit](v:${SHORT})`)] });
+        has(state, at(QUOTED, BOB, 'What Bob wrote.'));
+        state.revisions[`${QUOTED} ${SHORT}`] = at(QUOTED, BOB, 'What Bob wrote later.', SHORT);
+        state.owners[SHORT] = QUOTED;
+        render(<App api={api} />);
+
+        expect((await screen.findByText('What Bob wrote.')).closest('.embed.card')).not.toBeNull();
+        expect((await screen.findByText('What Bob wrote later.')).closest('.embed.card')).not.toBeNull();
+        expect(api.revision).toHaveBeenCalledWith(QUOTED, 'bafyv1');
+        expect(api.revision).toHaveBeenCalledWith(QUOTED, SHORT);
+        expect(api.owner).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -8105,6 +8144,45 @@ describe('the services\' client', () => {
 
             expect([memeplex, await odd.unanchored('did:cid:1')]).toStrictEqual([memeplex, undefined]);
         }
+    });
+
+    it('asks the node which DID a version belongs to, and keeps only an answer that names one', async () => {
+        const V = 'bagaaieraversionfound';
+        const asked: string[] = [];
+        // What the node answers for each version, which a test changes.
+        const answers: Record<string, () => Response> = {
+            [V]: () => new Response(JSON.stringify({ didDocument: { id: 'did:cid:1' }, didDocumentMetadata: { versionId: V } }), { status: 200 }),
+            bagaaieraversionnotfound: () => new Response(JSON.stringify({ didResolutionMetadata: { error: 'notFound' }, didDocument: {}, didDocumentMetadata: {} }), { status: 200 }),
+            bagaaieraversionmissing: () => new Response(JSON.stringify({ error: 'DID not found' }), { status: 404 }),
+            bagaaieraversionfailing: () => new Response('no', { status: 502 }),
+            bagaaieraversionelsewhere: () => new Response(JSON.stringify({ didDocument: { id: 'did:cid:2' }, didDocumentMetadata: { versionId: 'bagaaieraanotherversion' } }), { status: 200 }),
+        };
+        const fetcher = (async (url: string) => {
+            asked.push(url);
+
+            return answers[decodeURIComponent(url.split('/').pop()!)]();
+        }) as unknown as typeof fetch;
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex', node: 'https://node.example' }, fetcher);
+
+        expect(await api.owner(V)).toBe('did:cid:1');
+        expect(asked).toStrictEqual([`https://node.example/api/v1/versions/${V}`]);
+        // A version belongs to one DID for good, so the answer is kept, by every reader made from this one.
+        expect(await api.owner(V)).toBe('did:cid:1');
+        expect(await api.labelledBy(['did:cid:labeller']).owner(V)).toBe('did:cid:1');
+        expect(await api.through('did:cid:feed').owner(V)).toBe('did:cid:1');
+        expect(asked).toHaveLength(1);
+
+        // No such version, and an answer of another version, are nothing; a node that fails throws.
+        expect(await api.owner('bagaaieraversionnotfound')).toBeUndefined();
+        expect(await api.owner('bagaaieraversionmissing')).toBeUndefined();
+        expect(await api.owner('bagaaieraversionelsewhere')).toBeUndefined();
+        await expect(api.owner('bagaaieraversionfailing')).rejects.toThrow(/502/);
+
+        // None of those is kept: each is asked again.
+        answers.bagaaieraversionnotfound = () => new Response(JSON.stringify({ didDocument: { id: 'did:cid:3' }, didDocumentMetadata: { versionId: 'bagaaieraversionnotfound' } }), { status: 200 });
+        expect(await api.owner('bagaaieraversionnotfound')).toBe('did:cid:3');
+        await expect(api.owner('bagaaieraversionfailing')).rejects.toThrow(/502/);
+        expect(asked).toHaveLength(7);
     });
 
     it('sends a paper\'s file as bytes of no stated kind, and asks the node for one as a download', async () => {

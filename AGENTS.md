@@ -464,7 +464,9 @@ These rules apply to coding agents working in this repository.
 
 - The pages render text through `apps/memepool/src/Markdown.tsx` and nowhere else. The text is GitHub Flavored Markdown written by untrusted authors. It is rendered to elements, never to HTML, links are followed only to `https:`, and no image is loaded (an `https:` image is shown as a link, because loading it tells its host who is reading).
 - Any place that shows a post's text some other way bypasses those rules; `markdown.test.tsx` tests each of them.
-- An embed is an image whose address is a DID and a `versionId` and nothing else (`embedOf`). `liftEmbeds` ends the paragraph before an embed and resumes it after, because a card is not part of a paragraph. The content of a card is rendered with `embeds={false}` so that cards are never nested.
+- An embed is an image whose address is a DID and a `versionId` and nothing else, or `v:` and a version ID and nothing else (`embedOf`). `liftEmbeds` ends the paragraph before an embed and resumes it after, because a card is not part of a paragraph. The content of a card is rendered with `embeds={false}` so that cards are never nested.
+- The renderer's `urlTransform` (`safeUrl`) empties an address whose scheme is not `https:` or `did:`, so a `v:` image reaches the `img` component with no `src`. `liftEmbeds` passes the address of each embed it lifts in `data-embed`, which is not a URL attribute, and the `img` component reads the embed from there. Do not allow `v:` in `safeUrl`.
+- For a `v:` embed the pages ask the node for the DID (`Api.owner`, `GET /api/v1/versions/:versionId`, which returns the resolved document; the DID is `didDocument.id`) and then read the publication or image at that DID and version as for the full form. A found DID is cached for the life of the page; `notFound` and failures are not cached, and the embed is read again when what holds it is refreshed. The link preview in `services/memepool/src/pages.ts` (`embedsIn`) finds both forms, and resolves the short form with the service's `GatekeeperClient.resolveVersionId`.
 - A tree walk in a remark plugin must not give a node a `children` property it did not have, or later processing reads that property as a list of children.
 - The pages' stylesheet must not style an element by its tag alone when a library draws with that tag: a rule for every `svg`, meant for the QR code, painted KaTeX's roots white.
 
@@ -480,6 +482,7 @@ These rules apply to coding agents working in this repository.
 ### Pages: images and files
 
 - An image that a user embeds is stored by the service (`POST /images`) as an asset owned by the service on `hyperswarm`. It is not a Memeplex object, so the rule that Memepool's objects are on the mainnets does not apply to it.
+- Adding or pasting an image in a composer inserts `![<file name>](v:<versionId>)`, and "Copy embed" copies `![<words>](v:<versionId>)`. The full form remains valid in text, and "View source" shows whichever form the author wrote.
 - The image is sent as `application/octet-stream`, which is the only binary body type that Drawbridge's parsers read and its proxies pass on; a body of any other binary type arrives empty.
 - A paper's PDF and source are stored by the service before the paper is published (`POST /files?kind=`), like an image: sent as `application/octet-stream`, at most 10 MB (the limit that Drawbridge and the node pass), named by their content, and counted together with the user's images in the hourly limit.
 - The service publishes a paper that refers to a file only if it stored that file for that user within the hour, or if the paper already referred to it.
