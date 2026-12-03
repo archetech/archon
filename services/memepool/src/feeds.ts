@@ -34,6 +34,7 @@ export interface FeedKeymaster {
     revokeDID(did: string): Promise<boolean>;
     getAlias(alias: string): Promise<string | null>;
     addAlias(alias: string, did: string): Promise<boolean>;
+    removeAlias(alias: string): Promise<boolean>;
 }
 
 // The indexer's reads that the service makes through a feed.
@@ -119,11 +120,16 @@ export interface Seen {
     cutoff?: string;
 }
 
+// A user's preferences: whatever the pages store, as a JSON object. The service
+// checks only that it is an object.
+export type Preferences = Record<string, unknown>;
+
 interface Settings {
     settings: 1;
     feeds: string[];
     current?: string;
     seen: { notifications: Seen; timeline: Seen };
+    preferences: Preferences;
     [field: string]: unknown;
 }
 
@@ -266,7 +272,27 @@ function settingsFrom(value: unknown): Settings {
         feeds,
         current: typeof stored.current === 'string' && feeds.includes(stored.current) ? stored.current : feeds[0],
         seen: { ...seen, notifications: storedSeen(seen.notifications), timeline: storedSeen(seen.timeline) },
+        preferences: isObject(stored.preferences) ? stored.preferences : {},
     };
+}
+
+// Merges changed preferences into the stored ones: a key sent as null is
+// removed, and any other key is set to the value sent.
+// Built with Object.fromEntries, which defines each key as an own property,
+// so that a key such as `__proto__` is stored like any other.
+export function mergePreferences(current: Preferences, changes: Preferences): Preferences {
+    const merged = new Map(Object.entries(current));
+
+    for (const [key, value] of Object.entries(changes)) {
+        if (value === null) {
+            merged.delete(key);
+        }
+        else {
+            merged.set(key, value);
+        }
+    }
+
+    return Object.fromEntries(merged);
 }
 
 // The settings and feed documents kept in memory, bounded by their size in
@@ -796,6 +822,101 @@ export class FeedStore {
         });
     }
 
+    // A user's preferences. A user with no settings has none.
+    preferences(user: string): Promise<Preferences> {
+        return this.serial(user, async () => (await this.load(user, false))?.settings.preferences ?? {});
+    }
+
+    // Merges changed preferences into a user's stored ones (`mergePreferences`),
+    // and gives the preferences as they then are.
+    setPreferences(user: string, changes: Preferences): Promise<Preferences> {
+        return this.serial(user, async () => {
+            const { vault, settings } = await this.load(user, true);
+            const preferences = mergePreferences(settings.preferences, changes);
+
+            if (JSON.stringify(preferences) !== JSON.stringify(settings.preferences)) {
+                await this.save(user, vault, { ...settings, preferences });
+            }
+
+            return preferences;
+        });
+    }
+
+    // Removes everything the service keeps for a user: each feed's vault and
+    // the settings vault are revoked, the settings alias is removed from the
+    // service's wallet, and the cache forgets them. A user who then asks for
+    // their feeds is given a new, empty settings vault.
+    //
+    // Nothing is removed while one of the user's feeds is published: the
+    // feed's `published` is the only way to withdraw the published object. The
+    // answer then lists those feeds, each with the object it is published as.
+    // A feed whose document cannot be read may be published, so that failure
+    // fails the request and nothing is removed.
+    //
+    // A revocation that fails fails the request. The feeds already revoked are
+    // first removed from the settings, so that a retry starts from what is
+    // left. The alias is removed before the settings vault is revoked, and put
+    // back where that revocation fails.
+    removeAll(user: string): Promise<'removed' | { published: { did: string; published: string }[] }> {
+        return this.serial(user, async () => {
+            const loaded = await this.load(user, false);
+
+            if (!loaded) {
+                return 'removed';
+            }
+
+            const { vault, settings } = loaded;
+            const published: { did: string; published: string }[] = [];
+
+            for (const did of settings.feeds) {
+                const found = await this.document(did);
+
+                if (!found) {
+                    throw new Error(`the document of the feed ${did} cannot be read`);
+                }
+                if (found.feed.published !== undefined) {
+                    published.push({ did, published: found.feed.published });
+                }
+            }
+            if (published.length > 0) {
+                return { published };
+            }
+
+            const revoked = async (did: string) => this.keymaster.revokeDID(did).catch(() => false);
+            let left = settings.feeds;
+            // Stores the settings with only the feeds that are left. A failure
+            // here leaves the stored settings as they were, which still name
+            // feeds already revoked, and a retry then fails to read them.
+            const keepLeft = () => (left.length === settings.feeds.length
+                ? Promise.resolve()
+                : this.save(user, vault, { ...settings, feeds: left, current: left.includes(settings.current ?? '') ? settings.current : left[0] }).catch(() => undefined));
+
+            for (const did of settings.feeds) {
+                this.cache.delete(feedKey(did));
+                if (!await revoked(did)) {
+                    await keepLeft();
+                    throw new Error(`the node did not revoke the feed ${did}`);
+                }
+                left = left.filter(each => each !== did);
+            }
+
+            const alias = settingsAlias(user);
+
+            this.cache.delete(settingsKey(user));
+            if (!await this.keymaster.removeAlias(alias).catch(() => false)) {
+                await keepLeft();
+                throw new Error('the settings alias was not removed');
+            }
+            if (!await revoked(vault)) {
+                await this.keymaster.addAlias(alias, vault).catch(() => false);
+                await keepLeft();
+                throw new Error('the node did not revoke the settings vault');
+            }
+
+            return 'removed';
+        });
+    }
+
     // The effective lists of one of a user's feeds: its own and those of every
     // feed it includes, transitively, each list the union of theirs. An
     // included feed is one of the user's own, which may include more, or a
@@ -914,11 +1035,19 @@ const strings = (value: unknown): string[] | undefined => {
 
 // Adds the routes of a user's feeds and settings, and the reads through a
 // feed, to a router that has already signed the user in and refuses every
-// request but a GET from an author on the site's block lists (`blocked`).
+// request but a GET from an author on the site's block lists (`blocked`),
+// except `DELETE /settings`.
 //
 // The reads through a feed and `GET /published/:did` are also reached by a
 // visitor, who has no session: they can read through a published feed only.
-export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: string) => boolean = () => false): void {
+//
+// `signOut` ends every session of a user, and is called once their data is removed.
+export function feedRoutes(
+    router: Router,
+    options: FeedOptions,
+    blocked: (did: string) => boolean = () => false,
+    signOut: (user: string, res: Response) => void = () => undefined,
+): void {
     const { indexer, publisher } = options;
     const cache = options.cache ?? new FeedCache();
     const store = new FeedStore(options.keymaster, options.registry, cache);
@@ -1197,6 +1326,35 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
             res.status(404).json(NOT_YOURS);
             return;
         }
+        res.json(true);
+    }));
+
+    router.get('/settings/preferences', guarded(async (req, res) => {
+        res.json(await store.preferences(userOf(req)));
+    }));
+
+    // Merges the keys sent into the stored preferences, so that two browsers
+    // changing different preferences do not undo each other. A key sent as
+    // null is removed. Keys the service does not know are kept.
+    router.put('/settings/preferences', guarded(async (req, res) => {
+        if (!isObject(req.body)) {
+            res.status(400).json({ error: 'preferences are a JSON object' });
+            return;
+        }
+        res.json(await store.setPreferences(userOf(req), req.body));
+    }));
+
+    // Removes the user's feeds and settings, and signs them out everywhere.
+    // Refused with 409 while any of their feeds is published, with those feeds.
+    router.delete('/settings', guarded(async (req, res) => {
+        const user = userOf(req);
+        const outcome = await store.removeAll(user);
+
+        if (outcome !== 'removed') {
+            res.status(409).json({ error: 'withdraw your published feeds first', published: outcome.published });
+            return;
+        }
+        signOut(user, res);
         res.json(true);
     }));
 

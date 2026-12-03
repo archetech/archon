@@ -4,6 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Memepool</title>
+    <script>
+        // The theme the signed-in user chose, applied before the page is first painted.
+        try {
+            var theme = localStorage.getItem('memepool.theme');
+
+            if (theme === 'light' || theme === 'dark') {
+                document.documentElement.dataset.theme = theme;
+            }
+        }
+        catch (error) {
+            // A browser that keeps nothing shows the system's theme.
+        }
+    </script>
 </head>
 <body>
 <div id="root"></div>

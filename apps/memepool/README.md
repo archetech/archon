@@ -164,6 +164,38 @@ labellers and hiding labels and can remove it from the feed's page. Where the
 site's feed cannot be read, a visitor reads without it and the landing page
 shows no publications.
 
+## Settings
+
+A signed-in user's settings are at `settings`, linked from the header. The page has
+these sections:
+
+- **You**: the user's identity as the site shows it, their DID with a copy button,
+  and **Sign out**. The name, picture and address are changed in the wallet.
+- **Your grant**: what each grant in force allows, its registry and its expiry.
+  Nothing about a grant in force is shown outside this section. A user with no
+  usable grant is asked for one on every page.
+- **Your feeds**: each feed, linked to its page, with the current one marked and
+  a link to the public address of a published one, and **New feed**.
+- **Reading**: the theme (System, Light or Dark) and whether an opened post starts
+  with only the responses to the version shown. An earlier version opened from
+  the version list always starts with only its own responses.
+- **Notifications**: which kinds of activity count toward the unread count in the
+  header. A kind that is switched off is still listed on the Notifications page.
+- **Kept in this browser**: what the pages keep in `localStorage` while it waits to
+  be anchored (posts, replies, responses, boosts and withdrawals), with **Stop
+  showing** for each and for all. This only stops the pages showing it; nothing is
+  withdrawn.
+- **Remove what this site keeps about you**: removes the user's feeds, settings
+  and seen state at the service, after a confirmation that lists them. What the
+  user published and their grant are not touched. It is not offered while any
+  feed is published; the page lists those feeds instead. Afterwards the user is
+  signed out and the keys this browser kept for them are removed.
+
+Preferences are kept by the Memepool service in the user's settings, so they
+follow the user between browsers. The pages send only the key that changed. A
+copy of the theme is kept in `localStorage` under `memepool.theme`, and a script
+in `index.html` applies it before the page is first painted.
+
 ## Running it
 
 ```sh
