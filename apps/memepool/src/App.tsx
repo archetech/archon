@@ -5394,6 +5394,10 @@ function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onM
     );
 }
 
+// The site's title, which links to the landing address from every page: a
+// user's timeline, or what a visitor is shown first.
+const Title = () => <h1><a className="own home" href={pathOf(null)}>Memepool</a></h1>;
+
 // Someone who has not signed in, who reads what an address names and does
 // nothing else: they are nobody, with no grant.
 const VISITOR: Me = { did: '' };
@@ -5432,7 +5436,7 @@ function Visiting(props: ReaderProps) {
     }, [api, site]);
 
     if (!readable) {
-        return <main><h1>Memepool</h1><p className="muted">Loading…</p></main>;
+        return <main><Title /><p className="muted">Loading…</p></main>;
     }
 
     return <Reader {...props} siteReads={readable.feed} />;
@@ -5461,7 +5465,7 @@ function Signed(props: ReaderProps) {
     }, [api, me.did, site]);
 
     if (!kept) {
-        return <main><h1>Memepool</h1><p className="muted">Loading…</p></main>;
+        return <main><Title /><p className="muted">Loading…</p></main>;
     }
 
     return <Reader {...props} stored={kept.found} unstored={kept.failure} siteReads={kept.siteReads} />;
@@ -6460,7 +6464,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 }}
             >
                 <header className="top">
-                    <h1>Memepool</h1>
+                    <Title />
                     {!visitor && (
                         <a className="own" href={pathOf({ notifications: true })} onClick={event => { if (plainClick(event)) { setNotified(count => count + 1); } }}>
                             Notifications{unread && ` (${unread})`}
@@ -6779,7 +6783,7 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
     useEffect(() => { loadMe(); }, [loadMe]);
 
     if (me === undefined) {
-        return <main><h1>Memepool</h1><p className="muted">Loading…</p></main>;
+        return <main><Title /><p className="muted">Loading…</p></main>;
     }
 
     return (

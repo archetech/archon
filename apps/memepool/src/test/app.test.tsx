@@ -6882,6 +6882,35 @@ describe('the address of what is shown', () => {
         fireEvent(window, new PopStateEvent('popstate'));
     };
 
+    it.each([`a/${BOB}`, 'p/did:cid:2', 'notifications', 'wallet'])('links the site\'s title to the landing address from %s', async path => {
+        const { api, state } = services({ me: granted, timeline: both() });
+        state.known['did:cid:2'] = post('did:cid:2', BOB, 'From Bob.');
+        at(path);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const title = await screen.findByRole('link', { name: 'Memepool' });
+
+        await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+        expect(screen.queryByRole('heading', { name: /^Timeline/ })).toBeNull();
+        expect(title.getAttribute('href')).toBe('/');
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
+        expect(await screen.findByRole('heading', { name: /^Timeline/ })).toBeTruthy();
+        expect(window.location.pathname).toBe('/');
+    });
+
+    it('takes a visitor from the site\'s title to the landing page', async () => {
+        const { api } = services({ timeline: both() });
+        at(`a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('From Bob.')).toBeTruthy();
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
+        await waitFor(() => expect(screen.queryByText('From Bob.')).toBeNull());
+        expect(window.location.pathname).toBe('/');
+        expect(screen.getByRole('heading', { name: 'What this is' })).toBeTruthy();
+    });
+
     it('names a publication or an author, and nothing else', () => {
         const at = (pathname: string) => routeOf({ pathname });
 
