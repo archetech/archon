@@ -5,11 +5,15 @@ declare module 'graceful-goodbye' {
 declare module 'hyperswarm' {
     export interface HyperswarmConnection {
         remotePublicKey: Buffer;
-        write(data: string | Buffer): void;
+        // False when the connection's buffer is past its high-water mark. The data
+        // is still queued; 'drain' follows once the buffer has been handed on.
+        write(data: string | Buffer): boolean;
         once(event: string, callback: (...args: any[]) => void): void;
         on(event: string, callback: (...args: any[]) => void): void;
+        off(event: string, callback: (...args: any[]) => void): void;
         end?(): void;
-        destroy?(): void;
+        destroy(): void;
+        readonly destroyed: boolean;
     }
 
     interface Discovery {
