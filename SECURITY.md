@@ -205,7 +205,7 @@ Given the curve-matching argument above, this is defensible. It would only be wo
 
 This section records every place Archon uses a cryptographic algorithm: what it protects, the algorithm and its parameters, the library, where the code is, which implementations have it, whether what it produces is public and permanent, and what replacing the algorithm would involve. It records what is used; it does not grade it. Key derivation, randomness and the mnemonic's encryption are covered in [Key generation and entropy](#key-generation-and-entropy) above and are not repeated here.
 
-"TS" is the TypeScript code under `packages/` and `services/`, "Py" the Python Keymaster under `python/`, and "Rust" the Rust Gatekeeper under `rust/services/gatekeeper`. "Public" means the output is written to a DID's history on a registry other than `local`, so every node replicates it and anyone can keep a copy; "local" means it stays with one node, wallet or session and can be replaced.
+"TS" is the TypeScript code under `packages/` and `services/`, "Py" the Python Keymaster under `python/`, and "Rust" the Rust Gatekeeper under `rust/services/gatekeeper`. "Public" means the output is either written to a DID's history on a registry other than `local`, so every node replicates it, or added to a node's IPFS daemon, from which anyone who has the CID can fetch it whatever the DID's registry; either way anyone can keep a copy. "Local" means it stays with one node, wallet or session and can be replaced. A `local` DID's history is not distributed, but two things it produces still reach IPFS: the TS Gatekeeper adds every create and update operation it accepts to IPFS (`generateCID(operation, true)` in `createDID` and `updateDID`; the Rust Gatekeeper does not), and both Keymasters add every vault item's ciphertext to IPFS (below).
 
 ### Libraries
 
@@ -270,17 +270,17 @@ Every place a Keymaster encrypts for a DID uses one construction (`buildJweCompa
 - Decryption tries the identity's secp256k1 keys at every index from the current one down to 0 (`decryptWithDerivedKeys`), so ciphertext addressed to a rotated key stays readable.
 - Legacy ciphertext (not a JWE) is decrypted only by the TS Keymaster (`decryptBytesLegacy` in `cipher-base.ts`): ECDH on secp256k1 between the sender's and recipient's identity keys, the first 32 bytes of the 33-byte compressed shared point as the key, and XChaCha20-Poly1305 with the nonce stored with the ciphertext. Nothing encrypts this way; the Python Keymaster cannot read it.
 
-Where it is used. All of these are public and permanent unless created on the `local` registry:
+Where it is used. All of these are public and permanent when created on a registry other than `local`. On `local` the DID data stays on the node, but vault item ciphertext is still added to IPFS:
 
 | Use | What is encrypted, to which key | Also stored in the clear |
 | --- | --- | --- |
 | Encrypted messages and JSON (`encryptMessage`, `encryptJSON`) | The message to the recipient (`cipher_receiver`) and, by default, to the sender's own key (`cipher_sender`) | With `includeHash`, `cipher_hash`: SHA-256 of the plaintext |
 | Credentials (`issueCredential`, `updateCredential`) | The signed credential to the holder and the issuer | `cipher_hash`, always |
 | Challenge responses and presentations (`createResponse`) | Encrypted JSON to the challenger; presentations with `includeHash` | `cipher_hash` of each presentation |
-| Vaults (`createVault` and the vault methods) | A random secp256k1 vault key, not derived from the seed. Its private key is encrypted to each member's identity key; the item list and each item's bytes to the vault key; the member list to the vault key, or to the owner's key when members are secret; the options to the owner's key. Item bytes are stored in the vault's DID data when under 8 KB, otherwise as IPFS text. | Member key IDs: SHA-256 of the vault's salt and the member DID's suffix (or full DID in version 0 vaults); `sha256`: SHA-256 of the canonical plaintext item list |
+| Vaults (`createVault` and the vault methods) | A random secp256k1 vault key, not derived from the seed. Its private key is encrypted to each member's identity key; the item list and each item's bytes to the vault key; the member list to the vault key, or to the owner's key when members are secret; the options to the owner's key. Each item's ciphertext is always added to IPFS as text (`addText`; Py `add_text`) and its CID kept in the item list; when the encoded JWE string is shorter than 8 KB (`maxDataLength`; Py `max_data_length`), a second copy is also kept in the item list itself, which is encrypted to the vault key. | Member key IDs: SHA-256 of the vault's salt and the member DID's suffix (or full DID in version 0 vaults); `sha256`: SHA-256 of the canonical plaintext item list |
 | Dmail, polls | Dmail is a vault with the recipients as members. A poll is a vault; ballots are encrypted JSON to the poll owner. | As for vaults |
 | Memepool private feeds and settings (`services/memepool/src/feeds.ts`) | Vaults owned by the Memepool service's identity with the user as member, on `hyperswarm` | As for vaults |
-| Wallet and identity backups (`backupWallet`, `backupId`) | The whole wallet, or one identity's entry, to the public key of the BIP32 master node | — |
+| Wallet and identity backups (`backupWallet`, `backupId`) | The whole wallet, or one identity's entry, to the public key of the BIP32 master node. A wallet backup is an asset controlled by the seed-bank DID, on the registry given (the default registry otherwise); an identity backup is an asset controlled by that identity, on the identity's registry, and the identity's DID data names it as `backupStore`. | — |
 
 Replacing it means a new `alg`, a new key type in the recipient's document, a rule for choosing the encryption key other than "the first verification method", and both Keymasters. Data already encrypted stays readable only to the old key, and anyone holding a copy can attack it later.
 
@@ -298,7 +298,7 @@ DIDComm v2 envelopes (`packages/cipher/src/didcomm.ts`; `python/keymaster/src/ke
 | Long-form `did:peer:4` | SHA-256 multihash of the encoded document, checked on resolution |
 
 - The X25519 key is derived from the seed (see the derivation table above). Ephemeral keys, content keys and IVs come from `x25519.utils.randomSecretKey` and `@noble/hashes` `randomBytes` (TS), and `X25519PrivateKey.generate` and `os.urandom` (Py).
-- Output: messages are held by the receiving relay (`services/didcomm`) until fetched or until its TTL, and travel over HTTP(S) or Tor. They are not replicated on the DID network. The `keyAgreement` key in the DID document is public.
+- Output: messages are held by the receiving relay (`services/didcomm`) until the recipient removes them or their TTL ends (`ARCHON_DIDCOMM_MESSAGE_TTL_MS`, 7 days by default), and travel over HTTP(S) or Tor. Fetching (`/messages/fetch`) only lists them; removal is a separate signed request (`/messages/remove`). `receiveDidComm` sends it for the messages it unpacked unless called with `ack: false`, and never for Cashu token messages, which stay until `ackDidComm` names them. Messages are not replicated on the DID network. The `keyAgreement` key in the DID document is public.
 - Replacing it: the envelope `alg` and `enc` values are named per message, so a new one is added to both ports' pack and unpack functions; the key type is fixed to X25519 in `normalizeX25519PublicKey` and `resolveKeyAgreement`.
 
 ### Hashes, content identifiers and other digests
@@ -307,7 +307,7 @@ DIDComm v2 envelopes (`packages/cipher/src/didcomm.ts`; `python/keymaster/src/ke
 | --- | --- | --- | --- |
 | DID | `did:cid:` followed by CIDv1, codec `json` (0x0200), multihash SHA-256 of the RFC 8785 canonical create operation including its proof, base32. The prefix may come from `registration.prefix`. | TS `generateCID` (`packages/ipfs/src/utils.ts`) via `Gatekeeper.generateDID`; Rust `generate_did_from_operation`, `generate_json_cid` | Public, permanent |
 | Operation ID, `versionId`, `previd` | The same CID of the operation | As above; `ensure_event_opid` in Rust | Public, permanent |
-| JSON stored in IPFS | The same CID, computed locally (`KuboClient.addJSON`) | `packages/ipfs/src/kubo-client.ts` | Public |
+| Other JSON stored in IPFS (`POST /ipfs/json`) | The same CID format and hash (CIDv1, `json` codec, SHA-256), but over a different serialization: not RFC 8785. TS `Gatekeeper.addJSON` passes no `canonical` option, so `encodeJSON` uses the `json` codec's own encoding, which keeps the property order it was given; Rust `ipfs_add_json` puts `serde_json`'s serialization with `block/put`. Property order can change such a CID, unlike an operation's. | `packages/ipfs/src/kubo-client.ts`, `utils.ts`; `rust/services/gatekeeper/src/api.rs` | Public |
 | Text and binary stored in IPFS (vault items, files, images) | Kubo `add` with `cidVersion: 1` and no hash option, so Kubo's default (SHA-256) | `kubo-client.ts` | Public |
 | Mediator batches | A batch is an asset `{ batch: { version: 1, ops: [operation CIDs] } }` signed like any asset. Bitcoin and Zcash anchor its DID in an `OP_RETURN`; Ethereum and Solana anchor its DID and `batchHash` = SHA-256 of the DID string. | `services/mediators/*/src/*-mediator.ts`, `*-wallet/src/wallet-api.ts` | Public, permanent |
 | Canonicalization | RFC 8785 (JCS) | TS `canonicalize`; Py `rfc8785`; Rust `serde_json_canonicalizer`; shared vectors in `tests/gatekeeper/canonicalization-vectors.json` | — |
@@ -324,7 +324,7 @@ Replacing the hash: CIDs name their hash in the multihash, but both Gatekeepers 
 - The mnemonic: PBKDF2-HMAC-SHA512 and AES-256-GCM, as described under [Mnemonic at rest](#mnemonic-at-rest) (`packages/cipher/src/passphrase.ts`; `encrypt_with_passphrase` in `crypto.py`).
 - The rest of the wallet (identities, aliases, imported `nsec`s, LNbits keys, Cashu proofs and counters): encrypted with the JWE construction above to the public key of the BIP32 master node `m` (`encryptWalletForStorage`, `decryptWalletFromStorage`; Py `encrypt_wallet_for_storage`, `decrypt_wallet`).
 - The storage backends (`packages/keymaster/src/db/`: JSON file, Redis, SQLite, MongoDB, browser `localStorage`, `chrome.storage.local`) add no encryption.
-- Wallet and identity backups are the same wallet data encrypted to the same master key, but published as asset DIDs (above), so they are public and permanent. The seed-bank DID they are controlled by is an agent whose key is the master node's key.
+- Wallet and identity backups are the same wallet data encrypted to the same master key, but published as asset DIDs (above), so they are public and permanent. The key they are encrypted to is always the master node's; the identity that controls the asset differs: the seed-bank DID (an agent whose key is the master node's key) for a wallet backup, and the identity itself for an identity backup.
 
 ### Wallet apps
 
@@ -350,17 +350,16 @@ Archon holds no Lightning node key. Core Lightning holds its own node key; the L
 
 ### Service secrets and sessions
 
-None of these leave the node.
+Each service holds some secrets that never leave the server and hands out credentials to its clients. The credentials are bearer values: whoever holds one can use it until it expires or the server forgets it.
 
-| Use | Algorithm | Where |
-| --- | --- | --- |
-| Admin API key (`X-Archon-Admin-Key`) | Shared secret, compared in constant time | `v1-admin.ts` (Gatekeeper, Drawbridge), `keymaster-admin.ts`, Herald `oauth/index.ts`, wallet mediators, `lightning-mediator.ts`; Py `_secret_matches` in `keymaster_service/app.py`; Rust `check_admin_key` |
-| Keymaster `POST /login` | Compares the passphrase and returns the admin key. Py compares in constant time; TS with `!==` | `services/keymaster/server/src/keymaster-public-router.ts`; `keymaster_service/app.py` |
-| Drawbridge L402 | Macaroons with first-party caveats: HMAC-SHA-256 chain (`macaroons.js`) keyed by `ARCHON_DRAWBRIDGE_MACAROON_SECRET` (at least 32 characters); random 16-byte IDs; the preimage must hash with SHA-256 to the `payment_hash` caveat, compared in constant time | `services/drawbridge/server/src/macaroon.ts`, `middleware/l402-auth.ts` |
-| Herald OpenID Connect | ID tokens signed ES256 (ECDSA P-256, SHA-256) with a key generated by `jose` and persisted as a JWK file; PKCE `S256` only; random authorization codes, tokens and client secrets; session cookie signed by `express-session` with `ARCHON_HERALD_SESSION_SECRET` | `services/herald/server/src/oauth/index.ts`, `index.ts` |
-| Herald agent authorization (Poppy) | Verifies agent assertion JWTs (ES256, PS384, RS256), DPoP proofs (ES256, RS256) and delegated session JWTs (ES256) with `jose`; stores issued secrets as SHA-256 hashes; JWK thumbprints with SHA-256 | `services/herald/server/src/poppy/` |
-| Memepool sessions | Random 32-byte tokens in cookies, held in memory | `services/memepool/src/api.ts` |
-| Node-runner | Admin password stored as scrypt (N = 2¹⁵, r = 8, p = 1, 32 bytes, 16-byte salt); random 32-byte session tokens; HMAC-SHA-256 with a per-process key to fingerprint a reviewed `.env` | `services/node-runner/server/src/auth.ts`, `node-config.ts` |
+| Use | Algorithm | Held by the server | Given to clients | Where |
+| --- | --- | --- | --- | --- |
+| Admin API key (`X-Archon-Admin-Key`) | Shared secret, compared in constant time | The configured key | The Keymaster's `POST /login` returns it to any caller that sends the Keymaster passphrase. Py compares the passphrase in constant time; TS with `!==`. | `v1-admin.ts` (Gatekeeper, Drawbridge), `keymaster-admin.ts`, `keymaster-public-router.ts`, Herald `oauth/index.ts`, wallet mediators, `lightning-mediator.ts`; Py `_secret_matches` and `login` in `keymaster_service/app.py`; Rust `check_admin_key` |
+| Drawbridge L402 | Macaroons with first-party caveats: HMAC-SHA-256 chain (`macaroons.js`); the preimage must hash with SHA-256 to the `payment_hash` caveat, compared in constant time | Root secret `ARCHON_DRAWBRIDGE_MACAROON_SECRET` (at least 32 characters) | Macaroons with random 16-byte IDs, in the `WWW-Authenticate` challenge | `services/drawbridge/server/src/macaroon.ts`, `middleware/l402-auth.ts` |
+| Herald OpenID Connect | ID tokens signed ES256 (ECDSA P-256, SHA-256) with `jose`; PKCE `S256` only | The ES256 private key, generated at first start and persisted as a JWK file; `ARCHON_HERALD_SESSION_SECRET`, which signs session cookies (`express-session`) | From `/oauth/token`: signed ID tokens and random access tokens; random authorization codes; client secrets on registration; the signed session cookie | `services/herald/server/src/oauth/index.ts`, `index.ts` |
+| Herald agent authorization (Poppy) | Verifies agent assertion JWTs (ES256, PS384, RS256), DPoP proofs (ES256, RS256) and delegated session JWTs (ES256) with `jose`; JWK thumbprints with SHA-256 | SHA-256 hashes of the secrets it issues | Access tokens, refresh tokens and device codes (`randomSecret`) | `services/herald/server/src/poppy/` |
+| Memepool sessions | Random 32-byte tokens | The tokens, in memory | The token as a cookie | `services/memepool/src/api.ts` |
+| Node-runner | scrypt (N = 2¹⁵, r = 8, p = 1, 32 bytes, 16-byte salt) for the admin password; HMAC-SHA-256 with a per-process random key to fingerprint a reviewed `.env` | The password hash; the HMAC key | Random 32-byte session tokens (as a cookie); the `.env` fingerprint, which the client returns when it applies the change | `services/node-runner/server/src/auth.ts`, `node-config.ts`, `app.ts` |
 
 ### Chains
 
@@ -398,6 +397,7 @@ Once created on any registry other than `local`, these are replicated by every n
 - Every public key in a DID document's history: secp256k1 identity keys, X25519 `keyAgreement` keys and Ed25519 assertion keys.
 - Everything encrypted to an identity and stored as DID data or IPFS content: encrypted messages, issued credentials, challenge responses and presentations, vaults and their items, dmail, poll ballots, Memepool private feeds and settings, and wallet and identity backups. Each is ECDH-ES on secp256k1 with AES-256-GCM, and anyone holding a copy can decrypt it if that key agreement is broken.
 - SHA-256 digests of plaintext stored beside ciphertext (`cipher_hash`, vault `sha256`).
+- Whatever the registry, including `local`: vault item ciphertext added to IPFS by either Keymaster, and every create and update operation accepted by the TS Gatekeeper, which it adds to IPFS. These can be fetched by CID from the node's IPFS daemon.
 - Credentials, files and Memeplex objects published in the clear, and their proofs.
 - Mediator batches and their chain anchors, under each chain's own signature scheme.
 
