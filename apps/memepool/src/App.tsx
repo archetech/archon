@@ -5209,9 +5209,11 @@ function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
 // to it, which makes a feed of their own that includes it, or copy it, which
 // makes one with the same lists. Its author is shown the feed it was
 // published from instead.
-function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
-    // `base` reads the service; `api` reads through this feed.
-    base: Api; api: Api; me: Me; did: string; feeds: FeedControl;
+function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onMade, onOpen }: {
+    // `base` reads the service; `api` reads through this feed. `listed` is
+    // whether the user's feeds could be listed: where they could not, nothing
+    // is known of which of them this feed was published from.
+    base: Api; api: Api; me: Me; did: string; feeds: FeedControl; listed: boolean;
     onMade: (did: string) => void;
     onOpen: (publication: Publication) => void;
 }) {
@@ -5293,6 +5295,14 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
     // The user's feed it was published from, for its author.
     const from = own ? feeds.list.find(each => each.feed?.published === did) : undefined;
     const unread = own && !from ? feeds.list.filter(each => each.feed === undefined).map(each => each.did).join(' ') : '';
+    // The author's own feeds are looked through for the one this was published
+    // from. Where none is, it was published through another site, and here
+    // it is subscribed to and copied like anyone's.
+    const looking = Boolean(own && !from && unread);
+    // The author's feeds that could not be read, any of which may be the one
+    // this was published from.
+    const unreadable = own && !from ? feeds.list.filter(each => each.feed === null) : [];
+    const offered = !visitor && !from && !looking && (feedsListed || !own) && unreadable.length === 0;
     const { load: loadFeed } = feeds;
 
     useEffect(() => {
@@ -5327,7 +5337,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                     It follows {count(found.follows, 'author')}, blocks {count(found.hides, 'author')}, and uses the labels of {count(found.labellers, 'labeller')}.
                 </p>
                 <p className="actions">
-                    {!visitor && !own && (
+                    {offered && (
                         <>
                             <button
                                 disabled={making}
@@ -5347,7 +5357,15 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                     {own && from && <a className="own" href={pathOf({ feed: from.did })}>Your feed {titleOf(from)}, which this is published from</a>}
                     <Copy text={linkTo({ published: did })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ published: did })}`} />
                 </p>
-                {!visitor && !own && (
+                {own && offered && <p className="muted">You published this feed through another site, which is where it is changed and withdrawn.</p>}
+                {own && !visitor && !feedsListed && <p className="muted">Your feeds could not be read, so it is not known whether this one was published from here.</p>}
+                {unreadable.length > 0 && (
+                    <p className="muted">
+                        Some of your feeds could not be read, so it is not known whether this one was published from here.{' '}
+                        <button className="quiet" onClick={() => unreadable.forEach(each => loadFeed(each.did))}>Try again</button>
+                    </p>
+                )}
+                {offered && (
                     <p className="muted">
                         Subscribing makes a feed of yours that takes in this one&apos;s lists, and their changes. A copy has the same lists, and does not change with this one.
                     </p>
@@ -6543,6 +6561,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         me={me}
                         did={publishedPage}
                         feeds={feeds}
+                        listed={!unstored}
                         onMade={did => { feeds.choose(did); setPublishedPage(null); setReadingFeed(null); setFeedPage(did); }}
                         onOpen={setOpen}
                     />
