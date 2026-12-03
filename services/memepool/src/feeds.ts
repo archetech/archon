@@ -35,6 +35,7 @@ export interface FeedKeymaster {
     getAlias(alias: string): Promise<string | null>;
     addAlias(alias: string, did: string): Promise<boolean>;
     removeAlias(alias: string): Promise<boolean>;
+    resolveDID(did: string): Promise<{ didDocumentMetadata?: { deactivated?: boolean } }>;
 }
 
 // The indexer's reads that the service makes through a feed.
@@ -542,12 +543,26 @@ export class FeedStore {
 
         const alias = settingsAlias(user);
         let vault = await this.keymaster.getAlias(alias);
+        let stored: Buffer | null = null;
         let settings: Settings;
         let bytes: number;
 
         if (vault) {
-            const stored = await this.keymaster.getVaultItem(vault, 'settings');
-
+            try {
+                stored = await this.keymaster.getVaultItem(vault, 'settings');
+            }
+            catch (error) {
+                // A settings vault that is revoked was removed by an earlier
+                // removal that failed after revoking it: the user has no
+                // settings, and the alias that names it is stale.
+                if (!await this.deactivated(vault)) {
+                    throw error;
+                }
+                accepted(await this.keymaster.removeAlias(alias), 'the removal of the settings alias');
+                vault = null;
+            }
+        }
+        if (vault) {
             settings = settingsFrom(stored ? JSON.parse(stored.toString('utf8')) : undefined);
             bytes = stored?.length ?? 0;
         }
@@ -567,6 +582,11 @@ export class FeedStore {
         this.cache.set(settingsKey(user), loaded, bytes);
 
         return loaded;
+    }
+
+    // Whether a DID is deactivated, which is what a revoked vault is.
+    private async deactivated(did: string): Promise<boolean> {
+        return (await this.keymaster.resolveDID(did)).didDocumentMetadata?.deactivated === true;
     }
 
     // Writes a user's settings. Called inside `serial`.
@@ -856,7 +876,9 @@ export class FeedStore {
     // A revocation that fails fails the request. The feeds already revoked are
     // first removed from the settings, so that a retry starts from what is
     // left. The alias is removed before the settings vault is revoked, and put
-    // back where that revocation fails.
+    // back where that revocation fails. A retry also succeeds from the states
+    // a failed save or a failed call can leave: a feed whose vault is revoked
+    // is skipped, and a settings vault that is revoked counts as none (`load`).
     removeAll(user: string): Promise<'removed' | { published: { did: string; published: string }[] }> {
         return this.serial(user, async () => {
             const loaded = await this.load(user, false);
@@ -867,13 +889,20 @@ export class FeedStore {
 
             const { vault, settings } = loaded;
             const published: { did: string; published: string }[] = [];
+            // The feeds whose vaults are not yet revoked. One that is revoked
+            // was removed by an earlier removal that failed afterwards.
+            const live: string[] = [];
 
             for (const did of settings.feeds) {
-                const found = await this.document(did);
+                const found = await this.document(did).catch(() => undefined);
 
                 if (!found) {
+                    if (await this.deactivated(did)) {
+                        continue;
+                    }
                     throw new Error(`the document of the feed ${did} cannot be read`);
                 }
+                live.push(did);
                 if (found.feed.published !== undefined) {
                     published.push({ did, published: found.feed.published });
                 }
@@ -883,7 +912,7 @@ export class FeedStore {
             }
 
             const revoked = async (did: string) => this.keymaster.revokeDID(did).catch(() => false);
-            let left = settings.feeds;
+            let left = live;
             // Stores the settings with only the feeds that are left. A failure
             // here leaves the stored settings as they were, which still name
             // feeds already revoked, and a retry then fails to read them.
@@ -891,7 +920,7 @@ export class FeedStore {
                 ? Promise.resolve()
                 : this.save(user, vault, { ...settings, feeds: left, current: left.includes(settings.current ?? '') ? settings.current : left[0] }).catch(() => undefined));
 
-            for (const did of settings.feeds) {
+            for (const did of live) {
                 this.cache.delete(feedKey(did));
                 if (!await revoked(did)) {
                     await keepLeft();

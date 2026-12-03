@@ -256,7 +256,9 @@ the same in every browser the user signs in from.
   Otherwise it revokes each feed's vault, then removes the settings alias and
   revokes the settings vault, putting the alias back if that revocation fails.
   It drops the user from its cache and ends every session of theirs. A user who
-  signs in again starts with no settings, as a new user does.
+  signs in again starts with no settings, as a new user does. A removal that
+  fails partway can be tried again: it skips the vaults already revoked and
+  continues with what is left.
 - **Vaults are on `hyperswarm`**, as embedded images are, whatever registry the
   service's identity is on. They are not Memeplex objects, so a change is fast and
   costs nothing to anchor. Their contents are encrypted to the service and to the
