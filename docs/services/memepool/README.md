@@ -74,6 +74,8 @@ through a published feed.
 | `PUT /settings/current` | Makes `{ "feed": "did:cid:…" }`, one of the user's feeds, the current feed |
 | `GET /settings/seen` | The user's seen state, `{ notifications, timeline }`, each `{ seen: [did, time][], cutoff? }` |
 | `POST /settings/seen` | Adds to the seen state. Takes either or both of `notifications` and `timeline`, merges them with what is stored, and returns the result |
+| `GET /settings/preferences` | The user's preferences, a JSON object, or `{}` when they have none |
+| `PUT /settings/preferences` | Merges the keys of a JSON object into the stored preferences and returns the result. A key sent as `null` is removed, and keys the service does not know are kept. `400` for a body that is not an object |
 | `GET /timeline?feed=` | The indexer's timeline for the user and the feed's effective `follows`, or for `author` alone when given, with the feed's effective lists. Through a published feed, the timeline is of its `follows` alone. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
 | `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. A visitor gives `author`. Takes `kind`, `limit` and `offset` |
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
@@ -245,7 +247,9 @@ the same in every browser the user signs in from.
   `settings-` followed by 22 characters of the base64url SHA-256 of the user's
   DID, since an alias is at most 32 characters. It creates the vault the first
   time the user asks for their feeds, with no feeds in it, and creates none for an
-  author on the site's block lists.
+  author on the site's block lists. It also holds the user's `preferences`, a
+  JSON object whose keys the pages choose; the service merges the keys it is
+  sent and keeps those it does not know.
 - **Vaults are on `hyperswarm`**, as embedded images are, whatever registry the
   service's identity is on. They are not Memeplex objects, so a change is fast and
   costs nothing to anchor. Their contents are encrypted to the service and to the
