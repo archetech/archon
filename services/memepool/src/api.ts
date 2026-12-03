@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import express from 'express';
-import { feedRoutes } from './feeds.js';
-import type { FeedOptions } from './feeds.js';
+import { FeedRefusal, feedRoutes } from './feeds.js';
+import type { FeedOptions, FeedPublisher } from './feeds.js';
 import { pageRoutes } from './pages.js';
 import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
@@ -580,9 +580,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // What a publication is shown with is read by anyone, as the publication
     // itself is from the indexer: who its author says they are, their avatar,
-    // and the images its text embeds. Everything else is for a user who has
-    // signed in.
-    const open = (req: Request): boolean => req.method === 'GET' && /^\/(identities|avatars|images)\/[^/]+$/.test(req.path);
+    // and the images its text embeds. So are a published feed and the reads
+    // through one, which answer a visitor only for a published feed.
+    // Everything else is for a user who has signed in.
+    const open = (req: Request): boolean => req.method === 'GET'
+        && (/^\/(identities|avatars|images|published|publications|threads|boosts|tags)\/[^/]+$/.test(req.path) || /^\/(timeline|activity)$/.test(req.path));
 
     router.use((req: Request, res: Response, next: NextFunction) => {
         const token = cookieOf(req);
@@ -695,59 +697,66 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         res.json({ ...said, link: await asking(cookieOf(req) ?? user, registries) });
     });
 
-    // `of` names the object a request changes. A change goes under the grant
-    // the object was published under, which is the only one it counts under.
+    // The grant a user publishes under, or why there is none. A change to an
+    // object (`of`) goes under the grant the object was published under, which
+    // is the only one it counts under. A new object goes under the earliest
+    // grant whose scope allows its kind: under another it would be created
+    // and never attributed.
+    const grantFor = async (user: string, kind: unknown, of?: string): Promise<UsableGrant | FeedRefusal> => {
+        const live = liveGrants(await client.grantsFrom(user), new Date(now())).filter(reachable(await registriesNow()));
+
+        if (live.length === 0) {
+            return new FeedRefusal(403, 'no grant to publish under');
+        }
+        if (of) {
+            const under = await client.grantOf(of);
+
+            return live.find(each => each.did === under)
+                ?? new FeedRefusal(400, 'the grant this object was published under is not one of yours in force');
+        }
+
+        // What is not a kind the rules know, or not a string at all, is
+        // refused as not valid when the object is checked.
+        const known = typeof kind === 'string' && actionFor(kind) !== undefined;
+
+        return (known ? live.find(each => allows(each, kind)) : live[0]) ?? new FeedRefusal(403, `your grant does not allow a ${kind}`);
+    };
+
+    // The status and message to answer a failure to publish with, or
+    // undefined for a failure that is not the request's or the node's refusal.
+    const refusalOf = (error: unknown): FeedRefusal | undefined => {
+        if (error instanceof FeedRefusal) {
+            return error;
+        }
+        if (error instanceof MemeplexClientError) {
+            return new FeedRefusal(error.reason === 'invalid' ? 400 : 502, error.message);
+        }
+        // The node's own refusal of an operation, such as one too large.
+        if (typeof (error as { type?: unknown }).type === 'string') {
+            return new FeedRefusal(502, 'the node did not accept the operation');
+        }
+
+        return undefined;
+    };
+
+    // `of` names the object a request changes.
     const publishing = (act: (req: Signed, grant: UsableGrant) => Promise<unknown>, of?: (req: Request) => string) =>
         async (req: Request, res: Response) => {
-            const live = liveGrants(await client.grantsFrom((req as Signed).user), new Date(now())).filter(reachable(await registriesNow()));
-
-            if (live.length === 0) {
-                res.status(403).json({ error: 'no grant to publish under' });
-                return;
-            }
-
             try {
-                let grant: UsableGrant | undefined;
+                const grant = await grantFor((req as Signed).user, fields(req).kind, of?.(req));
 
-                if (of) {
-                    const under = await client.grantOf(of(req));
-
-                    grant = live.find(each => each.did === under);
-                    if (!grant) {
-                        res.status(400).json({ error: 'the grant this object was published under is not one of yours in force' });
-                        return;
-                    }
+                if (grant instanceof FeedRefusal) {
+                    throw grant;
                 }
-                else {
-                    // A new object goes under the earliest grant whose scope
-                    // allows its kind. Under another it would be created and
-                    // never attributed.
-                    const { kind } = fields(req);
-
-                    // What is not a kind the rules know, or not a string at
-                    // all, is refused as not valid, below.
-                    const known = typeof kind === 'string' && actionFor(kind) !== undefined;
-
-                    grant = known ? live.find(each => allows(each, kind)) : live[0];
-                    if (!grant) {
-                        res.status(403).json({ error: `your grant does not allow a ${kind}` });
-                        return;
-                    }
-                }
-
                 res.json(await act(req as Signed, grant));
             }
             catch (error) {
-                if (error instanceof MemeplexClientError) {
-                    res.status(error.reason === 'invalid' ? 400 : 502).json({ error: error.message });
-                    return;
+                const refusal = refusalOf(error);
+
+                if (!refusal) {
+                    throw error;
                 }
-                // The node's own refusal of an operation, such as one too large.
-                if (typeof (error as { type?: unknown }).type === 'string') {
-                    res.status(502).json({ error: 'the node did not accept the operation' });
-                    return;
-                }
-                throw error;
+                res.status(refusal.status).json({ error: refusal.message });
             }
         };
 
@@ -1238,8 +1247,69 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         return true;
     }, req => String(req.params.did)));
 
+    // Whether an object the service published is still there to change: an
+    // object withdrawn some other way is published again as a new one. A
+    // lookup that fails fails the request, since taking the object for
+    // withdrawn would leave it public with nothing naming it.
+    const standing = async (did: string): Promise<boolean> => !(await keymaster.resolveDID(did)).didDocumentMetadata?.deactivated;
+
+    // Publishes a user's feed as a `feed` object, by the same path as any other
+    // object: under the user's grant, with its document stored on the node,
+    // which pins it, as an article's body is.
+    const publisher: FeedPublisher = {
+        async publish(user, title, document, existing) {
+            try {
+                const edited = existing !== undefined && await standing(existing) ? existing : undefined;
+                const grant = await grantFor(user, 'feed', edited);
+
+                // A new feed goes under a grant whose scope allows a feed. An
+                // edit goes under the grant the object was created under,
+                // whatever its scope says now: a scope limits creations only.
+                if (grant instanceof FeedRefusal) {
+                    throw grant;
+                }
+                if (!content) {
+                    throw new FeedRefusal(501, 'this service stores no content, so it publishes no feed');
+                }
+
+                const bytes = Buffer.byteLength(document, 'utf8');
+
+                await client.check(grant, { kind: 'feed', title, content: { cid: UNSTORED, type: 'application/json', bytes } }, edited);
+
+                const stated = { kind: 'feed', title, content: { cid: await content.add(document), type: 'application/json', bytes } };
+
+                if (edited) {
+                    await client.edit(edited, grant, stated);
+                    return edited;
+                }
+
+                return await client.publish(grant, stated);
+            }
+            catch (error) {
+                throw refusalOf(error) ?? error;
+            }
+        },
+        async withdraw(user, did) {
+            try {
+                if (!await standing(did)) {
+                    return;
+                }
+
+                const grant = await grantFor(user, 'feed', did);
+
+                if (grant instanceof FeedRefusal) {
+                    throw grant;
+                }
+                await client.withdraw(did, grant);
+            }
+            catch (error) {
+                throw refusalOf(error) ?? error;
+            }
+        },
+    };
+
     if (options.feeds) {
-        feedRoutes(router, options.feeds, blocked);
+        feedRoutes(router, { publisher, ...options.feeds }, blocked);
     }
 
     return router;

@@ -15,8 +15,14 @@ import type { IndexerClient } from '@didcid/memeplex/client';
 // state of their notifications and timeline. The service finds a user's
 // settings vault by an alias in its own wallet (`settingsAlias`).
 //
-// A feed may include other feeds of the user's. A read through a feed uses its
-// effective lists: its own and those of every feed it includes, transitively.
+// A feed may include other feeds of the user's, and published feeds. A read
+// through a feed uses its effective lists: its own and those of every feed it
+// includes, transitively.
+//
+// A user can publish one of their feeds as a Memeplex `feed` object (decision
+// 7): its effective lists are written to the node as one JSON document, and the
+// object refers to it. A read can also go through a published feed, by the
+// version of it that the indexer reports as attributed.
 
 // The part of a Keymaster that keeps feeds and settings. The vaults are created
 // as the Keymaster's current identity, which is the service's.
@@ -33,10 +39,43 @@ export interface FeedKeymaster {
 // The indexer's reads that the service makes through a feed.
 export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'thread' | 'boosts' | 'tags'>;
 
+// Where the document of a published feed is read from: the node, which limits
+// how much it reads to its own download limit.
+export interface FeedContent {
+    text(cid: string): Promise<string | null>;
+}
+
+// Why a feed could not be published or withdrawn, with the status to answer.
+export class FeedRefusal extends Error {
+    readonly status: number;
+
+    constructor(status: number, message: string) {
+        super(message);
+        this.name = 'FeedRefusal';
+        this.status = status;
+    }
+}
+
+// What publishes a feed under the user's grant, which is the work of the rest
+// of the service. Each throws FeedRefusal for a request it refuses.
+export interface FeedPublisher {
+    // Stores `document` on the node and publishes it as a `feed` object titled
+    // `title`, or as a new version of `existing` where that object is still
+    // published. Gives the object's DID.
+    publish(user: string, title: string, document: string, existing?: string): Promise<string>;
+    // Withdraws a published feed object.
+    withdraw(user: string, did: string): Promise<void>;
+}
+
 export interface FeedOptions {
     keymaster: FeedKeymaster;
     // Without an indexer, the service keeps feeds but reads through none.
     indexer?: FeedIndexer;
+    // Where a published feed's document is read from. Without it, the service
+    // reads through no published feed.
+    content?: FeedContent;
+    // What publishes a user's feed. Without it, the service publishes none.
+    publisher?: FeedPublisher;
     // The registry the vaults are created on. They are not Memeplex objects,
     // so they go where a change is fast and costs nothing.
     registry?: string;
@@ -54,8 +93,12 @@ export interface FeedDocument {
     hides: string[];
     labellers: string[];
     hideLabels: string[];
-    // Other feeds of the user's whose lists are added to this one's.
+    // Other feeds, the user's own or published ones, whose lists are added to
+    // this one's.
     includes?: string[];
+    // The `feed` object this feed was last published as. Only the service
+    // writes it.
+    published?: string;
     [field: string]: unknown;
 }
 
@@ -106,6 +149,10 @@ const isLabel = (value: unknown): value is string => typeof value === 'string' &
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const NOT_YOURS = { error: 'no feed of yours with that DID' };
+// What a read through a feed answers for a DID that is neither one of the
+// user's feeds nor a published feed it can use. It is the same for both, so
+// that a read does not say whether a DID is someone else's private feed.
+const NO_FEED = { error: 'no feed of yours or published feed with that DID' };
 // What the indexer answers for an object with no attributed publication.
 const NO_PUBLICATION = { error: 'no attributed publication', reason: 'no-publication' };
 
@@ -279,6 +326,124 @@ export interface StoredFeed {
 }
 
 export const versionOf = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('base64url');
+
+// The lists of a published feed's document, or undefined when it is not a
+// valid feed document. Fields this service does not know are ignored, and so
+// is `includes`: a published feed is read as it is, and expands nothing.
+export function publishedLists(text: string): FeedLists | undefined {
+    let doc: unknown;
+
+    try {
+        doc = JSON.parse(text);
+    }
+    catch {
+        return undefined;
+    }
+    if (!isObject(doc)) {
+        return undefined;
+    }
+
+    const { includes: _includes, ...rest } = doc;
+
+    void _includes;
+    if (feedProblem(rest) !== undefined) {
+        return undefined;
+    }
+
+    const valid = rest as unknown as FeedDocument;
+
+    return { follows: valid.follows, hides: valid.hides, labellers: valid.labellers, hideLabels: valid.hideLabels };
+}
+
+// A published feed as the service reads it: the attributed version of its
+// object, by its `versionId`, and the lists in that version's document.
+// `pending` is whether a later version of the object waits to be anchored.
+export interface PublishedFeed {
+    did: string;
+    author: string;
+    title: string;
+    version: string;
+    lists: FeedLists;
+    pending: boolean;
+}
+
+const publishedKey = (did: string) => `published ${did}`;
+
+// Reads published feeds. The indexer is asked for a feed's attributed state
+// each time the feed is used, since its author can edit it through another
+// site, and its document is read again only when the attributed version is
+// new. A feed that is not published, is withdrawn, is blocked by the site, or
+// whose document cannot be read or is not a valid one, is not found.
+export class PublishedFeeds {
+    constructor(
+        private readonly indexer: FeedIndexer | undefined,
+        private readonly content: FeedContent | undefined,
+        private readonly cache: FeedCache,
+        private readonly blocked: (did: string) => boolean,
+    ) { }
+
+    // A published feed, or undefined when there is none to use. Throws when
+    // the indexer does not answer.
+    async read(did: string): Promise<PublishedFeed | undefined> {
+        if (!this.indexer || !this.content || !isDid(did) || this.blocked(did)) {
+            return undefined;
+        }
+
+        const found = await this.indexer.publication(did);
+        const object = found?.memeplex;
+
+        if (!found || found.state !== 'published' || found.current === undefined || object?.kind !== 'feed'
+            || typeof object.author !== 'string' || this.blocked(object.author)) {
+            return undefined;
+        }
+
+        const version = found.versions[found.current]?.opid;
+        const cid = object.content?.cid;
+
+        if (typeof version !== 'string' || typeof cid !== 'string') {
+            return undefined;
+        }
+
+        const held = this.cache.get<{ version: string; lists: FeedLists | null }>(publishedKey(did));
+        let lists = held?.version === version ? held.lists : undefined;
+
+        if (lists === undefined) {
+            let text: string | null;
+
+            // Content that cannot be read now may be readable later, so the
+            // failure is not kept.
+            try {
+                text = await this.content.text(cid);
+            }
+            catch {
+                return undefined;
+            }
+            if (typeof text !== 'string') {
+                return undefined;
+            }
+            lists = publishedLists(text) ?? null;
+            this.cache.set(publishedKey(did), { version, lists }, Buffer.byteLength(text, 'utf8'));
+        }
+        if (!lists) {
+            return undefined;
+        }
+
+        return {
+            did,
+            author: object.author,
+            title: typeof object.title === 'string' ? object.title : '',
+            version,
+            lists,
+            pending: found.versions.slice(found.current + 1).some(each => each.outcome === 'pending'),
+        };
+    }
+
+    // A published feed's lists, or undefined where it cannot be used for any
+    // reason, the indexer not answering included.
+    async lists(did: string): Promise<FeedLists | undefined> {
+        return (await this.read(did).catch(() => undefined))?.lists;
+    }
+}
 
 type Loaded = { vault: string; settings: Settings };
 
@@ -466,7 +631,12 @@ export class FeedStore {
     }
 
     // Creates a feed, which becomes current when the user has no other.
-    create(user: string, doc: FeedDocument): Promise<{ did: string; version: string }> {
+    // A new feed is published nowhere, whatever the document says.
+    create(user: string, sent: FeedDocument): Promise<{ did: string; version: string }> {
+        const { published: _published, ...doc } = sent;
+
+        void _published;
+
         return this.serial(user, async () => {
             const { vault, settings } = await this.load(user, true);
             const did = await this.vault(user, 'feed', doc);
@@ -481,7 +651,9 @@ export class FeedStore {
     // was made from (`from`). Otherwise nothing is written, and the answer is
     // the document as it is now, or null when it cannot be read. 'none' when
     // the user has no such feed.
-    replace(user: string, did: string, doc: FeedDocument, from: string): Promise<'none' | { version: string } | { conflict: StoredFeed | null }> {
+    //
+    // The stored `published` is kept, whatever the new document says.
+    replace(user: string, did: string, sent: FeedDocument, from: string): Promise<'none' | { version: string } | { conflict: StoredFeed | null }> {
         return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
@@ -495,6 +667,11 @@ export class FeedStore {
                 return { conflict: current ?? null };
             }
 
+            const { published: _published, ...rest } = sent;
+            const doc = current.feed.published === undefined ? rest : { ...rest, published: current.feed.published };
+
+            void _published;
+
             const bytes = json(doc);
 
             // Dropped first: a write that fails may still have been stored, so
@@ -506,9 +683,43 @@ export class FeedStore {
         });
     }
 
+    // Records the `feed` object a feed was published as, or with undefined
+    // that it is published no more. Gives the feed as it then is, or 'none'
+    // when the user has no such feed. Throws when its document cannot be read.
+    setPublished(user: string, did: string, published: string | undefined): Promise<StoredFeed | 'none'> {
+        return this.serial(user, async () => {
+            const loaded = await this.load(user, false);
+
+            if (!loaded?.settings.feeds.includes(did)) {
+                return 'none';
+            }
+
+            const current = await this.document(did);
+
+            if (!current) {
+                throw new Error(`the document of the feed ${did} cannot be read`);
+            }
+            if (current.feed.published === published) {
+                return current;
+            }
+
+            const { published: _published, ...rest } = current.feed;
+            const doc: FeedDocument = published === undefined ? rest : { ...rest, published };
+            const bytes = json(doc);
+
+            void _published;
+            this.cache.delete(feedKey(did));
+            accepted(await this.keymaster.addVaultItem(did, 'feed', bytes), 'the feed');
+
+            return { feed: doc, version: versionOf(bytes) };
+        });
+    }
+
     // Deletes a feed: it leaves the user's settings and its vault is revoked.
     // The user's last feed is not deleted.
-    remove(user: string, did: string): Promise<'deleted' | 'none' | 'last'> {
+    // A published feed is not deleted ('published'): its `published` is the
+    // only way to withdraw or edit the published object.
+    remove(user: string, did: string): Promise<'deleted' | 'none' | 'last' | 'published'> {
         return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
@@ -517,6 +728,16 @@ export class FeedStore {
             }
             if (loaded.settings.feeds.length === 1) {
                 return 'last';
+            }
+            // A document that cannot be read may name a published object, so
+            // the feed is not deleted then: the failure fails the request.
+            const current = await this.document(did);
+
+            if (!current) {
+                throw new Error(`the document of the feed ${did} cannot be read`);
+            }
+            if (current.feed.published !== undefined) {
+                return 'published';
             }
 
             const feeds = loaded.settings.feeds.filter(each => each !== did);
@@ -576,12 +797,22 @@ export class FeedStore {
     }
 
     // The effective lists of one of a user's feeds: its own and those of every
-    // feed it includes, transitively, each list the union of theirs. Each feed
-    // is read once, so feeds that include each other are fine. An included
-    // DID that is not one of the user's feeds, or whose document cannot be
-    // read, is left out. Undefined when `did` is not one of the user's feeds
-    // or not a feed at all; throws when its own document cannot be read.
-    async listsOf(user: string, did: string): Promise<FeedLists | undefined> {
+    // feed it includes, transitively, each list the union of theirs. An
+    // included feed is one of the user's own, which may include more, or a
+    // published feed, read by `published`, which includes nothing. Each feed is
+    // read once, so feeds that include each other are fine.
+    //
+    // An included DID that cannot be applied is left out and listed in
+    // `unavailable`: one of the user's feeds whose document cannot be read, or
+    // a DID that is not a published feed that `published` can read, which is
+    // what someone else's private feed is. Undefined when `did` is not one of
+    // the user's feeds or not a feed at all; throws when its own document
+    // cannot be read.
+    async listsOf(
+        user: string,
+        did: string,
+        published: (did: string) => Promise<FeedLists | undefined> = async () => undefined,
+    ): Promise<{ lists: FeedLists; unavailable: string[] } | undefined> {
         const held = this.cache.get<Loaded>(settingsKey(user));
         const settings = held ? held.settings : (await this.serial(user, () => this.load(user, false)))?.settings;
 
@@ -598,29 +829,68 @@ export class FeedStore {
 
         const lists = { follows: new Set<string>(), hides: new Set<string>(), labellers: new Set<string>(), hideLabels: new Set<string>() };
         const visited = new Set([did]);
-        const waiting = [root];
+        const unavailable: string[] = [];
+        // Each feed read, by its lists and what it includes. A published feed includes nothing.
+        const waiting: (FeedLists & { includes?: string[] })[] = [root];
 
         for (let doc = waiting.shift(); doc; doc = waiting.shift()) {
             for (const list of LISTS) {
                 doc[list].forEach(each => lists[list].add(each));
             }
             for (const included of doc.includes ?? []) {
-                if (visited.has(included) || !settings.feeds.includes(included)) {
+                if (visited.has(included)) {
                     continue;
                 }
                 visited.add(included);
 
-                const found = await read(included).catch(() => undefined);
+                if (settings.feeds.includes(included)) {
+                    const found = await read(included).catch(() => undefined);
+
+                    if (found) {
+                        waiting.push(found);
+                    }
+                    else {
+                        unavailable.push(included);
+                    }
+                    continue;
+                }
+
+                const found = await published(included);
 
                 if (found) {
                     waiting.push(found);
                 }
+                else {
+                    unavailable.push(included);
+                }
             }
         }
 
-        return { follows: [...lists.follows], hides: [...lists.hides], labellers: [...lists.labellers], hideLabels: [...lists.hideLabels] };
+        return {
+            lists: { follows: [...lists.follows], hides: [...lists.hides], labellers: [...lists.labellers], hideLabels: [...lists.hideLabels] },
+            unavailable,
+        };
     }
 }
+
+// The four lists in a request, or undefined when any is missing or not a list of strings.
+function listsIn(sent: unknown): FeedLists | undefined {
+    if (!isObject(sent)) {
+        return undefined;
+    }
+
+    const valid = LISTS.every(list => Array.isArray(sent[list]) && (sent[list] as unknown[]).every(each => typeof each === 'string'));
+
+    return valid ? sent as unknown as FeedLists : undefined;
+}
+
+// Whether two lists hold the same entries, in whatever order.
+const sameEntries = (one: string[], other: string[]): boolean => {
+    const first = new Set(one);
+    const second = new Set(other);
+
+    return first.size === second.size && [...first].every(each => second.has(each));
+};
 
 type Signed = Request & { user: string };
 
@@ -645,10 +915,19 @@ const strings = (value: unknown): string[] | undefined => {
 // Adds the routes of a user's feeds and settings, and the reads through a
 // feed, to a router that has already signed the user in and refuses every
 // request but a GET from an author on the site's block lists (`blocked`).
+//
+// The reads through a feed and `GET /published/:did` are also reached by a
+// visitor, who has no session: they can read through a published feed only.
 export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: string) => boolean = () => false): void {
-    const { indexer } = options;
-    const store = new FeedStore(options.keymaster, options.registry, options.cache);
+    const { indexer, publisher } = options;
+    const cache = options.cache ?? new FeedCache();
+    const store = new FeedStore(options.keymaster, options.registry, cache);
+    const published = new PublishedFeeds(indexer, options.content, cache, blocked);
+    const publishedLists = (did: string) => published.lists(did);
     const body = express.json({ limit: FEED_REQUEST_LIMIT });
+    // The user's feeds that are being published or withdrawn, so that two
+    // requests at once do not create two objects for one feed.
+    const publishing = new Set<string>();
 
     // A route whose failures to reach the node answer 502.
     const guarded = (handler: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
@@ -677,15 +956,177 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
         res.json(await store.list(userOf(req), !blocked(userOf(req))));
     }));
 
+    // One of the user's feeds, with the DIDs in its `includes`, transitively,
+    // that are left out of its effective lists (`unavailable`).
     router.get('/feeds/:did', guarded(async (req, res) => {
-        const found = await store.read(userOf(req), String(req.params.did));
+        const did = String(req.params.did);
+        const found = await store.read(userOf(req), did);
 
         if (found === 'none') {
             res.status(404).json(NOT_YOURS);
             return;
         }
-        res.json(found);
+
+        const effective = await store.listsOf(userOf(req), did, publishedLists);
+
+        res.json({ ...found, unavailable: effective?.unavailable ?? [] });
     }));
+
+    // Publishes one of the user's feeds: its effective lists, written out as
+    // they are now, become a feed document on the node, and a `feed` object
+    // refers to it. A feed published before is published again as a new
+    // version of the same object. The answer is the object's DID with the
+    // user's feed as it then is, which names the object as `published`.
+    //
+    // The body is the four lists the user was shown and confirmed. The feed is
+    // published only when its effective lists have the same entries; otherwise
+    // the answer is 409 with the lists as they are now, for the user to review.
+    router.post('/feeds/:did/publish', body, guarded(async (req, res) => {
+        const user = userOf(req);
+        const did = String(req.params.did);
+        const confirmed = listsIn(req.body);
+
+        if (!publisher) {
+            res.status(501).json({ error: 'this service publishes no feeds' });
+            return;
+        }
+        if (!confirmed) {
+            res.status(400).json({ error: 'send the lists you confirmed as `follows`, `hides`, `labellers` and `hideLabels`, each a list of strings' });
+            return;
+        }
+        if (publishing.has(did)) {
+            res.status(409).json({ error: 'this feed is already being published or withdrawn' });
+            return;
+        }
+        publishing.add(did);
+        try {
+            const found = await store.read(user, did);
+
+            if (found === 'none') {
+                res.status(404).json(NOT_YOURS);
+                return;
+            }
+
+            const effective = await store.listsOf(user, did, publishedLists);
+
+            if (!effective) {
+                res.status(404).json(NOT_YOURS);
+                return;
+            }
+
+            if (!LISTS.every(list => sameEntries(effective.lists[list], confirmed[list]))) {
+                res.status(409).json({ error: 'the feed has changed since you reviewed it', ...effective.lists });
+                return;
+            }
+
+            const { title } = found.feed;
+            const document = JSON.stringify({ feed: 1, title, ...effective.lists });
+            const before = isDid(found.feed.published) ? found.feed.published : undefined;
+            const object = await publisher.publish(user, title, document, before);
+            let saved: StoredFeed | 'none';
+
+            try {
+                saved = await store.setPublished(user, did, object);
+            }
+            catch (error) {
+                // A new object that the feed does not name could never be
+                // withdrawn or edited, so it is withdrawn now, as far as it can be.
+                if (object !== before) {
+                    await publisher.withdraw(user, object).catch(() => undefined);
+                }
+                throw error;
+            }
+
+            if (saved === 'none') {
+                // The feed was deleted meanwhile, and nothing names the object.
+                if (object !== before) {
+                    await publisher.withdraw(user, object).catch(() => undefined);
+                }
+                res.status(404).json(NOT_YOURS);
+                return;
+            }
+            res.json({ did: object, ...saved });
+        }
+        catch (error) {
+            if (!(error instanceof FeedRefusal)) {
+                throw error;
+            }
+            res.status(error.status).json({ error: error.message });
+        }
+        finally {
+            publishing.delete(did);
+        }
+    }));
+
+    // Withdraws the published feed of one of the user's feeds, which is then
+    // published no more. The answer is the user's feed as it then is.
+    router.delete('/feeds/:did/publish', guarded(async (req, res) => {
+        const user = userOf(req);
+        const did = String(req.params.did);
+
+        if (!publisher) {
+            res.status(501).json({ error: 'this service publishes no feeds' });
+            return;
+        }
+        if (publishing.has(did)) {
+            res.status(409).json({ error: 'this feed is already being published or withdrawn' });
+            return;
+        }
+        publishing.add(did);
+        try {
+            const found = await store.read(user, did);
+
+            if (found === 'none') {
+                res.status(404).json(NOT_YOURS);
+                return;
+            }
+            if (!isDid(found.feed.published)) {
+                res.status(404).json({ error: 'this feed is not published' });
+                return;
+            }
+            await publisher.withdraw(user, found.feed.published);
+
+            const saved = await store.setPublished(user, did, undefined);
+
+            if (saved === 'none') {
+                res.status(404).json(NOT_YOURS);
+                return;
+            }
+            res.json(saved);
+        }
+        catch (error) {
+            if (!(error instanceof FeedRefusal)) {
+                throw error;
+            }
+            res.status(error.status).json({ error: error.message });
+        }
+        finally {
+            publishing.delete(did);
+        }
+    }));
+
+    // What the pages show of a published feed: its title, author and lists, as
+    // its attributed version has them. Its author is also told whether a later
+    // version waits to be anchored. Open to a visitor.
+    router.get('/published/:did', async (req, res) => {
+        let found: PublishedFeed | undefined;
+
+        try {
+            found = await published.read(String(req.params.did));
+        }
+        catch {
+            res.status(502).json({ error: 'the indexer did not answer' });
+            return;
+        }
+        if (!found) {
+            res.status(404).json(NO_FEED);
+            return;
+        }
+
+        const { pending, lists, ...shown } = found;
+
+        res.json({ ...shown, ...lists, ...(userOf(req) === found.author ? { pending } : {}) });
+    });
 
     router.post('/feeds', body, guarded(async (req, res) => {
         const doc = documentIn(req.body, res);
@@ -742,6 +1183,10 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
             res.status(409).json({ error: 'the last feed cannot be deleted' });
             return;
         }
+        if (outcome === 'published') {
+            res.status(409).json({ error: 'withdraw the published feed before deleting this feed' });
+            return;
+        }
         res.json(true);
     }));
 
@@ -780,9 +1225,11 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
         res.json(await store.addSeen(userOf(req), added));
     }));
 
-    // A read through one of the user's feeds, named by `feed`: the indexer is
-    // asked with the feed's effective lists, and its answer is passed on as it is.
-    const through = (read: (feed: FeedLists, req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
+    // A read through a feed named by `feed`: one of the user's feeds, or a
+    // published feed. The indexer is asked with the feed's effective lists,
+    // and its answer is passed on as it is. `own` is whether the feed is one
+    // of the user's.
+    const through = (read: (feed: FeedLists, req: Request, res: Response, own: boolean) => Promise<unknown>) => async (req: Request, res: Response) => {
         if (!indexer) {
             res.status(501).json({ error: 'this service reads through no indexer' });
             return;
@@ -791,26 +1238,31 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
         const named = req.query.feed;
 
         if (!isDid(named)) {
-            res.status(400).json({ error: 'name one of your feeds with `feed`' });
+            res.status(400).json({ error: 'name one of your feeds, or a published feed, with `feed`' });
             return;
         }
 
         let feed: FeedLists | undefined;
+        let own = false;
 
         try {
-            feed = await store.listsOf(userOf(req), named);
+            const user = userOf(req);
+            const effective = user ? await store.listsOf(user, named, publishedLists) : undefined;
+
+            own = effective !== undefined;
+            feed = effective?.lists ?? (await published.read(named))?.lists;
         }
         catch {
             res.status(502).json({ error: 'the node did not answer' });
             return;
         }
         if (!feed) {
-            res.status(404).json(NOT_YOURS);
+            res.status(404).json(NO_FEED);
             return;
         }
 
         try {
-            const answer = await read(feed, req, res);
+            const answer = await read(feed, req, res, own);
 
             if (!res.headersSent) {
                 res.json(answer);
@@ -841,10 +1293,10 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
         return { ...(limit === undefined ? {} : { limit }), ...(offset === undefined ? {} : { offset }), ...(kinds.length ? { kinds } : {}) };
     };
 
-    // The feed's follows, with the user first: a user's timeline holds their
-    // own posts. With `author`, that one author's publications, as on an
-    // author's page.
-    router.get('/timeline', through(async (feed, req, res) => {
+    // The feed's follows, with the user first when the feed is theirs: a
+    // user's timeline holds their own posts. With `author`, that one author's
+    // publications, as on an author's page.
+    router.get('/timeline', through(async (feed, req, res, own) => {
         const page = paging(req, res);
         const { titled, author } = req.query;
 
@@ -860,12 +1312,18 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
             return undefined;
         }
 
-        const authors = author !== undefined ? [author] : [...new Set([userOf(req), ...feed.follows])];
+        const authors = author !== undefined ? [author] : [...new Set([...(own ? [userOf(req)] : []), ...feed.follows])];
+
+        // A published feed may follow nobody, and the indexer reads a timeline of someone.
+        if (authors.length === 0) {
+            return { total: 0, publications: [] };
+        }
 
         return indexer!.timeline(authors, { ...page, ...(titled === undefined ? {} : { titled: titled === 'true' }), ...lists(feed) });
     }));
 
-    // What others did to an author's objects: the user's, unless `author` names another.
+    // What others did to an author's objects: the user's, unless `author`
+    // names another. A visitor names one.
     router.get('/activity', through(async (feed, req, res) => {
         const page = paging(req, res);
         const { author } = req.query;
@@ -873,7 +1331,7 @@ export function feedRoutes(router: Router, options: FeedOptions, blocked: (did: 
         if (!page) {
             return undefined;
         }
-        if (author !== undefined && !isDid(author)) {
+        if ((author !== undefined || !userOf(req)) && !isDid(author)) {
             res.status(400).json({ error: 'expected one author parameter' });
             return undefined;
         }

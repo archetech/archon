@@ -3,7 +3,7 @@ import { join } from 'path';
 import express from 'express';
 import type { Request, Response } from 'express';
 
-// The pages at the address of one publication or one author.
+// The pages at the address of one publication, one published feed or one author.
 //
 // A link given to someone is read first by whatever shows it: a chat, a feed,
 // a search engine. Those ask for the address and read what the page says of
@@ -207,6 +207,26 @@ async function publicationAt(did: string, site: string, previews: Previews): Pro
     };
 }
 
+// What the address of a published feed says of it: its title and its author.
+async function feedAt(did: string, site: string, previews: Previews, blocked: (did: string) => boolean): Promise<Described | undefined> {
+    const shown = await previews.publication(did);
+    const object = shown?.memeplex;
+    const author = text(object?.author);
+
+    if (shown?.state !== 'published' || object?.kind !== 'feed' || blocked(did) || !author || blocked(author)) {
+        return undefined;
+    }
+
+    const title = wordsOf(text(object.title));
+    const name = wordsOf(await previews.name?.(author).catch(() => undefined) ?? '');
+
+    return {
+        title: `${title ? short(title, TITLE) : 'A feed'} on ${site}`,
+        line: `A feed by ${name ? short(name, 60) : 'an author'} on ${site}: who it follows, who it blocks, and whose labels it uses.`,
+        kind: 'website',
+    };
+}
+
 async function authorAt(did: string, site: string, previews: Previews, blocked: boolean): Promise<Described> {
     // A listed author's page is written as for an author whose name cannot be read.
     const name = blocked ? '' : wordsOf(await previews.name?.(did).catch(() => undefined) ?? '');
@@ -313,13 +333,14 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
         await page(res, '../', headOf({ title: 'Feed', line: FEED, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
+    router.get('/f/:did', serve('../', (did, known) => feedAt(did, site, known, blocked)));
     // The list of a publication's boosts is described as the publication is.
     router.get('/p/:did/boosts', serve('../../', (did, known) => publicationAt(did, site, known)));
     // The thread of a publication opened at one of its replies. The link is about the reply, so the head describes the reply.
     router.get('/p/:root/r/:did', serve('../../../', (did, known) => publicationAt(did, site, known), 'root'));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known, blocked(did))));
-    // An author's articles, papers and replies are each listed at an address of their own.
-    router.get(['/a/:did/articles', '/a/:did/papers', '/a/:did/replies'], serve('../../', (did, known) => authorAt(did, site, known, blocked(did))));
+    // An author's articles, papers, replies and published feeds are each listed at an address of their own.
+    router.get(['/a/:did/articles', '/a/:did/papers', '/a/:did/replies', '/a/:did/feeds'], serve('../../', (did, known) => authorAt(did, site, known, blocked(did))));
 
     return router;
 }

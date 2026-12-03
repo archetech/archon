@@ -27,16 +27,22 @@ revoking the grant in the wallet.
 The service also serves Memepool's pages, as files, beside its API. It keeps each
 user's private feeds and settings in vaults it owns, and reads through a feed by
 asking the [indexer](../memeplex-indexer/README.md) with the feed's lists (see
-[Feeds and settings](#feeds-and-settings)). A signed-in user's pages read
+[Feeds and settings](#feeds-and-settings)). A user can publish a feed as a
+Memeplex `feed` object, and anyone can read through a published feed (see
+[Published feeds](#published-feeds)). A signed-in user's pages read
 timelines, threads, activity and publications through their current feed; a
-visitor's pages read the indexer directly.
+visitor's pages read the indexer directly, or the service through a published
+feed.
 
 The rules are in [the Memeplex plan](../../plans/memeplex-1436.md) and its
 [reference](../../plans/memeplex-reference-1436.md).
 
 ## API
 
-All routes are under `/api/v1`. Those after the sign-in routes need a session.
+All routes are under `/api/v1`. Those after the sign-in routes need a session,
+except `GET /identities/:did`, `GET /avatars/:did`, `GET /images/:did`,
+`GET /published/:did`, and the reads with `feed=`, which a visitor can make
+through a published feed.
 
 | Route | Answer |
 |---|---|
@@ -58,15 +64,18 @@ All routes are under `/api/v1`. Those after the sign-in routes need a session.
 | `GET /images/:did?versionId=` | An image asset at a version, as the image it is, for text that embeds it; 404 for anything else |
 | `GET /avatars/:did` | An identity's avatar, as the image it is, or 404 when it has none the service serves |
 | `GET /feeds` | The user's feeds, as `{ feeds: [{ did, title, version }], current }`: each feed's title and version, without its document (both `null` if the document cannot be read), and `current`, the DID of the current feed or `null`. Creates the user's settings vault on first use |
-| `GET /feeds/:did` | One of the user's feeds, as `{ feed, version }`. `404` when the DID is not one of the user's feeds, and `502` when its document cannot be read |
+| `GET /feeds/:did` | One of the user's feeds, as `{ feed, version, unavailable }`, where `unavailable` lists the DIDs in its `includes`, transitively, that were left out of its effective lists. `404` when the DID is not one of the user's feeds, and `502` when its document cannot be read |
+| `POST /feeds/:did/publish` | Publishes one of the user's feeds, or publishes it again, as a `feed` object under the user's grant. The body is `{ follows, hides, labellers, hideLabels }`, the lists the user reviewed and confirmed; `400` without all four. The feed is published only when its effective lists have the same entries, in any order; otherwise nothing is published and the answer is `409` with `{ error: 'the feed has changed since you reviewed it', follows, hides, labellers, hideLabels }`, the lists as they are now. Returns `{ did, feed, version }`: the DID of the `feed` object, and the user's feed as it then is, with that DID as `published`. `403` when the user has no grant in force that allows a feed, `404` for a DID that is not one of the user's feeds, `409` while the same feed is being published or withdrawn |
+| `DELETE /feeds/:did/publish` | Withdraws the published feed of one of the user's feeds. Returns `{ feed, version }`, the user's feed without `published`. `404` when the feed is not published |
+| `GET /published/:did` | A published feed, as `{ did, author, title, version, follows, hides, labellers, hideLabels }` from its attributed version, with `pending`, whether a later version waits to be anchored, for its author only. `404` for anything that is not a published feed the service can read through. Open to a visitor |
 | `POST /feeds` | Creates a feed from a feed document, sent as the body, and returns `{ did, version }`. A user's first feed becomes current |
 | `PUT /feeds/:did` | Replaces one of the user's feeds. The body is `{ version, feed }`: the version the new document was made from and the document. Returns `{ version }`, the new version. `409` with `{ error, feed, version }`, the feed as it is now, when the feed is no longer at that version, and nothing is changed; `400` without a `version` |
-| `DELETE /feeds/:did` | Deletes one of the user's feeds and revokes its vault. `409` for the user's last feed. When the current feed is deleted, the first remaining feed becomes current |
+| `DELETE /feeds/:did` | Deletes one of the user's feeds and revokes its vault. `409` for the user's last feed, and `409` with `{ error: 'withdraw the published feed before deleting this feed' }` for a feed that is published, since its `published` is the only way to withdraw or edit the published object. `502` when the feed's document cannot be read, since it may be published, and nothing is deleted. When the current feed is deleted, the first remaining feed becomes current |
 | `PUT /settings/current` | Makes `{ "feed": "did:cid:…" }`, one of the user's feeds, the current feed |
 | `GET /settings/seen` | The user's seen state, `{ notifications, timeline }`, each `{ seen: [did, time][], cutoff? }` |
 | `POST /settings/seen` | Adds to the seen state. Takes either or both of `notifications` and `timeline`, merges them with what is stored, and returns the result |
-| `GET /timeline?feed=` | The indexer's timeline for the user and the feed's effective `follows`, or for `author` alone when given, with the feed's effective lists. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
-| `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. Takes `kind`, `limit` and `offset` |
+| `GET /timeline?feed=` | The indexer's timeline for the user and the feed's effective `follows`, or for `author` alone when given, with the feed's effective lists. Through a published feed, the timeline is of its `follows` alone. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
+| `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. A visitor gives `author`. Takes `kind`, `limit` and `offset` |
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
 | `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
 | `GET /boosts/:did?feed=`, `GET /tags/:did?feed=` | The indexer's boosts and tags, leaving out the feed's `hides` |
@@ -214,15 +223,18 @@ the same in every browser the user signs in from.
   `hideLabels` a list of non-empty strings. `includes`, when present, is a list
   of DIDs of other feeds. The lists have no size limit, and every other field is
   stored and returned unchanged.
-- **A feed can include other feeds** of the same user, listed in `includes`. A
-  read through a feed uses its effective lists: each of `follows`, `hides`,
-  `labellers` and `hideLabels` is the union of the feed's own list and those of
-  every feed it includes, transitively. Each feed is read once, so two feeds
-  can include each other. An included DID that is not one of the user's feeds,
-  or whose document cannot be read, is left out, and so is a feed the user has
-  deleted; deleting a feed leaves the `includes` that name it in place. An
-  author who is both followed and hidden is hidden, because the indexer leaves
-  out hidden authors even from `authors`.
+- **A feed can include other feeds**, listed in `includes`: the user's own
+  feeds and published feeds. A read through a feed uses its effective lists:
+  each of `follows`, `hides`, `labellers` and `hideLabels` is the union of the
+  feed's own list and those of every feed it includes, transitively. A
+  published feed includes nothing further. Each feed is read once, so two feeds
+  can include each other. An included DID that cannot be applied is left out,
+  and `GET /feeds/:did` lists it in `unavailable`: one of the user's feeds whose
+  document cannot be read, or a DID that is not a published feed the service can
+  read through, which is what a feed the user has deleted and someone else's
+  private feed are. Deleting a feed leaves the `includes` that name it in place.
+  An author who is both followed and hidden is hidden, because the indexer
+  leaves out hidden authors even from `authors`.
 - **Each user has one settings vault**, with the item `settings`: the DIDs of
   their feeds, the current feed, and the seen state for notifications and for the
   timeline, each in the form the pages keep (`{ seen: [did, time][], cutoff? }`,
@@ -238,12 +250,12 @@ the same in every browser the user signs in from.
 - **A user's writes are made one at a time**, and seen state is merged with what
   is stored rather than replacing it, so two browsers do not undo each other.
   The pages are expected to send seen state in batches, not on every page view.
-- **A read through a feed** names the feed with `feed=<DID>`. The service checks
-  that the DID is one of the signed-in user's feeds, asks the indexer by POST
-  with the feed's effective `follows` (as `authors`, after the user's own DID),
-  `hides`, `labellers` and `hideLabels`, and returns the indexer's status and body
-  unchanged. A DID that is not one of the user's feeds gets `404` whether or not
-  it is someone else's feed.
+- **A read through a feed** names the feed with `feed=<DID>`: one of the
+  signed-in user's feeds, or a published feed. The service asks the indexer by
+  POST with the feed's effective `follows` (as `authors`, after the user's own
+  DID when the feed is theirs), `hides`, `labellers` and `hideLabels`, and
+  returns the indexer's status and body unchanged. Any other DID gets the same
+  `404`, whether or not it is someone else's private feed.
 - **Every feed has a version**: the SHA-256 of its stored document, in
   base64url. `GET /feeds`, `GET /feeds/:did`, `POST /feeds` and `PUT /feeds/:did` give it, and a
   `PUT` must name the version it was made from. A `PUT` from any other version
@@ -259,7 +271,58 @@ the same in every browser the user signs in from.
   time, so a listing holds at most one document in memory; a page reads a
   document with `GET /feeds/:did`.
 
-Publishing a feed, and including a published feed, are not built yet.
+## Published feeds
+
+A user publishes one of their feeds so that anyone can read through it
+(decision 7 of [the plan](../../plans/memepool-feeds.md)).
+
+- **Publishing writes out the effective lists the user confirmed.**
+  `POST /feeds/:did/publish` takes the lists the user was shown, works out the
+  feed's effective lists as they are at that moment, and refuses with `409` and
+  those lists when they differ, since the page and the service work them out
+  separately. Otherwise it writes the
+  document `{ "feed": 1, title, follows, hides, labellers, hideLabels }`, with no
+  `includes`, to the node as `application/json` content, which the node pins,
+  and publishes a `feed` object `{ kind: "feed", title, content: { cid, type,
+  bytes } }` under the user's grant on the grant's registry, as any other
+  object. A published feed does not change when a feed it was built from
+  changes; its author publishes it again to take the change in.
+- **Publishing again edits the same object.** The user's feed keeps the
+  object's DID in its document as `published`. Only the service writes it: a
+  `PUT /feeds/:did` keeps the stored value whatever it sends, and a new feed
+  starts without one. Publishing again stores a new document and makes a new
+  version of the object, which is pending until it is anchored. Where the
+  object was withdrawn some other way, publishing creates a new object. A
+  failure to look the object up fails the request (`502`), for publishing
+  again and for withdrawing alike: it is never taken for a withdrawal.
+- **Withdrawing** with `DELETE /feeds/:did/publish` withdraws the object, as
+  `DELETE /objects/:did` does, and removes `published` from the user's feed.
+  A published feed cannot be deleted until it is withdrawn.
+- **No published object is left unnamed.** When publishing creates a new object
+  and the user's feed then cannot be made to name it, the service withdraws the
+  object, as far as it can, before failing the request.
+- **A new published feed needs a grant that allows a feed.** A grant that
+  lists `actions` without `memeplex:feed` gets `403` for a first publish. A
+  scope limits creations only, so publishing again edits the object under the
+  grant it was created under, whatever that grant's scope says now, while the
+  grant is in force. The generic `POST /objects` still refuses a `feed`
+  object, since it refers to content the service did not store.
+- **A read through a published feed** uses its attributed version, as the
+  indexer reports it, never the latest version on the node: an edit that is
+  pending or never attributed is not used. The service asks the indexer for the
+  feed's attributed state each time the feed is used, and reads the document
+  from the node only when the attributed version is new; the lists are kept in
+  the same memory cache as feed documents. The node limits how much of the
+  document it reads, by its own download limit. A document is checked with the
+  feed document rules; `includes` and any field the service does not know are
+  ignored.
+- **What cannot be read through** gets the same `404` as a DID that is no feed:
+  an object that is not a `feed`, is not published or is withdrawn, whose
+  document cannot be read or is not a valid feed document, or whose DID or
+  author is on the site's block lists.
+- **A visitor can read through a published feed.** The reads with `feed=` and
+  `GET /published/:did` need no session for a published feed; a private feed
+  still needs its owner's session.
 
 ## Sessions
 
@@ -338,7 +401,10 @@ For a DID on any list, the service:
   the post's author, so an image is blocked by listing the image's own DID.
   `GET /avatars/:did` also answers 404 when the image the identity names is listed;
 - writes the head of an author's page (`a/<DID>` and the pages under it) without
-  the author's name or avatar.
+  the author's name or avatar;
+- answers 404 from `GET /published/:did` and from every read through a published
+  feed whose DID or author is listed, and gives its page (`f/<DID>`) no link
+  preview.
 
 A blocked publication's page gets no link preview, since the preview comes from
 the indexer, which applies the same lists.
@@ -385,7 +451,7 @@ on the host's loopback address unless `ARCHON_MEMEPOOL_HOST_BIND` says otherwise
 | `ARCHON_MEMEPOOL_FEATURED` | none | The authors whose posts the landing page shows, as DIDs separated by commas, such as `did:cid:…,did:cid:…`: the site's front page, which is its operator's choice. The service names them in the head of every page it serves, and the pages show those authors' posts, articles and papers to a visitor at the landing address, read from the indexer as any timeline is. At most 1000, which is what the indexer's timeline takes: the service does not start with more, with an entry that is no DID, or with one DID twice. Without it, the landing page shows no publications |
 | `ARCHON_MEMEPOOL_LABELLERS` | none | The site's default labellers, as DIDs separated by commas. The service names them in the head of every page it serves, and the pages apply them along with each user's own changes. See [Labels](#labels). At most 1000, which is what the indexer takes: the service does not start with more, with an entry that is no DID, or with one DID twice |
 | `ARCHON_MEMEPLEX_BLOCKLISTS` | none | Block lists the site applies, as group DIDs separated by commas. See [Block lists](#block-lists). The indexer reads the same setting |
-| `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set |
+| `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication, a published feed (`f/<DID>`: its title and author) or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set |
 | `ARCHON_MEMEPOOL_PAGES_DIR` | `public` | The built [pages](../../../apps/memepool/README.md), which the service serves beside its API. The image carries them. Empty serves none |
 | `ARCHON_MEMEPOOL_NAME` | `memepool` | The name of the service's identity, and the name it gives in a grant request |
 | `ARCHON_MEMEPOOL_REGISTRY` | `hyperswarm` | The registry the service's own identity is created on. Not `local`: the service does not start with that setting, or with a wallet whose identity is on `local`, since such an identity can publish only on `local` |

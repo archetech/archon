@@ -67,9 +67,32 @@ export interface FeedDocument {
     hides: string[];
     labellers: string[];
     hideLabels: string[];
-    // Other feeds of the user's whose lists are added to this one's.
+    // Other feeds, the user's own or published ones, whose lists are added
+    // to this one's.
     includes?: string[];
+    // The `feed` object this feed was last published as, which only the
+    // service writes.
+    published?: string;
     [field: string]: unknown;
+}
+
+// The four lists of a feed.
+export interface FeedLists {
+    follows: string[];
+    hides: string[];
+    labellers: string[];
+    hideLabels: string[];
+}
+
+// A published feed as the service reads it: the attributed version of its
+// object (`version`), its title and author, and the lists in its document.
+// For its author, `pending` says whether a later version waits to be anchored.
+export interface PublishedFeed extends FeedLists {
+    did: string;
+    author: string;
+    title: string;
+    version: string;
+    pending?: boolean;
 }
 
 // One of the user's feeds as the service lists it: its title, and the version
@@ -88,10 +111,13 @@ export interface FeedList {
     current: string | null;
 }
 
-// One feed's document and its version.
+// One feed's document and its version. Where the service gives it,
+// `unavailable` lists the DIDs in its `includes`, transitively, that it could
+// not apply.
 export interface FeedAt {
     feed: FeedDocument;
     version: string;
+    unavailable?: string[];
 }
 
 // The service refused a write of a feed because the feed changed since the
@@ -99,6 +125,14 @@ export interface FeedAt {
 export class FeedConflict extends Error {
     constructor(readonly feed: FeedDocument, readonly version: string) {
         super('the feed was changed elsewhere');
+    }
+}
+
+// The service refused to publish a feed because its effective lists are no
+// longer those the user confirmed. It carries the lists as they are now.
+export class FeedChanged extends Error {
+    constructor(readonly lists: FeedLists) {
+        super('the feed has changed since you reviewed it');
     }
 }
 
@@ -211,6 +245,18 @@ export interface Api {
     deleteFeed(did: string): Promise<void>;
     // Makes one of the user's feeds current.
     chooseFeed(did: string): Promise<void>;
+    // Publishes one of the user's feeds, or publishes it again, with the lists
+    // the user confirmed, and gives the DID of the published feed with the
+    // user's feed as it then is. Throws FeedChanged where the feed's lists are
+    // no longer those.
+    publishFeed(did: string, lists: FeedLists): Promise<FeedAt & { did: string }>;
+    // Withdraws the published feed of one of the user's feeds, and gives the
+    // user's feed as it then is.
+    withdrawFeed(did: string): Promise<FeedAt>;
+    // A published feed, or nothing where there is none to read through.
+    published(did: string): Promise<PublishedFeed | undefined>;
+    // One page of the feeds an author has published, newest first.
+    feedsBy(author: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
     // The user's seen state as the service keeps it.
     seen(): Promise<SeenState>;
     // Adds to the user's seen state at the service and gives the state as it
@@ -501,6 +547,36 @@ export function createApi(
         },
         async chooseFeed(did) {
             await json(await post('/settings/current', { feed: did }, 'PUT'));
+        },
+        async publishFeed(did, lists) {
+            const response = await post(`/feeds/${encodeURIComponent(did)}/publish`, lists);
+
+            if (response.status === 409) {
+                const current = await response.json().catch(() => undefined) as Partial<FeedLists> & { error?: string } | undefined;
+                const all = ['follows', 'hides', 'labellers', 'hideLabels'] as const;
+
+                if (current && all.every(list => Array.isArray(current[list]))) {
+                    throw new FeedChanged({ follows: current.follows!, hides: current.hides!, labellers: current.labellers!, hideLabels: current.hideLabels! });
+                }
+                throw new ApiError(409, current?.error ?? 'the service answered 409');
+            }
+
+            return json(response);
+        },
+        withdrawFeed: async did => json(await post(`/feeds/${encodeURIComponent(did)}/publish`, undefined, 'DELETE')),
+        async published(did) {
+            const response = await call(bases.memepool, `/published/${encodeURIComponent(did)}`);
+
+            return response.status === 404 ? undefined : json(response);
+        },
+        async feedsBy(author, offset = 0) {
+            const query = new URLSearchParams([['author', author]]);
+
+            if (offset > 0) {
+                query.set('offset', String(offset));
+            }
+
+            return json(await call(bases.memeplex, `/feeds?${query}`));
         },
         seen: async () => json(await call(bases.memepool, '/settings/seen')),
         addSeen: async (added, leaving) => json(await call(bases.memepool, '/settings/seen', {

@@ -234,9 +234,14 @@ export async function startMemepool(
         // images are assets there, whatever registry the service's identity is
         // on. A read through a feed is a POST, so that the lists are not bound
         // by the length of a URL.
+        //
+        // A published feed's document is named by a stranger, so it is read
+        // with no limit of the service's own: the node reads no more than its
+        // download limit.
         feeds: {
             keymaster,
             registry: 'hyperswarm',
+            content: { text: cid => gatekeeper.getText(cid) },
             indexer: settings.indexerURL
                 ? new IndexerClient(settings.indexerURL, (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(FEED_READ_WAIT) }), { post: true })
                 : undefined,

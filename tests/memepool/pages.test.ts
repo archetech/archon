@@ -15,6 +15,7 @@ const POST = 'did:cid:bagaaierapost';
 const ARTICLE = 'did:cid:bagaaieraarticle';
 const IMAGE = 'did:cid:bagaaieraimage';
 const REPLY = 'did:cid:bagaaierareply';
+const FEED = 'did:cid:bagaaierafeed';
 
 // The page as the build makes it.
 const BUILT = `<!doctype html>
@@ -67,6 +68,10 @@ beforeEach(() => {
     names = { [ALICE]: 'Alice A.' };
     known = {
         [POST]: { state: 'published', memeplex: { kind: 'post', author: ALICE, text: 'Just **words**, and a [link](https://example.org).' } },
+        [FEED]: {
+            state: 'published',
+            memeplex: { kind: 'feed', author: ALICE, title: 'Bitcoin researchers', content: { cid: 'bafylists', type: 'application/json', bytes: 100 } },
+        },
         [ARTICLE]: {
             state: 'published',
             memeplex: { kind: 'post', author: ALICE, title: 'Rights Do Not Dilute', subtitle: 'A fear of utilitarian arithmetic', content: { cid: 'bafybody', type: 'text/markdown', bytes: 100 } },
@@ -287,8 +292,8 @@ describe('the page at the address of an author', () => {
         expect(tag(posts, 'twitter:card')).toBe('summary');
         expect(posts).toContain('src="../assets/index-abc.js"');
 
-        // An author's articles and papers have addresses as their replies do.
-        for (const list of ['articles', 'papers']) {
+        // An author's articles, papers and published feeds have addresses as their replies do.
+        for (const list of ['articles', 'papers', 'feeds']) {
             const listed = (await request(app()).get(`/a/${ALICE}/${list}`)).text;
 
             expect([list, tag(listed, 'og:title')]).toStrictEqual([list, 'Alice A. on Memepool']);
@@ -315,7 +320,7 @@ describe('the page at the address of an author', () => {
     it('gives a listed author\'s page and the pages under it no name and no avatar', async () => {
         const listing = app({ publicURL: 'https://node.example/memepool', previews, blocked: did => did === ALICE });
 
-        for (const path of [`/a/${ALICE}`, `/a/${ALICE}/articles`, `/a/${ALICE}/papers`, `/a/${ALICE}/replies`]) {
+        for (const path of [`/a/${ALICE}`, `/a/${ALICE}/articles`, `/a/${ALICE}/papers`, `/a/${ALICE}/replies`, `/a/${ALICE}/feeds`]) {
             const page = (await request(listing).get(path)).text;
 
             expect([path, tag(page, 'og:title'), tag(page, 'og:description')])
@@ -456,6 +461,33 @@ describe('the page of a user\'s feed', () => {
         expect((await request(app()).get('/feeds/did:cid:bagaaierafeed/')).status).toBe(404);
         expect((await request(app()).get('/feeds/did:cid:bagaaierafeed/more')).status).toBe(404);
         expect((await request(app()).get('/feeds')).status).toBe(404);
+    });
+});
+
+describe('the page at the address of a published feed', () => {
+    it('names the feed\'s title and its author, with its files found from there', async () => {
+        const answer = await request(app()).get(`/f/${FEED}`);
+
+        expect(answer.status).toBe(200);
+        expect(answer.text).toContain('<title>Bitcoin researchers on Memepool</title>');
+        expect(tag(answer.text, 'og:title')).toBe('Bitcoin researchers on Memepool');
+        expect(tag(answer.text, 'og:description')).toBe('A feed by Alice A. on Memepool: who it follows, who it blocks, and whose labels it uses.');
+        expect(tag(answer.text, 'og:type')).toBe('website');
+        expect(tag(answer.text, 'og:url')).toBe(`https://node.example/memepool/f/${FEED}`);
+        expect(answer.text).toContain('src="../assets/index-abc.js"');
+        // Its document is not read to describe it.
+        expect(asked).toStrictEqual([FEED]);
+        expect((await request(app()).get(`/f/${FEED}/`)).status).toBe(404);
+        expect((await request(app()).get(`/f/${FEED}/more`)).status).toBe(404);
+    });
+
+    it('says nothing of itself for what is not a published feed, or a feed the site blocks or whose author it blocks', async () => {
+        for (const [did, blocked] of [[POST, ''], ['did:cid:bagaaieranothing', ''], [FEED, FEED], [FEED, ALICE]]) {
+            const page = (await request(app({ publicURL: 'https://node.example/memepool', previews, blocked: each => each === blocked })).get(`/f/${did}`)).text;
+
+            expect([did, blocked, page]).toStrictEqual([did, blocked, expect.stringContaining('<title>Memepool</title>')]);
+            expect(page).not.toContain('Alice A.');
+        }
     });
 });
 

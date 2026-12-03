@@ -128,7 +128,12 @@ it('lets a signed-in user keep feeds and settings through the mount, by each met
         .toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [[walletDid, '2026-11-02T00:00:00.000Z']] } });
     expect((await browser.delete(`/memepool/api/v1/feeds/${did}`)).status).toBe(409);
     expect((await browser.get('/memepool/api/v1/feeds')).body).toStrictEqual({ feeds: [{ did, title: 'Everyone', version: expect.any(String) }], current: did });
-    expect((await browser.get(`/memepool/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: renamed, version: expect.any(String) });
+    expect((await browser.get(`/memepool/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: renamed, version: expect.any(String), unavailable: [] });
+    // Publishing reaches the service, which refuses a user with no grant, and
+    // withdrawing a feed that is not published.
+    expect((await browser.post(`/memepool/api/v1/feeds/${did}/publish`).send({ follows: [walletDid], hides: [], labellers: [], hideLabels: ['spam', 'nsfw'] })).body)
+        .toStrictEqual({ error: 'no grant to publish under' });
+    expect((await browser.delete(`/memepool/api/v1/feeds/${did}/publish`)).body).toStrictEqual({ error: 'this feed is not published' });
 }, 60_000);
 
 it('passes the service\'s own refusals through', async () => {
@@ -137,7 +142,10 @@ it('passes the service\'s own refusals through', async () => {
     expect((await request(drawbridge()).delete('/memepool/api/v1/objects/did:cid:any')).status).toBe(401);
     expect((await request(drawbridge()).put('/memepool/api/v1/feeds/did:cid:any').send({ feed: 1 })).status).toBe(401);
     expect((await request(drawbridge()).delete('/memepool/api/v1/feeds/did:cid:any')).status).toBe(401);
-    expect((await request(drawbridge()).get('/memepool/api/v1/timeline?feed=did:cid:any')).status).toBe(401);
+    expect((await request(drawbridge()).post('/memepool/api/v1/feeds/did:cid:any/publish')).status).toBe(401);
+    expect((await request(drawbridge()).delete('/memepool/api/v1/feeds/did:cid:any/publish')).status).toBe(401);
+    // A published feed is read without a session; this one is not one.
+    expect((await request(drawbridge()).get('/memepool/api/v1/published/did:cid:any')).status).toBe(404);
 });
 
 it('serves the pages at the mount, and their files beside them', async () => {
@@ -156,9 +164,9 @@ it('serves the pages at the mount, and their files beside them', async () => {
 });
 
 // A link to a publication, an author, the page on getting a wallet, the
-// notifications page or a feed's page is a path under the mount, which whatever shows the link asks for.
+// notifications page, a feed's page or a published feed is a path under the mount, which whatever shows the link asks for.
 it('serves the page at the address of a publication, of an author, of getting a wallet, of notifications and of a feed, with its files found from there', async () => {
-    for (const [path, up] of [['/memepool/wallet', './'], ['/memepool/notifications', './'], ['/memepool/feeds/did:cid:bagaaierafeed', '../'], ['/memepool/p/did:cid:bagaaierapost', '../'], ['/memepool/p/did:cid:bagaaierapost/boosts', '../../'], ['/memepool/a/did:cid:bagaaieraauthor', '../'], ['/memepool/a/did:cid:bagaaieraauthor/replies', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/articles', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/papers', '../../'], ['/memepool/p/did:cid:bagaaierapost/r/did:cid:bagaaierareply', '../../../']]) {
+    for (const [path, up] of [['/memepool/wallet', './'], ['/memepool/notifications', './'], ['/memepool/feeds/did:cid:bagaaierafeed', '../'], ['/memepool/f/did:cid:bagaaierafeed', '../'], ['/memepool/a/did:cid:bagaaieraauthor/feeds', '../../'], ['/memepool/p/did:cid:bagaaierapost', '../'], ['/memepool/p/did:cid:bagaaierapost/boosts', '../../'], ['/memepool/a/did:cid:bagaaieraauthor', '../'], ['/memepool/a/did:cid:bagaaieraauthor/replies', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/articles', '../../'], ['/memepool/a/did:cid:bagaaieraauthor/papers', '../../'], ['/memepool/p/did:cid:bagaaierapost/r/did:cid:bagaaierareply', '../../../']]) {
         const page = await request(drawbridge()).get(path);
 
         expect([path, page.status]).toStrictEqual([path, 200]);
