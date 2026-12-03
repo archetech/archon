@@ -4,7 +4,7 @@ import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { FeedConflict } from './api';
-import type { Api, Coauthor, FeedDocument, FeedList, FileRef, Label, Me, Person, Publication, Reply, Responses, Seen, SeenState } from './api';
+import type { Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, Person, Publication, PublishedFeed, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
@@ -3415,7 +3415,20 @@ function BoostList({ api, me, target, shown, version, onBack }: {
 // afterwards has nothing to change: the next reader starts with nothing of the
 // last one's.
 // What each list of an author's is called.
-const HEADINGS: Record<Listing, string> = { posts: 'Posts', articles: 'Articles', papers: 'Papers', replies: 'Replies' };
+const HEADINGS: Record<Listing, string> = { posts: 'Posts', articles: 'Articles', papers: 'Papers', replies: 'Replies', feeds: 'Feeds' };
+
+// One of an author's published feeds, as their Feeds tab lists it: its title,
+// which links to its page, and when it was published.
+function FeedItem({ publication }: { publication: Publication }) {
+    const title = typeof publication.memeplex?.title === 'string' ? publication.memeplex.title.trim() : '';
+
+    return (
+        <article className="card feed-item">
+            <a className="own" href={pathOf({ published: publication.did! })}>{title || 'Untitled feed'}</a>{' '}
+            {when(publication) && <span className="muted">{when(publication)}</span>}
+        </article>
+    );
+}
 
 // What the landing address tells a visitor before they sign in: what this is,
 // and what publishing here takes. It is the pages' own text, and its only link
@@ -3771,6 +3784,11 @@ interface HeldFeed {
     title: string | null;
     version: string | null;
     feed?: FeedDocument | null;
+    // The DIDs in its `includes`, transitively, that the service could not
+    // apply when it last read the feed.
+    unavailable?: string[];
+    // Whether the feed is being published.
+    publishing?: true;
 }
 
 interface Feeds {
@@ -3785,7 +3803,9 @@ const heldFrom = (list: FeedList, held: HeldFeed[] = []): Feeds => ({
         const known = held.find(one => one.did === each.did);
 
         // A document that could not be read is read again.
-        return known && known.version === each.version && known.feed !== null ? { ...each, feed: known.feed } : { ...each };
+        return known && known.version === each.version && known.feed !== null
+            ? { ...each, feed: known.feed, ...(known.unavailable ? { unavailable: known.unavailable } : {}) }
+            : { ...each };
     }),
 });
 
@@ -3845,7 +3865,12 @@ async function withCurrent(api: Api, list: FeedList): Promise<Feeds> {
     const at = list.current ? await api.feed(list.current).catch(() => undefined) : undefined;
 
     return at
-        ? { ...feeds, feeds: feeds.feeds.map(each => (each.did === list.current ? { ...each, feed: at.feed, version: at.version } : each)) }
+        ? {
+            ...feeds,
+            feeds: feeds.feeds.map(each => (each.did === list.current
+                ? { ...each, feed: at.feed, version: at.version, ...(at.unavailable ? { unavailable: at.unavailable } : {}) }
+                : each)),
+        }
         : feeds;
 }
 
@@ -4251,6 +4276,11 @@ interface FeedControl {
     choose: (did: string) => void;
     create: (doc: FeedDocument) => Promise<string | undefined>;
     remove: (did: string) => void;
+    // Publishes a feed, or publishes it again, and gives the DID it is
+    // published as, or why it was not.
+    publish: (did: string) => Promise<{ did: string } | { error: string }>;
+    // Withdraws a feed's published feed, and gives why it was not withdrawn, if it was not.
+    withdraw: (did: string) => Promise<string | undefined>;
     // Reads a feed's document, where it has not been read.
     load: (did: string) => void;
     // Reads the list, the current feed and its document again.
@@ -4284,10 +4314,16 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         latest.current = next;
         rerender();
     }, [rerender]);
-    const stored = useCallback((did: string, feed: FeedDocument | null | undefined, version: string | null) => {
+    // `unavailable` is kept from before where the service did not say.
+    const stored = useCallback((did: string, feed: FeedDocument | null | undefined, version: string | null, unavailable?: string[]) => {
         const now = latest.current;
 
-        show({ ...now, feeds: now.feeds.map(each => (each.did === did ? { did, title: feed?.title ?? each.title, version, feed } : each)) });
+        show({
+            ...now,
+            feeds: now.feeds.map(each => (each.did === did
+                ? { did, title: feed?.title ?? each.title, version, feed, ...(unavailable ?? each.unavailable ? { unavailable: unavailable ?? each.unavailable } : {}) }
+                : each)),
+        });
     }, [show]);
     // Shows an action until `done` settles.
     const pending = useCallback(<T,>(overlay: Overlay, done: Promise<T>) => {
@@ -4312,7 +4348,7 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         try {
             const read = await api.feed(did);
 
-            stored(did, read.feed, read.version);
+            stored(did, read.feed, read.version, read.unavailable);
         }
         catch {
             stored(did, null, at.version);
@@ -4520,6 +4556,66 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         }));
     }, [api, pending, show, view, write]);
 
+    // Shown as being published until the service answers. A refusal is the
+    // page's to show, and is not taken as a failed write.
+    const publish = useCallback(async (did: string) => {
+        let refused = 'the service did not answer';
+        const publishing = (state: Feeds): Feeds => ({ ...state, feeds: state.feeds.map(each => (each.did === did ? { ...each, publishing: true as const } : each)) });
+        const published = await pending(publishing, write(async () => {
+            try {
+                const done = await api.publishFeed(did);
+
+                stored(did, done.feed, done.version);
+
+                return done.did;
+            }
+            catch (failure) {
+                refused = message(failure);
+
+                return false;
+            }
+        }));
+
+        return typeof published === 'string' ? { did: published } : { error: refused };
+    }, [api, pending, stored, write]);
+
+    // Shown as withdrawn at once, and as published again where the service refuses.
+    const withdraw = useCallback(async (did: string) => {
+        let refused: string | undefined = 'the service did not answer';
+        const withdrawn = (state: Feeds): Feeds => ({
+            ...state,
+            feeds: state.feeds.map(each => {
+                if (each.did !== did || !each.feed) {
+                    return each;
+                }
+
+                const { published: _published, ...rest } = each.feed;
+
+                void _published;
+
+                return { ...each, feed: rest };
+            }),
+        });
+
+        await pending(withdrawn, write(async () => {
+            try {
+                const done = await api.withdrawFeed(did);
+
+                stored(did, done.feed, done.version);
+                refused = undefined;
+
+                return true;
+            }
+            catch (failure) {
+                refused = message(failure);
+
+                return false;
+            }
+        }));
+
+        return refused;
+    }, [api, pending, stored, write]);
+
     return {
         list: shown.feeds,
         current: shown.current,
@@ -4530,6 +4626,8 @@ function useFeeds(api: Api, kept: Feeds | undefined): FeedControl {
         choose,
         create,
         remove,
+        publish,
+        withdraw,
         load,
         refresh,
         flush,
@@ -4564,22 +4662,78 @@ function includedBy(list: HeldFeed[], did: string): HeldFeed[] {
 
 const without = (list: string[], item: string) => list.filter(each => each !== item);
 
+// The DIDs that a feed includes, transitively through the user's own feeds,
+// that are not the user's own: published feeds, or what cannot be applied.
+function publishedIncludes(list: HeldFeed[], did: string): string[] {
+    const own = [list.find(each => each.did === did), ...includedBy(list, did)];
+    const found = new Set<string>();
+
+    for (const held of own) {
+        for (const included of held?.feed?.includes ?? []) {
+            if (!list.some(each => each.did === included)) {
+                found.add(included);
+            }
+        }
+    }
+
+    return [...found];
+}
+
+// What the service says of each of these published feeds, read once for each
+// DID while the component is mounted: undefined until it has answered, and
+// null where there is no published feed to read through. `again` reads one
+// once more.
+function usePublished(api: Api, dids: string[]): { read: Record<string, PublishedFeed | null>; again: (did: string) => void } {
+    const [read, setRead] = useState<Record<string, PublishedFeed | null>>({});
+    const asked = useRef(new Set<string>());
+    const wanted = dids.join(' ');
+    const ask = useCallback((did: string) => {
+        asked.current.add(did);
+        api.published(did).then(
+            found => setRead(had => ({ ...had, [did]: found ?? null })),
+            () => setRead(had => ({ ...had, [did]: null })),
+        );
+    }, [api]);
+
+    useEffect(() => {
+        for (const did of wanted ? wanted.split(' ') : []) {
+            if (!asked.current.has(did)) {
+                ask(did);
+            }
+        }
+    }, [wanted, ask]);
+
+    return { read, again: ask };
+}
+
+// A feed that adds entries to another's lists: one of the user's own feeds,
+// or a published feed, with where its page is.
+interface Source {
+    did: string;
+    title: string;
+    href: string;
+    lists?: FeedLists | null;
+}
+
+const ownSource = (held: HeldFeed): Source => ({ did: held.did, title: titleOf(held), href: pathOf({ feed: held.did }), lists: held.feed });
+const publishedSource = (found: PublishedFeed): Source => ({ did: found.did, title: found.title.trim() || 'Untitled feed', href: pathOf({ published: found.did }), lists: found });
+
 // One entry of a list on a feed's page: the feed's own, which can be removed
 // there, or one that a feed it includes adds, with that feed (`from`). `did`
 // is the entry itself: an author's DID, or a label.
 interface Entry {
     did: string;
-    from?: HeldFeed;
+    from?: Source;
 }
 
 // The entries of one list of a feed: its own first, then what the feeds it
 // includes add, each once, with the first feed that adds it.
-function entriesOf(doc: FeedDocument, included: HeldFeed[], list: 'follows' | 'hides' | 'labellers' | 'hideLabels'): Entry[] {
+function entriesOf(doc: FeedDocument, included: Source[], list: keyof FeedLists): Entry[] {
     const listed = new Set(doc[list]);
     const added: Entry[] = [];
 
     for (const from of included) {
-        for (const did of from.feed?.[list] ?? []) {
+        for (const did of from.lists?.[list] ?? []) {
             if (!listed.has(did)) {
                 listed.add(did);
                 added.push({ did, from });
@@ -4590,8 +4744,8 @@ function entriesOf(doc: FeedDocument, included: HeldFeed[], list: 'follows' | 'h
     return [...doc[list].map(did => ({ did })), ...added];
 }
 
-// A link to the page of one of the user's feeds.
-const FeedLink = ({ feed }: { feed: HeldFeed }) => <a className="own" href={pathOf({ feed: feed.did })}>{titleOf(feed)}</a>;
+// A link to the page of a feed: one of the user's, or a published one.
+const FeedLink = ({ feed }: { feed: Source }) => <a className="own" href={feed.href}>{feed.title}</a>;
 
 // The entries of one list of a feed, each an identity: an entry of the feed's
 // own with a Remove button, and one from an included feed with the feed it
@@ -4611,11 +4765,149 @@ function EntryList({ entries, onRemove, note }: { entries: Entry[]; onRemove: (d
     );
 }
 
+// Whether two lists hold the same entries, in whatever order.
+const sameEntries = (one: string[], other: string[]) => one.length === other.length && new Set([...one, ...other]).size === one.length;
+
+// Where a feed stands as published: what the service reads of it, or, where
+// it reads nothing, whether its object waits to be anchored.
+type Standing = { found: PublishedFeed } | { waiting: boolean } | undefined;
+
+// Publishing one of the user's feeds, and the feed as it is published. The
+// confirmation lists what becomes public: the effective lists, `lists`.
+function Publishing({ api, me, did, entry, lists, feeds }: {
+    api: Api; me: Me; did: string; entry: HeldFeed; lists: FeedLists; feeds: FeedControl;
+}) {
+    const published = entry.feed?.published;
+    const [confirming, setConfirming] = useState(false);
+    const [withdrawing, setWithdrawing] = useState(false);
+    const [error, setError] = useState('');
+    const [standing, setStanding] = useState<Standing>(undefined);
+    const allowed = may(me, 'memeplex:feed');
+
+    // Read again whenever the feed is published again, which gives it a new version.
+    useEffect(() => {
+        let current = true;
+
+        setStanding(undefined);
+        if (!published) {
+            return undefined;
+        }
+        (async () => {
+            const found = await api.published(published).catch(() => undefined);
+            const said = found ? undefined : await api.state(published);
+
+            if (current) {
+                setStanding(found ? { found } : { waiting: said?.state === 'pending' });
+            }
+        })();
+
+        return () => { current = false; };
+    }, [api, published, entry.version]);
+
+    const publish = async () => {
+        setConfirming(false);
+        setError('');
+
+        const done = await feeds.publish(did);
+
+        if ('error' in done) {
+            setError(`Your feed was not published: ${done.error}`);
+        }
+    };
+    const withdraw = async () => {
+        setWithdrawing(false);
+        setError('');
+
+        const refused = await feeds.withdraw(did);
+
+        if (refused) {
+            setError(`Your published feed was not withdrawn: ${refused}`);
+        }
+    };
+    const found = standing && 'found' in standing ? standing.found : undefined;
+    const waiting = standing !== undefined && ('waiting' in standing ? standing.waiting : standing.found.pending === true);
+    const changed = found && !waiting && !(['follows', 'hides', 'labellers', 'hideLabels'] as const).every(list => sameEntries(found[list], lists[list]));
+
+    if (!published && !allowed) {
+        return null;
+    }
+
+    return (
+        <section className="card publishing" aria-labelledby="feed-published">
+            <h2 id="feed-published">{published ? 'Published' : 'Publish'}</h2>
+            {entry.publishing && <p className="muted">Publishing…</p>}
+            {published ? (
+                <>
+                    <p>
+                        Anyone can read through this feed at <a className="own" href={pathOf({ published })}>{linkTo({ published })}</a>{' '}
+                        <Copy text={linkTo({ published })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ published })}`} />
+                    </p>
+                    {waiting && <p className="muted">{WAITS}. Until then, readers see the version published before, if there is one.</p>}
+                    {changed && <p className="muted">This feed has changed since it was published.</p>}
+                    <p className="muted">Changes to this feed are not published until you publish it again.</p>
+                    <p className="actions">
+                        {allowed && !confirming && <button disabled={Boolean(entry.publishing)} onClick={() => setConfirming(true)}>Publish again</button>}
+                        {!withdrawing && <button className="quiet" disabled={Boolean(entry.publishing)} onClick={() => setWithdrawing(true)}>Withdraw</button>}
+                    </p>
+                    {withdrawing && (
+                        <p role="group" aria-label="Withdraw the published feed">
+                            Withdraw the published feed? Its address stops working once the withdrawal is anchored. Your feed stays as it is.{' '}
+                            <button onClick={withdraw}>Withdraw published feed</button>{' '}
+                            <button className="quiet" onClick={() => setWithdrawing(false)}>Cancel</button>
+                        </p>
+                    )}
+                </>
+            ) : (
+                <>
+                    <p className="muted">Publishing lets anyone read through this feed, and subscribe to it or copy it.</p>
+                    {!confirming && <p><button disabled={Boolean(entry.publishing)} onClick={() => setConfirming(true)}>Publish…</button></p>}
+                </>
+            )}
+            {confirming && (
+                <div role="group" aria-label="Publish this feed" className="confirm">
+                    <p>Publishing makes these lists public, including what the feeds it includes add. Anyone can read them.</p>
+                    <h3>Following</h3>
+                    {lists.follows.length === 0 ? <p className="muted">Nobody.</p> : lists.follows.map(each => <p key={each}><Identity did={each} /></p>)}
+                    <h3>Blocked</h3>
+                    {lists.hides.length === 0 ? <p className="muted">Nobody.</p> : lists.hides.map(each => <p key={each}><Identity did={each} /></p>)}
+                    <p className="muted">
+                        Whose labels it uses ({lists.labellers.length === 1 ? '1 labeller' : `${lists.labellers.length} labellers`}) and the labels that hide a post
+                        {lists.hideLabels.length > 0 ? ` (${lists.hideLabels.join(', ')})` : ''} are published too.
+                    </p>
+                    <p>
+                        <button onClick={publish}>{published ? 'Publish again' : 'Publish feed'}</button>{' '}
+                        <button className="quiet" onClick={() => setConfirming(false)}>Cancel</button>
+                    </p>
+                </div>
+            )}
+            {error && <p role="alert" className="error">{error}</p>}
+        </section>
+    );
+}
+
+// Makes a feed of the user's and shows it once the service has made it, and
+// whether one is being made.
+function useMaking(feeds: FeedControl, onMade: (did: string) => void): [boolean, (made: FeedDocument) => Promise<void>] {
+    const [making, setMaking] = useState(false);
+    const make = async (made: FeedDocument) => {
+        setMaking(true);
+
+        const created = await feeds.create(made);
+
+        setMaking(false);
+        if (created) {
+            onMade(created);
+        }
+    };
+
+    return [making, make];
+}
+
 // The page of one of the user's feeds: what is in it, each entry of its own
-// removable, what the feeds it includes add, and the ways to rename, copy and
-// delete it, and to make a new one.
-function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
-    did: string; feeds: FeedControl; siteLabellers: string[];
+// removable, what the feeds it includes add, and the ways to rename, copy,
+// publish and delete it, and to make a new one.
+function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
+    api: Api; me: Me; did: string; feeds: FeedControl; siteLabellers: string[];
     // Makes a feed current and shows the timeline through it.
     onChoose: (did: string) => void;
     // Shows a feed just made.
@@ -4629,8 +4921,10 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
     const [editing, setTitle] = useState<string | null>(null);
     const [label, setLabel] = useState('');
     const [deleting, setDeleting] = useState(false);
-    const [making, setMaking] = useState(false);
+    const [making, make] = useMaking(feeds, onMade);
     const included = includedBy(feeds.list, did);
+    const others = publishedIncludes(feeds.list, did);
+    const { read: published } = usePublished(api, others);
     // The documents of the feed and of the feeds it includes are read when its page is opened.
     const unread = [...(entry ? [entry] : []), ...included].filter(each => each.feed === undefined).map(each => each.did).join(' ');
 
@@ -4656,20 +4950,17 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
     const title = editing ?? doc.title;
     const renamed = feedTitle(title);
     const word = tagWord(label);
-    const make = async (made: FeedDocument) => {
-        setMaking(true);
-
-        const created = await feeds.create(made);
-
-        setMaking(false);
-        if (created) {
-            onMade(created);
-        }
-    };
-    const follows = entriesOf(doc, included, 'follows');
-    const hides = entriesOf(doc, included, 'hides');
-    const labellers = entriesOf(doc, included, 'labellers');
-    const hideLabels = entriesOf(doc, included, 'hideLabels');
+    // What the service could not apply, which a published feed that reads as none is as well.
+    const unavailable = new Set([...entry.unavailable ?? [], ...others.filter(each => published[each] === null)]);
+    const sources = [
+        ...included.map(ownSource),
+        ...others.flatMap(each => (published[each] && !unavailable.has(each) ? [publishedSource(published[each]!)] : [])),
+    ];
+    const follows = entriesOf(doc, sources, 'follows');
+    const hides = entriesOf(doc, sources, 'hides');
+    const labellers = entriesOf(doc, sources, 'labellers');
+    const hideLabels = entriesOf(doc, sources, 'hideLabels');
+    const effective = { follows: follows.map(each => each.did), hides: hides.map(each => each.did), labellers: labellers.map(each => each.did), hideLabels: hideLabels.map(each => each.did) };
 
     return (
         <section className="feed-page">
@@ -4677,7 +4968,7 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                 <h2>{titleOf(entry)}</h2>
                 <p className="muted">
                     {feeds.current === did ? 'Your current feed. ' : ''}
-                    This site keeps it for you and publishes it nowhere.
+                    {doc.published ? 'This site keeps it for you, and a copy of it is published.' : 'This site keeps it for you and publishes it nowhere.'}
                 </p>
                 {feeds.current !== did && <p><button onClick={() => onChoose(did)}>Read through this feed</button></p>}
                 <form
@@ -4696,7 +4987,12 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                     <button disabled={!renamed || renamed === doc.title}>Rename</button>
                 </form>
                 <p className="actions">
-                    <button className="quiet" disabled={making} onClick={() => make({ ...doc, title: feedTitle(`${titleOf(entry)} (copy)`) })}>Copy</button>
+                    <button className="quiet" disabled={making} onClick={() => {
+                        const { published: _published, ...copied } = doc;
+
+                        void _published;
+                        make({ ...copied, title: feedTitle(`${titleOf(entry)} (copy)`) });
+                    }}>Copy</button>
                     <button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', siteLabellers))}>New feed</button>
                     {feeds.list.length > 1 && !deleting
                         && <button className="quiet" onClick={() => setDeleting(true)}>Delete</button>}
@@ -4709,6 +5005,8 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                     </p>
                 )}
             </section>
+
+            <Publishing api={api} me={me} did={did} entry={entry} lists={effective} feeds={feeds} />
 
             <section className="card" aria-labelledby="feed-follows">
                 <h2 id="feed-follows">Following</h2>
@@ -4769,17 +5067,164 @@ function FeedPage({ did, feeds, siteLabellers, onChoose, onMade, onDeleted }: {
                 <p className="muted">The lists of these feeds are added to this one's.</p>
                 {(doc.includes ?? []).map(each => {
                     const held = feeds.list.find(one => one.did === each);
+                    const found = published[each];
 
                     return (
                         <p key={each}>
                             {held
-                                ? <><FeedLink feed={held} />{held.feed === null && <span className="muted"> could not be read</span>}</>
-                                : <>Unavailable feed <span className="mono" title={each}>{short(each)}</span></>}{' '}
+                                ? <><FeedLink feed={ownSource(held)} />{held.feed === null && <span className="muted"> could not be read</span>}</>
+                                : found && !unavailable.has(each)
+                                    ? <><FeedLink feed={publishedSource(found)} /> <span className="muted">published by</span> <Identity did={found.author} /></>
+                                    : <>Feed <span className="mono" title={each}>{short(each)}</span></>}
+                            {unavailable.has(each) && <span className="muted"> Not applied: it is not a published feed this site can read.</span>}
+                            {!held && found === undefined && !unavailable.has(each) && <span className="muted"> Loading…</span>}{' '}
                             <button className="quiet" onClick={() => change(now => ({ ...now, includes: without(now.includes ?? [], each) }))}>Remove</button>
                         </p>
                     );
                 })}
             </section>}
+        </section>
+    );
+}
+
+// A published feed, at its own address: its title and author, and the
+// timeline through it, which anyone can read. A signed-in user can subscribe
+// to it, which makes a feed of their own that includes it, or copy it, which
+// makes one with the same lists. Its author is shown the feed it was
+// published from instead.
+function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
+    // `base` reads the service; `api` reads through this feed.
+    base: Api; api: Api; me: Me; did: string; feeds: FeedControl;
+    onMade: (did: string) => void;
+    onOpen: (publication: Publication) => void;
+}) {
+    const visitor = me === VISITOR;
+    const [found, setFound] = useState<PublishedFeed | null | undefined>(undefined);
+    const [timeline, setTimeline] = useState<Publication[] | null>(null);
+    const [fetched, setFetched] = useState(0);
+    const [total, setTotal] = useState(0);
+    const [error, setError] = useState('');
+    const [making, make] = useMaking(feeds, onMade);
+    const reads = useRef(0);
+
+    useEffect(() => {
+        let current = true;
+
+        base.published(did).then(
+            read => { if (current) setFound(read ?? null); },
+            failure => { if (current) { setFound(null); setError(message(failure)); } },
+        );
+
+        return () => { current = false; };
+    }, [base, did]);
+
+    const load = useCallback(async (older?: { shown: Publication[]; from: number }) => {
+        const mine = reads.current += 1;
+
+        try {
+            const page = await api.timeline(null, older?.from ?? 0, ['post', 'paper']);
+
+            if (mine !== reads.current) {
+                return;
+            }
+
+            const known = new Set(older?.shown.map(each => each.did));
+
+            setTimeline([...older?.shown ?? [], ...page.publications.filter(each => !known.has(each.did))]);
+            setFetched((older?.from ?? 0) + (page.read ?? page.publications.length));
+            setTotal(page.total);
+        }
+        catch (failure) {
+            if (mine === reads.current) {
+                setTimeline(older?.shown ?? []);
+                setError(message(failure));
+            }
+        }
+    }, [api]);
+
+    useEffect(() => {
+        if (found) {
+            load();
+        }
+
+        return () => { reads.current += 1; };
+    }, [found, load]);
+
+    const own = found && found.author === me.did;
+    // The user's feed it was published from, for its author.
+    const from = own ? feeds.list.find(each => each.feed?.published === did) : undefined;
+    const unread = own && !from ? feeds.list.filter(each => each.feed === undefined).map(each => each.did).join(' ') : '';
+    const { load: loadFeed } = feeds;
+
+    useEffect(() => {
+        for (const each of unread ? unread.split(' ') : []) {
+            loadFeed(each);
+        }
+    }, [unread, loadFeed]);
+
+    if (found === undefined) {
+        return <section className="card"><h2>Feed</h2><p className="muted">Loading…</p></section>;
+    }
+    if (!found) {
+        return (
+            <section className="card">
+                <h2>Feed</h2>
+                <p className="muted">No published feed is at this address, or it is not anchored yet.</p>
+                {error && <p role="alert" className="error">{error}</p>}
+            </section>
+        );
+    }
+
+    const title = found.title.trim() || 'Untitled feed';
+    const count = (list: string[], one: string) => `${list.length} ${list.length === 1 ? one : one + 's'}`;
+
+    return (
+        <section className="published-feed">
+            <section className="card">
+                <h2>{title}</h2>
+                <p>A feed published by <Identity did={found.author} /></p>
+                <p className="muted">
+                    It follows {count(found.follows, 'author')}, blocks {count(found.hides, 'author')}, and uses the labels of {count(found.labellers, 'labeller')}.
+                </p>
+                <p className="actions">
+                    {!visitor && !own && (
+                        <>
+                            <button
+                                disabled={making}
+                                onClick={() => make({ feed: 1, title: feedTitle(title), follows: [], hides: [], labellers: [], hideLabels: [], includes: [did] })}
+                            >
+                                Subscribe
+                            </button>
+                            <button
+                                className="quiet"
+                                disabled={making}
+                                onClick={() => make({ feed: 1, title: feedTitle(`${title} (copy)`), follows: found.follows, hides: found.hides, labellers: found.labellers, hideLabels: found.hideLabels })}
+                            >
+                                Copy
+                            </button>
+                        </>
+                    )}
+                    {own && from && <a className="own" href={pathOf({ feed: from.did })}>Your feed {titleOf(from)}, which this is published from</a>}
+                    <Copy text={linkTo({ published: did })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ published: did })}`} />
+                </p>
+                {!visitor && !own && (
+                    <p className="muted">
+                        Subscribing makes a feed of yours that takes in this one&apos;s lists, and their changes. A copy has the same lists, and does not change with this one.
+                    </p>
+                )}
+            </section>
+            <section aria-labelledby="published-timeline">
+                <h2 id="published-timeline">Timeline <button className="quiet" onClick={() => load()}>Refresh</button></h2>
+                {error && <p role="alert" className="error">{error}</p>}
+                {timeline === null && <p className="muted">Loading…</p>}
+                {timeline?.length === 0 && <p className="muted">Nothing here yet.</p>}
+                {timeline?.map(each => (
+                    <Post key={each.did} publication={each} answers onOpen={opened => onOpen(opened)} />
+                ))}
+                {timeline && fetched < total && (
+                    <button className="quiet" onClick={() => load({ shown: timeline, from: fetched })}>Older</button>
+                )}
+            </section>
         </section>
     );
 }
@@ -4831,6 +5276,14 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 }) {
     const visitor = me === VISITOR;
     const feeds = useFeeds(base, stored?.feeds);
+    // The published feed whose page is shown, and the published feed what is
+    // shown is read through: its page, and a publication opened from it.
+    const [publishedPage, setPublishedPage] = useState(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && 'published' in route ? route.published : null;
+    });
+    const [readingFeed, setReadingFeed] = useState(publishedPage);
     // Another browser's changes to the feeds are taken up with the unread count.
     const refreshFeeds = stored ? feeds.refresh : undefined;
     const doc = feeds.doc;
@@ -4839,7 +5292,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // A signed-in user reads through their current feed, and is read again
     // whenever the feed changes. A visitor reads the indexer, with the site's
     // labellers.
-    const api = useMemo(
+    const home = useMemo(
         () => (feeds.current
             ? base.through(feeds.current)
             : siteLabellers.length > 0 ? base.labelledBy(siteLabellers, DEFAULT_HIDE_LABELS) : base),
@@ -4850,6 +5303,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [base, feeds.current, feeds.revision, feeds.list.map(each => `${each.did} ${each.version}`).join(' '), siteLabellers],
     );
+    // What is opened from a published feed's page is read through that feed.
+    const api = useMemo(() => (readingFeed ? base.through(readingFeed) : home), [base, home, readingFeed]);
     const follows = doc?.follows ?? [];
     // The feed the user reads through, if any.
     const through = feeds.current;
@@ -4903,10 +5358,14 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 : { ...now, hides: without(now.hides, did) }));
         }
     }, [changeFeed, currentFeed, me.did]);
-    // The current feed and the feeds it includes, which is where an author is blocked.
+    // The current feed and the feeds it includes, which is where an author is
+    // blocked: the user's own, where they can unblock them, and published ones.
     const currentHeld = feeds.list.filter(each => each.did === feeds.current);
+    const { read: includedPublished } = usePublished(base, feeds.current ? publishedIncludes(feeds.list, feeds.current) : []);
     const blockedIn = (did: string) => [...currentHeld, ...(feeds.current ? includedBy(feeds.list, feeds.current) : [])]
         .filter(each => each.feed?.hides.includes(did));
+    const blockedInPublished = (did: string) => (feeds.current ? publishedIncludes(feeds.list, feeds.current) : [])
+        .flatMap(each => (includedPublished[each]?.hides.includes(did) ? [publishedSource(includedPublished[each]!)] : []));
     const [timeline, setTimeline] = useState<Publication[] | null>(null);
     // How many publications the indexer has given, which is where its next page
     // starts, and how many it has in all. Neither is the number shown: a
@@ -4967,7 +5426,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         }
 
         try {
-            const page = await api.timeline(
+            // An author's published feeds are listed by the indexer, and no feed applies to them.
+            const page: { total: number; publications: Publication[]; read?: number } = author && listing === 'feeds' ? await base.feedsBy(author, older?.from ?? 0) : await api.timeline(
                 // A signed-in user's timeline is their feed's.
                 author ? [author] : visitor ? featured : through ? null : [me.did],
                 older?.from ?? 0,
@@ -5015,7 +5475,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 setError(message(failure));
             }
         }
-    }, [api, me.did, visitor, featured, through, author, listing, seeTimeline]);
+    }, [api, base, me.did, visitor, featured, through, author, listing, seeTimeline]);
 
     useEffect(() => {
         loadTimeline();
@@ -5027,7 +5487,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // it, which may be after it was read under another view. The "New"
     // markers last until the user leaves the timeline. A layout effect, so
     // that the page is never painted without its markers.
-    const onTimeline = !visitor && !author && !guide && !open && !notifying && !arriving && !feedPage;
+    const onTimeline = !visitor && !author && !guide && !open && !notifying && !arriving && !feedPage && !publishedPage;
 
     useLayoutEffect(() => {
         if (!onTimeline) {
@@ -5044,7 +5504,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : feedPage ? { feed: feedPage } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage } : notifying ? { notifications: true } : author ? { author, list: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -5127,7 +5587,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             const mine = activityReads.current += 1;
 
             try {
-                const page = await api.activity(me.did);
+                const page = await home.activity(me.did);
 
                 if (mine === activityReads.current) {
                     setFirstPage(page.publications);
@@ -5154,7 +5614,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             clearInterval(timer);
             document.removeEventListener('visibilitychange', back);
         };
-    }, [api, me.did, visitor, refreshSeen, refreshFeeds]);
+    }, [home, me.did, visitor, refreshSeen, refreshFeeds]);
 
     const unread = useMemo(() => unreadCount(firstPage, seen), [firstPage, seen]);
 
@@ -5208,6 +5668,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             const now = shown.current;
 
             setFeedPage(null);
+            setPublishedPage(null);
 
             if (to !== now.author || listed !== now.listing) {
                 setTimeline(null);
@@ -5224,6 +5685,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         };
 
         setLost('');
+        // A publication opened from a published feed's page is read through
+        // that feed; anything else is read as the user reads.
+        if (!route || !('publication' in route)) {
+            setReadingFeed(route && 'published' in route ? route.published : null);
+        }
         if (route && 'wallet' in route) {
             setArriving(false);
             setGuide(true);
@@ -5234,7 +5700,17 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(false);
             setNotifying(false);
             setOpen(null);
+            setPublishedPage(null);
             setFeedPage(route.feed);
+            return;
+        }
+        if (route && 'published' in route) {
+            setArriving(false);
+            setGuide(false);
+            setNotifying(false);
+            setOpen(null);
+            setFeedPage(null);
+            setPublishedPage(route.published);
             return;
         }
         // A feed's page stays shown until what replaces it is: a list here,
@@ -5373,10 +5849,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         setGuide(false);
         setNotifying(false);
         setFeedPage(null);
+        setPublishedPage(null);
+        setReadingFeed(null);
         // The list shown is already this one's: an open post is closed on it,
         // and it is read anew as it is when a post is closed any other way.
         if (did === author) {
-            if (open || notifying || feedPage) {
+            if (open || notifying || feedPage || publishedPage) {
                 setOpen(null);
                 loadTimeline();
             }
@@ -5468,9 +5946,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // The feeds that block the author whose page is shown. Their publications
     // are not listed, from the moment the user blocks them.
     const blockers = author && author !== me.did ? blockedIn(author) : [];
+    const publishedBlockers = author && author !== me.did ? blockedInPublished(author) : [];
     // What the list shows of what the indexer gave: none of what the reader has
     // withdrawn, which the indexer shows until that is anchored.
-    const listed = blockers.length > 0
+    const listed = blockers.length > 0 || publishedBlockers.length > 0
         ? []
         : timeline?.filter(each => !withdrawals.dids.has(each.did ?? '') && !undoing.has(each.did ?? ''));
     // The count in the Timeline heading covers only the new posts that are
@@ -5502,7 +5981,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         }
 
         const { found } = looked.current;
-        const own = (timeline ?? []).filter(post => post.did && post.memeplex?.author === me.did && post.state === 'published');
+        const own = (timeline ?? []).filter(post => post.did && post.memeplex?.author === me.did && post.state === 'published' && post.memeplex.kind !== 'feed');
         const show = () => {
             if (look === looks.current) {
                 setEdits(Object.fromEntries(own.flatMap(post => {
@@ -5776,7 +6255,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // A visitor whose address names nothing has nothing to read, and signs in.
     // The sign-in is at one place in the page wherever the visitor goes, so
     // that one under way is not put away by going somewhere else.
-    const nowhere = visitor && !open && (!author || notifying) && !guide;
+    const nowhere = visitor && !open && (!author || notifying) && !guide && !publishedPage;
 
     return (
         <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} reading={reading}>
@@ -5879,6 +6358,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 ) : feedPage ? (
                     <FeedPage
                         key={feedPage}
+                        api={base}
+                        me={me}
                         did={feedPage}
                         feeds={feeds}
                         siteLabellers={siteLabellers}
@@ -5886,6 +6367,19 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onMade={did => { feeds.choose(did); setFeedPage(did); }}
                         onDeleted={() => visit(null)}
                     />
+                ) : publishedPage ? (
+                    <Reads.Provider value={refreshes}>
+                        <PublishedFeedPage
+                            key={publishedPage}
+                            base={base}
+                            api={api}
+                            me={me}
+                            did={publishedPage}
+                            feeds={feeds}
+                            onMade={did => { feeds.choose(did); setPublishedPage(null); setReadingFeed(null); setFeedPage(did); }}
+                            onOpen={setOpen}
+                        />
+                    </Reads.Provider>
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} onBack={() => visit(null)} />
                 ) : (
@@ -5911,20 +6405,25 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 </p>
                                 <Tabs
                                     label="What of this author's is listed"
-                                    tabs={[['posts', 'Posts'], ['articles', 'Articles'], ['papers', 'Papers'], ['replies', 'Replies']]}
+                                    tabs={[['posts', 'Posts'], ['articles', 'Articles'], ['papers', 'Papers'], ['replies', 'Replies'], ['feeds', 'Feeds']]}
                                     selected={listing}
                                     onSelect={list}
                                     panel="author-list"
                                 />
                             </section>
                         )}
-                        {blockers.length > 0 && (
+                        {(blockers.length > 0 || publishedBlockers.length > 0) && (
                             <section className="card" aria-labelledby="blocked-by">
                                 <h2 id="blocked-by">Blocked</h2>
                                 <p className="muted">Nothing of theirs is shown while they are blocked in your feed or a feed it includes.</p>
+                                {publishedBlockers.map(each => (
+                                    <p key={each.did}>
+                                        Blocked in the published feed <FeedLink feed={each} />, which your feed includes. Remove it from your feed to unblock them.
+                                    </p>
+                                ))}
                                 {blockers.map(each => (
                                     <p key={each.did}>
-                                        Blocked in <FeedLink feed={each} />{' '}
+                                        Blocked in <FeedLink feed={ownSource(each)} />{' '}
                                         <button className="quiet" aria-label={`Unblock in ${titleOf(each)}`} onClick={() => changeFeed(each.did, now => ({ ...now, hides: without(now.hides, author!) }))}>
                                             Unblock
                                         </button>
@@ -5971,7 +6470,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
                             {timeline === null && <p className="muted">Loading…</p>}
-                            {listed?.length === 0 && pending.length === 0 && boosts.length === 0 && blockers.length === 0 && <p className="muted">Nothing here yet.</p>}
+                            {listed?.length === 0 && pending.length === 0 && boosts.length === 0 && blockers.length === 0 && publishedBlockers.length === 0 && <p className="muted">Nothing here yet.</p>}
                             <Reads.Provider value={refreshes}>{boosts.map(each => (
                                 <Boost
                                     key={each.did}
@@ -5981,7 +6480,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     onOpen={setOpen}
                                     onWithdraw={() => unboost(each.did, each.target)}
                                 />
-                            ))}{listed?.map(each => (
+                            ))}{listing === 'feeds' && author ? listed?.map(each => <FeedItem key={each.did} publication={each} />) : listed?.map(each => (
                                 <Post
                                     key={each.did}
                                     publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
@@ -5995,7 +6494,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                         : undefined}
                                 />
                             ))}</Reads.Provider>
-                            {timeline && fetched < total && blockers.length === 0 && (
+                            {timeline && fetched < total && blockers.length === 0 && publishedBlockers.length === 0 && (
                                 <button className="quiet" onClick={() => loadTimeline({ shown: timeline, from: fetched })}>Older</button>
                             )}
                         </section>
@@ -6004,7 +6503,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             <h2>Following</h2>
                             <p className="muted">
                                 In your feed <a className="own" href={pathOf({ feed: feeds.current! })}>{titleOf(feeds.list.find(each => each.did === feeds.current))}</a>, which
-                                this site keeps for you and publishes nowhere.
+                                this site keeps for you{doc.published ? '. A copy of it is published.' : ' and publishes nowhere.'}
                             </p>
                             {follows.map(did => (
                                 <p key={did}>

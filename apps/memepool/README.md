@@ -121,8 +121,8 @@ shown in its place. Each post has **Copy embed**, which gives the Markdown that
 embeds the version shown; pasted into a post, the preview shows the card.
 
 Follows, labellers and the labels that hide a post are kept in the user's feeds,
-which the Memepool service keeps for them in vaults on the node and publishes
-nowhere. A user can have several feeds and switch between them in the header;
+which the Memepool service keeps for them in vaults on the node, private until
+the user publishes one. A user can have several feeds and switch between them in the header;
 each has a page at `feeds/<DID>` that lists what is in it. Which notifications and
 timeline posts the user has seen is kept there too, so all of this is the same in
 every browser the user signs in from. The indexer does see which authors a
@@ -131,8 +131,24 @@ timeline is asked for.
 A user blocks an author in the current feed, which adds them to its hidden
 authors. A blocked author's publications are left out of everything read through
 the feed, and the author's page says which feeds block them, with a way to
-unblock in each. A feed can include the user's other feeds, whose lists are
-added to its own.
+unblock in each. A feed can include the user's other feeds and published feeds,
+whose lists are added to its own. The feed's page lists each included feed, and
+marks one that the service could not apply.
+
+A user whose grant allows `memeplex:feed` can publish a feed from its page. A
+confirmation first lists who the feed follows and blocks, including what the
+feeds it includes add, since publishing makes these lists public. A published
+feed's page shows its public address, whether the last publish is waiting to be
+anchored, and whether the feed has changed since, with **Publish again** and
+**Withdraw**. A change to the feed is not published until the user publishes it
+again.
+
+A published feed has an address, `f/<DID>`, which shows its title, its author and
+the timeline through it, to anyone. A publication opened from that timeline is
+read through the same feed. A signed-in user can **Subscribe**, which makes a feed
+of their own that includes the published one and follows its changes, or
+**Copy**, which makes one with the same lists that does not. Each author's page
+lists their published feeds on its Feeds tab, at `a/<DID>/feeds`.
 
 ## Running it
 

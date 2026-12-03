@@ -1,8 +1,9 @@
 // What the pages show is named by their address, so that an address can be
 // given to someone else: a publication of any kind by its DID, and an author
-// by theirs, with the author's articles, papers and replies each apart from
-// their posts, the page on getting a wallet by `wallet`, and the page of one
-// of the user's feeds by `feeds/<DID>`.
+// by theirs, with the author's articles, papers, replies and published feeds
+// each apart from their posts, the page on getting a wallet by `wallet`, the
+// page of one of the user's feeds by `feeds/<DID>`, and a published feed by
+// `f/<DID>`.
 //
 // The thread of a publication can also be opened at one of its replies, which
 // is marked and scrolled to: `p/<DID>/r/<reply DID>`.
@@ -12,8 +13,9 @@
 // there, and the part of an address after a `#` is never asked for. The
 // service answers such a path with the page.
 // What of an author's is listed: their posts, which is what an author's
-// address names by itself, or their articles, their papers or their replies.
-export const LISTS = ['posts', 'articles', 'papers', 'replies'] as const;
+// address names by itself, or their articles, their papers, their replies or
+// their published feeds.
+export const LISTS = ['posts', 'articles', 'papers', 'replies', 'feeds'] as const;
 export type Listing = typeof LISTS[number];
 
 export type Route =
@@ -26,6 +28,8 @@ export type Route =
     | { notifications: true }
     // The page of one of the signed-in user's feeds.
     | { feed: string }
+    // A published feed, read by anyone.
+    | { published: string }
     | null;
 
 const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
@@ -52,6 +56,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (kind === 'feeds' && rest === undefined) {
         return { feed: did as string };
+    }
+    if (kind === 'f' && rest === undefined) {
+        return { published: did as string };
     }
     if (kind === 'p' && rest === undefined) {
         return { publication: did as string };
@@ -104,6 +111,9 @@ export function pathOf(route: Route): string {
     }
     if ('feed' in route) {
         return `${root}feeds/${route.feed}`;
+    }
+    if ('published' in route) {
+        return `${root}f/${route.published}`;
     }
 
     // An author's posts are at the author's own address, and each other list under it.

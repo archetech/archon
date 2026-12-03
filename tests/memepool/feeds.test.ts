@@ -8,7 +8,7 @@ import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
 import { MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
-import { IndexerClient, MemeplexClient } from '@didcid/memeplex/client';
+import { IndexerClient, MemeplexClient, liveGrants } from '@didcid/memeplex/client';
 import { createMemepoolApp } from '../../services/memepool/src/api.ts';
 import { FeedCache, SEEN_LIMIT, settingsAlias, versionOf } from '../../services/memepool/src/feeds.ts';
 import type { FeedKeymaster } from '../../services/memepool/src/feeds.ts';
@@ -63,7 +63,7 @@ async function keymasterFor(name: string, registry = 'hyperswarm', wallet = new 
 }
 
 // The service as the service starts it, with its key in `keymaster`.
-function serviceApp(keymaster: Keymaster, vaults: FeedKeymaster = keymaster) {
+function serviceApp(keymaster: Keymaster, vaults: FeedKeymaster = keymaster, text = (cid: string) => gatekeeper.getText(cid)) {
     return createMemepoolApp({
         client: new MemeplexClient({ keymaster, gatekeeper, identity: 'memepool' }),
         keymaster,
@@ -71,7 +71,8 @@ function serviceApp(keymaster: Keymaster, vaults: FeedKeymaster = keymaster) {
         version: { version: 'test', commit: 'test' },
         registries: [REGISTRY],
         blocked: did => blockedDids.has(did),
-        feeds: { keymaster: vaults, indexer: new IndexerClient(indexerURL, undefined, { post: true }) },
+        content: { add: text => gatekeeper.addText(text) },
+        feeds: { keymaster: vaults, indexer: new IndexerClient(indexerURL, undefined, { post: true }), content: { text } },
     });
 }
 
@@ -110,6 +111,15 @@ async function granted(wallet: Keymaster) {
     await anchor();
 
     return agent;
+}
+
+// A user who publishes one post, and the post's DID.
+async function author(name: string) {
+    const { keymaster, did } = await keymasterFor(name);
+    const agent = await granted(keymaster);
+    const post = (await agent.post('/api/v1/objects').send({ kind: 'post', text: `A post by ${name}.` })).body.did as string;
+
+    return { did, agent, post };
 }
 
 // A feed as the service lists it: its title and the version of the stored document.
@@ -254,7 +264,7 @@ describe('a user\'s feeds', () => {
         const { did } = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
         const read = (await agent.get(`/api/v1/feeds/${did}`)).body;
 
-        expect(read).toStrictEqual({ feed: feedOf([bobDid]), version: versionFor(feedOf([bobDid])) });
+        expect(read).toStrictEqual({ feed: feedOf([bobDid]), version: versionFor(feedOf([bobDid])), unavailable: [] });
         expect((await agent.put(`/api/v1/feeds/${did}`).send({ version: read.version, feed: feedOf([]) })).status).toBe(200);
 
         // Another user's feed, and a DID that is no feed, are refused alike.
@@ -273,12 +283,12 @@ describe('a user\'s feeds', () => {
         const rated = feedOf([bobDid], { ratings: { at: 3, of: 5 }, includes: [] });
         const { did } = (await agent.post('/api/v1/feeds').send(rated)).body;
 
-        expect((await agent.get(`/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: rated, version: versionFor(rated) });
+        expect((await agent.get(`/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: rated, version: versionFor(rated), unavailable: [] });
 
         const changed = { ...rated, follows: [] };
 
         expect((await edit(agent, did, changed)).status).toBe(200);
-        expect((await agent.get(`/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: changed, version: versionFor(changed) });
+        expect((await agent.get(`/api/v1/feeds/${did}`)).body).toStrictEqual({ feed: changed, version: versionFor(changed), unavailable: [] });
     }, 120_000);
 
     it('refuses a feed document of the wrong shape', async () => {
@@ -354,6 +364,7 @@ describe('a user\'s feeds', () => {
         const { did } = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
         const other = await signIn(bob);
         const notYours = { error: 'no feed of yours with that DID' };
+        const noFeed = { error: 'no feed of yours or published feed with that DID' };
 
         await other.post('/api/v1/feeds').send(feedOf([]));
         for (const target of [did, bobDid]) {
@@ -361,15 +372,25 @@ describe('a user\'s feeds', () => {
                 await other.put(`/api/v1/feeds/${target}`).send({ version: versionFor(feedOf([bobDid])), feed: feedOf([]) }),
                 await other.delete(`/api/v1/feeds/${target}`),
                 await other.put('/api/v1/settings/current').send({ feed: target }),
-                await other.get(`/api/v1/timeline?feed=${target}`),
-                await other.get(`/api/v1/threads/${bobDid}?feed=${target}`),
+                await other.post(`/api/v1/feeds/${target}/publish`),
+                await other.delete(`/api/v1/feeds/${target}/publish`),
             ]) {
                 expect([answer.status, answer.body]).toStrictEqual([404, notYours]);
+            }
+            // A read through a feed and a visitor's read say the same of
+            // someone else's private feed as of a DID that is no feed.
+            for (const answer of [
+                await other.get(`/api/v1/timeline?feed=${target}`),
+                await other.get(`/api/v1/threads/${bobDid}?feed=${target}`),
+                await other.get(`/api/v1/published/${target}`),
+                await request(app).get(`/api/v1/timeline?feed=${target}`),
+                await request(app).get(`/api/v1/published/${target}`),
+            ]) {
+                expect([answer.status, answer.body]).toStrictEqual([404, noFeed]);
             }
         }
         expect((await other.get('/api/v1/feeds')).body.feeds.map((each: { did: string }) => each.did)).not.toContain(did);
         expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([entry(did, feedOf([bobDid]))]);
-        expect((await request(app).get(`/api/v1/timeline?feed=${did}`)).status).toBe(401);
     }, 120_000);
 
     it('refuses every write to feeds and settings from an author on the site\'s block lists, and creates no vault for them', async () => {
@@ -574,7 +595,7 @@ describe('a vault write that fails', () => {
             current: home,
         });
         expect((await elsewhere.get(`/api/v1/feeds/${broken}`)).status).toBe(502);
-        expect((await elsewhere.get(`/api/v1/feeds/${home}`)).body).toStrictEqual({ feed: feedOf([bobDid]), version: versionFor(feedOf([bobDid])) });
+        expect((await elsewhere.get(`/api/v1/feeds/${home}`)).body).toStrictEqual({ feed: feedOf([bobDid]), version: versionFor(feedOf([bobDid])), unavailable: [] });
     }, 120_000);
 });
 
@@ -682,15 +703,6 @@ describe('reading through a feed', () => {
 });
 
 describe('feeds that include other feeds', () => {
-    // A user who publishes one post, and the post's DID.
-    async function author(name: string) {
-        const { keymaster, did } = await keymasterFor(name);
-        const agent = await granted(keymaster);
-        const post = (await agent.post('/api/v1/objects').send({ kind: 'post', text: `A post by ${name}.` })).body.did as string;
-
-        return { did, agent, post };
-    }
-
     const dids = (body: { publications: { did: string }[] }) => body.publications.map(each => each.did).sort();
     const timeline = async (agent: ReturnType<typeof request.agent>, feed: string) => {
         const answer = await agent.get(`/api/v1/timeline?feed=${feed}`);
@@ -812,9 +824,355 @@ describe('feeds that include other feeds', () => {
         })));
 
         expect(await timeline(elsewhere, home)).toStrictEqual([carol.post]);
+        expect((await elsewhere.get(`/api/v1/feeds/${home}`)).body.unavailable).toStrictEqual([deleted, broken, bobs, carol.did]);
         // Where the broken feed can be read, it applies.
         expect(await timeline(aliceAgent, home)).toStrictEqual([]);
+        expect((await aliceAgent.get(`/api/v1/feeds/${home}`)).body.unavailable).toStrictEqual([deleted, bobs, carol.did]);
     }, 240_000);
+});
+
+describe('published feeds', () => {
+    const dids = (body: { publications: { did: string }[] }) => body.publications.map(each => each.did).sort();
+    // The feed object as the node has it at its last version, and the document it refers to.
+    const objectOf = async (did: string) => ((await service.resolveDID(did)).didDocumentData as { memeplex: Record<string, any> }).memeplex;
+    const documentOf = async (did: string) => JSON.parse((await gatekeeper.getText((await objectOf(did)).content.cid))!);
+    const listsOf = (feed: Record<string, unknown>) => ({ follows: feed.follows, hides: feed.hides, labellers: feed.labellers, hideLabels: feed.hideLabels });
+
+    // Publishes a feed, and gives the DID of its object.
+    async function publish(agent: ReturnType<typeof request.agent>, feed: string) {
+        const answer = await agent.post(`/api/v1/feeds/${feed}/publish`);
+
+        expect(answer.status).toBe(200);
+
+        return answer.body.did as string;
+    }
+
+    it('publishes a feed\'s effective lists as one document, which reads as the same lists in a private feed', async () => {
+        const aliceAgent = await granted(alice);
+        const [bob, carol, dave] = [await author('bob'), await author('carol'), await author('dave')];
+
+        await anchor();
+        await carol.agent.post('/api/v1/objects').send({ kind: 'tag', target: bob.post, targetVersion: await versionIdOf(bob.post), tag: 'spam' });
+        await dave.agent.post('/api/v1/objects').send({ kind: 'reply', target: bob.post, targetVersion: await versionIdOf(bob.post), text: 'Dave replies.' });
+        const boost = (await carol.agent.post('/api/v1/objects').send({ kind: 'post', target: bob.post, targetVersion: await versionIdOf(bob.post) })).body.did;
+
+        await anchor();
+
+        const included = (await aliceAgent.post('/api/v1/feeds').send(feedOf([carol.did], { title: 'Included', labellers: [carol.did] }))).body.did;
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bob.did], { hides: [dave.did], hideLabels: ['spam'], includes: [included] }))).body.did;
+        const answer = await aliceAgent.post(`/api/v1/feeds/${home}/publish`);
+        const lists = { follows: [bob.did, carol.did], hides: [dave.did], labellers: [carol.did], hideLabels: ['spam', 'nsfw'] };
+        const object = answer.body.did;
+
+        // The user's feed names the object it was published as.
+        expect(answer.status).toBe(200);
+        expect(answer.body).toStrictEqual({
+            did: expect.stringMatching(/^did:cid:/),
+            feed: feedOf([bob.did], { hides: [dave.did], hideLabels: ['spam'], includes: [included], published: object }),
+            version: versionFor(feedOf([bob.did], { hides: [dave.did], hideLabels: ['spam'], includes: [included], published: object })),
+        });
+        expect((await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBe(object);
+
+        // The object is a feed under the user's grant, on the grant's registry,
+        // and its document holds the lists written out, with nothing to include.
+        const grant = (await aliceAgent.get('/api/v1/me')).body.grant;
+        const text = await gatekeeper.getText((await objectOf(object)).content.cid);
+
+        expect(await objectOf(object)).toStrictEqual({
+            v: 1, kind: 'feed', author: aliceDid, grant, title: 'Home',
+            content: { cid: expect.stringMatching(/^b[a-z2-7]+$/), type: 'application/json', bytes: Buffer.byteLength(text!) },
+        });
+        expect((await service.resolveDID(object)).didDocumentRegistration?.registry).toBe(REGISTRY);
+        expect(JSON.parse(text!)).toStrictEqual({ feed: 1, title: 'Home', ...lists });
+
+        // Nothing is read through it until it is attributed.
+        expect((await request(app).get(`/api/v1/published/${object}`)).status).toBe(404);
+        await anchor();
+
+        // Bob keeps a private feed with the same lists.
+        const copy = (await bob.agent.post('/api/v1/feeds').send({ feed: 1, title: 'Same', ...lists })).body.did;
+        const read = async (path: string, feed: string) => {
+            const separator = path.includes('?') ? '&' : '?';
+
+            return bob.agent.get(`/api/v1${path}${separator}feed=${feed}`);
+        };
+
+        for (const path of [`/publications/${bob.post}`, `/threads/${bob.post}`, `/boosts/${bob.post}`, `/tags/${bob.post}`, `/timeline?author=${carol.did}`, `/activity?author=${bob.did}`]) {
+            const [published, own] = [await read(path, object), await read(path, copy)];
+
+            expect([path, published.status, published.body]).toStrictEqual([path, own.status, own.body]);
+        }
+        // A timeline through a published feed is of its follows, and not of the user's own posts.
+        const timeline = await read('/timeline', object);
+        const direct = await fetch(`${indexerURL}/api/v1/timeline`, {
+            method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ authors: lists.follows, ...lists }),
+        });
+
+        expect(timeline.body).toEqual(await direct.json());
+        expect(dids(timeline.body)).toStrictEqual([bob.post, carol.post, boost].sort());
+        expect((await read(`/publications/${bob.post}`, object)).body.labels).toStrictEqual([{ tag: 'spam', author: carol.did, hides: true }]);
+        expect((await read(`/threads/${bob.post}`, object)).body).toStrictEqual([]);
+
+        // What the pages show of it: the user's own published feed says whether an edit waits.
+        const shown = { did: object, author: aliceDid, title: 'Home', version: await versionIdOf(object), ...lists };
+
+        expect((await aliceAgent.get(`/api/v1/published/${object}`)).body).toStrictEqual({ ...shown, pending: false });
+        expect((await bob.agent.get(`/api/v1/published/${object}`)).body).toStrictEqual(shown);
+    }, 300_000);
+
+    it('lets a visitor read through a published feed, and see what it is', async () => {
+        const aliceAgent = await granted(alice);
+        const bob = await author('bob');
+
+        await anchor();
+
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bob.did]))).body.did;
+        const object = await publish(aliceAgent, home);
+
+        await anchor();
+
+        const visitor = request(app);
+        const timeline = await visitor.get(`/api/v1/timeline?feed=${object}`);
+
+        expect(timeline.status).toBe(200);
+        expect(dids(timeline.body)).toStrictEqual([bob.post]);
+        expect((await visitor.get(`/api/v1/publications/${bob.post}?feed=${object}`)).body.did).toBe(bob.post);
+        expect((await visitor.get(`/api/v1/published/${object}`)).body).toStrictEqual({
+            did: object, author: aliceDid, title: 'Home', version: await versionIdOf(object), ...listsOf(feedOf([bob.did])),
+        });
+        // A visitor has no activity of their own to read, and nothing else is open to them.
+        expect((await visitor.get(`/api/v1/activity?feed=${object}`)).status).toBe(400);
+        expect((await visitor.get(`/api/v1/activity?feed=${object}&author=${bob.did}`)).status).toBe(200);
+        expect((await visitor.get(`/api/v1/feeds/${home}`)).status).toBe(401);
+        expect((await visitor.post(`/api/v1/feeds/${home}/publish`)).status).toBe(401);
+    }, 240_000);
+
+    it('publishes a feed again as a new version of the same object, and reads it only once that version is attributed', async () => {
+        const aliceAgent = await granted(alice);
+        const [bob, carol] = [await author('bob'), await author('carol')];
+
+        await anchor();
+
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bob.did]))).body.did;
+        const object = await publish(aliceAgent, home);
+        const first = (await objectOf(object)).content;
+
+        await anchor();
+        expect(await edit(aliceAgent, home, { ...(await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed, follows: [carol.did] })).toHaveProperty('status', 200);
+        // Editing the user's feed changes nothing that is published.
+        expect((await documentOf(object)).follows).toStrictEqual([bob.did]);
+        expect(await publish(aliceAgent, home)).toBe(object);
+        expect((await objectOf(object)).content).not.toStrictEqual(first);
+        expect((await documentOf(object)).follows).toStrictEqual([carol.did]);
+
+        const followed = async () => dids((await request(app).get(`/api/v1/timeline?feed=${object}`)).body);
+
+        // The edit waits to be anchored: the attributed version is read, and
+        // its author is told once the indexer has read the edit.
+        await sync.poll();
+        expect(await followed()).toStrictEqual([bob.post]);
+        expect((await aliceAgent.get(`/api/v1/published/${object}`)).body).toMatchObject({ follows: [bob.did], pending: true });
+
+        await anchor();
+        expect(await followed()).toStrictEqual([carol.post]);
+        expect((await aliceAgent.get(`/api/v1/published/${object}`)).body).toMatchObject({ follows: [carol.did], pending: false });
+        expect((await new IndexerClient(indexerURL).publication(object))!.versions.map(each => each.outcome)).toStrictEqual(['attributed', 'attributed']);
+    }, 240_000);
+
+    it('ignores an edit of a published feed that is never attributed', async () => {
+        const aliceAgent = await granted(alice);
+        const [bob, carol] = [await author('bob'), await author('carol')];
+
+        await anchor();
+
+        const object = await publish(aliceAgent, (await aliceAgent.post('/api/v1/feeds').send(feedOf([bob.did]))).body.did);
+
+        await anchor();
+
+        // A version that names another author is not attributed, whatever its document says.
+        const cid = await gatekeeper.addText(JSON.stringify(feedOf([carol.did])));
+
+        expect(await service.mergeData(object, { memeplex: { ...await objectOf(object), author: bobDid, content: { cid, type: 'application/json', bytes: 10 } } })).toBe(true);
+        await anchor();
+
+        expect((await new IndexerClient(indexerURL).publication(object))!.versions.map(each => each.outcome)).toStrictEqual(['attributed', 'unattributed']);
+        expect(dids((await request(app).get(`/api/v1/timeline?feed=${object}`)).body)).toStrictEqual([bob.post]);
+        expect((await request(app).get(`/api/v1/published/${object}`)).body).toMatchObject({ author: aliceDid, follows: [bob.did] });
+    }, 240_000);
+
+    it('withdraws a published feed, which then reads as no feed, and publishes it afresh after that', async () => {
+        const aliceAgent = await granted(alice);
+        const bob = await author('bob');
+
+        await anchor();
+
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bob.did]))).body.did;
+        const object = await publish(aliceAgent, home);
+
+        await anchor();
+
+        const withdrawn = await aliceAgent.delete(`/api/v1/feeds/${home}/publish`);
+
+        expect(withdrawn.status).toBe(200);
+        expect(withdrawn.body).toStrictEqual({ feed: feedOf([bob.did]), version: versionFor(feedOf([bob.did])) });
+        expect((await service.resolveDID(object)).didDocumentMetadata?.deactivated).toBe(true);
+        expect((await aliceAgent.delete(`/api/v1/feeds/${home}/publish`)).body).toStrictEqual({ error: 'this feed is not published' });
+
+        await anchor();
+        expect((await new IndexerClient(indexerURL).publication(object))!.state).toBe('withdrawn');
+        expect((await request(app).get(`/api/v1/published/${object}`)).status).toBe(404);
+        expect((await request(app).get(`/api/v1/timeline?feed=${object}`)).status).toBe(404);
+
+        const again = await publish(aliceAgent, home);
+
+        expect(again).not.toBe(object);
+    }, 240_000);
+
+    it('publishes a new object for a feed whose object was withdrawn some other way', async () => {
+        const aliceAgent = await granted(alice);
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const object = await publish(aliceAgent, home);
+
+        await anchor();
+        expect((await aliceAgent.delete(`/api/v1/objects/${object}`)).status).toBe(200);
+
+        const again = await publish(aliceAgent, home);
+
+        expect(again).not.toBe(object);
+        expect((await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBe(again);
+    }, 240_000);
+
+    it('does not take a published feed whose document cannot be read or is not a feed document, and ignores what it does not know in one', async () => {
+        await granted(alice);
+        const bob = await author('bob');
+
+        await anchor();
+
+        const client = new MemeplexClient({ keymaster: service, gatekeeper, identity: 'memepool' });
+        const [grant] = liveGrants(await client.grantsFrom(aliceDid));
+        const feedWith = async (cid: string) => client.publish(grant, { kind: 'feed', title: 'Direct', content: { cid, type: 'application/json', bytes: 10 } });
+        const stored = (text: string) => gatekeeper.addText(text);
+        const unreadable = await feedWith('bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+        const notJson = await feedWith(await stored('not a feed'));
+        const wrongVersion = await feedWith(await stored(JSON.stringify(feedOf([bob.did], { feed: 2 }))));
+        const badList = await feedWith(await stored(JSON.stringify(feedOf(['bob']))));
+        const extended = await feedWith(await stored(JSON.stringify(feedOf([bob.did], { includes: [bobDid, 'not a DID'], ratings: { at: 3 } }))));
+
+        await anchor();
+        for (const object of [unreadable, notJson, wrongVersion, badList]) {
+            expect([object, (await request(app).get(`/api/v1/published/${object}`)).status]).toStrictEqual([object, 404]);
+            expect([object, (await request(app).get(`/api/v1/timeline?feed=${object}`)).status]).toStrictEqual([object, 404]);
+        }
+        expect((await request(app).get(`/api/v1/published/${extended}`)).body).toStrictEqual({
+            did: extended, author: aliceDid, title: 'Direct', version: await versionIdOf(extended), ...listsOf(feedOf([bob.did])),
+        });
+        expect(dids((await request(app).get(`/api/v1/timeline?feed=${extended}`)).body)).toStrictEqual([bob.post]);
+        // A post is no feed.
+        expect((await request(app).get(`/api/v1/published/${bob.post}`)).status).toBe(404);
+    }, 240_000);
+
+    it('reads a published feed\'s document once for each attributed version', async () => {
+        const read: string[] = [];
+        const counting = serviceApp(service, service, cid => {
+            read.push(cid);
+            return gatekeeper.getText(cid);
+        });
+        const aliceAgent = await granted(alice);
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const object = await publish(aliceAgent, home);
+
+        await anchor();
+        for (let times = 0; times < 3; times += 1) {
+            expect((await request(counting).get(`/api/v1/timeline?feed=${object}`)).status).toBe(200);
+        }
+        expect(read).toStrictEqual([(await objectOf(object)).content.cid]);
+
+        await publish(aliceAgent, home);
+        await anchor();
+        expect((await request(counting).get(`/api/v1/published/${object}`)).status).toBe(200);
+        expect(read).toHaveLength(2);
+    }, 240_000);
+
+    it('does not read through a published feed that the site blocks, or whose author it blocks', async () => {
+        const aliceAgent = await granted(alice);
+        const object = await publish(aliceAgent, (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did);
+
+        await anchor();
+        expect((await request(app).get(`/api/v1/published/${object}`)).status).toBe(200);
+        for (const listed of [object, aliceDid]) {
+            blockedDids = new Set([listed]);
+            expect([listed, (await request(app).get(`/api/v1/published/${object}`)).status]).toStrictEqual([listed, 404]);
+            expect([listed, (await request(app).get(`/api/v1/timeline?feed=${object}`)).status]).toStrictEqual([listed, 404]);
+        }
+    }, 240_000);
+
+    it('refuses to publish for a user whose grant does not allow a feed', async () => {
+        const agent = await signIn(alice);
+        const read = readGrantRequest(await alice.resolveDID(parseGrantLink((await agent.get('/api/v1/me')).body.link)!) as never);
+
+        if ('error' in read) {
+            throw new Error(read.error);
+        }
+        await alice.createAsset({ memeplexGrant: { v: 1, client: read.client, request: read.did, actions: ['memeplex:post'] } }, { registry: REGISTRY });
+        await anchor();
+
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const answer = await agent.post(`/api/v1/feeds/${home}/publish`);
+
+        expect([answer.status, answer.body]).toStrictEqual([403, { error: 'your grant does not allow a feed' }]);
+        expect((await agent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBeUndefined();
+        expect(await gatekeeper.getQueue(REGISTRY)).toStrictEqual([]);
+    }, 240_000);
+
+    it('keeps `published` as the service wrote it, whatever a user\'s feed write says', async () => {
+        const aliceAgent = await granted(alice);
+        const made = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid], { published: bobDid }))).body;
+
+        expect((await aliceAgent.get(`/api/v1/feeds/${made.did}`)).body.feed).toStrictEqual(feedOf([bobDid]));
+        expect((await edit(aliceAgent, made.did, feedOf([], { published: bobDid }))).status).toBe(200);
+        expect((await aliceAgent.get(`/api/v1/feeds/${made.did}`)).body.feed).toStrictEqual(feedOf([]));
+
+        const object = await publish(aliceAgent, made.did);
+
+        for (const sent of [feedOf([bobDid], { published: bobDid }), feedOf([bobDid])]) {
+            expect((await edit(aliceAgent, made.did, sent)).status).toBe(200);
+            expect((await aliceAgent.get(`/api/v1/feeds/${made.did}`)).body.feed).toStrictEqual(feedOf([bobDid], { published: object }));
+        }
+    }, 240_000);
+
+    it('reads through a feed that includes a published feed, following its attributed edits, and names the included feeds it cannot apply', async () => {
+        const aliceAgent = await granted(alice);
+        const [carol, dave] = [await author('carol'), await author('dave')];
+
+        await anchor();
+
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([carol.did]))).body.did;
+        const object = await publish(aliceAgent, home);
+        const gone = await publish(aliceAgent, (await aliceAgent.post('/api/v1/feeds').send(feedOf([dave.did], { title: 'Gone' }))).body.did);
+
+        await anchor();
+        await aliceAgent.delete(`/api/v1/feeds/${(await aliceAgent.get('/api/v1/feeds')).body.feeds[1].did}/publish`);
+        await anchor();
+
+        // Bob subscribes to Alice's published feed, and copies it.
+        const bobAgent = await signIn(bob);
+        const missing = 'did:cid:bagaaieranosuchfeed';
+        const subscribed = (await bobAgent.post('/api/v1/feeds').send(feedOf([], { title: 'Subscribed', includes: [object, gone, home, missing] }))).body.did;
+        const copied = (await bobAgent.post('/api/v1/feeds').send(feedOf([carol.did], { title: 'Copied' }))).body.did;
+        const through = async (feed: string) => dids((await bobAgent.get(`/api/v1/timeline?feed=${feed}`)).body);
+
+        expect(await through(subscribed)).toStrictEqual([carol.post]);
+        expect((await bobAgent.get(`/api/v1/feeds/${subscribed}`)).body.unavailable).toStrictEqual([gone, home, missing]);
+
+        // Alice changes her feed and publishes it again through this site.
+        await edit(aliceAgent, home, { ...(await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed, follows: [dave.did] });
+        expect(await publish(aliceAgent, home)).toBe(object);
+        expect(await through(subscribed)).toStrictEqual([carol.post]);
+
+        await anchor();
+        expect(await through(subscribed)).toStrictEqual([dave.post]);
+        expect(await through(copied)).toStrictEqual([carol.post]);
+    }, 300_000);
 });
 
 describe('seen state', () => {
