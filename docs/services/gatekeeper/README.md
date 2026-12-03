@@ -981,9 +981,14 @@ distinguish local GC from signed deletion and identify paused policy changes.
    non-`local`. Verify against the named controller verification method's `publicKeyJwk`, not necessarily the first key.
 5. Reject if `registration.registry` is not in the server's
    `supportedRegistries`.
-6. Append the event with `registry: "local"`, `ordinal: [0]`, `time:
+6. If the DID already has accepted events, the create is a repeat: return the
+   DID without storing it in IPFS again. Otherwise store the operation in IPFS
+   as its canonical JSON (`addJSON`, §11), whose CID is `cid(operation)`. This
+   applies on every registry, including `local`. If IPFS refuses the write or
+   cannot be reached, the submission fails and nothing is appended or queued.
+7. Append the event with `registry: "local"`, `ordinal: [0]`, `time:
    operation.created`, `opid: cid(operation)`.
-7. If the registry is non-`local`, queue the operation for outbound
+8. If the registry is non-`local`, queue the operation for outbound
    distribution (see [§10.4](#104-outbound-queue)).
 
 ### 7.2 `update` / `delete`
@@ -1003,8 +1008,12 @@ distinguish local GC from signed deletion and identify paused policy changes.
    `supportedRegistries`.
 7. For `update`: reject if `operation.doc.didDocumentRegistration.registry`
    exists and refers to an unsupported registry.
-8. Append with `registry: "local"`, `ordinal: [0]`, `time: proof.created`.
-9. Queue on the predecessor registry if it is non-`local`. A migration is confirmed there; its successors use the new registry.
+8. Store the operation in IPFS as its canonical JSON (`addJSON`, §11), whose
+   CID is `cid(operation)` and the new version's `versionId`. This applies on
+   every registry, including `local`. If IPFS refuses the write or cannot be
+   reached, the submission fails and nothing is appended or queued.
+9. Append with `registry: "local"`, `ordinal: [0]`, `time: proof.created`.
+10. Queue on the predecessor registry if it is non-`local`. A migration is confirmed there; its successors use the new registry.
 
 Concurrency: per-DID operations MUST be serialized. The implementation
 MUST guarantee that two concurrent `POST /did` calls for the same DID see
