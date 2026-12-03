@@ -56,8 +56,12 @@ Every object carries `didDocumentData.memeplex`, including `v: 1`, `kind`,
 | `tag` | Describe another object | A word makes a label; an emoji makes a reaction. |
 | `feed` | Publish a way of reading | A title and a document of lists: who to show, who to hide, whose labels count. |
 
-Replies, ratings and tags require `target` and `targetVersion`. Posts may carry
-both; papers and feeds carry neither. A plain boost is a post with a target and no body.
+A **response** is an object that names one version of another object as its
+`target` and `targetVersion`. It is a role, not a kind: a reply, a rating and a
+tag are always responses, and a post is one when it has a target, which makes it
+a boost or a quote post. Replies, ratings and tags require `target` and
+`targetVersion`. Posts may carry both; papers and feeds carry neither. A plain
+boost is a post with a target and no body.
 `kind` determines thread membership, so boosts and reactions need no special
 thread mechanism. The graph has no independently maintained thread-root field.
 
@@ -240,8 +244,9 @@ anchored there yet.
 ## References remember what was read
 
 An object DID names a work. A `versionId` names one revision in its accepted
-history. Responses carry the pair `target` and `targetVersion`; inline embeds use
-`did:cid:…?versionId=…`. A response continues to mean the revision it assessed
+history. [Responses](#a-small-vocabulary) carry the pair `target` and
+`targetVersion`; inline embeds use `did:cid:…?versionId=…`. An embed is a
+reference in a text and does not make the object that holds it a response. A response continues to mean the revision it assessed
 when the target changes. Reviews and ratings prominently identify older revisions.
 
 Sequence numbers and times are not substitutes for content identity. If replay

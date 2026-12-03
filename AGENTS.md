@@ -377,6 +377,7 @@ These rules apply to coding agents working in this repository.
 - The package is `private` until the verifier is complete; lerna does not publish a private package.
 - A `feed` object holds only a `title` and `content`, a reference to an `application/json` document that holds the feed's lists. The schema covers the object, and the verifier never reads the document. Anything added to feeds later goes in the document, so the object's schema stays as it is after version 1 is published.
 - A feed is in no timeline, thread or activity list. `MemeplexIndex.feeds(author)` and the indexer's `GET /api/v1/feeds?author=` list an author's published feeds, and `/publications/:did` serves one like any object.
+- A **response** is an object that names one version of another object as its `target` and `targetVersion`: every reply, rating and tag, and a post that has a target (a boost or a quote post). It is a role, not a kind, and the word is used that way in the design, the reference, the verifier and the pages. An embed in a text is a reference, not a response. A reaction is one sort of tag.
 - An action is mapped to the kinds it permits in `ACTIONS` in `packages/memeplex/src/grant.ts`. A new action also goes in the `action` enum of the grant and grant request schemas, `GRANT_ACTIONS` in `services/memepool/src/api.ts` (which reports what a grant no longer allows), and the labels in `ACTIONS` in `apps/memepool/src/App.tsx`. The wallets show actions as the request names them and need no change.
 
 ### The client library
