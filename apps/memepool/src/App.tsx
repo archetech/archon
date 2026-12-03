@@ -759,8 +759,10 @@ function useGrantClock(me: Me, onChange: () => void): number {
             return undefined;
         }
 
-        // A timer takes no wait longer than this, and one that long is restarted when it ends.
-        const timer = setTimeout(() => { setNow(Date.now()); onChange(); }, Math.min(next - now, 2 ** 31 - 1));
+        // The wait is from the present, not from `now`, which may be long past
+        // by the time a grant is first held. A timer takes no wait longer than
+        // this, and one that long is restarted when it ends.
+        const timer = setTimeout(() => { setNow(Date.now()); onChange(); }, Math.min(Math.max(next - Date.now(), 0), 2 ** 31 - 1));
 
         return () => clearTimeout(timer);
     }, [next, now, onChange]);

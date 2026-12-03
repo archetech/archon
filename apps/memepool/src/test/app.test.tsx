@@ -1259,6 +1259,30 @@ describe('reading and publishing', () => {
         }
     });
 
+    it('asks for the grants anew at the end of a grant that was made long after the page was opened', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        try {
+            const { api } = services({ me: { did: ALICE, link: 'archon://auth?grant=did:cid:request' } });
+            render(<App api={api} />);
+
+            const approved = await vi.waitFor(() => screen.getByRole('button', { name: 'I have approved it' }));
+
+            // An hour later the reader approves a grant that lasts ten minutes.
+            await act(async () => { await vi.advanceTimersByTimeAsync(60 * 60_000); });
+            vi.mocked(api.me).mockResolvedValue({ ...granted, held: [{ did: 'did:cid:grant', registry: 'BTC:mainnet', expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() }] });
+            await act(async () => { fireEvent.click(approved); });
+            await vi.waitFor(() => expect(screen.getByLabelText('Post')).toBeTruthy());
+
+            const asked = vi.mocked(api.me).mock.calls.length;
+
+            await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000 + 1000); });
+            expect(vi.mocked(api.me).mock.calls.length).toBeGreaterThan(asked);
+        }
+        finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('shows no grant to someone who has none, or who has not signed in', async () => {
         const waiting = services({ me: { did: ALICE, link: 'archon://auth?grant=did:cid:request' } });
         const view = render(<App api={waiting.api} />);
