@@ -5299,10 +5299,10 @@ function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onM
     // from. Where none is, it was published through another site, and here
     // it is subscribed to and copied like anyone's.
     const looking = Boolean(own && !from && unread);
-    const offered = !visitor && !from && !looking && (feedsListed || !own);
     // The author's feeds that could not be read, any of which may be the one
     // this was published from.
     const unreadable = own && !from ? feeds.list.filter(each => each.feed === null) : [];
+    const offered = !visitor && !from && !looking && (feedsListed || !own) && unreadable.length === 0;
     const { load: loadFeed } = feeds;
 
     useEffect(() => {
@@ -5357,7 +5357,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onM
                     {own && from && <a className="own" href={pathOf({ feed: from.did })}>Your feed {titleOf(from)}, which this is published from</a>}
                     <Copy text={linkTo({ published: did })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ published: did })}`} />
                 </p>
-                {own && offered && unreadable.length === 0 && <p className="muted">You published this feed through another site, which is where it is changed and withdrawn.</p>}
+                {own && offered && <p className="muted">You published this feed through another site, which is where it is changed and withdrawn.</p>}
                 {own && !visitor && !feedsListed && <p className="muted">Your feeds could not be read, so it is not known whether this one was published from here.</p>}
                 {unreadable.length > 0 && (
                     <p className="muted">

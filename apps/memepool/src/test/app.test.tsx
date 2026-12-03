@@ -10468,6 +10468,7 @@ describe('published feeds', () => {
 
         expect(await screen.findByText(/^Some of your feeds could not be read/)).toBeTruthy();
         expect(screen.queryByText(/^You published this feed through another site/)).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Subscribe' })).toBeNull();
 
         failing = false;
         await user.click(screen.getByRole('button', { name: 'Try again' }));
