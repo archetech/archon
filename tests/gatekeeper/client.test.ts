@@ -554,6 +554,35 @@ describe('resolveVersions', () => {
     });
 });
 
+describe('resolveVersionId', () => {
+    it('should get the version and return the resolved document', async () => {
+        const doc = { didDocument: { id: 'did:cid:abc' }, didDocumentMetadata: { versionId: 'bagaaieraversion', versionSequence: '2' } };
+        nock(GatekeeperURL)
+            .get('/api/v1/versions/bagaaieraversion')
+            .reply(200, doc);
+
+        const gatekeeper = await GatekeeperClient.create({ url: GatekeeperURL });
+
+        expect(await gatekeeper.resolveVersionId('bagaaieraversion')).toStrictEqual(doc);
+    });
+
+    it('should throw exception on resolveVersionId server error', async () => {
+        nock(GatekeeperURL)
+            .get('/api/v1/versions/bagaaieraversion')
+            .reply(500, ServerError);
+
+        const gatekeeper = await GatekeeperClient.create({ url: GatekeeperURL });
+
+        try {
+            await gatekeeper.resolveVersionId('bagaaieraversion');
+            throw new ExpectedExceptionError();
+        }
+        catch (error: any) {
+            expect(error.message).toBe(ServerError.message);
+        }
+    });
+});
+
 describe('listChanges', () => {
     it('should send the options as query parameters and return the page', async () => {
         const page = { epoch: 'run-1', sequence: 9, changes: [{ did: 'did:cid:abc', sequence: 8 }] };

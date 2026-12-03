@@ -203,6 +203,13 @@ export interface GatekeeperInterface {
      * `dids`; a DID the node cannot resolve has no versions.
      */
     resolveVersions(dids: string[]): Promise<DidCidDocument[][]>;
+    /**
+     * The version a version ID names: what `resolveDID` returns with that
+     * `versionId` for the DID the operation targets. `notFound` when the value
+     * is not a CID, names no operation this node holds, or names one that is
+     * not in its DID's accepted history.
+     */
+    resolveVersionId(versionId: string): Promise<DidCidDocument>;
     listEvents(options?: ListEventsOptions): Promise<ListEventsResult>;
     listChanges(options?: ListChangesOptions): Promise<ListChangesResult>;
     importDIDs(dids: GatekeeperEvent[][]): Promise<ImportBatchResult>;

@@ -148,6 +148,41 @@
     "compareMode": "json"
   },
   {
+    "name": "version-unknown-cid",
+    "method": "GET",
+    "path": "/api/v1/versions/bagaaiera6cyghanm3yabhwhsgo4ywxihrvahzkjvakvhxhplxz2dqn6oajtq",
+    "expectedStatus": 200,
+    "compareMode": "jsonLoose"
+  },
+  {
+    "name": "version-not-a-cid",
+    "method": "GET",
+    "path": "/api/v1/versions/not-a-cid",
+    "expectedStatus": 200,
+    "compareMode": "jsonLoose"
+  },
+  {
+    "name": "version-with-a-slash",
+    "method": "GET",
+    "path": "/api/v1/versions/a%2F..%2Fb",
+    "expectedStatus": 200,
+    "compareMode": "jsonLoose"
+  },
+  {
+    "name": "version-with-version-sequence",
+    "method": "GET",
+    "path": "/api/v1/versions/bagaaiera6cyghanm3yabhwhsgo4ywxihrvahzkjvakvhxhplxz2dqn6oajtq?versionSequence=1",
+    "expectedStatus": 200,
+    "compareMode": "jsonLoose"
+  },
+  {
+    "name": "version-with-confirm",
+    "method": "GET",
+    "path": "/api/v1/versions/bagaaiera6cyghanm3yabhwhsgo4ywxihrvahzkjvakvhxhplxz2dqn6oajtq?confirm=false",
+    "expectedStatus": 200,
+    "compareMode": "jsonLoose"
+  },
+  {
     "name": "api-not-found",
     "method": "GET",
     "path": "/api/nope",

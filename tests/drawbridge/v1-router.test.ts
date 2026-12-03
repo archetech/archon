@@ -6,6 +6,7 @@ import { createV1Router } from '../../services/drawbridge/server/src/v1-router.t
 import { createAuthMiddleware } from '../../services/drawbridge/server/src/middleware/auth.ts';
 import type { L402Options } from '../../services/drawbridge/server/src/types.ts';
 import defaultConfig from '../../services/drawbridge/server/src/config.ts';
+import { labelLimiter, requestLabel } from '../../services/drawbridge/server/src/metrics-path.ts';
 
 type Method = 'GET' | 'POST';
 
@@ -35,6 +36,7 @@ function createMockGatekeeper() {
         queryDocs: jest.fn<any>().mockResolvedValue(['did:cid:abc']),
         listEvents: jest.fn<any>().mockResolvedValue({ total: 1, events: [{ did: 'did:cid:abc' }] }),
         resolveVersions: jest.fn<any>().mockResolvedValue([[{ didDocument: { id: 'did:cid:abc' } }], []]),
+        resolveVersionId: jest.fn<any>().mockResolvedValue({ didDocument: { id: 'did:cid:abc' }, didDocumentMetadata: { versionSequence: '2' } }),
         listChanges: jest.fn<any>().mockResolvedValue({ epoch: 'run-1', sequence: 3, changes: [{ did: 'did:cid:abc', sequence: 3 }] }),
     };
 }
@@ -51,6 +53,13 @@ function mount(overrides: {
     });
 
     const app = express();
+    // The route label of each finished request, as the server records it.
+    const labels: string[] = [];
+    const bounded = labelLimiter();
+    app.use((req, res, next) => {
+        res.on('finish', () => { labels.push(requestLabel(req, res, bounded)); });
+        next();
+    });
     app.use(express.json());
     // Mirror the parsers the real server installs, so text/binary bodies arrive
     // at the proxy routes the same way they do in production.
@@ -70,7 +79,7 @@ function mount(overrides: {
         proxyLightningMediatorRequest,
     }));
 
-    return { app, gatekeeper, proxyLightningMediatorRequest };
+    return { app, gatekeeper, proxyLightningMediatorRequest, labels };
 }
 
 describe('drawbridge v1 unprotected routes', () => {
@@ -453,6 +462,37 @@ describe('drawbridge v1 gatekeeper proxy routes', () => {
         expect((await request(app).post('/api/v1/dids/versions').send({ dids: [] })).status).toBe(502);
     });
 
+    it('resolves a version by its version ID, and refuses resolution options as the gatekeeper does', async () => {
+        const { app, gatekeeper } = mount();
+
+        const resolved = await request(app).get('/api/v1/versions/bagaaieraversion');
+        expect(resolved.status).toBe(200);
+        expect(resolved.body).toStrictEqual({ didDocument: { id: 'did:cid:abc' }, didDocumentMetadata: { versionSequence: '2' } });
+        expect(gatekeeper.resolveVersionId).toHaveBeenLastCalledWith('bagaaieraversion');
+
+        // Decoded once, and passed on as one value.
+        await request(app).get('/api/v1/versions/a%2F..%2Fb');
+        expect(gatekeeper.resolveVersionId).toHaveBeenLastCalledWith('a/../b');
+
+        gatekeeper.resolveVersionId.mockClear();
+        for (const query of ['versionSequence=1', 'versionTime=2026-01-01T00:00:00Z', 'versionId=x', 'confirm=true', 'verify=true']) {
+            const refused = await request(app).get(`/api/v1/versions/bagaaieraversion?${query}`);
+            expect([query, refused.status, refused.body]).toStrictEqual([
+                query, 200, { didResolutionMetadata: { error: 'invalidOptions' }, didDocument: {}, didDocumentMetadata: {} },
+            ]);
+        }
+        expect(gatekeeper.resolveVersionId).not.toHaveBeenCalled();
+    });
+
+    it('labels a version read by its route, not by the version ID', async () => {
+        const { app, labels } = mount();
+
+        await request(app).get('/api/v1/versions/bagaaierasomeversion');
+        await request(app).get('/api/v1/versions/bagaaieraanotherversion?confirm=true');
+
+        expect(labels).toStrictEqual(['/api/v1/versions/:versionId', '/api/v1/versions/:versionId']);
+    });
+
     it('lists changes, passing parameters through and upstream 400s back', async () => {
         const { app, gatekeeper } = mount();
 
@@ -493,6 +533,7 @@ describe('drawbridge v1 gatekeeper proxy routes', () => {
             ['dids', () => request(app).post('/api/v1/dids').send({})],
             ['dids/export', () => request(app).post('/api/v1/dids/export').send({})],
             ['dids/versions', () => request(app).post('/api/v1/dids/versions').send({ dids: [] })],
+            ['versions/:versionId', () => request(app).get('/api/v1/versions/bagaaieraversion')],
             ['ipfs/json', () => request(app).post('/api/v1/ipfs/json').send({})],
             ['ipfs/json/:cid', () => request(app).get('/api/v1/ipfs/json/cid')],
             ['ipfs/text', () => request(app).post('/api/v1/ipfs/text').send({})],

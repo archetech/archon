@@ -93,6 +93,7 @@ unhandled paths.
 | `POST` | `/api/v1/dids/export` | no | Body: `{ "dids": string[] | undefined }`. Returns `GatekeeperEvent[][]` (one inner array per DID). |
 | `POST` | `/api/v1/dids/versions` | no | Body: `{ "dids": string[] }`. Returns `DidCidDocument[][]`, every version of each DID, oldest first, each as resolution returns it for that `versionSequence`. See [§9.5](#95-post-apiv1didsversions). |
 | `POST` | `/api/v1/dids/import` | yes | Body: `GatekeeperEvent[][]`. Flattens into a batch and queues for processing. Returns `ImportBatchResult`. |
+| `GET` | `/api/v1/versions/:versionId` | no | Resolve the version an operation CID names: what `GET /api/v1/did/:did?versionId=` returns for the DID the operation targets. Takes no query params. See [§9.6](#96-get-apiv1versionsversionid). |
 | `POST` | `/api/v1/batch/export` | yes | Body: `{ "dids": string[] | undefined }`. Returns a single `GatekeeperEvent[]`, sorted by `proof.created`, holding the full history of every chosen DID that is gossip-eligible. Eligibility is per DID, not per event, and an eligible DID exports its `local` operations too — see [§8.7](#87-batch-export-eligibility). |
 | `POST` | `/api/v1/batch/import` | yes | Body: `GatekeeperEvent[]`. Returns `ImportBatchResult`. Empty arrays MUST be rejected with HTTP 500 `Error: Invalid parameter: batch`. |
 | `POST` | `/api/v1/batch/import/cids` | yes | Body: `{ "cids": string[], "metadata": BatchMetadata }`. Hydrates each CID via the operation store or IPFS, then imports. Empty `cids` MUST 500 with `Error: Invalid parameter: cids`; missing `metadata.registry`/`time`/`ordinal` MUST 500 with `Error: Invalid parameter: metadata`. |
@@ -1483,6 +1484,40 @@ The versions of one DID are read from one accepted history. When that history
 changes, the DID is listed by `GET /api/v1/changes` ([§9.4](#94-get-apiv1changes))
 and its versions are to be read again.
 
+### 9.6 `GET /api/v1/versions/:versionId`
+
+Resolves a version from its version ID alone. A version ID is the canonical CID
+of the operation that made the version, as resolution reports it in
+`didDocumentMetadata.versionId`.
+
+The node looks the operation up in its operation store and takes the DID it
+targets: for a `create`, the DID generated from the operation (§4); for an
+`update` or `delete`, its `did` field. It then answers exactly what
+`GET /api/v1/did/:did?versionId=<versionId>` answers for that DID, with the same
+body and status. The DID is `didDocument.id` in the result.
+
+The operation store also holds operations that a DID's history did not accept,
+such as an update displaced by a preferred sibling, so finding the operation
+proves nothing. Resolution at that `versionId` is what checks that the version
+is in the DID's accepted history. The response is the resolution error
+`notFound` (HTTP 200, as on `/api/v1/did/:did`) when:
+
+- the value is not a CID;
+- no stored operation has that CID;
+- the stored operation names no valid DID;
+- the operation is not in its DID's accepted history.
+
+The read takes no resolution options. A request with `versionTime`,
+`versionSequence`, `versionId`, `confirm` or `verify` in its query is answered
+with the resolution error `invalidOptions`, whatever their values. The read does
+not use the universal resolver or the confirmed-Gatekeeper fallbacks of
+`/api/v1/did/:did`: the operation store is this node's, and neither fallback can
+answer for it. It imports, queues and writes nothing, and holds the history lock
+while it resolves, as `/api/v1/did/:did` does.
+
+This is an API route and not part of the did:cid method: the DID it resolves is
+the operation's, and the resolution is the method's resolution with `versionId`.
+
 ## 10. Storage contract
 
 The Gatekeeper stores seven logical resources:
@@ -1730,6 +1765,7 @@ conformant surface):
 /api/v1/block/:registry/:blockId
 /api/v1/queue/:registry
 /api/v1/queue/:registry/clear
+/api/v1/versions/:versionId
 /1.0/identifiers/:did
 /1.0/identifiers/:did/data
 /1.0/identifiers/:did/registration

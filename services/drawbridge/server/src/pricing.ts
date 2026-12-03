@@ -5,6 +5,8 @@ const ROUTE_SCOPE_MAP: Record<string, string> = {
     'POST:/api/v1/did': 'createDID',
     'POST:/api/v1/did/generate': 'generateDID',
     'GET:/api/v1/did/:did': 'resolveDID',
+    // A version read is a resolution, so it is priced as one.
+    'GET:/api/v1/versions/:versionId': 'resolveDID',
     'POST:/api/v1/dids': 'getDIDs',
     'POST:/api/v1/dids/export': 'exportDIDs',
     'POST:/api/v1/dids/import': 'importDIDs',

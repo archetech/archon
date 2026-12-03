@@ -515,6 +515,16 @@ await resetServiceState(rustBaseUrl);
 await runApiFixtures();
 await runDeterministicVectorChecks();
 await runApiFlows();
+
+// Signs an operation, leaving out any proof it already has, with the keypair's private key.
+function signerFor(keypair) {
+    return op => {
+        const { proof, ...unsecured } = op;
+        void proof;
+        return fuzzHexToBase64url(cipher.signHash(cipher.hashJSON(unsecured), keypair.privateJwk));
+    };
+}
+
 // A confirmed resolution stops at the last confirmed version. The Rust store
 // resolver judged confirmation by the previous event's state and applied the
 // first unconfirmed one, so the two ports resolved a controller with a pending
@@ -524,11 +534,7 @@ await runApiFlows();
 // run, so it is built and signed here.
 async function runConfirmParity() {
     const keypair = cipher.generateRandomJwk();
-    const sign = op => {
-        const { proof, ...unsecured } = op;
-        void proof;
-        return fuzzHexToBase64url(cipher.signHash(cipher.hashJSON(unsecured), keypair.privateJwk));
-    };
+    const sign = signerFor(keypair);
     const post = (path, body) => ({ method: 'POST', path, body, requiresAdminKey: true, headers: { 'content-type': 'application/json' } });
     const get = path => ({ method: 'GET', path, requiresAdminKey: true });
     const both = fixture => Promise.all([request(tsBaseUrl, fixture), request(rustBaseUrl, fixture)]);
@@ -877,9 +883,106 @@ async function runBackdatingParity() {
     console.log('ok backdating parity: both ports refuse a proof the chain committed after the rotation, accept one committed before it, downgrade relayed claims, agree whichever order relays arrive in, and use one authority on import and replay');
 }
 
+// GET /api/v1/versions/:versionId (#1962) answers what GET /did/<DID>?versionId=
+// answers for the DID the operation targets. Both ports are checked against each
+// other and against their own /did read: the versions of a deleted DID, an update
+// displaced by its preferred sibling (stored, but not in the accepted history),
+// a CID that names no operation, values that are not CIDs, and refused options.
+async function runVersionReadParity() {
+    const keypair = cipher.generateRandomJwk();
+    const sign = signerFor(keypair);
+    const withProof = (op, verificationMethod, created) => {
+        op.proof = {
+            type: 'EcdsaSecp256k1Signature2019',
+            created,
+            verificationMethod,
+            proofPurpose: 'authentication',
+            proofValue: sign(op),
+        };
+        return op;
+    };
+    const post = (path, body) => ({ method: 'POST', path, body, requiresAdminKey: true, headers: { 'content-type': 'application/json' } });
+    const get = path => ({ method: 'GET', path, requiresAdminKey: true });
+    const both = fixture => Promise.all([request(tsBaseUrl, fixture), request(rustBaseUrl, fixture)]);
+
+    const createOp = withProof({
+        type: 'create',
+        created: '2026-05-01T12:00:00Z',
+        publicJwk: keypair.publicJwk,
+        registration: { version: 1, type: 'agent', registry: 'local' },
+    }, '#key-1', '2026-05-01T12:00:00Z');
+    const [tsCreate, rustCreate] = await both(post('/api/v1/did', createOp));
+    if (tsCreate.status !== 200 || rustCreate.status !== 200 || tsCreate.body !== rustCreate.body) {
+        throw new Error(`version read parity: agent create disagreed (TS ${tsCreate.status} ${JSON.stringify(tsCreate.body)}, Rust ${rustCreate.status} ${JSON.stringify(rustCreate.body)})`);
+    }
+    const did = tsCreate.body;
+    const createId = await generateCID(createOp, { canonical: true });
+
+    // Two updates of the same version. The one with the larger CID is accepted
+    // first; the one with the smaller CID then replaces it.
+    const siblings = [];
+    for (const n of [1, 2]) {
+        const op = withProof(
+            { type: 'update', did, previd: createId, doc: { didDocumentData: { sibling: n } } },
+            `${did}#key-1`,
+            `2026-05-01T12:0${n}:00Z`,
+        );
+        siblings.push({ op, cid: await generateCID(op, { canonical: true }) });
+    }
+    siblings.sort((a, b) => (a.cid < b.cid ? 1 : -1));
+    for (const [i, { op }] of siblings.entries()) {
+        await both(post('/api/v1/batch/import', [{ registry: 'local', time: op.proof.created, ordinal: [i + 1, 0], operation: op }]));
+        await both(post('/api/v1/events/process'));
+    }
+    const [displaced, accepted] = siblings.map(sibling => sibling.cid);
+
+    const deleteOp = withProof({ type: 'delete', did, previd: accepted }, `${did}#key-1`, '2026-05-01T12:05:00Z');
+    const [tsDelete, rustDelete] = await both(post('/api/v1/did', deleteOp));
+    if (tsDelete.status !== 200 || rustDelete.status !== 200) {
+        throw new Error(`version read parity: delete disagreed (TS ${tsDelete.status}, Rust ${rustDelete.status})`);
+    }
+    const deleteId = await generateCID(deleteOp, { canonical: true });
+    const unknown = await generateCID({ not: 'an operation' }, { canonical: true });
+
+    const cases = [
+        [createId, '', '1'],
+        [accepted, '', '2'],
+        [deleteId, '', '3'],
+        [displaced, '', 'notFound'],
+        [unknown, '', 'notFound'],
+        ['not-a-cid', '', 'notFound'],
+        ['bafkreinosuchoperation', '', 'notFound'],
+        [createId, '?versionSequence=1', 'invalidOptions'],
+        [createId, '?confirm=true', 'invalidOptions'],
+    ];
+    for (const [versionId, query, expected] of cases) {
+        const path = `/api/v1/versions/${encodeURIComponent(versionId)}${query}`;
+        const [ts, rust] = await both(get(path));
+        assertEqual(`version read parity: ${path} status`, ts.status, rust.status);
+        assertEqual(`version read parity: ${path}`, normalizeJson(ts.body), normalizeJson(rust.body));
+        const actual = ts.body.didResolutionMetadata?.error ?? ts.body.didDocumentMetadata?.versionSequence;
+        if (actual !== expected) {
+            throw new Error(`version read parity: ${path} expected ${expected}, got ${actual}`);
+        }
+        if (!query) {
+            // The same answer, on each port, as the read of the DID at that versionId.
+            const [tsByDid, rustByDid] = await both(get(`/api/v1/did/${did}?versionId=${encodeURIComponent(versionId)}`));
+            assertEqual(`version read parity: ${path} against /did on TypeScript`, [ts.status, normalizeJson(ts.body)], [tsByDid.status, normalizeJson(tsByDid.body)]);
+            assertEqual(`version read parity: ${path} against /did on Rust`, [rust.status, normalizeJson(rust.body)], [rustByDid.status, normalizeJson(rustByDid.body)]);
+            if (!ts.body.didResolutionMetadata?.error && ts.body.didDocument?.id !== did) {
+                throw new Error(`version read parity: ${path} returned the document of ${ts.body.didDocument?.id}, not ${did}`);
+            }
+        }
+    }
+    console.log('ok version read parity: both ports resolve a version ID as /did resolves that versionId, and refuse the same requests');
+}
+
 await resetServiceState(tsBaseUrl);
 await resetServiceState(rustBaseUrl);
 await runConfirmParity();
+await resetServiceState(tsBaseUrl);
+await resetServiceState(rustBaseUrl);
+await runVersionReadParity();
 await resetServiceState(tsBaseUrl);
 await resetServiceState(rustBaseUrl);
 await runBackdatingParity();

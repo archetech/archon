@@ -1381,31 +1381,7 @@ pub(crate) async fn resolve_did(
     let local_doc = if is_valid_did(&did) && !version_options_valid(&query) {
         did_resolution_error_doc("invalidOptions")
     } else {
-        match resolve_local_doc_async(&state, &did, resolve_options.clone()).await {
-            Ok(doc) => doc,
-            Err(error) if is_valid_did(&did) && crate::resolver::is_invalid_options(&error) => {
-                did_resolution_error_doc("invalidOptions")
-            }
-            Err(_) => {
-                // Use the same syntax check as the conformant surface. This previously
-                // tested only for a `did:` prefix, so a DID that is syntactically
-                // invalid for this method — a foreign method such as did:example:, or a
-                // malformed CID — came back as notFound where the TypeScript gatekeeper
-                // (and this service's own /1.0/identifiers surface) return invalidDid.
-                // #676/#685/#687 brought the conformant surface to parity; this legacy
-                // surface was never brought along.
-                //
-                // Deliberately NOT classify_conformant_error: that maps a non-DID-level
-                // failure to internalError, which this surface has never returned.
-                // notFound stays the default, matching TypeScript.
-                let error_kind = if !is_valid_did(&did) {
-                    "invalidDid"
-                } else {
-                    "notFound"
-                };
-                did_resolution_error_doc(error_kind)
-            }
-        }
+        resolve_local_or_error_doc(&state, &did, resolve_options.clone()).await
     };
 
     let local_doc = sequence_reached(local_doc, resolve_options.version_sequence);
@@ -1548,6 +1524,93 @@ pub(crate) async fn resolve_did(
         start.elapsed().as_secs_f64(),
     );
     Json(local_doc).into_response()
+}
+
+// Local resolution for the /api/v1 reads, with a failure reported as a
+// resolution error document. The caller holds the history lock.
+async fn resolve_local_or_error_doc(state: &AppState, did: &str, options: ResolveOptions) -> Value {
+    match resolve_local_doc_async(state, did, options).await {
+        Ok(doc) => doc,
+        Err(error) if is_valid_did(did) && crate::resolver::is_invalid_options(&error) => {
+            did_resolution_error_doc("invalidOptions")
+        }
+        Err(_) => {
+            // Use the same syntax check as the conformant surface. This previously
+            // tested only for a `did:` prefix, so a DID that is syntactically
+            // invalid for this method — a foreign method such as did:example:, or a
+            // malformed CID — came back as notFound where the TypeScript gatekeeper
+            // (and this service's own /1.0/identifiers surface) return invalidDid.
+            // #676/#685/#687 brought the conformant surface to parity; this legacy
+            // surface was never brought along.
+            //
+            // Deliberately NOT classify_conformant_error: that maps a non-DID-level
+            // failure to internalError, which this surface has never returned.
+            // notFound stays the default, matching TypeScript.
+            let error_kind = if !is_valid_did(did) {
+                "invalidDid"
+            } else {
+                "notFound"
+            };
+            did_resolution_error_doc(error_kind)
+        }
+    }
+}
+
+/// `GET /versions/:versionId`: what `GET /did/:did?versionId=` returns for the
+/// DID that the stored operation with this CID targets. The operation only
+/// names a DID: the store also holds operations that the DID's history did not
+/// accept, and resolution is what checks that the version is in it. A value
+/// that is not a CID, or that names no stored operation, is notFound, as a
+/// versionId that names no operation in the history is.
+pub(crate) async fn resolve_version_id(
+    State(state): State<AppState>,
+    Path(version_id): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(error) = crate::history::ensure_history_ready(&state).await {
+        return text_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let _history_guard = state.history_lock.lock().await;
+    let start = Instant::now();
+
+    // A version ID selects one version, so no other selector can be combined
+    // with it, and confirm and verify are not offered here.
+    let refused = ["versionTime", "versionSequence", "versionId", "confirm", "verify"]
+        .iter()
+        .any(|option| query.contains_key(*option));
+
+    let doc = if refused {
+        did_resolution_error_doc("invalidOptions")
+    } else if cid::Cid::try_from(version_id.as_str()).is_err() {
+        did_resolution_error_doc("notFound")
+    } else {
+        let operation = state.store.lock().await.get_operation(&version_id);
+        let did = operation
+            .and_then(|operation| {
+                crate::proofs::infer_event_did(&state.config, &json!({ "operation": operation })).ok()
+            })
+            .filter(|did| is_valid_did(did));
+        match did {
+            Some(did) => {
+                let options = ResolveOptions {
+                    version_id: Some(version_id.clone()),
+                    ..Default::default()
+                };
+                resolve_local_or_error_doc(&state, &did, options).await
+            }
+            None => did_resolution_error_doc("notFound"),
+        }
+    };
+    drop(_history_guard);
+
+    record_metrics(
+        &state,
+        "GET",
+        "/versions/:versionId",
+        200,
+        start.elapsed().as_secs_f64(),
+    );
+    Json(doc).into_response()
 }
 
 // Shared resolution for the conformant /1.0/identifiers surface. confirm/verify are not DID

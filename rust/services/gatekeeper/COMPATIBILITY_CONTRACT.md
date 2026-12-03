@@ -23,6 +23,7 @@ The TypeScript service exposes these public routes under `/api/v1`:
 | `POST` | `/dids/remove` | Admin protected. |
 | `POST` | `/dids/export` | Export one or more DID event chains. |
 | `POST` | `/dids/versions` | Every version of one or more DIDs, each as resolution returns it for that `versionSequence`. |
+| `GET` | `/versions/:versionId` | What `GET /did/:did?versionId=` returns for the DID the stored operation with that CID targets; `notFound` when there is none or it is not in the accepted history. |
 | `POST` | `/dids/import` | Admin protected. |
 | `POST` | `/batch/export` | Admin protected. |
 | `POST` | `/batch/import` | Admin protected. |

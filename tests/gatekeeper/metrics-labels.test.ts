@@ -59,8 +59,11 @@ describe('recorded route labels', () => {
             '/api/v1/block/local/7',
             '/api/v1/block/local/8',
             '/API/V1/block/another/9',
+            '/api/v1/versions/bagaaierasomeversion',
+            '/api/v1/versions/bagaaieraanotherversion',
         ])).toStrictEqual([
-            '/api/v1/block/:registry/:blockId', '/api/v1/block/:registry/latest', '/api/v1/did/:did', '/api/v1/ready', '/metrics',
+            '/api/v1/block/:registry/:blockId', '/api/v1/block/:registry/latest', '/api/v1/did/:did', '/api/v1/ready',
+            '/api/v1/versions/:versionId', '/metrics',
         ]);
     });
 
@@ -102,6 +105,6 @@ describe('recorded route labels', () => {
     it('holds nothing a caller put in a path', async () => {
         const all = (await labels(app)).join(' ');
 
-        expect(all).not.toMatch(/made-up|bagaaier|anything|not-a-did|local|another/);
+        expect(all).not.toMatch(/made-up|bagaaier|anything|not-a-did|local|another|someversion/);
     });
 });
