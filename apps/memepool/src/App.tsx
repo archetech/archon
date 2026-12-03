@@ -4774,23 +4774,34 @@ function EntryList({ entries, onRemove, note }: { entries: Entry[]; onRemove: (d
 // Whether two lists hold the same entries, in whatever order.
 const sameEntries = (one: string[], other: string[]) => one.length === other.length && new Set([...one, ...other]).size === one.length;
 
+// How often, in milliseconds, a feed's page reads again where its published
+// feed stands while the last publish waits to be anchored.
+export const STANDING_POLL_MS = 60_000;
+
 // Where a feed stands as published: what the service reads of it, or, where
 // it reads nothing, whether its object waits to be anchored.
 type Standing = { found: PublishedFeed } | { waiting: boolean } | undefined;
 
 // Publishing one of the user's feeds, and the feed as it is published. The
 // confirmation lists what becomes public: the effective lists, `lists`.
-function Publishing({ api, me, did, entry, lists, feeds }: {
-    api: Api; me: Me; did: string; entry: HeldFeed; lists: FeedLists; feeds: FeedControl;
+//
+// `ready` is whether every feed it includes has been read, so that the lists
+// are complete: until then nothing is offered to publish.
+function Publishing({ api, me, did, entry, lists, ready, feeds }: {
+    api: Api; me: Me; did: string; entry: HeldFeed; lists: FeedLists; ready: boolean; feeds: FeedControl;
 }) {
     const published = entry.feed?.published;
     const [confirming, setConfirming] = useState(false);
     const [withdrawing, setWithdrawing] = useState(false);
     const [error, setError] = useState('');
     const [standing, setStanding] = useState<Standing>(undefined);
+    // Counts the reasons to read where the published feed stands again: a
+    // publish, a withdrawal, and each poll while it waits to be anchored.
+    const [checks, setChecks] = useState(0);
+    // The first publish needs a grant that allows a feed. Publishing again
+    // edits the object, which its own grant allows whatever its scope says now.
     const allowed = may(me, 'memeplex:feed');
 
-    // Read again whenever the feed is published again, which gives it a new version.
     useEffect(() => {
         let current = true;
 
@@ -4808,7 +4819,21 @@ function Publishing({ api, me, did, entry, lists, feeds }: {
         })();
 
         return () => { current = false; };
-    }, [api, published, entry.version]);
+    }, [api, published, entry.version, checks]);
+
+    const found = standing && 'found' in standing ? standing.found : undefined;
+    const waiting = standing !== undefined && ('waiting' in standing ? standing.waiting : standing.found.pending === true);
+
+    // While the last publish waits to be anchored, where it stands is read again now and then.
+    useEffect(() => {
+        if (!waiting) {
+            return undefined;
+        }
+
+        const timer = setInterval(() => setChecks(count => count + 1), STANDING_POLL_MS);
+
+        return () => clearInterval(timer);
+    }, [waiting]);
 
     const publish = async () => {
         setConfirming(false);
@@ -4819,6 +4844,7 @@ function Publishing({ api, me, did, entry, lists, feeds }: {
         if ('error' in done) {
             setError(`Your feed was not published: ${done.error}`);
         }
+        setChecks(count => count + 1);
     };
     const withdraw = async () => {
         setWithdrawing(false);
@@ -4829,9 +4855,8 @@ function Publishing({ api, me, did, entry, lists, feeds }: {
         if (refused) {
             setError(`Your published feed was not withdrawn: ${refused}`);
         }
+        setChecks(count => count + 1);
     };
-    const found = standing && 'found' in standing ? standing.found : undefined;
-    const waiting = standing !== undefined && ('waiting' in standing ? standing.waiting : standing.found.pending === true);
     const changed = found && !waiting && !(['follows', 'hides', 'labellers', 'hideLabels'] as const).every(list => sameEntries(found[list], lists[list]));
 
     if (!published && !allowed) {
@@ -4851,8 +4876,9 @@ function Publishing({ api, me, did, entry, lists, feeds }: {
                     {waiting && <p className="muted">{WAITS}. Until then, readers see the version published before, if there is one.</p>}
                     {changed && <p className="muted">This feed has changed since it was published.</p>}
                     <p className="muted">Changes to this feed are not published until you publish it again.</p>
+                    {!ready && <p className="muted">Loading the feeds this one includes…</p>}
                     <p className="actions">
-                        {allowed && !confirming && <button disabled={Boolean(entry.publishing)} onClick={() => setConfirming(true)}>Publish again</button>}
+                        {ready && !confirming && <button disabled={Boolean(entry.publishing)} onClick={() => setConfirming(true)}>Publish again</button>}
                         {!withdrawing && <button className="quiet" disabled={Boolean(entry.publishing)} onClick={() => setWithdrawing(true)}>Withdraw</button>}
                     </p>
                     {withdrawing && (
@@ -4866,10 +4892,11 @@ function Publishing({ api, me, did, entry, lists, feeds }: {
             ) : (
                 <>
                     <p className="muted">Publishing lets anyone read through this feed, and subscribe to it or copy it.</p>
-                    {!confirming && <p><button disabled={Boolean(entry.publishing)} onClick={() => setConfirming(true)}>Publish…</button></p>}
+                    {!ready && <p className="muted">Loading the feeds this one includes…</p>}
+                    {ready && !confirming && <p><button disabled={Boolean(entry.publishing)} onClick={() => setConfirming(true)}>Publish…</button></p>}
                 </>
             )}
-            {confirming && (
+            {confirming && ready && (
                 <div role="group" aria-label="Publish this feed" className="confirm">
                     <p>Publishing makes these lists public, including what the feeds it includes add. Anyone can read them.</p>
                     <h3>Following</h3>
@@ -4889,6 +4916,48 @@ function Publishing({ api, me, did, entry, lists, feeds }: {
             {error && <p role="alert" className="error">{error}</p>}
         </section>
     );
+}
+
+// What each of the reader's own posts in a list says in an edit that waits,
+// as the node has it, by the post's DID: the reader is shown their post as
+// they left it, marked as waiting, wherever it is listed. `refreshes` counts
+// the reads of the list from its start.
+function useOwnEdits(api: Api, reader: string, timeline: Publication[] | null, refreshes: number): Record<string, NonNullable<Publication['memeplex']>> {
+    const [edits, setEdits] = useState<Record<string, NonNullable<Publication['memeplex']>>>({});
+    const looks = useRef(0);
+    // What the node said of each post at the version listed, since the list
+    // was last read from its start: an older page adds posts to the list, and
+    // the ones already asked about are not asked about once more.
+    const looked = useRef({ read: -1, found: new Map<string, NonNullable<Publication['memeplex']> | null>() });
+
+    useEffect(() => {
+        const look = looks.current += 1;
+
+        if (looked.current.read !== refreshes) {
+            looked.current = { read: refreshes, found: new Map() };
+        }
+
+        const { found } = looked.current;
+        const own = (timeline ?? []).filter(post => post.did && post.memeplex?.author === reader && post.state === 'published' && post.memeplex.kind !== 'feed');
+        const show = () => {
+            if (look === looks.current) {
+                setEdits(Object.fromEntries(own.flatMap(post => {
+                    const edit = found.get(`${post.did} ${versionKey(post)}`);
+
+                    return edit ? [[post.did!, edit]] : [];
+                })));
+            }
+        };
+
+        show();
+        inTurn(own.filter(post => !found.has(`${post.did} ${versionKey(post)}`)), async post => {
+            found.set(`${post.did} ${versionKey(post)}`, awaited(post, await api.unanchored(post.did!).catch(() => undefined)) ?? null);
+            // Each as it is read: one the node is slow to give keeps no other from showing.
+            show();
+        });
+    }, [api, reader, timeline, refreshes]);
+
+    return edits;
 }
 
 // Makes a feed of the user's and shows it once the service has made it, and
@@ -4967,6 +5036,8 @@ function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDele
     const labellers = entriesOf(doc, sources, 'labellers');
     const hideLabels = entriesOf(doc, sources, 'hideLabels');
     const effective = { follows: follows.map(each => each.did), hides: hides.map(each => each.did), labellers: labellers.map(each => each.did), hideLabels: hideLabels.map(each => each.did) };
+    // Whether every feed it includes has been read, or is known not to apply.
+    const ready = included.every(each => each.feed !== undefined) && others.every(each => published[each] !== undefined || unavailable.has(each));
 
     return (
         <section className="feed-page">
@@ -5013,7 +5084,7 @@ function FeedPage({ api, me, did, feeds, siteLabellers, onChoose, onMade, onDele
                 )}
             </section>
 
-            <Publishing api={api} me={me} did={did} entry={entry} lists={effective} feeds={feeds} />
+            <Publishing api={api} me={me} did={did} entry={entry} lists={effective} ready={ready} feeds={feeds} />
 
             <section className="card" aria-labelledby="feed-follows">
                 <h2 id="feed-follows">Following</h2>
@@ -5113,6 +5184,12 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
     const [error, setError] = useState('');
     const [making, make] = useMaking(feeds, onMade);
     const reads = useRef(0);
+    // How many times the timeline has been read from its start.
+    const [loads, setLoads] = useState(0);
+    // The list is treated as the user's main list is: without what the user
+    // withdrew, and with the user's own posts as their edits left them.
+    const withdrawn = useContext(Withdrawn).dids;
+    const edits = useOwnEdits(api, me.did, timeline, loads);
 
     useEffect(() => {
         let current = true;
@@ -5140,6 +5217,9 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
             setTimeline([...older?.shown ?? [], ...page.publications.filter(each => !known.has(each.did))]);
             setFetched((older?.from ?? 0) + (page.read ?? page.publications.length));
             setTotal(page.total);
+            if (!older) {
+                setLoads(count => count + 1);
+            }
         }
         catch (failure) {
             if (mine === reads.current) {
@@ -5184,6 +5264,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
 
     const title = found.title.trim() || 'Untitled feed';
     const count = (list: string[], one: string) => `${list.length} ${list.length === 1 ? one : one + 's'}`;
+    const listed = timeline?.filter(each => !withdrawn.has(each.did ?? ''));
 
     return (
         <section className="published-feed">
@@ -5224,9 +5305,15 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                 <h2 id="published-timeline">Timeline <button className="quiet" onClick={() => load()}>Refresh</button></h2>
                 {error && <p role="alert" className="error">{error}</p>}
                 {timeline === null && <p className="muted">Loading…</p>}
-                {timeline?.length === 0 && <p className="muted">Nothing here yet.</p>}
-                {timeline?.map(each => (
-                    <Post key={each.did} publication={each} answers onOpen={opened => onOpen(opened)} />
+                {listed?.length === 0 && <p className="muted">Nothing here yet.</p>}
+                {listed?.map(each => (
+                    <Post
+                        key={each.did}
+                        publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                        waiting={Boolean(each.did && edits[each.did])}
+                        answers
+                        onOpen={opened => onOpen(opened)}
+                    />
                 ))}
                 {timeline && fetched < total && (
                     <button className="quiet" onClick={() => load({ shown: timeline, from: fetched })}>Older</button>
@@ -5368,10 +5455,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // The current feed and the feeds it includes, which is where an author is
     // blocked: the user's own, where they can unblock them, and published ones.
     const currentHeld = feeds.list.filter(each => each.did === feeds.current);
-    const { read: includedPublished } = usePublished(base, feeds.current ? publishedIncludes(feeds.list, feeds.current) : []);
+    const publishedIncluded = feeds.current ? publishedIncludes(feeds.list, feeds.current) : [];
+    const { read: includedPublished, again: readPublishedAgain } = usePublished(base, publishedIncluded);
     const blockedIn = (did: string) => [...currentHeld, ...(feeds.current ? includedBy(feeds.list, feeds.current) : [])]
         .filter(each => each.feed?.hides.includes(did));
-    const blockedInPublished = (did: string) => (feeds.current ? publishedIncludes(feeds.list, feeds.current) : [])
+    const blockedInPublished = (did: string) => publishedIncluded
         .flatMap(each => (includedPublished[each]?.hides.includes(did) ? [publishedSource(includedPublished[each]!)] : []));
     const [timeline, setTimeline] = useState<Publication[] | null>(null);
     // How many publications the indexer has given, which is where its next page
@@ -5406,6 +5494,17 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const [listing, setListing] = useState<Listing>('posts');
     // How many times the timeline has been read from its start.
     const [refreshes, setRefreshes] = useState(0);
+    // The published feeds the current feed includes are read again with the
+    // timeline, so that the note on who they block follows them.
+    const publishedKey = publishedIncluded.join(' ');
+
+    useEffect(() => {
+        if (refreshes > 0) {
+            for (const each of publishedKey ? publishedKey.split(' ') : []) {
+                readPublishedAgain(each);
+            }
+        }
+    }, [refreshes, publishedKey, readPublishedAgain]);
     const [following, setFollowing] = useState('');
     const [error, setError] = useState('');
     // The posts on the home timeline that are marked new, and their count.
@@ -5956,7 +6055,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const publishedBlockers = author && author !== me.did ? blockedInPublished(author) : [];
     // What the list shows of what the indexer gave: none of what the reader has
     // withdrawn, which the indexer shows until that is anchored.
-    const listed = blockers.length > 0 || publishedBlockers.length > 0
+    // Only the user's own feeds, whose hides the page changes itself, empty the
+    // list: what is read of a published feed here is shown, and the service
+    // applies its lists as they are now.
+    const listed = blockers.length > 0
         ? []
         : timeline?.filter(each => !withdrawals.dids.has(each.did ?? '') && !undoing.has(each.did ?? ''));
     // The count in the Timeline heading covers only the new posts that are
@@ -5970,42 +6072,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         ? boosting.filter(each => !undoing.has(each.did) && !timeline?.some(shown => shown.did === each.did))
         : [];
 
-    // What each of the reader's own posts in the list says in an edit that
-    // waits, as the node has it: the reader is shown their post as they left
-    // it, marked as waiting, wherever it is listed.
-    const [edits, setEdits] = useState<Record<string, NonNullable<Publication['memeplex']>>>({});
-    const looks = useRef(0);
-    // What the node said of each post at the version listed, since the list
-    // was last read from its start: an older page adds posts to the list, and
-    // the ones already asked about are not asked about once more.
-    const looked = useRef({ read: -1, found: new Map<string, NonNullable<Publication['memeplex']> | null>() });
-
-    useEffect(() => {
-        const look = looks.current += 1;
-
-        if (looked.current.read !== refreshes) {
-            looked.current = { read: refreshes, found: new Map() };
-        }
-
-        const { found } = looked.current;
-        const own = (timeline ?? []).filter(post => post.did && post.memeplex?.author === me.did && post.state === 'published' && post.memeplex.kind !== 'feed');
-        const show = () => {
-            if (look === looks.current) {
-                setEdits(Object.fromEntries(own.flatMap(post => {
-                    const edit = found.get(`${post.did} ${versionKey(post)}`);
-
-                    return edit ? [[post.did!, edit]] : [];
-                })));
-            }
-        };
-
-        show();
-        inTurn(own.filter(post => !found.has(`${post.did} ${versionKey(post)}`)), async post => {
-            found.set(`${post.did} ${versionKey(post)}`, awaited(post, await api.unanchored(post.did!).catch(() => undefined)) ?? null);
-            // Each as it is read: one the node is slow to give keeps no other from showing.
-            show();
-        });
-    }, [api, me.did, timeline, refreshes]);
+    // What each of the reader's own posts in the list says in an edit that waits.
+    const edits = useOwnEdits(api, me.did, timeline, refreshes);
 
     // How an embed in a text is shown: an object at its version from the
     // indexer, as a card, and an image from the service.
@@ -6477,7 +6545,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
                             {timeline === null && <p className="muted">Loading…</p>}
-                            {listed?.length === 0 && pending.length === 0 && boosts.length === 0 && blockers.length === 0 && publishedBlockers.length === 0 && <p className="muted">Nothing here yet.</p>}
+                            {listed?.length === 0 && pending.length === 0 && boosts.length === 0 && blockers.length === 0 && <p className="muted">Nothing here yet.</p>}
                             <Reads.Provider value={refreshes}>{boosts.map(each => (
                                 <Boost
                                     key={each.did}
@@ -6501,7 +6569,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                         : undefined}
                                 />
                             ))}</Reads.Provider>
-                            {timeline && fetched < total && blockers.length === 0 && publishedBlockers.length === 0 && (
+                            {timeline && fetched < total && blockers.length === 0 && (
                                 <button className="quiet" onClick={() => loadTimeline({ shown: timeline, from: fetched })}>Older</button>
                             )}
                         </section>

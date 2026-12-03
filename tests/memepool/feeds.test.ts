@@ -1059,6 +1059,82 @@ describe('published feeds', () => {
         expect((await new IndexerClient(indexerURL).feeds(aliceDid)).publications.map(each => each.did)).toStrictEqual([object]);
     }, 240_000);
 
+    it('fails withdrawing or publishing again when the object cannot be looked up, and leaves the feed naming it', async () => {
+        const unreachable = new Set<string>();
+        // The service's Keymaster, with lookups of some DIDs failing as a node that does not answer would.
+        const looking = new Proxy(service, {
+            get(target, property) {
+                if (property === 'resolveDID') {
+                    return (did: string, options?: object) => (unreachable.has(did) ? Promise.reject(new Error('the node did not answer')) : target.resolveDID(did, options));
+                }
+                const value = Reflect.get(target, property);
+
+                return typeof value === 'function' ? value.bind(target) : value;
+            },
+        });
+        const failing = serviceApp(looking);
+
+        await granted(alice);
+
+        const agent = await signIn(alice, failing);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const object = await publish(agent, home);
+
+        await anchor();
+        unreachable.add(object);
+        expect((await agent.delete(`/api/v1/feeds/${home}/publish`)).status).toBe(502);
+        expect((await agent.post(`/api/v1/feeds/${home}/publish`)).status).toBe(502);
+        expect((await agent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBe(object);
+        expect((await service.resolveDID(object)).didDocumentMetadata?.deactivated).toBeFalsy();
+        expect(await gatekeeper.getQueue(REGISTRY)).toStrictEqual([]);
+
+        unreachable.clear();
+        expect(await publish(agent, home)).toBe(object);
+    }, 240_000);
+
+    it('publishes a feed again after its grant\'s scope no longer allows a feed, and creates no new one', async () => {
+        const aliceAgent = await granted(alice);
+        const grant = (await aliceAgent.get('/api/v1/me')).body.grant;
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const object = await publish(aliceAgent, home);
+
+        await anchor();
+        expect(await alice.updateGrant(grant, { actions: ['memeplex:post'] })).toBe(true);
+        await anchor();
+
+        await edit(aliceAgent, home, { ...(await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed, follows: [] });
+        expect(await publish(aliceAgent, home)).toBe(object);
+        await anchor();
+        expect((await new IndexerClient(indexerURL).publication(object))!.versions.map(each => each.outcome)).toStrictEqual(['attributed', 'attributed']);
+
+        const other = (await aliceAgent.post('/api/v1/feeds').send(feedOf([], { title: 'Other' }))).body.did;
+        const refused = await aliceAgent.post(`/api/v1/feeds/${other}/publish`);
+
+        expect([refused.status, refused.body]).toStrictEqual([403, { error: 'your grant does not allow a feed' }]);
+    }, 240_000);
+
+    it('refuses to delete a feed whose document cannot be read, which may be published', async () => {
+        const aliceAgent = await granted(alice);
+
+        await aliceAgent.post('/api/v1/feeds').send(feedOf([]));
+
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid], { title: 'Published' }))).body.did;
+
+        await publish(aliceAgent, home);
+
+        const elsewhere = await signIn(alice, serviceApp(service, vaultsWith({
+            getVaultItem: async (vault, name) => {
+                if (vault === home) {
+                    throw new Error('the content cannot be fetched');
+                }
+                return service.getVaultItem(vault, name);
+            },
+        })));
+
+        expect((await elsewhere.delete(`/api/v1/feeds/${home}`)).status).toBe(502);
+        expect((await aliceAgent.get('/api/v1/feeds')).body.feeds.map((each: { did: string }) => each.did)).toContain(home);
+    }, 240_000);
+
     it('refuses to delete a feed that is published until its published feed is withdrawn', async () => {
         const aliceAgent = await granted(alice);
 

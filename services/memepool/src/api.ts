@@ -1248,12 +1248,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     }, req => String(req.params.did)));
 
     // Whether an object the service published is still there to change: an
-    // object withdrawn some other way is published again as a new one.
-    const standing = async (did: string): Promise<boolean> => {
-        const doc = await keymaster.resolveDID(did).catch(() => undefined);
-
-        return doc !== undefined && !doc.didDocumentMetadata?.deactivated;
-    };
+    // object withdrawn some other way is published again as a new one. A
+    // lookup that fails fails the request, since taking the object for
+    // withdrawn would leave it public with nothing naming it.
+    const standing = async (did: string): Promise<boolean> => !(await keymaster.resolveDID(did)).didDocumentMetadata?.deactivated;
 
     // Publishes a user's feed as a `feed` object, by the same path as any other
     // object: under the user's grant, with its document stored on the node,
@@ -1264,12 +1262,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                 const edited = existing !== undefined && await standing(existing) ? existing : undefined;
                 const grant = await grantFor(user, 'feed', edited);
 
+                // A new feed goes under a grant whose scope allows a feed. An
+                // edit goes under the grant the object was created under,
+                // whatever its scope says now: a scope limits creations only.
                 if (grant instanceof FeedRefusal) {
                     throw grant;
-                }
-                // A published object keeps its grant, whose scope may have narrowed since.
-                if (!allows(grant, 'feed')) {
-                    throw new FeedRefusal(403, 'your grant does not allow a feed');
                 }
                 if (!content) {
                     throw new FeedRefusal(501, 'this service stores no content, so it publishes no feed');

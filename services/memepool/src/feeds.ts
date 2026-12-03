@@ -729,7 +729,14 @@ export class FeedStore {
             if (loaded.settings.feeds.length === 1) {
                 return 'last';
             }
-            if ((await this.document(did).catch(() => undefined))?.feed.published !== undefined) {
+            // A document that cannot be read may name a published object, so
+            // the feed is not deleted then: the failure fails the request.
+            const current = await this.document(did);
+
+            if (!current) {
+                throw new Error(`the document of the feed ${did} cannot be read`);
+            }
+            if (current.feed.published !== undefined) {
                 return 'published';
             }
 

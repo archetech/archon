@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import App, { coauthorsIn, responsesAt, SEEN_WRITE_MS, short, tagWord } from '../App';
+import App, { coauthorsIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedConflict } from '../api';
 import type { Api, Coauthor, FeedDocument, Label, Me, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
@@ -252,12 +252,15 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
 
             const published = stored.feed.published ?? `did:cid:bagaaierapublished${state.publishes.length + 1}`;
 
-            state.writes += 1;
-            stored.feed = { ...stored.feed, published };
-            stored.version = `v${state.writes}`;
+            // The feed is written only when it names a new object, so publishing again leaves its version as it is.
+            if (stored.feed.published !== published) {
+                state.writes += 1;
+                stored.feed = { ...stored.feed, published };
+                stored.version = `v${state.writes}`;
+            }
             state.publishes.push({ feed: did, did: published });
 
-            return { did: published, feed: stored.feed, version: stored.version };
+            return { did: published, feed: stored.feed, version: stored.version! };
         }),
         withdrawFeed: vi.fn(async (did: string) => {
             const stored = state.feeds.find(each => each.did === did);
@@ -10132,6 +10135,96 @@ describe('published feeds', () => {
         expect(screen.queryByRole('group', { name: 'Delete this feed' })).toBeNull();
         expect(api.deleteFeed).not.toHaveBeenCalled();
         expect(screen.getByRole('heading', { name: 'Home' })).toBeTruthy();
+    });
+
+    it('offers no publishing until every feed this one includes has been read, so that the confirmation lists everything', async () => {
+        const { api } = keeping([[HOME, homeOf([BOB], { includes: [PUBLISHED] })]]);
+        // The service answers nothing about the published feed until the test lets it.
+        const answers: ((found: PublishedFeed) => void)[] = [];
+        let answering = false;
+        vi.mocked(api.published).mockImplementation(async () => (answering ? bobs() : new Promise(resolve => { answers.push(resolve); })));
+        window.history.replaceState(null, '', `/feeds/${HOME}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Loading the feeds this one includes…')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Publish…' })).toBeNull();
+
+        await act(async () => {
+            answering = true;
+            answers.forEach(answer => answer(bobs()));
+        });
+        await user.click(await screen.findByRole('button', { name: 'Publish…' }));
+        expect(names(screen.getByRole('group', { name: 'Publish this feed' }))).toStrictEqual([BOB, CAROL, DAVE]);
+        expect(screen.queryByText('Loading the feeds this one includes…')).toBeNull();
+    });
+
+    it('reads where the published feed stands again after publishing it again, and while it waits to be anchored', async () => {
+        const OWN = 'did:cid:bagaaieraalicespublished';
+        const { api, state } = keeping([[HOME, homeOf([BOB], { published: OWN })]]);
+        state.publishedFeeds[OWN] = { did: OWN, author: ALICE, title: 'Home', version: 'bafyone', follows: [BOB], hides: [], labellers: [], hideLabels: ['spam', 'nsfw'], pending: false };
+        vi.mocked(api.publishFeed).mockImplementationOnce(async () => {
+            state.publishedFeeds[OWN] = { ...state.publishedFeeds[OWN], pending: true };
+
+            return { did: OWN, feed: state.feeds[0].feed!, version: state.feeds[0].version! };
+        });
+        vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+        try {
+            window.history.replaceState(null, '', `/feeds/${HOME}`);
+            render(<App api={api} />);
+
+            fireEvent.click(await screen.findByRole('button', { name: 'Publish again' }));
+            fireEvent.click(within(screen.getByRole('group', { name: 'Publish this feed' })).getByRole('button', { name: 'Publish again' }));
+            expect(await screen.findByText(/^Waiting to be anchored\. Until then/)).toBeTruthy();
+
+            // Anchored: the next poll says so.
+            state.publishedFeeds[OWN] = { ...state.publishedFeeds[OWN], pending: false };
+            await act(async () => { vi.advanceTimersByTime(STANDING_POLL_MS); });
+            await waitFor(() => expect(screen.queryByText(/^Waiting to be anchored\. Until then/)).toBeNull());
+        }
+        finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('offers to publish a published feed again to a user whose grant no longer allows a feed', async () => {
+        const OWN = 'did:cid:bagaaieraalicespublished';
+        const { api } = keeping([[HOME, homeOf([BOB], { published: OWN })]], { ...granted, actions: ['memeplex:post'] });
+        window.history.replaceState(null, '', `/feeds/${HOME}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('button', { name: 'Publish again' })).toBeTruthy();
+    });
+
+    it('shows the user\'s own posts on a published feed\'s timeline as their edits left them, and leaves out what they withdrew', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        state.publishedFeeds[PUBLISHED] = bobs({ follows: [CAROL, ALICE] });
+        state.timeline = [...state.timeline, postAt('did:cid:a2', ALICE, 0, 'Withdrawn by Alice.')];
+        state.unanchored['did:cid:a1'] = { versionId: 'bafyedit', memeplex: { kind: 'post', author: ALICE, text: 'Edited by Alice.' } };
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify(['did:cid:a2']));
+        window.history.replaceState(null, '', `/f/${PUBLISHED}`);
+        render(<App api={api} />);
+
+        expect(await screen.findByText('From Carol.')).toBeTruthy();
+        expect(await screen.findByText('Edited by Alice.')).toBeTruthy();
+        expect(screen.queryByText('From Alice.')).toBeNull();
+        expect(screen.queryByText('Withdrawn by Alice.')).toBeNull();
+    });
+
+    it('shows an author\'s posts that the service gives when a published feed the user\'s feed includes stops blocking them', async () => {
+        const { api, state } = keeping([[HOME, homeOf([], { includes: [PUBLISHED] })]]);
+        state.timeline = [...state.timeline, postAt('did:cid:d1', DAVE, 4, 'From Dave.')];
+        window.history.replaceState(null, '', `/a/${DAVE}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText(/Blocked in the published feed/)).toBeTruthy();
+        expect(screen.queryByText('From Dave.')).toBeNull();
+
+        state.publishedFeeds[PUBLISHED] = bobs({ hides: [] });
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        expect(await screen.findByText('From Dave.')).toBeTruthy();
+        await waitFor(() => expect(screen.queryByText(/Blocked in the published feed/)).toBeNull());
     });
 
     it('shows a visitor a published feed\'s title, author and timeline, read through the feed, with nothing to subscribe to', async () => {
