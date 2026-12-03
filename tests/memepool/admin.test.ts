@@ -422,6 +422,28 @@ describe('the site\'s block list', () => {
         expect((await service.getGroup(own))?.members.sort()).toStrictEqual([aliceDid, bobDid].sort());
     });
 
+    it('says so when the node does not take a change to the list', async () => {
+        const own = await service.createGroup('site', { registry: 'hyperswarm' });
+
+        await service.addGroupMember(own, bobDid);
+
+        // A Keymaster whose changes to a group the node refuses.
+        const refused = new Proxy(service, {
+            get: (target, name) => (name === 'addGroupMember' || name === 'removeGroupMember'
+                ? async () => false
+                : Reflect.get(target, name).bind?.(target) ?? Reflect.get(target, name)),
+        });
+
+        app = appWith({ admin: { admins: [adminDid], keymaster: refused, blocklists: [own] } });
+        const agent = await signIn(admin);
+        const added = await agent.post('/api/v1/admin/blocklist/members').send({ did: aliceDid });
+        const removed = await agent.delete(`/api/v1/admin/blocklist/members/${encodeURIComponent(bobDid)}`);
+
+        expect([added.status, removed.status]).toStrictEqual([502, 502]);
+        expect(added.body).toStrictEqual({ error: 'the node did not accept the change to the block list' });
+        expect((await service.getGroup(own))?.members).toStrictEqual([bobDid]);
+    });
+
     it('refuses to add what is not a DID, a DID the node does not know, or the list itself', async () => {
         const own = await service.createGroup('site', { registry: 'hyperswarm' });
 

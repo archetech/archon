@@ -300,7 +300,12 @@ export function adminRouter(context: AdminContext): Router {
     // is the request's to correct.
     const changing = async (res: Response, change: () => Promise<unknown>): Promise<void> => {
         try {
-            await serial(change);
+            // Keymaster answers false when the node did not take the update,
+            // and the list is then as it was.
+            if (await serial(change) === false) {
+                res.status(502).json({ error: 'the node did not accept the change to the block list' });
+                return;
+            }
             res.json(true);
         }
         catch (error) {
