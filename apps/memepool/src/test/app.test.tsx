@@ -832,14 +832,19 @@ describe('reading and publishing', () => {
         await screen.findByRole('heading', { name: /Timeline/ });
         expect(screen.queryByText('Bob\'s.')).toBeNull();
 
-        await user.type(screen.getByLabelText('Follow an author'), BOB);
+        // An author is followed by their DID on the feed's page.
+        await user.click(await screen.findByRole('link', { name: 'Edit feed' }));
+        await user.type(await screen.findByLabelText('Follow an author'), BOB);
         await user.click(screen.getByRole('button', { name: 'Follow' }));
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
 
         expect(await screen.findByText('Bob\'s.')).toBeTruthy();
         expect(api.saveFeed).toHaveBeenLastCalledWith(state.feeds[0].did, homeOf([BOB]), 'v1');
         expect(state.feeds[0].feed!.follows).toStrictEqual([BOB]);
 
-        await user.click(screen.getByRole('button', { name: 'Unfollow' }));
+        await user.click(screen.getByRole('link', { name: 'Edit feed' }));
+        await user.click(await screen.findByRole('button', { name: 'Remove' }));
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
         await waitFor(() => expect(screen.queryByText('Bob\'s.')).toBeNull());
         expect(state.feeds[0].feed!.follows).toStrictEqual([]);
         expect(localStorage.getItem('memepool.follows')).toBeNull();
@@ -871,7 +876,9 @@ describe('reading and publishing', () => {
         render(<App api={api} />);
         const user = userEvent.setup();
 
-        await user.click(await screen.findByRole('button', { name: 'Unfollow' }));
+        await user.click(await screen.findByRole('link', { name: 'Edit feed' }));
+        await user.click(await screen.findByRole('button', { name: 'Remove' }));
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
         await waitFor(() => expect(api.timeline).toHaveBeenLastCalledWith([ALICE], 0, POSTS));
         late({ total: 1, publications: [post('did:cid:2', BOB, 'Bob\'s.')] });
 
@@ -2186,8 +2193,11 @@ describe('an author\'s avatar', () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api } = services({ me: granted });
         render(<App api={api} />);
+        const user = userEvent.setup();
 
-        await screen.findByRole('button', { name: 'Unfollow' });
+        // The authors followed are listed on the feed's page.
+        await user.click(await screen.findByRole('link', { name: 'Edit feed' }));
+        await screen.findByRole('button', { name: 'Remove' });
         const asked = pictures(document.body).map(each => each.querySelector('img')?.getAttribute('src'));
 
         expect(asked).toContain(`/memepool/api/v1/avatars/${encodeURIComponent(ALICE)}`);
@@ -2222,7 +2232,7 @@ describe('an author\'s own posts', () => {
         expect(screen.queryByLabelText('Post')).toBeNull();
         expect(screen.queryByRole('heading', { name: 'Following' })).toBeNull();
 
-        await user.click(screen.getByRole('button', { name: 'Back to your timeline' }));
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
         expect(await screen.findByText('From Alice.')).toBeTruthy();
         expect(screen.getByLabelText('Post')).toBeTruthy();
         expect(lastRead(api)).toStrictEqual([[ALICE, BOB], 0, POSTS]);
@@ -2278,7 +2288,7 @@ describe('an author\'s own posts', () => {
         await screen.findByLabelText('Reply');
         await user.click(authorOf('From Bob.'));
 
-        expect(await screen.findByRole('button', { name: 'Back to your timeline' })).toBeTruthy();
+        expect(await screen.findByRole('heading', { name: /^Posts/ })).toBeTruthy();
         expect(screen.queryByLabelText('Reply')).toBeNull();
         expect(await screen.findByText('Bob once more.')).toBeTruthy();
     });
@@ -2304,7 +2314,7 @@ describe('an author\'s own posts', () => {
         expect(lastRead(api)).toStrictEqual([[BOB], 0, ['post'], false]);
 
         // And the reader's timeline likewise, from a post opened on it.
-        await user.click(screen.getByRole('button', { name: 'Back to your timeline' }));
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
         await user.click((await screen.findByText('From Alice.')).closest('article')!);
         await screen.findByLabelText('Reply');
         await user.click(screen.getByRole('button', { name: 'Back' }));
@@ -2322,7 +2332,8 @@ describe('an author\'s own posts', () => {
         expect(await screen.findByTitle('Waiting to be anchored')).toBeTruthy();
 
         // Bob, whom the reader follows, has published nothing.
-        await user.click(within(screen.getByRole('heading', { name: 'Following' }).closest('section')!).getByRole('button', { name: /did:cid/ }));
+        await user.click(screen.getByRole('link', { name: 'Edit feed' }));
+        await user.click(within((await screen.findByRole('heading', { name: 'Following' })).closest('section')!).getByRole('button', { name: /did:cid/ }));
 
         expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
         expect(screen.queryByTitle('Waiting to be anchored')).toBeNull();
@@ -3069,7 +3080,7 @@ describe('blocking an author', () => {
         await waitFor(() => expect(hidesOf(state, HOME)).toStrictEqual([BOB]));
         expect(hidesOf(state, WORK)).toStrictEqual([]);
 
-        await user.click(screen.getByRole('button', { name: 'Back to your timeline' }));
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
         expect(await screen.findByText('From Alice.')).toBeTruthy();
         expect(screen.queryByText('From Bob.')).toBeNull();
         cleanup();
@@ -7028,7 +7039,7 @@ describe('the address of what is shown', () => {
 
         // Back to the reader's own timeline, which has no name.
         await user.click(screen.getByRole('button', { name: 'Back' }));
-        await user.click(await screen.findByRole('button', { name: 'Back to your timeline' }));
+        await user.click(await screen.findByRole('link', { name: 'Memepool' }));
         await waitFor(() => expect(window.location.pathname).toBe('/'));
         expect(await screen.findByText('From Alice.')).toBeTruthy();
 
@@ -7228,8 +7239,7 @@ describe('a visitor, who has not signed in', () => {
         expect(await screen.findByText('From Bob.')).toBeTruthy();
         expect(screen.queryByText('From Alice.')).toBeNull();
         expect(lastRead(api)).toStrictEqual([[BOB], 0, ['post'], false]);
-        // They have no timeline to go back to, and nobody to follow as.
-        expect(screen.queryByRole('button', { name: 'Back to your timeline' })).toBeNull();
+        // They have nobody to follow as.
         expect(screen.queryByRole('button', { name: 'Follow' })).toBeNull();
         expect(screen.queryByLabelText('Post')).toBeNull();
 
@@ -9092,7 +9102,7 @@ describe('new posts on the timeline', () => {
         await act(async () => { await Promise.resolve(); });
         expect(storedSeen(state)).toStrictEqual({ seen: [['did:cid:b1', minute(1)]] });
 
-        await user.click(screen.getByRole('button', { name: 'Back to your timeline' }));
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
         expect(await heading()).toBe('Timeline (1 new)');
         expect(marked()).toStrictEqual([['Post b2.', 'New']]);
     });

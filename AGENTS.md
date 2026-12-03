@@ -524,7 +524,8 @@ These rules apply to coding agents working in this repository.
 
 ### Pages: addresses, menus and link previews
 
-- The site's title in the header (`Title`) links to the landing address, `pathOf(null)`, from every page, and is followed within the pages like any `a.own` link: a signed-in user's timeline, or what a visitor is shown first.
+- The site's title in the header (`Title`) links to the landing address, `pathOf(null)`, from every page, and is followed within the pages like any `a.own` link: a signed-in user's timeline, or what a visitor is shown first. It is the way back to the timeline; no page has a button for that.
+- The authors a feed follows are listed, removed, and followed by DID on the feed's page (`FeedPage`), not on the timeline.
 - Everything the pages show has an address: a path under the pages' own path (`apps/memepool/src/route.ts`). `p/<DID>` is a publication of any kind and `a/<DID>` is an author, whose posts are at that address and whose articles, papers and replies are at `/articles`, `/papers` and `/replies` under it.
 - `p/<DID>/boosts` lists the boosts of a publication, newest first, under a card of the publication. Under an open post, the boost count links to it when it is above 0. The list counts what the count counts, including the user's pending boost. When the count was of one version ("Only responses to this version"), the list opened from it is of that version too and says so; the address does not carry the version, so opening the address shows every boost. While the list is shown the thread is hidden, not unmounted, so a reply being written is kept. A quote in the list opens like any listed post, and a blocked author's quote is not listed.
 - An article is a post with a title, so the indexer's timeline distinguishes an author's articles from their other posts with `titled`, not with a separate kind. A list filtered in the pages would come up short on each page.

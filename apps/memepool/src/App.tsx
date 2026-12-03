@@ -4171,8 +4171,8 @@ function NoticeItem({ notice, unread, targetOf }: {
 // The notifications page. Each load of the first page or of an older page
 // marks what it shows as seen (`onShown`); entries that were unseen before
 // that keep an "unread" marker until the user leaves the page.
-function Notifications({ api, me, seen, onShown, onBack }: {
-    api: Api; me: Me; seen: Seen; onShown: (entries: Publication[], first: boolean) => void; onBack: () => void;
+function Notifications({ api, me, seen, onShown }: {
+    api: Api; me: Me; seen: Seen; onShown: (entries: Publication[], first: boolean) => void;
 }) {
     const read = useContext(Publications);
     const [entries, setEntries] = useState<Publication[] | null>(null);
@@ -4246,7 +4246,6 @@ function Notifications({ api, me, seen, onShown, onBack }: {
 
     return (
         <section>
-            <p><button className="quiet" onClick={onBack}>Back to your timeline</button></p>
             <h2>Notifications</h2>
             {error && <p role="alert" className="error">{error}</p>}
             {entries === null && !error && <p className="muted">Loading…</p>}
@@ -5033,6 +5032,8 @@ function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
     // The name as the user is editing it, until they edit it the feed's own.
     const [editing, setTitle] = useState<string | null>(null);
     const [label, setLabel] = useState('');
+    // The DID of an author to follow, as the user is typing it.
+    const [following, setFollowing] = useState('');
     const [deleting, setDeleting] = useState(false);
     const [making, make] = useMaking(feeds, onMade);
     const included = includedBy(feeds.list, did);
@@ -5063,6 +5064,8 @@ function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
     const title = editing ?? doc.title;
     const renamed = feedTitle(title);
     const word = tagWord(label);
+    // An author the feed can follow: a DID, and not the user's own.
+    const followable = FEED_DID.test(following.trim()) && following.trim() !== me.did ? following.trim() : '';
     // What the service could not apply, which a published feed that reads as none is as well.
     // A published feed read since the service last listed it as unavailable is applied.
     const unavailable = new Set([...(entry.unavailable ?? []).filter(each => !published[each]), ...others.filter(each => published[each] === null)]);
@@ -5127,8 +5130,23 @@ function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
 
             <section className="card" aria-labelledby="feed-follows">
                 <h2 id="feed-follows">Following</h2>
-                {follows.length === 0 && <p className="muted">Nobody yet. Follow an author from their page.</p>}
+                {follows.length === 0 && <p className="muted">Nobody yet. Follow an author from their page, or by their DID here.</p>}
                 <EntryList entries={follows} onRemove={each => change(now => ({ ...now, follows: without(now.follows, each) }))} />
+                <form
+                    onSubmit={event => {
+                        event.preventDefault();
+                        if (followable) {
+                            change(now => (now.follows.includes(followable) ? now : { ...now, follows: [...now.follows, followable] }));
+                            setFollowing('');
+                        }
+                    }}
+                >
+                    <label>
+                        Follow an author
+                        <input value={following} onChange={event => setFollowing(event.target.value)} placeholder="did:cid:…" />
+                    </label>
+                    <button disabled={!followable}>Follow</button>
+                </form>
             </section>
 
             <section className="card" aria-labelledby="feed-hides">
@@ -5619,7 +5637,6 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             }
         }
     }, [refreshes, publishedKey, readPublishedAgain]);
-    const [following, setFollowing] = useState('');
     const [error, setError] = useState('');
     // The posts on the home timeline that are marked new, and their count.
     const [fresh, setFresh] = useState<Fresh>(NOTHING_NEW);
@@ -6061,7 +6078,6 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             return;
         }
         feeds.change(feeds.current, now => (now.follows.includes(did) ? now : { ...now, follows: [...now.follows, did] }));
-        setFollowing('');
     };
 
     // Goes to one author's posts, or back to the reader's timeline. What was
@@ -6570,12 +6586,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onOpen={setOpen}
                     />
                 ) : notifying ? (
-                    <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} onBack={() => visit(null)} />
+                    <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} />
                 ) : (
                     <>
                         {author && (
                             <section className="card author">
-                                {!visitor && <p><button className="quiet" onClick={() => visit(null)}>Back to your timeline</button></p>}
                                 <Identity did={author} />
                                 <p>
                                     {doc && author !== me.did && (follows.includes(author)
@@ -6687,25 +6702,6 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 <button className="quiet" onClick={() => loadTimeline({ shown: timeline, from: fetched })}>Older</button>
                             )}
                         </section>
-
-                        {!author && doc && <section className="card">
-                            <h2>Following</h2>
-                            <p className="muted">
-                                In your feed <a className="own" href={pathOf({ feed: feeds.current! })}>{titleOf(feeds.list.find(each => each.did === feeds.current))}</a>, which
-                                this site keeps for you{doc.published ? '. A copy of it is published.' : ' and publishes nowhere.'}
-                            </p>
-                            {follows.map(did => (
-                                <p key={did}>
-                                    <Identity did={did} />{' '}
-                                    <button className="quiet" onClick={() => unfollow(did)}>Unfollow</button>
-                                </p>
-                            ))}
-                            <label>
-                            Follow an author
-                                <input value={following} onChange={event => setFollowing(event.target.value)} placeholder="did:cid:…" />
-                            </label>
-                            <button disabled={!following.trim().startsWith('did:')} onClick={() => follow(following.trim())}>Follow</button>
-                        </section>}
                     </>
                 )}
             </main>
