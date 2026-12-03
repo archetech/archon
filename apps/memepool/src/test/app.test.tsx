@@ -11185,6 +11185,27 @@ describe('the settings page', () => {
         expect(responses.checked).toBe(false);
     });
 
+    it('keeps the message when a change made before the failure is saved', async () => {
+        const { api, state } = services({ me: granted });
+        const saving = vi.mocked(api.setPreferences).getMockImplementation()!;
+        let fail!: (error: Error) => void;
+
+        vi.mocked(api.setPreferences).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+        atSettings();
+        render(<App api={api} />);
+        const reading = await section('Reading');
+        const user = userEvent.setup();
+
+        // Two changes, the second made while the first is still being saved.
+        await user.click(within(reading).getByRole('checkbox', { name: 'Open a post showing only the responses to the version shown' }));
+        await user.click(within(reading).getByRole('radio', { name: 'Light' }));
+        vi.mocked(api.setPreferences).mockImplementation(saving);
+
+        fail(new ApiError(502, 'the node did not answer'));
+        await waitFor(() => expect(state.preferences).toStrictEqual({ theme: 'light' }));
+        expect((await screen.findByRole('alert')).textContent).toBe('Your preference was not saved: the node did not answer');
+    });
+
     it('lists what this browser keeps for the user, and stops showing one item or all without withdrawing anything', async () => {
         localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([
             { did: 'did:cid:w1', text: 'A post that waits.' },

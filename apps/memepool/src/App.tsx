@@ -5522,6 +5522,10 @@ function usePreferences(api: Api, kept: Preferences | undefined, sending: boolea
     const [error, setError] = useState('');
     const [changed, setChanged] = useState(false);
     const queue = useRef<Promise<void>>(Promise.resolve());
+    // Each change's place in the order it was made, and the last place given
+    // out when a change last failed.
+    const queued = useRef(0);
+    const failedAt = useRef(0);
     const preferences = useMemo(() => pending.reduce<Preferences>((now, { key, value }) => Object.fromEntries([
         ...Object.entries(now).filter(([each]) => each !== key),
         ...(value === null ? [] : [[key, value]]),
@@ -5533,15 +5537,21 @@ function usePreferences(api: Api, kept: Preferences | undefined, sending: boolea
         }
 
         const entry = { key, value };
+        const place = ++queued.current;
 
         setChanged(true);
         setPending(now => [...now, entry]);
         queue.current = queue.current.then(async () => {
             try {
                 setStored(await api.setPreferences({ [key]: value }));
-                setError('');
+                // A change made before the failure does not clear its
+                // message: the change that failed is still unsaved.
+                if (place > failedAt.current) {
+                    setError('');
+                }
             }
             catch (failure) {
+                failedAt.current = queued.current;
                 setError(`Your preference was not saved: ${message(failure)}`);
             }
             finally {
