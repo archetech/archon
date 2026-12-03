@@ -247,10 +247,11 @@ An object DID names a work. A `versionId` names one revision in its accepted
 history. [Responses](#a-small-vocabulary) carry the pair `target` and
 `targetVersion`; inline embeds use `did:cid:…?versionId=…`, or `v:<versionId>`,
 which names the same version by its version ID alone, since a version ID
-determines its DID. A client resolves a `v:` embed when it shows it. Responses
-and every other field that holds a DID keep the full DID. An embed is a
-reference in a text and does not make the object that holds it a response. A response continues to mean the revision it assessed
-when the target changes. Reviews and ratings prominently identify older revisions.
+determines its DID. A client resolves a `v:` embed when it shows it. `v:` is
+for a text only: a response still names its `target` by DID beside its
+`targetVersion`, and no field takes the short form. An embed is a reference in
+a text and does not make the object that holds it a response. A response
+continues to mean the revision it assessed when the target changes. Reviews and ratings prominently identify older revisions.
 
 Sequence numbers and times are not substitutes for content identity. If replay
 displaces the cited revision, resolution may return `notFound`; show "revision no

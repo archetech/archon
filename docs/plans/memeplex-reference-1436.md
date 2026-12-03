@@ -724,8 +724,9 @@ Every client renders the same text the same way:
   embed, by resolving the version ID (a Gatekeeper's `GET /api/v1/versions/:versionId`,
   whose document `id` is the DID). The full form is the one that says which object it
   names without a lookup; both forms are valid. `v:` is a form of reference in text
-  only: `target`, `targetVersion` and every other field that holds a DID keep full
-  DIDs. What a client shows depends on the DID:
+  only. No field takes it: `target` and every other field that holds a DID holds the
+  DID, and `targetVersion` holds the version ID as before, beside its `target`. What
+  a client shows depends on the DID:
   - an **image asset** is shown as the image (rules below); a client may lay out a
     short post's images as a gallery;
   - a **Memeplex object** is shown as a card with that version's content, marked if
