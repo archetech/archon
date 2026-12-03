@@ -55,6 +55,68 @@ export interface Me {
     ended?: { did: string; registry: string; how: 'expired' | 'ended'; at: string };
     // Why the service can ask for no grant, when it cannot.
     unavailable?: string;
+    // Whether the user is one of the site's admins.
+    admin?: true;
+}
+
+// What the admin page shows of the service: its DID, the registries it can
+// publish on now, its version, whether the indexer has read every DID once,
+// and the requests it answered with a server error since it started, newest first.
+export interface AdminStatus {
+    did: string;
+    registries: string[];
+    version: { version: string; commit: string };
+    indexer: 'none' | 'ready' | 'reading' | 'unreachable';
+    failures: { time: string; method: string; route: string; status: number }[];
+}
+
+// The values the site runs with, each from an environment variable read at start.
+export interface AdminSettings {
+    feed: string;
+    featured: string[];
+    labellers: string[];
+    blocklists: string[];
+    publicURL: string;
+    walletURL: string;
+}
+
+// How much the site is used: the users with a settings vault, the images and
+// files stored in the last hour against the hourly limit for each user, and the
+// size of the service's encrypted wallet.
+export interface AdminUse {
+    vaults: number;
+    uploads: { stored: number; users: number; atLimit: number; perUser: number };
+    wallet: { bytes: number; aliases: number };
+}
+
+// One signed-in session. `current` marks the admin's own.
+export interface AdminSession {
+    id: string;
+    did: string;
+    started: string;
+    used: string;
+    current: boolean;
+}
+
+// The site's block lists: the one the service owns, which it can change, and
+// whether the site applies it yet; and the other configured lists, with their owners.
+export interface AdminBlocklists {
+    site: { did: string; applied: boolean; members: { did: string; kind: 'agent' | 'asset' | 'unknown' }[] } | null;
+    others: { did: string; owner?: string; members?: number; error?: string }[];
+}
+
+// The admin routes of the Memepool service, which answer only an admin.
+export interface AdminApi {
+    status(): Promise<AdminStatus>;
+    settings(): Promise<AdminSettings>;
+    use(): Promise<AdminUse>;
+    sessions(): Promise<AdminSession[]>;
+    // Ends a session. `self` says it was the admin's own, who is then signed out.
+    endSession(id: string): Promise<{ self: boolean }>;
+    blocklists(): Promise<AdminBlocklists>;
+    createBlocklist(): Promise<{ did: string; applied: boolean }>;
+    block(did: string): Promise<void>;
+    unblock(did: string): Promise<void>;
 }
 
 // A feed: what the user's timeline shows and what is hidden or labelled in
@@ -275,6 +337,8 @@ export interface Api {
     // Adds to the user's seen state at the service and gives the state as it
     // then is. `leaving` sends it so that it is still sent as the page closes.
     addSeen(added: Partial<SeenState>, leaving?: boolean): Promise<SeenState>;
+    // The admin page's reads and changes.
+    admin: AdminApi;
 }
 
 // A coauthor a paper lists, and whether they have said so themselves: of the
@@ -363,7 +427,24 @@ export function createApi(
         return labelling(query);
     };
 
+    const admin: AdminApi = {
+        status: async () => json(await call(bases.memepool, '/admin/status')),
+        settings: async () => json(await call(bases.memepool, '/admin/settings')),
+        use: async () => json(await call(bases.memepool, '/admin/use')),
+        sessions: async () => json(await call(bases.memepool, '/admin/sessions')),
+        endSession: async id => json(await post(`/admin/sessions/${encodeURIComponent(id)}`, undefined, 'DELETE')),
+        blocklists: async () => json(await call(bases.memepool, '/admin/blocklists')),
+        createBlocklist: async () => json(await post('/admin/blocklist')),
+        async block(did) {
+            await json(await post('/admin/blocklist/members', { did }));
+        },
+        async unblock(did) {
+            await json(await post(`/admin/blocklist/members/${encodeURIComponent(did)}`, undefined, 'DELETE'));
+        },
+    };
+
     return {
+        admin,
         async me() {
             const response = await call(bases.memepool, '/me');
 

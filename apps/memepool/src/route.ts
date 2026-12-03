@@ -28,6 +28,8 @@ export type Route =
     | { notifications: true }
     // The signed-in user's settings.
     | { settings: true }
+    // The site's admin page.
+    | { admin: true }
     // The page of one of the signed-in user's feeds.
     | { feed: string }
     // A published feed, read by anyone.
@@ -55,6 +57,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (kind === 'settings' && parts.length === 1) {
         return { settings: true };
+    }
+    if (kind === 'admin' && parts.length === 1) {
+        return { admin: true };
     }
     if (more.length > (kind === 'p' && rest === 'r' ? 1 : 0) || !DID.test(did ?? '')) {
         return null;
@@ -116,6 +121,9 @@ export function pathOf(route: Route): string {
     }
     if ('settings' in route) {
         return `${root}settings`;
+    }
+    if ('admin' in route) {
+        return `${root}admin`;
     }
     if ('feed' in route) {
         return `${root}feeds/${route.feed}`;

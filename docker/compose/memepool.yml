@@ -35,6 +35,9 @@ services:
       # pages use it in place of the featured authors and the labellers.
       # Unset, none.
       - ARCHON_MEMEPOOL_FEED=${ARCHON_MEMEPOOL_FEED:-}
+      # The DIDs of the site's admins, separated by commas, who are shown the
+      # admin page once signed in. Unset, the site has no admins.
+      - ARCHON_MEMEPOOL_ADMINS=${ARCHON_MEMEPOOL_ADMINS:-}
       # Block lists the site applies, as group DIDs separated by commas, the
       # same setting the indexer reads. Unset, none.
       - ARCHON_MEMEPLEX_BLOCKLISTS=${ARCHON_MEMEPLEX_BLOCKLISTS:-}

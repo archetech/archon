@@ -4,7 +4,7 @@ import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { FeedChanged, FeedConflict } from './api';
-import type { Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, Person, Preferences, Publication, PublishedFeed, Reply, Responses, Seen, SeenState } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, Person, Preferences, Publication, PublishedFeed, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
@@ -267,6 +267,30 @@ interface Blocking {
 }
 
 const Blocks = createContext<Blocking>({ me: '' });
+
+// An admin's way to block a DID on the whole site, where the site applies a
+// block list of its own: the DIDs on it, and how one is added or removed. A
+// change returns what to tell the admin when it fails. Undefined for anyone
+// else, and where the site's own list is not applied yet.
+interface SiteBlocking {
+    members: ReadonlySet<string>;
+    block: (did: string, on: boolean) => Promise<string | void>;
+}
+
+const SiteBlocks = createContext<SiteBlocking | undefined>(undefined);
+
+// What the menu of an open post offers an admin for its author: Block on this
+// site, or Unblock on this site. Nothing for the admin's own post.
+const siteBlockItems = (site: SiteBlocking | undefined, author: string, me: string) => (site && author !== me
+    ? [{
+        label: site.members.has(author) ? 'Unblock on this site' : 'Block on this site',
+        act: async () => {
+            const on = !site.members.has(author);
+
+            return (await site.block(author, on)) || (on ? 'Blocked on this site' : 'Unblocked on this site');
+        },
+    }]
+    : []);
 
 // The user's changes to the site's labellers, as the browser kept them per
 // user before feeds were kept at the service: `{ added: [DID...], removed:
@@ -1045,11 +1069,13 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, blocking, reading, children }: {
+function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, blocking, siteBlocking, reading, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
     upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; blocking: Blocking; reading: Reading; children: ReactNode;
+    // How an admin blocks a DID on the site, where they can.
+    siteBlocking?: SiteBlocking;
 }) {
     return (
         <Publications.Provider value={reading}>
@@ -1059,7 +1085,9 @@ function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, b
                         <Goings.Provider value={gone}>
                             <Withdrawn.Provider value={withdrawals}>
                                 <Pendings.Provider value={responding}>
-                                    <Embeds.Provider value={embedding}><Blocks.Provider value={blocking}>{children}</Blocks.Provider></Embeds.Provider>
+                                    <Embeds.Provider value={embedding}>
+                                        <Blocks.Provider value={blocking}><SiteBlocks.Provider value={siteBlocking}>{children}</SiteBlocks.Provider></Blocks.Provider>
+                                    </Embeds.Provider>
                                 </Pendings.Provider>
                             </Withdrawn.Provider>
                         </Goings.Provider>
@@ -1380,6 +1408,7 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     // Whether the post's text is shown as its author wrote it, where it has one.
     const [source, setSource] = useState(false);
     const blocking = useContext(Blocks);
+    const siteBlocking = useContext(SiteBlocks);
 
     if (publication.state === 'withdrawn' || !object) {
         return <article className="post muted">Withdrawn</article>;
@@ -1412,6 +1441,7 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
         { label: 'Copy DID', act: copying(publication.did, `Could not copy. The DID is ${publication.did}`) },
         ...(written ? [{ label: source ? 'Hide source' : 'View source', act: () => setSource(!source) }] : []),
         ...blockItems(blocking, object.author),
+        ...siteBlockItems(siteBlocking, object.author, blocking.me),
     ] : null;
 
     return (
@@ -5479,6 +5509,361 @@ function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onM
     );
 }
 
+// The site's block lists as an admin sees them, read when the admin's pages
+// open and again after each change. `lists` is undefined until read, and null
+// for anyone who is not an admin.
+function useSiteBlocklists(api: Api, admin: boolean) {
+    const [lists, setLists] = useState<AdminBlocklists | null | undefined>(admin ? undefined : null);
+    const [error, setError] = useState('');
+    const reads = useRef(0);
+
+    const reload = useCallback(async () => {
+        if (!admin) {
+            return;
+        }
+
+        const read = reads.current += 1;
+
+        try {
+            const found = await api.admin.blocklists();
+
+            if (read === reads.current) {
+                setLists(found);
+                setError('');
+            }
+        }
+        catch (failure) {
+            if (read === reads.current) {
+                setError(message(failure));
+            }
+        }
+    }, [api, admin]);
+
+    useEffect(() => { reload(); }, [reload]);
+
+    const block = useCallback(async (did: string, on: boolean): Promise<string | void> => {
+        try {
+            await (on ? api.admin.block(did) : api.admin.unblock(did));
+        }
+        catch (failure) {
+            return message(failure);
+        }
+        await reload();
+
+        return undefined;
+    }, [api, reload]);
+
+    const create = useCallback(async (): Promise<string | void> => {
+        try {
+            await api.admin.createBlocklist();
+        }
+        catch (failure) {
+            return message(failure);
+        }
+        await reload();
+
+        return undefined;
+    }, [api, reload]);
+
+    // Blocking from a post or an author's page is offered only where the
+    // site's own list is applied, so that what is offered takes effect.
+    const site = lists?.site;
+    const members = useMemo(() => new Set(site?.members.map(each => each.did)), [site]);
+    const blocking = useMemo<SiteBlocking | undefined>(() => (site?.applied ? { members, block } : undefined), [site, members, block]);
+
+    return { lists, error, reload, block, create, blocking };
+}
+
+// The environment variable behind each of the site's settings.
+const SETTINGS: [keyof AdminSettings, string, string][] = [
+    ['feed', 'Default feed', 'ARCHON_MEMEPOOL_FEED'],
+    ['featured', 'Featured authors', 'ARCHON_MEMEPOOL_FEATURED'],
+    ['labellers', 'Labellers', 'ARCHON_MEMEPOOL_LABELLERS'],
+    ['blocklists', 'Block lists', 'ARCHON_MEMEPLEX_BLOCKLISTS'],
+    ['publicURL', 'Public address', 'ARCHON_MEMEPOOL_PUBLIC_URL'],
+    ['walletURL', 'Web wallet', 'ARCHON_MEMEPOOL_WALLET_URL'],
+];
+
+const INDEXER: Record<AdminStatus['indexer'], string> = {
+    ready: 'Ready: it has read every DID on the node once.',
+    reading: 'Still reading the node for the first time. Its views answer once it has read every DID.',
+    unreachable: 'Did not answer.',
+    none: 'This site has no indexer (ARCHON_MEMEPLEX_INDEXER_URL).',
+};
+
+// A number of bytes, for a person.
+const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
+// One of the admin page's sections, read when the page opens and again on Refresh.
+function useAdminRead<T>(read: () => Promise<T>): { found: T | undefined; error: string; again: () => void } {
+    const [found, setFound] = useState<T | undefined>(undefined);
+    const [error, setError] = useState('');
+    const reads = useRef(0);
+    const again = useCallback(() => {
+        const mine = reads.current += 1;
+
+        read().then(
+            value => { if (mine === reads.current) { setFound(value); setError(''); } },
+            failure => { if (mine === reads.current) setError(message(failure)); },
+        );
+    }, [read]);
+
+    useEffect(() => { again(); }, [again]);
+
+    return { found, error, again };
+}
+
+// The page for the site's admins: the service's status, the site's block
+// lists, the settings the site runs with, how much it is used, and who is
+// signed in. Anyone else at its address is told there is nothing for them there.
+function AdminPage(props: {
+    api: Api; me: Me; blocklists: ReturnType<typeof useSiteBlocklists>;
+    // Ending the admin's own session signs them out: what the session still
+    // has to send is sent first, and the pages are then shown as signed out.
+    onLeaving: () => Promise<unknown>;
+    onSignedOut: () => void;
+}) {
+    if (!props.me.admin) {
+        return <section className="card"><h2>Admin</h2><p className="muted">There is nothing for you at this address.</p></section>;
+    }
+
+    return <AdminSections {...props} />;
+}
+
+function AdminSections({ api, blocklists, onLeaving, onSignedOut }: {
+    api: Api; blocklists: ReturnType<typeof useSiteBlocklists>; onLeaving: () => Promise<unknown>; onSignedOut: () => void;
+}) {
+    const status = useAdminRead(useCallback(() => api.admin.status(), [api]));
+    const settings = useAdminRead(useCallback(() => api.admin.settings(), [api]));
+    const use = useAdminRead(useCallback(() => api.admin.use(), [api]));
+    const sessions = useAdminRead(useCallback(() => api.admin.sessions(), [api]));
+    const [blocking, setBlocking] = useState('');
+    const [said, setSaid] = useState('');
+    const [busy, setBusy] = useState(false);
+    const { lists, error: listsError } = blocklists;
+    const site = lists?.site;
+    const changing = async (change: () => Promise<string | void>) => {
+        setBusy(true);
+        setSaid((await change()) || '');
+        setBusy(false);
+    };
+    const end = async (id: string, own: boolean) => {
+        try {
+            if (own) {
+                await onLeaving();
+            }
+
+            const { self } = await api.admin.endSession(id);
+
+            if (self) {
+                onSignedOut();
+                return;
+            }
+            sessions.again();
+        }
+        catch (failure) {
+            setSaid(message(failure));
+        }
+    };
+    const failed = (error: string) => error && <p role="alert" className="error">{error}</p>;
+
+    return (
+        <section className="admin">
+            <h2>Admin</h2>
+
+            <section className="card" aria-labelledby="admin-status">
+                <h3 id="admin-status">Status <button className="quiet" onClick={status.again}>Refresh</button></h3>
+                {failed(status.error)}
+                {!status.found && !status.error && <p className="muted">Loading…</p>}
+                {status.found && (
+                    <>
+                        <dl>
+                            <dt>Indexer</dt>
+                            <dd>{INDEXER[status.found.indexer]}</dd>
+                            <dt>Service</dt>
+                            <dd className="mono">{status.found.did}</dd>
+                            <dt>Can publish on</dt>
+                            <dd>{status.found.registries.join(', ') || 'No registry that a grant may be on. The service can ask for no grant.'}</dd>
+                            <dt>Version</dt>
+                            <dd>{status.found.version.version} ({status.found.version.commit})</dd>
+                        </dl>
+                        <h4>Recent failures</h4>
+                        <p className="muted">The last 50 requests the service answered with a server error since it started.</p>
+                        {status.found.failures.length === 0
+                            ? <p className="muted">None.</p>
+                            : (
+                                <ul className="failures">
+                                    {status.found.failures.map((each, index) => (
+                                        <li key={index}>
+                                            <time>{new Date(each.time).toLocaleString()}</time> <span className="mono">{each.method} {each.route}</span> {each.status}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                    </>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="admin-blocked">
+                <h3 id="admin-blocked">Blocked on this site <button className="quiet" onClick={blocklists.reload}>Refresh</button></h3>
+                {failed(listsError)}
+                {said && <p role="alert" className="error">{said}</p>}
+                {lists === undefined && !listsError && <p className="muted">Loading…</p>}
+                {lists && !site && (
+                    <>
+                        <p className="muted">None of the block lists this site applies belongs to its service, so the service can change none of them.</p>
+                        <button disabled={busy} onClick={() => changing(blocklists.create)}>Create this site&apos;s block list</button>
+                    </>
+                )}
+                {site && (
+                    <>
+                        <p>This site&apos;s block list is <span className="mono">{site.did}</span>.</p>
+                        {site.applied
+                            ? <p className="muted">It is applied. A change takes effect here within a minute, when the service next reads its lists, and in the indexer once the indexer sees that the list changed.</p>
+                            : (
+                                <p className="note">
+                                    It is not applied yet. Add its DID to ARCHON_MEMEPLEX_BLOCKLISTS, which the indexer and the service both read,
+                                    and restart them. Until then it can be changed, but blocks nothing.
+                                </p>
+                            )}
+                        <form
+                            className="inline"
+                            onSubmit={event => {
+                                event.preventDefault();
+                                const did = blocking.trim();
+
+                                if (!FEED_DID.test(did)) {
+                                    setSaid('Enter the DID of an author or a publication.');
+                                    return;
+                                }
+                                changing(async () => {
+                                    const failure = await blocklists.block(did, true);
+
+                                    if (!failure) {
+                                        setBlocking('');
+                                    }
+
+                                    return failure;
+                                });
+                            }}
+                        >
+                            <label>
+                                DID to block{' '}
+                                <input value={blocking} onChange={event => setBlocking(event.target.value)} placeholder="did:cid:…" />
+                            </label>{' '}
+                            <button disabled={busy}>Block</button>
+                        </form>
+                        {site.members.length === 0
+                            ? <p className="muted">Nobody and nothing is on it.</p>
+                            : (
+                                <ul className="members">
+                                    {site.members.map(each => (
+                                        <li key={each.did}>
+                                            {each.kind === 'agent'
+                                                ? <Identity did={each.did} />
+                                                : each.kind === 'asset'
+                                                    ? <a className="own" href={pathOf({ publication: each.did })}><span className="mono" title={each.did}>{short(each.did)}</span></a>
+                                                    : <span className="mono" title={each.did}>{short(each.did)}</span>}{' '}
+                                            <button className="quiet" disabled={busy} aria-label={`Unblock ${each.did}`} onClick={() => changing(() => blocklists.block(each.did, false))}>Unblock</button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                    </>
+                )}
+                {lists && lists.others.length > 0 && (
+                    <>
+                        <h4>Other lists this site applies</h4>
+                        <p className="muted">These belong to someone else, who changes them.</p>
+                        <ul className="lists">
+                            {lists.others.map(each => (
+                                <li key={each.did}>
+                                    <span className="mono" title={each.did}>{short(each.did)}</span>{' '}
+                                    {each.owner && <>owned by <Identity did={each.owner} /> </>}
+                                    {each.error ? <span className="error">{each.error === 'not a group' ? 'is not a group' : 'cannot be read'}</span> : <span className="muted">{each.members === 1 ? '1 member' : `${each.members} members`}</span>}
+                                </li>
+                            ))}
+                        </ul>
+                    </>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="admin-settings">
+                <h3 id="admin-settings">Site settings</h3>
+                <p className="muted">Each is an environment variable that the service reads when it starts. To change one, set it and restart the service.</p>
+                {failed(settings.error)}
+                {settings.found && (
+                    <dl>
+                        {SETTINGS.map(([key, label, variable]) => {
+                            const value = settings.found![key];
+                            const empty = Array.isArray(value) ? value.length === 0 : !value;
+
+                            return (
+                                <div key={key}>
+                                    <dt>{label} <span className="mono muted">{variable}</span></dt>
+                                    <dd>
+                                        {empty && <span className="muted">Not set</span>}
+                                        {!empty && key === 'feed' && <a className="own" href={pathOf({ published: value as string })}><span className="mono" title={value as string}>{short(value as string)}</span></a>}
+                                        {!empty && (key === 'featured' || key === 'labellers') && (value as string[]).map(did => <Identity key={did} did={did} />)}
+                                        {!empty && key === 'blocklists' && (value as string[]).map(did => <span key={did} className="mono" title={did}>{short(did)} </span>)}
+                                        {!empty && (key === 'publicURL' || key === 'walletURL') && <span className="mono">{value as string}</span>}
+                                    </dd>
+                                </div>
+                            );
+                        })}
+                    </dl>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="admin-use">
+                <h3 id="admin-use">Use <button className="quiet" onClick={use.again}>Refresh</button></h3>
+                {failed(use.error)}
+                {use.found && (
+                    <dl>
+                        <dt>Users with settings</dt>
+                        <dd>
+                            {use.found.vaults}
+                            <p className="muted">Users for whom the service keeps a settings vault, which it makes the first time a signed-in user&apos;s feeds are read. The service keeps no other record of its users.</p>
+                        </dd>
+                        <dt>Uploads in the last hour</dt>
+                        <dd>
+                            {use.found.uploads.stored} images and files stored for {use.found.uploads.users === 1 ? '1 user' : `${use.found.uploads.users} users`}
+                            {use.found.uploads.atLimit === 1 && '; 1 user has reached the hourly limit'}
+                            {use.found.uploads.atLimit > 1 && `; ${use.found.uploads.atLimit} users have reached the hourly limit`}
+                            <p className="muted">
+                                Each user may try {use.found.uploads.perUser} uploads in an hour, and a failed upload counts against that limit but not as stored.
+                                Both counts are kept in memory and start again when the service restarts. There is no limit for the site as a whole.
+                            </p>
+                        </dd>
+                        <dt>The service&apos;s wallet</dt>
+                        <dd>
+                            {sizeOf(use.found.wallet.bytes)}, {use.found.wallet.aliases} aliases
+                            <p className="muted">The size of the wallet as the service&apos;s Keymaster exports it, encrypted. It holds an alias for each settings vault, and grows with what the service creates.</p>
+                        </dd>
+                    </dl>
+                )}
+            </section>
+
+            <section className="card" aria-labelledby="admin-sessions">
+                <h3 id="admin-sessions">Signed in <button className="quiet" onClick={sessions.again}>Refresh</button></h3>
+                <p className="muted">Sessions are kept in memory, so they all end when the service restarts.</p>
+                {failed(sessions.error)}
+                {sessions.found && (
+                    <ul className="sessions">
+                        {sessions.found.map(each => (
+                            <li key={each.id}>
+                                <Identity did={each.did} />{each.current && <span className="muted"> (you)</span>}
+                                <span className="muted"> began {new Date(each.started).toLocaleString()}, last used {new Date(each.used).toLocaleString()}</span>{' '}
+                                <button className="quiet" onClick={() => end(each.id, each.current)} aria-label={each.current ? 'End your session' : `End the session of ${each.did}`}>End session</button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </section>
+        </section>
+    );
+}
+
 // The theme the pages are shown in: the system's, unless the user chose light
 // or dark. The stylesheet follows the system where the root element has no
 // `data-theme`. A copy of the user's choice is kept in this browser under
@@ -5898,6 +6283,14 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         return route !== null && 'notifications' in route;
     });
     const [notified, setNotified] = useState(0);
+    // Whether the admin page is shown in place of the timeline.
+    const [adminPage, setAdminPage] = useState(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && 'admin' in route;
+    });
+    // The site's block lists, for an admin.
+    const siteBlocklists = useSiteBlocklists(base, Boolean(me.admin));
     // Whether the settings page is shown in place of the timeline.
     const [settingsShown, setSettingsShown] = useState(() => {
         const route = routeOf(window.location);
@@ -6060,7 +6453,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // it, which may be after it was read under another view. The "New"
     // markers last until the user leaves the timeline. A layout effect, so
     // that the page is never painted without its markers.
-    const onTimeline = !visitor && !author && !guide && !open && !notifying && !settingsShown && !arriving && !feedPage && !publishedPage;
+    const onTimeline = !visitor && !author && !guide && !open && !notifying && !settingsShown && !adminPage && !arriving && !feedPage && !publishedPage;
 
     useLayoutEffect(() => {
         if (!onTimeline) {
@@ -6077,7 +6470,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage } : notifying ? { notifications: true } : settingsShown ? { settings: true } : author ? { author, list: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage } : notifying ? { notifications: true } : settingsShown ? { settings: true } : adminPage ? { admin: true } : author ? { author, list: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -6269,11 +6662,23 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(true);
             return;
         }
+        if (route && 'admin' in route) {
+            setArriving(false);
+            setGuide(false);
+            setNotifying(false);
+            setOpen(null);
+            setFeedPage(null);
+            setPublishedPage(null);
+            setSettingsShown(false);
+            setAdminPage(true);
+            return;
+        }
         if (route && 'feed' in route) {
             setArriving(false);
             setGuide(false);
             setNotifying(false);
             setSettingsShown(false);
+            setAdminPage(false);
             setOpen(null);
             setPublishedPage(null);
             setFeedPage(route.feed);
@@ -6284,6 +6689,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(false);
             setNotifying(false);
             setSettingsShown(false);
+            setAdminPage(false);
             setOpen(null);
             setFeedPage(null);
             setPublishedPage(route.published);
@@ -6298,6 +6704,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             // own, or what the site shows a visitor.
             list(null, 'posts');
             setSettingsShown(false);
+            setAdminPage(false);
             setNotifying(true);
             return;
         }
@@ -6306,6 +6713,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(false);
             list(null, 'posts');
             setNotifying(false);
+            setAdminPage(false);
             setSettingsShown(true);
             return;
         }
@@ -6316,6 +6724,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(false);
             setNotifying(false);
             setSettingsShown(false);
+            setAdminPage(false);
             list(route ? route.author : null, route ? route.list ?? 'posts' : 'posts');
             return;
         }
@@ -6434,13 +6843,14 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         setGuide(false);
         setNotifying(false);
         setSettingsShown(false);
+        setAdminPage(false);
         setFeedPage(null);
         setPublishedPage(null);
         setReadingFeed(null);
         // The list shown is already this one's: an open post is closed on it,
         // and it is read anew as it is when a post is closed any other way.
         if (did === author) {
-            if (open || notifying || settingsShown || feedPage || publishedPage) {
+            if (open || notifying || settingsShown || adminPage || feedPage || publishedPage) {
                 setOpen(null);
                 loadTimeline();
             }
@@ -6795,9 +7205,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
     // Signed out only when the service says so: the session is a cookie the
     // page cannot remove, and a reader who is told they are signed out must be.
+    // What is seen, and the changes to the feeds and preferences, are sent while the session still exists.
+    const leaving = () => Promise.all([flushSeen(), feeds.flush(), flushPreferences()]);
+    // Once the session has ended, the pages are shown as to a visitor, in the system's theme.
+    const signedOut = () => {
+        applyTheme('system');
+        onSignedOut();
+    };
     const signOut = async () => {
-        // What is seen, and the changes to the feeds and preferences, are sent while the session still exists.
-        await Promise.all([flushSeen(), feeds.flush(), flushPreferences()]);
+        await leaving();
         try {
             await api.logout();
         }
@@ -6805,8 +7221,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setError(`You are still signed in: ${message(failure)}`);
             return;
         }
-        applyTheme('system');
-        onSignedOut();
+        signedOut();
     };
 
     // What this browser keeps for the user that waits to be anchored, each
@@ -6832,7 +7247,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage;
 
     return (
-        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} reading={reading}>
+        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -6865,6 +7280,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             {feeds.current && <a className="own" href={pathOf({ feed: feeds.current })}>Edit feed</a>}
                         </span>
                     )}
+                    {me.admin && <a className="own" href={pathOf({ admin: true })}>Admin</a>}
                     {!visitor && <Identity did={me.did} />}
                     {!visitor && <a className="own" href={pathOf({ settings: true })}>Settings</a>}
                     {visitor && !nowhere && !signing && <button className="quiet" onClick={() => setSigning(true)}>Sign in</button>}
@@ -6970,6 +7386,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                     />
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} />
+                ) : adminPage ? (
+                    <AdminPage api={base} me={me} blocklists={siteBlocklists} onLeaving={leaving} onSignedOut={signedOut} />
                 ) : (
                     <>
                         {author && (
@@ -6981,6 +7399,20 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                         : <button className="quiet" onClick={() => follow(author)}>Follow</button>)}
                                     {!visitor && author !== me.did && blocking.hides && !blocking.hides.has(author) && (
                                         <button className="quiet" onClick={() => block(author, true)}>Block</button>
+                                    )}
+                                    {siteBlocklists.blocking && author !== me.did && (
+                                        <button
+                                            className="quiet"
+                                            onClick={async () => {
+                                                const failure = await siteBlocklists.blocking!.block(author, !siteBlocklists.blocking!.members.has(author));
+
+                                                if (failure) {
+                                                    setError(failure);
+                                                }
+                                            }}
+                                        >
+                                            {siteBlocklists.blocking.members.has(author) ? 'Unblock on this site' : 'Block on this site'}
+                                        </button>
                                     )}
                                     {doc && author !== me.did && (
                                         <button className="quiet" onClick={() => trustLabeller(author, !labellers.includes(author))}>
