@@ -265,8 +265,8 @@ Every place a Keymaster encrypts for a DID uses one construction (`buildJweCompa
 - A fresh ephemeral secp256k1 key per message; the shared secret is the x-coordinate of the ECDH point.
 - Content key: Concat KDF with SHA-256 (RFC 7518 §4.6.2), AlgorithmID `A256GCM`, empty PartyUInfo and PartyVInfo, 256 bits (`concat-kdf.ts`; `concat_kdf`).
 - AES-256-GCM with a 96-bit random IV; the AAD is the base64url protected header.
-- The recipient key is the `publicKeyJwk` of the recipient document's **first** verification method (`getPublicKeyJwk`; Py `get_public_key_jwk`). The TS Keymaster requires `kty: EC`; the Python Keymaster does not check, but its JWK parser accepts only secp256k1.
-- TS decryption refuses any `alg` other than `ECDH-ES` and any `enc` other than `A256GCM`. Py decryption does not read `alg` or `enc`.
+- The recipient key is the `publicKeyJwk` of the recipient document's **first** verification method (`getPublicKeyJwk`; Py `get_public_key_jwk`). Both Keymasters require `kty: EC`.
+- Decryption in both Keymasters refuses any `alg` other than `ECDH-ES` and any `enc` other than `A256GCM` (`tests/fixtures/jwe-header-vectors.json`).
 - Decryption tries the identity's secp256k1 keys at every index from the current one down to 0 (`decryptWithDerivedKeys`), so ciphertext addressed to a rotated key stays readable.
 - Legacy ciphertext (not a JWE) is decrypted only by the TS Keymaster (`decryptBytesLegacy` in `cipher-base.ts`): ECDH on secp256k1 between the sender's and recipient's identity keys, the first 32 bytes of the 33-byte compressed shared point as the key, and XChaCha20-Poly1305 with the nonce stored with the ciphertext. Nothing encrypts this way; the Python Keymaster cannot read it.
 
@@ -407,7 +407,7 @@ These places assume one algorithm and have no way to name another:
 
 - **Agent keys.** An agent create operation's `publicJwk` must be a secp256k1 JWK (`isWellFormedSecp256k1Jwk` in `gatekeeper.ts`; `public_jwk_to_sec1_bytes` in Rust), and both Gatekeepers resolve it as `EcdsaSecp256k1VerificationKey2019`.
 - **Operation proofs.** Both Gatekeepers accept exactly two proof labels, both secp256k1 (`isOperationProofType`, `is_operation_proof_type`). The named verification method must carry a secp256k1 `publicKeyJwk`; a method with any other key fails or is refused (`operationKey`, `operation_key`). `proofValue` must be 64 bytes with scalars below the secp256k1 order (`proofSignatureHex`). Both Keymasters sign operations only with BIP32 secp256k1 keys (`fetchKeyPair`), and key rotation derives the next secp256k1 key.
-- **Encryption to an identity.** The recipient key is always `verificationMethod[0]`, which must be a secp256k1 JWK (`getPublicKeyJwk`). The JWE header's ephemeral key is always secp256k1, and TS decryption accepts only `ECDH-ES` with `A256GCM`. Vault keys (`generateRandomJwk`) and the wallet's own encryption key (the BIP32 master node) are secp256k1.
+- **Encryption to an identity.** The recipient key is always `verificationMethod[0]`, which must be a secp256k1 JWK (`getPublicKeyJwk`). The JWE header's ephemeral key is always secp256k1, and both Keymasters decrypt only `ECDH-ES` with `A256GCM`. Vault keys (`generateRandomJwk`) and the wallet's own encryption key (the BIP32 master node) are secp256k1.
 - **DIDComm.** Key agreement accepts only X25519 (or Ed25519 converted to it); signed messages and relay mailbox access use only ES256K with `verificationMethod[0]`.
 - **Cashu and Nostr.** P2PK locks name the recipient's `verificationMethod[0]` key as compressed secp256k1; Nostr keys are the secp256k1 identity key.
 - **Types.** `EcdsaJwkPublic` in `packages/clients/src/gatekeeper-types.ts` fixes `crv: 'secp256k1'`, and `OkpJwkPublic` fixes `crv: 'X25519'`.

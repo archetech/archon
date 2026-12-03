@@ -3316,6 +3316,8 @@ class Keymaster:
             raise KeymasterError("The DID document does not contain any verification methods.")
         if not methods[0].get("publicKeyJwk"):
             raise KeymasterError("The publicKeyJwk is missing in the first verification method.")
+        if methods[0]["publicKeyJwk"].get("kty") != "EC":
+            raise KeymasterError("The first verification method is not a secp256k1 key.")
         return methods[0]["publicKeyJwk"]
 
     async def encrypt_message(self, message: str, receiver: str, options: dict[str, Any] | None = None) -> str:
