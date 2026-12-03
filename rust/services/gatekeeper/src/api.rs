@@ -2092,13 +2092,11 @@ pub(crate) async fn conformant_not_found(
     (StatusCode::NOT_FOUND, error_json("notFound")).into_response()
 }
 
-pub(crate) async fn ipfs_add_json(
-    State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> Response {
-    let start = Instant::now();
+// Puts JSON bytes as a block with the json codec and SHA-256, so the block's
+// CID is the CID of exactly these bytes.
+async fn put_json_block(state: &AppState, bytes: Vec<u8>) -> reqwest::Result<reqwest::Response> {
     let url = format!("{}/block/put", state.config.ipfs_url.trim_end_matches('/'));
-    let response = state
+    state
         .client
         .post(url)
         .query(&[
@@ -2109,13 +2107,40 @@ pub(crate) async fn ipfs_add_json(
         .multipart(
             reqwest::multipart::Form::new().part(
                 "file",
-                reqwest::multipart::Part::bytes(payload.to_string().into_bytes())
+                reqwest::multipart::Part::bytes(bytes)
                     .mime_str("application/json")
                     .unwrap(),
             ),
         )
         .send()
-        .await;
+        .await
+}
+
+// Stores an accepted operation in IPFS as its canonical JSON, whose CID is the
+// operation's ID. An IPFS error fails the submission, as `addJSON` does in the
+// TypeScript port.
+pub(crate) async fn store_operation(state: &AppState, operation: &Value) -> Result<(), String> {
+    // Unit tests build their state with no IPFS URL; the service's
+    // configuration always has one.
+    if cfg!(test) && state.config.ipfs_url.is_empty() {
+        return Ok(());
+    }
+    let bytes = crate::proofs::canonical_json(operation).into_bytes();
+    let response = put_json_block(state, bytes)
+        .await
+        .map_err(|error| format!("IPFS add failed: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("IPFS add failed: {}", response.status()));
+    }
+    Ok(())
+}
+
+pub(crate) async fn ipfs_add_json(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let start = Instant::now();
+    let response = put_json_block(&state, payload.to_string().into_bytes()).await;
 
     let response = match response {
         Ok(response) => response,

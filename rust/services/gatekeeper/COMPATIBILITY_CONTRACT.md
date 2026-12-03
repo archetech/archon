@@ -15,7 +15,7 @@ The TypeScript service exposes these public routes under `/api/v1`:
 | `GET` | `/ready` | Returns a JSON boolean. |
 | `GET` | `/version` | Returns `{ version, commit }`. |
 | `GET` | `/status` | Returns `{ uptimeSeconds, dids, memoryUsage }`. |
-| `POST` | `/did` | Create/update/delete entrypoint. |
+| `POST` | `/did` | Create/update/delete entrypoint. Stores each accepted operation in IPFS under its CID, on every registry, and fails when IPFS refuses the write; a repeated create stores nothing. |
 | `POST` | `/did/generate` | Deterministic DID generation without persistence. |
 | `GET` | `/did/:did` | Local resolution with optional fallback resolver. |
 | `POST` | `/dids` | Alias of `/dids/` in Rust for compatibility. |
