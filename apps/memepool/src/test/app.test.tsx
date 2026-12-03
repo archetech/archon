@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
-import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
+import { ApiError, createApi, FeedChanged, FeedConflict } from '../api';
 import type { Api, Coauthor, FeedDocument, Label, Me, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 
@@ -311,19 +311,6 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             ]);
 
             return state.preferences;
-        }),
-        // Refused while a feed is published; otherwise everything kept is gone and the user is signed out.
-        removeSettings: vi.fn(async () => {
-            const published = state.feeds.flatMap(each => (each.feed?.published ? [{ did: each.did, published: each.feed.published }] : []));
-
-            if (published.length > 0) {
-                throw new StillPublished(published);
-            }
-            state.feeds = [];
-            state.current = null;
-            state.seen = { notifications: { seen: [] }, timeline: { seen: [] } };
-            state.preferences = {};
-            state.me = undefined;
         }),
         seen: vi.fn(async () => state.seen),
         addSeen: vi.fn(async (added: Partial<SeenState>) => {
@@ -11014,7 +11001,7 @@ describe('the settings page', () => {
         expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
         expect(window.location.pathname).toBe('/settings');
         expect([...document.querySelectorAll('.settings h3')].map(each => each.textContent)).toStrictEqual([
-            'You', 'Your grant', 'Your feeds', 'Reading', 'Notifications', 'Kept in this browser', 'Remove what this site keeps about you',
+            'You', 'Your grant', 'Your feeds', 'Reading', 'Notifications', 'Kept in this browser',
         ]);
 
         const you = await section('You');
@@ -11200,73 +11187,5 @@ describe('the settings page', () => {
         expect(within(kept).getByText('Nothing is kept.')).toBeTruthy();
         await waitFor(() => expect([stored('waiting'), stored('responding'), stored('withdrawn')]).toStrictEqual([[], [], []]));
         expect(api.withdraw).not.toHaveBeenCalled();
-    });
-
-    it('removes what the site keeps after a confirmation that says what goes and what stays, and ends signed out with this browser\'s keys for the user cleared', async () => {
-        const { api, state } = services({ me: granted });
-
-        state.preferences = { theme: 'dark' };
-        localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([{ did: 'did:cid:w1', text: 'Waits.' }]));
-        localStorage.setItem(`memepool.seen.${ALICE}`, JSON.stringify({ seen: [] }));
-        localStorage.setItem(`memepool.labellers.${ALICE}`, JSON.stringify({ added: [], removed: [] }));
-        localStorage.setItem(`memepool.seen.${BOB}`, JSON.stringify({ seen: [] }));
-        atSettings();
-        render(<App api={api} />);
-        const user = userEvent.setup();
-        const remove = await section('Remove what this site keeps about you');
-
-        await waitFor(() => expect(document.documentElement.dataset.theme).toBe('dark'));
-        await user.click(within(remove).getByRole('button', { name: 'Remove what this site keeps about you' }));
-
-        const confirm = within(remove).getByRole('group', { name: 'Remove what this site keeps about you' });
-
-        expect(confirm.textContent).toMatch(/Your feeds: Home/);
-        expect(confirm.textContent).toMatch(/Your settings/);
-        expect(confirm.textContent).toMatch(/notifications and timeline posts you have seen/);
-        expect(confirm.textContent).toMatch(/does not touch what you published/);
-        expect(confirm.textContent).toMatch(/your grant, which you revoke in your wallet/);
-        expect(api.removeSettings).not.toHaveBeenCalled();
-
-        await user.click(within(confirm).getByRole('button', { name: 'Remove' }));
-
-        expect(await screen.findByRole('button', { name: 'Sign in with your wallet' })).toBeTruthy();
-        expect(api.removeSettings).toHaveBeenCalledTimes(1);
-        expect(api.logout).not.toHaveBeenCalled();
-        expect(Object.keys(localStorage).filter(key => key.endsWith(ALICE))).toStrictEqual([]);
-        expect(localStorage.getItem('memepool.theme')).toBeNull();
-        expect(document.documentElement.dataset.theme).toBeUndefined();
-        expect(localStorage.getItem(`memepool.seen.${BOB}`)).toBe(JSON.stringify({ seen: [] }));
-    });
-
-    it('does not offer removal while a feed is published, and lists each published feed with links', async () => {
-        const { api, state } = services({ me: granted });
-
-        state.feeds = [{ did: 'did:cid:bagaaierahome', feed: homeOf([], { published: 'did:cid:bagaaierapublic' }), version: 'v0' }];
-        atSettings();
-        render(<App api={api} />);
-        const remove = await section('Remove what this site keeps about you');
-
-        await waitFor(() => expect(within(remove).getByRole('link', { name: 'published feed' }).getAttribute('href')).toBe('/f/did:cid:bagaaierapublic'));
-        expect(within(remove).getByRole('link', { name: 'Home' }).getAttribute('href')).toBe('/feeds/did:cid:bagaaierahome');
-        expect(within(remove).queryByRole('button')).toBeNull();
-    });
-
-    it('lists the feeds the service says are published when it refuses, and removes nothing', async () => {
-        const { api, state } = services({ me: granted });
-
-        atSettings();
-        render(<App api={api} />);
-        const user = userEvent.setup();
-        const remove = await section('Remove what this site keeps about you');
-
-        await user.click(within(remove).getByRole('button', { name: 'Remove what this site keeps about you' }));
-        // Published from another browser since this one read the feed, which gave it a new version.
-        state.feeds[0] = { ...state.feeds[0], feed: { ...state.feeds[0].feed!, published: 'did:cid:bagaaierapublic' }, version: 'v9' };
-        await user.click(within(remove).getByRole('button', { name: 'Remove' }));
-
-        await waitFor(() => expect(within(remove).getByRole('link', { name: 'published feed' }).getAttribute('href')).toBe('/f/did:cid:bagaaierapublic'));
-        expect(within(remove).queryByRole('button')).toBeNull();
-        expect(screen.getByRole('link', { name: 'Settings' })).toBeTruthy();
-        expect(state.feeds).toHaveLength(1);
     });
 });

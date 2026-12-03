@@ -153,20 +153,6 @@ export interface SeenState {
 // the pages choose.
 export type Preferences = Record<string, unknown>;
 
-// One of the user's feeds that is published, and the object it is published as.
-export interface PublishedOwn {
-    did: string;
-    published: string;
-}
-
-// The service refused to remove the user's data because some of their feeds
-// are published. It carries those feeds.
-export class StillPublished extends Error {
-    constructor(readonly published: PublishedOwn[]) {
-        super('withdraw your published feeds first');
-    }
-}
-
 export class ApiError extends Error {
     constructor(readonly status: number, message: string) {
         super(message);
@@ -284,9 +270,6 @@ export interface Api {
     // Merges changed preferences into the user's stored ones, a key given as
     // null removing it, and gives the preferences as they then are.
     setPreferences(changes: Preferences): Promise<Preferences>;
-    // Removes everything the service keeps for the user, which also signs them
-    // out. Throws StillPublished while any of their feeds is published.
-    removeSettings(): Promise<void>;
     // The user's seen state as the service keeps it.
     seen(): Promise<SeenState>;
     // Adds to the user's seen state at the service and gives the state as it
@@ -641,19 +624,6 @@ export function createApi(
         },
         preferences: async () => json(await call(bases.memepool, '/settings/preferences')),
         setPreferences: async changes => json(await post('/settings/preferences', changes, 'PUT')),
-        async removeSettings() {
-            const response = await post('/settings', undefined, 'DELETE');
-
-            if (response.status === 409) {
-                const said = await response.json().catch(() => undefined) as { published?: unknown } | undefined;
-
-                if (Array.isArray(said?.published)) {
-                    throw new StillPublished(said.published.filter((each): each is PublishedOwn =>
-                        typeof each?.did === 'string' && typeof each?.published === 'string'));
-                }
-            }
-            await json(response);
-        },
         seen: async () => json(await call(bases.memepool, '/settings/seen')),
         addSeen: async (added, leaving) => json(await call(bases.memepool, '/settings/seen', {
             method: 'POST',

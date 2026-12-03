@@ -136,7 +136,7 @@ it('lets a signed-in user keep feeds and settings through the mount, by each met
     expect((await browser.delete(`/memepool/api/v1/feeds/${did}/publish`)).body).toStrictEqual({ error: 'this feed is not published' });
 }, 60_000);
 
-it('lets a signed-in user keep preferences, and remove what the site keeps about them, through the mount', async () => {
+it('lets a signed-in user keep preferences through the mount', async () => {
     const browser = request.agent(drawbridge());
     const { challenge } = (await browser.get('/memepool/api/v1/challenge')).body;
 
@@ -144,12 +144,6 @@ it('lets a signed-in user keep preferences, and remove what the site keeps about
 
     expect((await browser.put('/memepool/api/v1/settings/preferences').send({ theme: 'dark' })).body).toStrictEqual({ theme: 'dark' });
     expect((await browser.get('/memepool/api/v1/settings/preferences')).body).toStrictEqual({ theme: 'dark' });
-
-    const removed = await browser.delete('/memepool/api/v1/settings');
-
-    expect(removed.body).toBe(true);
-    expect(removed.headers['set-cookie']).toContainEqual(expect.stringMatching(/^memepool_session=; Path=\/memepool; Expires=/));
-    expect((await browser.get('/memepool/api/v1/me')).status).toBe(401);
 }, 60_000);
 
 it('passes the service\'s own refusals through', async () => {
