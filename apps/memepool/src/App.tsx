@@ -3,8 +3,8 @@ import { linkTo, pathOf, routeOf } from './route';
 import type { Listing } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { FeedChanged, FeedConflict } from './api';
-import type { Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, Person, Preferences, Publication, PublishedFeed, Reply, Responses, Seen, SeenState } from './api';
+import { FeedChanged, FeedConflict, StillPublished } from './api';
+import type { Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
@@ -5511,6 +5511,19 @@ function applyTheme(theme: Theme): void {
     }
 }
 
+// Removes everything this browser keeps for a user.
+function forgetIn(reader: string): void {
+    for (const key of [WAITING, PENDING, WITHDRAWN, SEEN, SEEN_TIMELINE, LABELLERS]) {
+        try {
+            localStorage.removeItem(key + reader);
+        }
+        catch {
+            // Nothing is kept in a browser that keeps nothing.
+        }
+    }
+    applyTheme('system');
+}
+
 // The user's preferences, as the service keeps them, with each change shown at
 // once. Changes are sent one at a time, each with only the key it changes,
 // which the service merges into what it has. A change that is not saved is
@@ -5596,8 +5609,9 @@ function pendingWhat(each: Pending): string {
 }
 
 // The signed-in user's settings: who they are here, their grant, their feeds,
-// how they read, what counts as unread, and what this browser keeps for them.
-function Settings({ me, now, feeds, site, unstored, preferences, onPreference, kept, onStopAll, onSignOut, onMade }: {
+// how they read, what counts as unread, what this browser keeps for them, and
+// the removal of what this site keeps about them.
+function Settings({ me, now, feeds, site, unstored, preferences, onPreference, kept, onStopAll, onSignOut, onRemove, onMade }: {
     me: Me; now: number; feeds: FeedControl; site: SiteDefaults;
     // Why the user's feeds could not be read.
     unstored?: string;
@@ -5606,11 +5620,18 @@ function Settings({ me, now, feeds, site, unstored, preferences, onPreference, k
     kept: KeptItem[];
     onStopAll: () => void;
     onSignOut: () => void;
+    // Removes what the site keeps about the user. Gives the published feeds
+    // where the service refused for them, or why it failed.
+    onRemove: () => Promise<PublishedOwn[] | string | undefined>;
     // Shows a feed just made.
     onMade: (did: string) => void;
 }) {
     const { load } = feeds;
     const [making, make] = useMaking(feeds, onMade);
+    const [confirming, setConfirming] = useState(false);
+    const [removing, setRemoving] = useState(false);
+    const [refused, setRefused] = useState<PublishedOwn[]>([]);
+    const [error, setError] = useState('');
     // Whether each feed is published is in its document, so each is read.
     const unread = feeds.list.filter(each => each.feed === undefined).map(each => each.did).join(' ');
 
@@ -5619,6 +5640,30 @@ function Settings({ me, now, feeds, site, unstored, preferences, onPreference, k
             load(each);
         }
     }, [unread, load]);
+
+    // The user's feeds that are published, as their documents say. Where the
+    // service refused for a feed whose document is not held, as it said.
+    const published = [
+        ...feeds.list.flatMap(each => (each.feed?.published ? [{ did: each.did, published: each.feed.published }] : [])),
+        ...refused.filter(each => !feeds.list.some(held => held.did === each.did && held.feed)),
+    ];
+    const remove = async () => {
+        setRemoving(true);
+        setError('');
+
+        const outcome = await onRemove();
+
+        setRemoving(false);
+        if (Array.isArray(outcome)) {
+            setRefused(outcome);
+            setConfirming(false);
+            // The feeds changed elsewhere: each whose version changed is read again.
+            feeds.refresh();
+        }
+        else if (outcome) {
+            setError(`Nothing more was removed: ${outcome}`);
+        }
+    };
 
     return (
         <section className="settings">
@@ -5723,6 +5768,43 @@ function Settings({ me, now, feeds, site, unstored, preferences, onPreference, k
                         <p><button className="quiet" onClick={onStopAll}>Stop showing all</button></p>
                     </>
                 )}
+            </section>
+
+            <section className="card" aria-labelledby="settings-remove">
+                <h3 id="settings-remove">Remove what this site keeps about you</h3>
+                {published.length > 0 ? (
+                    <>
+                        <p>Some of your feeds are published. Withdraw each published feed on its feed&apos;s page first:</p>
+                        <ul className="plain">
+                            {published.map(each => (
+                                <li key={each.did}>
+                                    <a className="own" href={pathOf({ feed: each.did })}>{titleOf(feeds.list.find(held => held.did === each.did))}</a>
+                                    {' '}· <a className="own" href={pathOf({ published: each.published })}>published feed</a>
+                                </li>
+                            ))}
+                        </ul>
+                    </>
+                ) : confirming ? (
+                    <div role="group" aria-label="Remove what this site keeps about you">
+                        <p>This removes from this site:</p>
+                        <ul>
+                            <li>Your feeds{feeds.list.length > 0 ? `: ${feeds.list.map(titleOf).join(', ')}` : ''}</li>
+                            <li>Your settings, including the preferences on this page</li>
+                            <li>Which notifications and timeline posts you have seen</li>
+                        </ul>
+                        <p>
+                            It does not touch what you published, which stays published, or your grant, which you revoke in your wallet.
+                            You are then signed out, and what this browser keeps for you is cleared.
+                        </p>
+                        <button disabled={removing} onClick={remove}>{removing ? 'Removing…' : 'Remove'}</button>{' '}
+                        <button className="quiet" disabled={removing} onClick={() => setConfirming(false)}>Cancel</button>
+                    </div>
+                ) : (
+                    <p>
+                        <button className="quiet" onClick={() => { setRefused([]); setConfirming(true); }}>Remove what this site keeps about you</button>
+                    </p>
+                )}
+                {error && <p role="alert" className="error">{error}</p>}
             </section>
         </section>
     );
@@ -6809,6 +6891,24 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         onSignedOut();
     };
 
+    // Removes what the site keeps about the user, once every change sent so
+    // far has been saved, so that none of them makes a new settings vault
+    // afterwards. The service signs the user out; this browser then forgets
+    // what it kept for them.
+    const removeAll = async (): Promise<PublishedOwn[] | string | undefined> => {
+        await Promise.all([flushSeen(), feeds.flush(), flushPreferences()]);
+        try {
+            await base.removeSettings();
+        }
+        catch (failure) {
+            return failure instanceof StillPublished ? failure.published : message(failure);
+        }
+        forgetIn(me.did);
+        onSignedOut();
+
+        return undefined;
+    };
+
     // What this browser keeps for the user that waits to be anchored, each
     // with the way to stop showing it.
     const keptHere: KeptItem[] = [
@@ -6966,6 +7066,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         kept={keptHere}
                         onStopAll={stopAll}
                         onSignOut={signOut}
+                        onRemove={removeAll}
                         onMade={did => { feeds.choose(did); setSettingsShown(false); setFeedPage(did); }}
                     />
                 ) : notifying ? (

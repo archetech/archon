@@ -185,6 +185,11 @@ these sections:
   be anchored (posts, replies, responses, boosts and withdrawals), with **Stop
   showing** for each and for all. This only stops the pages showing it; nothing is
   withdrawn.
+- **Remove what this site keeps about you**: removes the user's feeds, settings
+  and seen state at the service, after a confirmation that lists them. What the
+  user published and their grant are not touched. It is not offered while any
+  feed is published; the page lists those feeds instead. Afterwards the user is
+  signed out and the keys this browser kept for them are removed.
 
 Preferences are kept by the Memepool service in the user's settings, so they
 follow the user between browsers. The pages send only the key that changed. A

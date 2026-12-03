@@ -76,6 +76,7 @@ through a published feed.
 | `POST /settings/seen` | Adds to the seen state. Takes either or both of `notifications` and `timeline`, merges them with what is stored, and returns the result |
 | `GET /settings/preferences` | The user's preferences, a JSON object, or `{}` when they have none |
 | `PUT /settings/preferences` | Merges the keys of a JSON object into the stored preferences and returns the result. A key sent as `null` is removed, and keys the service does not know are kept. `400` for a body that is not an object |
+| `DELETE /settings` | Removes everything the service keeps for the user, signs them out in every browser and returns `true`: each feed's vault and the settings vault are revoked and the settings alias is removed. `409` with `{ error, published: [{ did, published }] }` while any of the user's feeds is published, and nothing is removed. `502` when a feed's document cannot be read or a revocation fails; the feeds already revoked are first removed from the settings, so a retry continues from what is left. Allowed for an author on the site's block lists |
 | `GET /timeline?feed=` | The indexer's timeline for the user and the feed's effective `follows`, or for `author` alone when given, with the feed's effective lists. Through a published feed, the timeline is of its `follows` alone. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
 | `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. A visitor gives `author`. Takes `kind`, `limit` and `offset` |
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
@@ -249,6 +250,17 @@ the same in every browser the user signs in from.
   author on the site's block lists. It also holds the user's `preferences`, a
   JSON object whose keys the pages choose; the service merges the keys it is
   sent and keeps those it does not know.
+- **A user can remove everything** the service keeps for them with
+  `DELETE /settings`. The service refuses while one of their feeds is published,
+  since the feed's `published` is the only way to withdraw the published object.
+  Otherwise it revokes each feed's vault, then revokes the settings vault and
+  removes its alias, so that no live vault is left without an alias. It drops
+  the user from its cache and ends every session of theirs. A request of the
+  user's that was waiting behind the removal answers 401 and stores nothing. A
+  user who signs in again starts with no settings, as a new user does. A removal
+  that fails partway can be tried again: it skips the vaults already revoked and
+  continues with what is left, and an alias left naming a revoked settings vault
+  is removed by the next request.
 - **Vaults are on `hyperswarm`**, as embedded images are, whatever registry the
   service's identity is on. They are not Memeplex objects, so a change is fast and
   costs nothing to anchor. Their contents are encrypted to the service and to the
@@ -424,8 +436,10 @@ For a DID on any list, the service:
 
 - answers 403 to every request from a listed author that publishes or stores
   something (`POST`, `PUT` and `DELETE` on `/objects`, `POST /images`,
-  `POST /files`, and every write to `/feeds` and `/settings`), so the site does
-  not pay to anchor or store anything of theirs;
+  `POST /files`, and every write to `/feeds` and `/settings` except
+  `DELETE /settings`), so the site does not pay to anchor or store anything of
+  theirs. `DELETE /settings` is allowed so that a listed author can remove what
+  the site keeps about them;
 - answers 404 from `GET /identities/:did`, `GET /avatars/:did` and
   `GET /images/:did`. An image is an asset of the service that stored it, not of
   the post's author, so an image is blocked by listing the image's own DID.
