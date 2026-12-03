@@ -5210,6 +5210,9 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
     // withdrew, and with the user's own posts as their edits left them.
     const withdrawn = useContext(Withdrawn).dids;
     const edits = useOwnEdits(api, me.did, timeline, loads);
+    // An embed in a post's text is read again with this list, not with the reader's main one.
+    const embeds = useContext(Embeds);
+    const embedding = useMemo(() => (embeds ? { ...embeds, read: loads } : undefined), [embeds, loads]);
 
     useEffect(() => {
         let current = true;
@@ -5337,7 +5340,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                 {timeline === null && <p className="muted">Loading…</p>}
                 {listed?.length === 0 && <p className="muted">Nothing here yet.</p>}
                 {/* What a post here embeds or boosts is read again with each read of this list. */}
-                <Reads.Provider value={loads}>{listed?.map(each => (
+                <Embeds.Provider value={embedding}><Reads.Provider value={loads}>{listed?.map(each => (
                     <Post
                         key={each.did}
                         publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
@@ -5345,7 +5348,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, onMade, onOpen }: {
                         answers
                         onOpen={opened => onOpen(opened)}
                     />
-                ))}</Reads.Provider>
+                ))}</Reads.Provider></Embeds.Provider>
                 {timeline && fetched < total && (
                     <button className="quiet" onClick={() => load({ shown: timeline, from: fetched })}>Older</button>
                 )}

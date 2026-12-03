@@ -10200,6 +10200,23 @@ describe('published feeds', () => {
         expect(await screen.findByText('The post Carol boosted.')).toBeTruthy();
     });
 
+    it('reads what a post on a published feed\'s timeline embeds again when the timeline is refreshed', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB])]]);
+        const QUOTED = 'did:cid:bagaaieraquotedquoted';
+        state.timeline = [post('did:cid:c3', CAROL, `Carol on this:\n\n![a post](${QUOTED}?versionId=bafyquoted)`)];
+        window.history.replaceState(null, '', `/f/${PUBLISHED}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByRole('heading', { name: 'Bob reads' });
+        await waitFor(() => expect(api.revision).toHaveBeenCalledWith(QUOTED, 'bafyquoted'));
+        expect(screen.queryByText('The post Carol embedded.')).toBeNull();
+
+        state.revisions[`${QUOTED} bafyquoted`] = post(QUOTED, BOB, 'The post Carol embedded.');
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        expect(await screen.findByText('The post Carol embedded.')).toBeTruthy();
+    });
+
     it('does not offer to delete a published feed, and says it has to be withdrawn first', async () => {
         const OWN = 'did:cid:bagaaieraalicespublished';
         const { api } = keeping([[HOME, homeOf([BOB], { published: OWN })], [WORK, homeOf([CAROL], { title: 'Work' })]]);
