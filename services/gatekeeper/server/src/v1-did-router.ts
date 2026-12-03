@@ -863,6 +863,81 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
             res.status(500).send(error.toString());
         }
     });
+
+    /**
+     * @swagger
+     * /api/v1/versions/{versionId}:
+     *   get:
+     *     summary: Resolve the version a version ID names
+     *     description: >
+     *       Finds the DID that the operation with this CID targets, and returns what
+     *       `GET /api/v1/did/{did}?versionId={versionId}` returns for that DID: the same
+     *       body and status. The DID is the `id` of the returned document. A value that
+     *       is not a CID, that names no operation this node holds, or that names an
+     *       operation not in its DID's accepted history is `notFound`. The read takes no
+     *       other resolution options: `versionTime`, `versionSequence`, `versionId`,
+     *       `confirm` or `verify` in the query is `invalidOptions`. It does not use the
+     *       universal resolver or confirmed-Gatekeeper fallbacks.
+     *     parameters:
+     *       - in: path
+     *         name: versionId
+     *         required: true
+     *         schema:
+     *           type: string
+     *         description: >
+     *           Canonical CID of an operation, as resolution reports it in
+     *           `didDocumentMetadata.versionId` (a retrieval alias of it is also accepted).
+     *     responses:
+     *       200:
+     *         description: >
+     *           The DID document as of that version, or a resolution result whose
+     *           `didResolutionMetadata.error` is `notFound` or `invalidOptions`.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 didDocument:
+     *                   type: object
+     *                 didDocumentData:
+     *                   description: The DID's data as of this version.
+     *                 didDocumentRegistration:
+     *                   type: object
+     *                 didDocumentMetadata:
+     *                   type: object
+     *                 didResolutionMetadata:
+     *                   type: object
+     *       404:
+     *         description: Resolution failed with an error.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 error:
+     *                   type: string
+     */
+    router.get('/versions/:versionId', async (req, res) => {
+        try {
+            // A version ID selects one version, so no other selector can be
+            // combined with it, and confirm and verify are not offered here.
+            const refused = ['versionTime', 'versionSequence', 'versionId', 'confirm', 'verify']
+                .some(option => option in req.query);
+
+            if (refused) {
+                res.json({
+                    didResolutionMetadata: { error: 'invalidOptions' },
+                    didDocument: {},
+                    didDocumentMetadata: {},
+                });
+                return;
+            }
+
+            res.json(await gatekeeper.resolveVersionId(req.params.versionId as string));
+        } catch (error: any) {
+            res.status(404).send({ error: 'DID not found' });
+        }
+    });
     
     /**
      * @swagger

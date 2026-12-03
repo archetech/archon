@@ -17,6 +17,7 @@ describe('routeToScope', () => {
 
     it('matches parameterized routes by segment shape', () => {
         expect(routeToScope('GET', '/api/v1/did/did:cid:abc')).toBe('resolveDID');
+        expect(routeToScope('GET', '/api/v1/versions/bagaaieraversion')).toBe('resolveDID');
         expect(routeToScope('GET', '/api/v1/queue/local')).toBe('getQueue');
         expect(routeToScope('POST', '/api/v1/queue/local/clear')).toBe('clearQueue');
         expect(routeToScope('GET', '/api/v1/ipfs/json/some-cid')).toBe('getJSON');

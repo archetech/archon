@@ -162,6 +162,28 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
         }
     });
 
+    // The client sends no query with this read, so a request that gives a
+    // resolution option is refused here as the Gatekeeper refuses it, rather
+    // than answered with the version as if the option had not been given.
+    v1router.get('/versions/:versionId', ...authMiddleware, async (req, res) => {
+        try {
+            const options = ['versionTime', 'versionSequence', 'versionId', 'confirm', 'verify'];
+            if (options.some(option => option in req.query)) {
+                res.json({
+                    didResolutionMetadata: { error: 'invalidOptions' },
+                    didDocument: {},
+                    didDocumentMetadata: {},
+                });
+                return;
+            }
+
+            res.json(await gatekeeper.resolveVersionId(req.params.versionId as string));
+        } catch (error: any) {
+            logger.error({ err: error }, 'Gatekeeper proxy error');
+            res.status(502).json({ error: 'Upstream gatekeeper error' });
+        }
+    });
+
     v1router.post('/dids', ...authMiddleware, async (req, res) => {
         try {
             const result = await gatekeeper.getDIDs(req.body);

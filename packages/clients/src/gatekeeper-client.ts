@@ -303,6 +303,16 @@ export default class GatekeeperClient implements GatekeeperInterface {
         }
     }
 
+    async resolveVersionId(versionId: string): Promise<DidCidDocument> {
+        try {
+            const response = await this.axios.get(`${this.API}/versions/${segment(versionId)}`);
+            return response.data;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
     async listEvents(options: ListEventsOptions = {}): Promise<ListEventsResult> {
         try {
             const response = await this.axios.get(`${this.API}/events`, { params: options });

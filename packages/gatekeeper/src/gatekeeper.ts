@@ -3,7 +3,7 @@ import { hasChainMetadata, isValidUnanchoredOrdinal, isValidEventOrdinal, PIN_QU
 import { createPublicKey } from 'crypto';
 import CipherNode from '@didcid/cipher/node';
 import { copyJSON, compareOrdinals } from '@didcid/common/utils';
-import { isValidDID, generateCID } from '@didcid/ipfs/utils';
+import { isValidCID, isValidDID, generateCID } from '@didcid/ipfs/utils';
 import {
     InvalidParameterError,
     InvalidOperationError
@@ -1331,6 +1331,38 @@ export default class Gatekeeper implements GatekeeperInterface {
 
             return all;
         });
+    }
+
+    // The version that a version ID names, as resolveDID returns it for the DID
+    // the operation targets with that versionId. The stored operation only names
+    // a DID: the operation store also holds operations that the DID's history
+    // did not accept, and resolution is what checks that the version is in it.
+    // A value that is not a CID, or that names no stored operation, is notFound,
+    // as resolveDID answers a versionId that names no operation in the history.
+    async resolveVersionId(versionId: string): Promise<DidCidDocument> {
+        const notFound: DidCidDocument = {
+            didResolutionMetadata: {
+                error: "notFound"
+            },
+            didDocument: {},
+            didDocumentMetadata: {}
+        };
+
+        if (typeof versionId !== 'string' || !isValidCID(versionId)) {
+            return notFound;
+        }
+
+        await this.ensureHistoryReady();
+        const operation = await this.db.getOperation(versionId);
+        const did = operation && typeof operation === 'object'
+            ? await this.eventTarget({ operation } as GatekeeperEvent)
+            : undefined;
+
+        if (!did || !isValidDID(did)) {
+            return notFound;
+        }
+
+        return this.resolveDID(did, { versionId });
     }
 
     // A versionTime is a date-time in the form every other timestamp here takes,

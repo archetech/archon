@@ -61,6 +61,7 @@ def test_a_string_in_the_place_of_a_did_asks_for_no_other_route(monkeypatch):
 
 @pytest.mark.parametrize("call, path", [
     (lambda client: client.get_text("x/../../did/did:cid:y"), "/api/v1/ipfs/text/x%2F..%2F..%2Fdid%2Fdid:cid:y"),
+    (lambda client: client.resolve_version_id("x/../../did/did:cid:y"), "/api/v1/versions/x%2F..%2F..%2Fdid%2Fdid:cid:y"),
     (lambda client: client.get_block("BTC:mainnet/../x", "a/.."), "/api/v1/block/BTC:mainnet%2F..%2Fx/a%2F.."),
 ])
 def test_a_string_in_the_place_of_a_cid_or_a_registry_asks_for_no_other_route(monkeypatch, call, path):
@@ -70,6 +71,7 @@ def test_a_string_in_the_place_of_a_cid_or_a_registry_asks_for_no_other_route(mo
 @pytest.mark.parametrize("call", [
     lambda client: client.resolve_did(".."),
     lambda client: client.get_data("."),
+    lambda client: client.resolve_version_id(".."),
     lambda client: client.get_block("BTC:mainnet", ".."),
 ])
 def test_a_value_of_only_dots_is_refused_and_nothing_is_asked(monkeypatch, call):
@@ -106,3 +108,9 @@ def test_a_did_is_asked_for_as_it_was(monkeypatch):
     paths = _asked(monkeypatch, lambda client: client.resolve_did("did:cid:bagaaieraexample"))
 
     assert paths == ["/api/v1/did/did:cid:bagaaieraexample"]
+
+
+def test_a_version_id_is_asked_for_as_it_was(monkeypatch):
+    paths = _asked(monkeypatch, lambda client: client.resolve_version_id("bagaaieraexample"))
+
+    assert paths == ["/api/v1/versions/bagaaieraexample"]

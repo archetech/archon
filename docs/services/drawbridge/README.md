@@ -209,6 +209,7 @@ each route's contract.
 | `GET` | `/api/v1/did/:did/genesis` (immutable genesis DID document; no publisher authorization claim) |
 | `POST` | `/api/v1/dids` |
 | `POST` | `/api/v1/dids/export` |
+| `GET` | `/api/v1/versions/:versionId` (refuses resolution query params with `invalidOptions`, as the Gatekeeper does) |
 | `POST/GET` | `/api/v1/ipfs/json[/:cid]` |
 | `POST/GET` | `/api/v1/ipfs/text[/:cid]` |
 | `POST/GET` | `/api/v1/ipfs/data[/:cid]` |
@@ -572,7 +573,7 @@ The full set of operation keys (used by the route-to-scope mapper):
 
 | Key | Routes |
 | --- | --- |
-| `resolveDID` | `GET /did/:did` |
+| `resolveDID` | `GET /did/:did`, `GET /versions/:versionId` |
 | `createDID` | `POST /did` |
 | `generateDID` | `POST /did/generate` |
 | `getDIDs` | `POST /dids` |

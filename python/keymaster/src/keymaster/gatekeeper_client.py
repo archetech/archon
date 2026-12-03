@@ -112,6 +112,11 @@ class GatekeeperClient:
         response.raise_for_status()
         return response.json()
 
+    async def resolve_version_id(self, version_id: str) -> dict[str, Any]:
+        response = await self._client.get(f"/versions/{_segment(version_id)}")
+        response.raise_for_status()
+        return response.json()
+
     async def update_did(self, operation: dict[str, Any]) -> bool:
         response = await self._client.post("/did", json=operation)
         response.raise_for_status()

@@ -68,6 +68,7 @@ describe('a value of only dots', () => {
         asked = [];
         await expect(gatekeeper.resolveDID('..')).rejects.toMatch(/cannot be part of a request's path/);
         await expect(gatekeeper.getJSON('.')).rejects.toMatch(/cannot be part of a request's path/);
+        await expect(gatekeeper.resolveVersionId('..')).rejects.toMatch(/cannot be part of a request's path/);
         await expect(keymaster.removeId('.')).rejects.toThrow('cannot be part of a request\'s path');
         await expect(keymaster.resolveDID('..')).rejects.toThrow('cannot be part of a request\'s path');
         expect(asked).toStrictEqual([]);
@@ -95,16 +96,24 @@ describe('the Gatekeeper client', () => {
         ]);
     });
 
-    it('asks for no other route when a string is in the place of a CID, a registry or a block', async () => {
+    it('asks for a version ID as it was', async () => {
+        const gatekeeper = await client();
+
+        expect(await tried(() => gatekeeper.resolveVersionId('bagaaieraexample'))).toStrictEqual(['GET /api/v1/versions/bagaaieraexample']);
+    });
+
+    it('asks for no other route when a string is in the place of a CID, a version ID, a registry or a block', async () => {
         const gatekeeper = await client();
 
         await tried(() => gatekeeper.getText('x/../../did/did:cid:y'));
+        await tried(() => gatekeeper.resolveVersionId('x/../../did/did:cid:y?versionSequence=1'));
         await tried(() => gatekeeper.getData('x?limit=0'));
         await tried(() => gatekeeper.getQueue('BTC:mainnet/../../version'));
         await tried(() => gatekeeper.getBlock('BTC:mainnet', '../../../version' as never));
 
         expect(asked).toStrictEqual([
             'GET /api/v1/ipfs/text/x%2F..%2F..%2Fdid%2Fdid:cid:y',
+            'GET /api/v1/versions/x%2F..%2F..%2Fdid%2Fdid:cid:y%3FversionSequence%3D1',
             'GET /api/v1/ipfs/data/x%3Flimit%3D0',
             'GET /api/v1/queue/BTC:mainnet%2F..%2F..%2Fversion',
             'GET /api/v1/block/BTC:mainnet/..%2F..%2F..%2Fversion',
