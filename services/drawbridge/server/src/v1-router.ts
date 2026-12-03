@@ -148,11 +148,20 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
 
     v1router.get('/did/:did', ...authMiddleware, async (req, res) => {
         try {
+            // Each option is passed on as it was given, as the Gatekeeper's own
+            // route reads it, so that the Gatekeeper answers for one it cannot
+            // use. An option left out here would be answered with the latest
+            // version, as if it had not been given.
             const options: any = {};
-            if (req.query.versionTime) options.versionTime = req.query.versionTime;
-            if (req.query.versionSequence) options.versionSequence = Number(req.query.versionSequence);
-            if (req.query.confirm) options.confirm = req.query.confirm === 'true';
-            if (req.query.verify) options.verify = req.query.verify === 'true';
+            const { versionTime, versionSequence, versionId, confirm, verify } = req.query;
+            if (typeof versionTime === 'string') options.versionTime = versionTime;
+            if (typeof versionId === 'string') options.versionId = versionId;
+            if (typeof versionSequence === 'string') {
+                // Not a number is passed on as one, which the Gatekeeper refuses.
+                options.versionSequence = /^\d+$/.test(versionSequence) ? Number(versionSequence) : NaN;
+            }
+            if (confirm) options.confirm = confirm === 'true';
+            if (verify) options.verify = verify === 'true';
 
             const result = await gatekeeper.resolveDID(req.params.did as string, Object.keys(options).length ? options : undefined);
             res.json(result);
