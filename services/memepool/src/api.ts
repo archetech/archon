@@ -242,6 +242,15 @@ class Expiring<V> {
         return this.held.size + coming < this.most;
     }
 
+    // Removes every entry whose value passes `test`, and gives their keys.
+    drop(test: (value: V) => boolean): string[] {
+        const dropped = [...this.held].filter(([, { value }]) => test(value)).map(([key]) => key);
+
+        dropped.forEach(key => this.held.delete(key));
+
+        return dropped;
+    }
+
     // The entries that have not ended.
     entries(): [string, V][] {
         return [...this.held].filter(([, { ends }]) => ends > this.now()).map(([key, { value }]) => [key, value]);
@@ -605,6 +614,14 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         res.json(true);
     });
 
+    // Ends every session of a user, in every browser, and clears this browser's cookie.
+    const signOutEverywhere = (user: string, res: Response) => {
+        for (const token of sessions.drop(each => each.user === user)) {
+            asked.take(token);
+        }
+        res.clearCookie(COOKIE, { path: '/' });
+    };
+
     // What a publication is shown with is read by anyone, as the publication
     // itself is from the indexer: who its author says they are, their avatar,
     // and the images its text embeds. So are a published feed and the reads
@@ -704,8 +721,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // A listed author can read what they have published, and nothing they send
     // is published or stored, so the site pays to anchor nothing of theirs.
+    // They can still remove what the site keeps about them, which anchors nothing.
+    const removing = (req: Request) => req.method === 'DELETE' && req.path === '/settings';
+
     router.use((req: Request, res: Response, next: NextFunction) => {
-        if (req.method !== 'GET' && blocked((req as Signed).user)) {
+        if (req.method !== 'GET' && !removing(req) && blocked((req as Signed).user)) {
             res.status(403).json({ error: 'this site does not publish for you' });
             return;
         }
@@ -1423,7 +1443,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     };
 
     if (options.feeds) {
-        feedRoutes(router, { publisher, ...options.feeds }, blocked);
+        feedRoutes(router, { publisher, ...options.feeds }, blocked, signOutEverywhere);
     }
 
     return router;
