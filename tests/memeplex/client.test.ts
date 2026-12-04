@@ -631,7 +631,7 @@ it('hands an object to another client of the author\'s, and from the author\'s o
     await anchor();
 
     await expect(client.handOver(post, forged)).rejects.toThrow('is not a grant from the object\'s author');
-    await expect(client.handOver(post, grant.did)).rejects.toThrow('is held by');
+    await expect(client.handOver(post, grant.did)).rejects.toThrow('already');
     const waiting = await grantFrom(otherLink);
     await expect(client.handOver(post, waiting)).rejects.toThrow('is not a grant in force');
     await anchor();
@@ -656,4 +656,28 @@ it('hands an object to another client of the author\'s, and from the author\'s o
     await anchor();
     expect(await indexer.publication(mine)).toMatchObject({ state: 'published', current: 2, memeplex: { grant: grant.did, text: 'My own, edited by a client.' } });
     await expect(own.editOwn(mine, { kind: 'post', text: 'Not held.' })).rejects.toThrow('is not held under this identity\'s own key');
+}, 120_000);
+
+it('moves an object to another grant to the same client once the first has ended, and edits it under that grant', async () => {
+    const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
+    const first = await grantFrom(link);
+    await anchor();
+    const grant = usable(await client.findGrants(request))!;
+    const post = await client.publish(grant, { kind: 'post', text: 'Under the first grant.' });
+    await anchor();
+
+    expect(await wallet.revokeDID(first)).toBe(true);
+    const second = await grantFrom(link);
+    await anchor();
+    const renewed = usable(await client.findGrants(request))!;
+    expect(renewed.did).toBe(second);
+
+    await expect(client.edit(post, renewed, { kind: 'post', text: 'Not yet.' })).rejects.toThrow('cannot change an object\'s grant');
+    await client.handOver(post, second);
+    await anchor();
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 1, memeplex: { grant: second } });
+
+    await client.edit(post, renewed, { kind: 'post', text: 'Under the second grant.' });
+    await anchor();
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 2, memeplex: { grant: second, text: 'Under the second grant.' } });
 }, 120_000);

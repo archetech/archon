@@ -466,8 +466,9 @@ export async function build(): Promise<{ description: string; registry: string; 
         const grant = await live();
         const data = own();
         const object = await (await History.create(user, data, 200)).update(user, { didDocumentData: own({ grant: grant.did }) }, 300);
+        // Adding a grant changes the holder, and the grant's versions are not handed over.
         await add('published by its author, then a grant added by an edit', object, undefined,
-            { state: 'published', current: 0, versions: [attributed, not('identity')], memeplex: data.memeplex });
+            { state: 'published', current: 0, versions: [attributed, not('grant-mismatch')], memeplex: data.memeplex });
     }
     {
         const grant = await live();
@@ -693,13 +694,13 @@ export async function build(): Promise<{ description: string; registry: string; 
             { state: 'published', current: 0, versions: [attributed, not('identity')], memeplex: data.memeplex });
     }
     {
-        // A handover changes the controller. Another grant to the same client is not one.
+        // A handover changes the holder, which can be the grant alone.
         const grant = await live();
         const again = await live();
         const data = post(grant);
         const object = await (await History.create(client, data, 200)).update(client, { didDocumentData: regranted(data, again) }, 300);
         await add('its grant changed to another grant to the same client', object, grant,
-            { state: 'published', current: 0, versions: [attributed, not('identity')], memeplex: data.memeplex }, [again]);
+            { state: 'published', current: 1, versions: [attributed, attributed], memeplex: regranted(data, again).memeplex }, [again]);
     }
     {
         const grant = await live();
@@ -759,6 +760,46 @@ export async function build(): Promise<{ description: string; registry: string; 
         await object.update(client, { didDocumentData: post(grant, { text: 'Not counted.' }) }, 400);
         await add('handed to its author, then back to the client whose grant was revoked', object, grant,
             { state: 'published', current: 1, versions: [attributed, attributed, outside('after-end'), follows], memeplex: ungranted(data).memeplex });
+    }
+
+    // A grant to the same client in place of one that ended.
+    {
+        const grant = await History.create(user, grantData({ expiresAt: blockTime(250) }), 100);
+        const again = await History.create(user, grantData(), 260);
+        const data = post(grant);
+        const edited = post(again, { text: 'Edited under the new grant.' });
+        const object = await History.create(client, data, 200);
+        await object.update(client, { didDocumentData: regranted(data, again) }, 300);
+        await object.update(client, { didDocumentData: edited }, 400);
+        await add('moved to another grant to the same client after its grant expired, and edited', object, grant,
+            { state: 'published', current: 2, versions: [attributed, attributed, attributed], memeplex: edited.memeplex }, [again]);
+    }
+    {
+        const grant = await live();
+        const again = await History.create(user, grantData({ expiresAt: blockTime(250) }), 100);
+        const data = post(grant);
+        const object = await History.create(client, data, 200);
+        await object.update(client, { didDocumentData: regranted(data, again) }, 300);
+        await add('moved to another grant to the same client that has expired', object, grant,
+            { state: 'published', current: 0, versions: [attributed, outside('expired')], memeplex: data.memeplex }, [again]);
+    }
+    {
+        const grant = await live();
+        const again = await revoked(250);
+        const data = post(grant);
+        const object = await History.create(client, data, 200);
+        await object.update(client, { didDocumentData: regranted(data, again) }, 300);
+        await add('moved to another grant to the same client that was revoked', object, grant,
+            { state: 'published', current: 0, versions: [attributed, outside('after-end')], memeplex: data.memeplex }, [again]);
+    }
+    {
+        const grant = await live();
+        const again = await live();
+        const data = post(grant);
+        const object = await History.create(client, data, 200);
+        await object.update(client, { didDocumentData: regranted(post(grant, { text: 'Changed on the way.' }), again) }, 300);
+        await add('moved to another grant to the same client with its text changed', object, grant,
+            { state: 'published', current: 0, versions: [attributed, not('identity')], memeplex: data.memeplex }, [again]);
     }
 
     return {

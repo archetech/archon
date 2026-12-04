@@ -198,7 +198,7 @@ is checked as [below](#publishing-under-the-authors-own-key).
 | Shape | Valid kind schema and semantic rules | Same validation; deletion uses its predecessor's identity and needs no data body |
 | Author and publisher | Grant creator is `author`; creation controller is the grant's client | Predecessor controller is that same client, unless the version is a handover |
 | Scope | The version in force at the creation permits `kind` | Creation's permission continues to cover edits and deletion |
-| Identity | Establish `author`, `kind`, `grant`, `target`, controller and registry; no `validUntil` | Updates preserve them; `targetVersion` may change. Only a handover changes the controller and `grant`. Deletion takes identity from its predecessor. |
+| Identity | Establish `author`, `kind`, `grant`, `target`, controller and registry; no `validUntil` | Updates preserve them; `targetVersion` may change. Only a handover changes the controller or `grant`. Deletion takes identity from its predecessor. |
 | Position | Receipt is on the grant's registry, inside its authority interval | Same condition, for the grant the object is held under at that version |
 
 Object data comes from the version being checked, not the current document.
@@ -261,22 +261,23 @@ who wants to publish under their own key names no grant.
 
 An object's **holder** is its controller together with the `grant` it names: a
 grant's client with that grant, or the author with no grant. A **handover** is an
-update that changes the controller, and `grant` to match, and nothing else in the
-object. The holder before it signs it, as Archon requires of any update of an
-asset. Its new holder is one of these:
+update that changes the holder, that is the controller, `grant` or both, and
+nothing else in the object. The holder before it signs it, as Archon requires of
+any update of an asset. Its new holder is one of these:
 
 | New holder | Controller | `grant` |
 |---|---|---|
 | The author | `author` | Absent |
-| Another client of the author's | The grant's client | A grant whose user is `author`, on the object's registry, that permits an operation at the handover's position |
+| A client of the author's, which may be the client that holds the object, under another grant | The grant's client | A grant whose user is `author`, on the object's registry, that permits an operation at the handover's position |
 
 A handover is attributed when the version before it is attributed and it is
 anchored on the object's registry; until it is anchored, it and the versions after
 it are pending. It needs no authority from the holder before it: a handover to the
 author is attributed whether that holder's grant is live, expired, revoked or
-narrowed, and so is a handover to another client, so that the end of a grant does
-not leave what was published under it with no one who can edit it. A handover to
-another client needs the new grant to permit an operation at the handover's
+narrowed, and so is a handover to a client, so that the end of a grant does not
+leave what was published under it with no one who can edit it. A client whose
+grant has ended and that holds a new grant from the same author moves its objects
+to the new grant this way. A handover to a client needs the new grant to permit an operation at the handover's
 position, as [Authority is an interval](#authority-is-an-interval) defines it: the
 grant was created in a lower block, has not ended, and has not expired. Its scope is
 not consulted, because a scope limits creations. A handover attributes nothing new:
@@ -288,18 +289,20 @@ as if that holder had created the object: it keeps that controller and that
 `grant`, or no `grant`, and its position must be inside that grant's authority, or
 anywhere on the object's registry for the author's own key. An object can be handed
 over any number of times, by the same rule each time, in any direction: from a
-client to the author, from one client to another, and from the author to a client.
+client to the author, from one client to another, from one grant of a client to
+another, and from the author to a client.
 
 `author`, `kind`, `target`, the registry and the absence of `validUntil` stay as
 they were across a handover, as across any edit, and `targetVersion` and the
 content change only in an edit, not in a handover. These are not attributed, and
 end attribution for the versions after them:
 
-- an update that changes the controller to an identity that is neither the author
-  with no `grant` nor the client of the grant the update names;
-- an update that changes the controller and leaves `grant` as it was, or changes
-  `grant` and leaves the controller as it was, even to another grant to the same
-  client;
+- an update that changes the controller or `grant` and also changes anything else
+  in the object;
+- an update whose controller is neither the author with no `grant` nor the client
+  of the grant the update names, such as one that changes the controller and leaves
+  `grant` as it was, or names another client's grant and leaves the controller as
+  it was;
 - a handover to a grant that is void, from another user, on another registry, or
   that does not permit an operation at the handover's position; one whose creation
   is not anchored leaves the handover pending.
@@ -391,9 +394,9 @@ When a grant ends, it **freezes existing objects** its client holds under it: no
 later edit or deletion of them by that client is attributed. Extending or rescoping
 a grant is a scope update, so its objects stay editable. A new grant permits new
 publications; republishing does not withdraw an old rating or coauthor confirmation.
-The client can still [hand](#handing-an-object-over) each object to the author, or to
-another client of the author's whose grant is in force, and the object is then
-editable again by its new holder. An object the author holds under their own key has
+The client can still [hand](#handing-an-object-over) each object to the author, to
+another client of the author's whose grant is in force, or to a new grant the author
+makes to the same client, and the object is then editable again by its new holder. An object the author holds under their own key has
 no grant to end, and stays the author's to edit, withdraw or hand to a client.
 
 To withdraw work first, have the client delete it and confirm that its anchor

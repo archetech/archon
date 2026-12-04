@@ -32,9 +32,10 @@ export type Unattributed =
     | 'registry'
     // The object was created with `validUntil`, or gained one.
     | 'expires-by-registration'
-    // An update changed `author`, `kind` or `target`, or the registry; changed
-    // `grant` but not the controller; or changed the controller and is not a
-    // handover to the author or to the client of the grant it names.
+    // An update changed `author`, `kind` or `target`, or the registry; or
+    // changed the controller or `grant` and is not a handover: something else
+    // changed too, or the controller is neither the author with no grant nor
+    // the client of the grant it names.
     | 'identity'
     // The grant confers no authority at the version's position. `authority` says why.
     | 'authority'
@@ -128,7 +129,7 @@ function underOwnKey(author: string, registry: string): Publisher {
 }
 
 // The parts of an object that every version has to keep. `grant` changes only
-// with the controller, in a handover.
+// in a handover.
 const identity = ({ author, kind, target }: Record<string, any>) => ({ author, kind, target });
 
 // Everything a handover keeps: all of the object but its `grant`.
@@ -313,12 +314,13 @@ export function attribute(object: ResolvedVersion[], grants: ResolvedVersion[][]
                     check = failed('identity');
                 }
                 // An edit: the same holder, under the same grant or none.
-                else if (controller === holding.controller) {
-                    check = next!.grant === memeplex!.grant ? holding.at(version) : failed('identity');
+                else if (controller === holding.controller && next!.grant === memeplex!.grant) {
+                    check = holding.at(version);
                 }
-                // A handover: a new controller, the grant to match, and
-                // nothing else changed. It is checked as the first version
-                // under its new holder, and needs no authority from the old.
+                // A handover: another holder (the controller, the grant or
+                // both) and nothing else changed. It is checked as the first
+                // version under its new holder, and needs no authority from
+                // the old.
                 else {
                     const found = equal(withoutGrant(next!), withoutGrant(memeplex!))
                         ? holder(next!, controller, registry, 'identity')

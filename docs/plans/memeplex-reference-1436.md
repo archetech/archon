@@ -48,8 +48,7 @@ defined in the core. Examples below show asset data with abbreviated identifiers
   only when its controller is its `author`, and the object is created on a permitted
   registry without `validUntil` and anchored there, as an object under a grant is on
   its grant's registry. It has no scope, expiry or revocation. An edit cannot add,
-  remove or change `grant`; only a handover does, in the same version as it changes
-  the controller (see
+  remove or change `grant`; only a handover does, alone or with the controller (see
   [Publishing under the author's own key](memeplex-1436.md#publishing-under-the-authors-own-key)).
 - **Body.** `text` and `content` are mutually exclusive. A reply has one of them; a
   paper has `content`; a post has `text` or `content`, or neither when it has a
@@ -563,6 +562,8 @@ Alice. It is one update, signed by the client, that sets the asset's controller 
 
 Handed instead to another client of Alice's, the update sets the controller to that
 client's DID and `grant` to Alice's grant to it, such as `"grant": "did:cid:…alice-own-client"`.
+When Alice's grant to Memepool ends and she grants Memepool again, the client moves
+the post to the new grant with an update that changes `grant` alone.
 
 ### Articles
 
@@ -827,7 +828,7 @@ Gatekeeper API. The Memeplex verifier and client are still to be implemented.
 |---|---|
 | Create a grant or publication | `createAsset(data, { registry, controller })`; create on the grant's chain registry. An author publishing under their own key creates the object as its controller, on a permitted registry. |
 | Edit | `updateDID` / `mergeData`; each operation produces another version. |
-| Hand over | `updateDID` with both `didDocument`, naming the new controller, and `didDocumentData`, with `grant` changed to match, in one operation signed by the current controller. |
+| Hand over | `updateDID` with `didDocument`, naming the new controller, and `didDocumentData`, with `grant` changed to match, in one operation signed by the current controller; to another grant to the same client, `mergeData` changing `grant` alone. |
 | Withdraw or revoke | `revokeDID`; Memeplex interprets the deletion through its attribution rule. |
 | Read history | `POST /api/v1/dids/versions` for every version of a DID as resolved; `resolveDID` with `versionId` for one. Earlier versions remain resolvable while accepted. |
 | Store content | IPFS through the Gatekeeper data API; `createFile` stores `{ cid, filename, type, bytes }`. |
@@ -1055,9 +1056,10 @@ to its grant's, so that its versions are anchored on one chain, and it carries n
 creator as its client stays void, because publishing under one's own key needs no
 grant.
 
-An object can be handed from its holder to the author or to another client of the
-author's, because otherwise the end of a grant, or a client that shuts down, would
-leave the object with no one who can edit or withdraw it. Only the holder can sign
+An object can be handed from its holder to the author, to another client of the
+author's, or to another grant to the same client, because otherwise the end of a
+grant, or a client that shuts down, would leave the object with no one who can edit
+or withdraw it. Only the holder can sign
 a handover, so an author cannot take an object from a client, and the destination is
 the author or a client the author has granted, so a handover attributes nothing to
 the author that they did not authorize. It needs no authority from the outgoing

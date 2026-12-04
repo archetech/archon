@@ -308,8 +308,9 @@ export class MemeplexClient {
 
     // Hands an object this client holds to its author, with no `grant`, or to
     // the client of `grant`, a grant in force from the object's author on the
-    // object's registry. It is one update that changes the object's controller
-    // and its grant to match, and nothing else; the verifier attributes it when
+    // object's registry, which may be another grant to this client. It is one
+    // update that changes the object's controller or its grant or both, and
+    // nothing else; the verifier attributes it when
     // the version before it is attributed. From then on the object is the new
     // holder's to edit and withdraw, as if it had published it.
     //
@@ -342,10 +343,9 @@ export class MemeplexClient {
 
             controller = read.client;
         }
-        // A version that keeps the controller and changes the grant is not
-        // attributed.
-        if (controller === me) {
-            throw new MemeplexClientError('invalid', `${did} is held by ${controller} already`);
+        // A handover changes the holder: the controller, the grant or both.
+        if (controller === me && grant === held.grant) {
+            throw new MemeplexClientError('invalid', `${did} is held by ${controller} under ${grant ?? 'no grant'} already`);
         }
 
         const { grant: before, ...rest } = held.latest;
