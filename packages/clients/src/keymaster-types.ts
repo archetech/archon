@@ -929,6 +929,10 @@ export interface KeymasterInterface {
     updateGrant(did: string, changes: GrantChanges): Promise<boolean>;
     revokeGrant(did: string): Promise<boolean>;
 
+    // A client's site
+    publishSite(url: string): Promise<boolean>;
+    unpublishSite(): Promise<boolean>;
+
     // Memeplex
     memeplexRequestGrant(name: string, options?: MemeplexGrantRequestOptions): Promise<MemeplexGrantRequest>;
     memeplexPublish(object: MemeplexObjectFields, options?: MemeplexPublishOptions): Promise<string>;

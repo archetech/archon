@@ -223,6 +223,89 @@ export function grantRequestOf(doc: GrantDocument): ReadGrantRequest {
         : { did, app: held.app, client, request: held.request as Record<string, any> };
 }
 
+// A client's site: the public address at which a client, such as a web service
+// that users grant, says it can be found. The client states it on its own DID
+// document as one service entry, `{ id: '<did>#site', type: 'Site',
+// serviceEndpoint: '<address>' }`, written as Keymaster writes the `#email`,
+// `#lightning` and `#didcomm` entries. It is not `LinkedDomains`, whose endpoint
+// is an origin: a client can be served under a path.
+//
+// The entry is the client's own claim. Only the holder of the DID can write it,
+// so it says where that client says it is, and nothing more: anyone can write
+// any address on their own DID. Whoever relies on it as more than a claim has
+// to confirm that the site at the address names the same DID.
+//
+// Both ports run tests/fixtures/site-vectors.json.
+
+export const SITE_FRAGMENT = '#site';
+export const SITE_SERVICE_TYPE = 'Site';
+
+const SITE_MAX_LENGTH = 2048;
+// A host name of at least two labels whose last label begins with a letter, so
+// that no IP address or single-label name (`localhost`) is a site's host.
+const SITE_HOST = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const SITE_PORT = /^[0-9]{1,5}$/;
+// Printable ASCII and nothing else: no white space, no control character.
+const SITE_CHARACTERS = /^[!-~]+$/;
+
+// The address a value states, when it is one a site may have: a string of
+// printable ASCII that begins with `https://`, whose authority is a host name
+// and an optional port and holds no user name or password, at most 2048
+// characters long. Undefined for anything else. The address is returned as it
+// is written. The rule is stated in characters rather than left to a URL
+// parser, because the parsers of the two Keymaster ports do not accept the same
+// strings, and both must give the same answer.
+export function siteAddress(value: unknown): string | undefined {
+    if (typeof value !== 'string' || value.length > SITE_MAX_LENGTH
+        || !value.startsWith('https://') || !SITE_CHARACTERS.test(value) || value.includes('\\')) {
+        return undefined;
+    }
+
+    const rest = value.slice('https://'.length);
+    const end = rest.search(/[/?#]/);
+    const authority = end === -1 ? rest : rest.slice(0, end);
+    const colon = authority.indexOf(':');
+    const host = colon === -1 ? authority : authority.slice(0, colon);
+    const port = colon === -1 ? undefined : authority.slice(colon + 1);
+
+    if (host.length > 253 || !SITE_HOST.test(host)) {
+        return undefined;
+    }
+    if (port !== undefined && (!SITE_PORT.test(port) || Number(port) > 65535)) {
+        return undefined;
+    }
+
+    return value;
+}
+
+// Whether a service entry's id names the site entry of a document: `#site`, or
+// the document's DID followed by `#site`.
+export function isSiteServiceId(id: unknown, did: string | undefined): boolean {
+    return id === SITE_FRAGMENT || (Boolean(did) && id === `${did}${SITE_FRAGMENT}`);
+}
+
+// The site a resolved DID document states for its subject, or undefined. Only
+// the entry with the site's id and type is read, and only an address that
+// siteAddress accepts is returned. A document with more than one such entry
+// states none.
+export function siteOf(doc: { didDocument?: { id?: string; service?: unknown } } | undefined): string | undefined {
+    const did = doc?.didDocument?.id;
+    const services = doc?.didDocument?.service;
+
+    if (!Array.isArray(services)) {
+        return undefined;
+    }
+
+    const entries = services.filter((service: unknown): service is Record<string, unknown> =>
+        isObject(service) && isSiteServiceId(service.id, did));
+
+    if (entries.length !== 1 || entries[0].type !== SITE_SERVICE_TYPE) {
+        return undefined;
+    }
+
+    return siteAddress(entries[0].serviceEndpoint);
+}
+
 // Whether a resolved version is anchored on a registry: it names that registry
 // as its chain and has the height and time of a block. `confirmed` is not that,
 // since a creation is confirmed from the start.

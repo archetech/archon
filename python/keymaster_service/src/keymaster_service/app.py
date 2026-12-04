@@ -768,6 +768,16 @@ async def revoke_grant(identifier: str) -> dict[str, bool]:
     return {"ok": await service.revoke_grant(identifier)}
 
 
+@protected_api.post("/site")
+async def publish_site(body: dict[str, Any] | None = None) -> dict[str, bool]:
+    return {"ok": await service.publish_site((body or {}).get("url"))}
+
+
+@protected_api.delete("/site")
+async def unpublish_site() -> dict[str, bool]:
+    return {"ok": await service.unpublish_site()}
+
+
 @protected_api.post("/assets")
 async def create_asset(body: dict[str, Any]) -> dict[str, str]:
     return {"did": await service.create_asset(body["data"], body.get("options") or {})}

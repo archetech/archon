@@ -1354,6 +1354,16 @@ async def cmd_revoke_grant(km: Keymaster, args: argparse.Namespace) -> None:
     _report_write(ok)
 
 
+async def cmd_publish_site(km: Keymaster, args: argparse.Namespace) -> None:
+    ok = await km.publish_site(args.url)
+    _report_write(ok)
+
+
+async def cmd_unpublish_site(km: Keymaster, args: argparse.Namespace) -> None:
+    ok = await km.unpublish_site()
+    _report_write(ok)
+
+
 # Memeplex --------------------------------------------------------------------
 
 def _read_text(file: str) -> str:
@@ -2063,6 +2073,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-expiry", action="store_true", help="remove the expiry")
     sp = add("revoke-grant", "Revoke a grant", cmd_revoke_grant)
     sp.add_argument("id")
+    sp = add("publish-site", "State the current ID's site, the https address where it can be found, on its DID document", cmd_publish_site)
+    sp.add_argument("url")
+    add("unpublish-site", "Remove the current ID's site from its DID document", cmd_unpublish_site)
 
     # Memeplex
     sp = add("memeplex-request-grant", "Ask a user for a Memeplex grant to the current ID, with a link a wallet opens", cmd_memeplex_request_grant)

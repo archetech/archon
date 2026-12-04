@@ -1204,6 +1204,16 @@ def revoke_grant(identifier):
     return response["ok"]
 
 
+def publish_site(url):
+    response = proxy_request("POST", f"{_keymaster_api}/site", json={"url": url})
+    return response["ok"]
+
+
+def unpublish_site():
+    response = proxy_request("DELETE", f"{_keymaster_api}/site")
+    return response["ok"]
+
+
 def _given(**values):
     # A value that is not given is left out, as JSON.stringify leaves out undefined.
     return {key: value for key, value in values.items() if value is not None}

@@ -249,6 +249,8 @@ It then uses `ARCHON_NODE_URL` and `ARCHON_PASSPHRASE` during setup, creates the
 | Grants | `list-grants` | List the grants made by the current ID |
 | Grants | `update-grant <id> [--actions <a,b>] [--all-actions] [--expires <instant>] [--no-expiry]` | Change a grant's actions or expiry |
 | Grants | `revoke-grant <id>` | Revoke a grant |
+| Grants | `publish-site <url>` | State the current ID's site, the `https` address where it can be found, on its DID document |
+| Grants | `unpublish-site` | Remove the current ID's site from its DID document |
 | Memeplex | `memeplex-request-grant <name> [--registries <a,b>] [--actions <a,b>]` | Ask a user for a Memeplex grant to the current ID, with a link a wallet opens |
 | Memeplex | `memeplex-publish <file> (--grant <id> \| -r <registry>) [--body <file>]` | Publish a Memeplex object from a JSON file of its fields |
 | Memeplex | `memeplex-edit <id> <file> [--body <file>]` | Replace a Memeplex object the current ID holds |
@@ -366,6 +368,15 @@ Keymaster applies no app's rules. Whether a grant's actions mean anything, wheth
 The rules for reading a request and a grant are pure functions in `@didcid/keymaster/grant` (`grantRequestOf`, `grantIn`, `grantRequestFault`, `anchoredOn` and the rest), for a program that shows a request before anything is granted. The wallets' Auth tab uses them, and Keymaster's own commands do.
 
 `update-grant` changes `actions` and `expiresAt` and keeps everything else the grant and its asset hold. It is refused when the grant has changed since it was read. `update-grant` and `revoke-grant` refuse a DID that is not a live grant of the current ID. On a chain registry a revocation takes effect once it is anchored.
+
+A client with a public address states it on its own DID document, so that a wallet can show where a grant leads:
+
+```bash
+keymaster publish-site https://example.org/memepool
+keymaster unpublish-site
+```
+
+`publish-site` writes the service entry `{ "id": "<did>#site", "type": "Site", "serviceEndpoint": "<url>" }` and keeps every other service entry and every other part of the document; `unpublish-site` removes the entry. Neither writes a new version when the document already says what is asked. The address must begin with `https://`, have a host name of at least two labels (no IP address), optionally a port, and no user name or password, in printable ASCII of at most 2048 characters. `siteOf` in `@didcid/keymaster/grant` reads the entry from a resolved document by the same rule. The entry is the client's own claim: anyone can write any address on their own DID, so a reader that needs more than the claim confirms that the site at that address names the same DID.
 
 #### Memeplex
 

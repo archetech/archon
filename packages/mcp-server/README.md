@@ -440,6 +440,8 @@ Pay a Lightning invoice:
 | `list-grants` | `archon_list_grants` |
 | `update-grant` | `archon_update_grant` |
 | `revoke-grant` | `archon_revoke_grant` |
+| `publish-site` | `archon_publish_site` |
+| `unpublish-site` | `archon_unpublish_site` |
 | `memeplex-request-grant` | `archon_memeplex_request_grant` |
 | `memeplex-publish` | `archon_memeplex_publish` |
 | `memeplex-edit` | `archon_memeplex_edit` |

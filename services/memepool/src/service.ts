@@ -6,6 +6,7 @@ import GatekeeperClient from '@didcid/clients/gatekeeper';
 import { WalletNotFoundError } from '@didcid/common/errors';
 import { fetchPublicHttps } from '@didcid/common/net';
 import Keymaster from '@didcid/keymaster';
+import { siteAddress } from '@didcid/keymaster/grant';
 import WalletJson from '@didcid/keymaster/wallet/json';
 import { Blocklists, PERMITTED_REGISTRIES } from '@didcid/memeplex';
 import { IndexerClient, MemeplexClient } from '@didcid/memeplex/client';
@@ -113,6 +114,31 @@ const FEED_READ_WAIT = 10_000;
 // Milliseconds between reads of the block lists.
 export const BLOCKLIST_REFRESH = 60_000;
 
+// States the service's public address on its DID document as its site, so
+// that a wallet can show where a grant to this service leads, or removes the
+// entry when the service has no public address it can state. Keymaster writes
+// nothing when the document already says the same. A write that fails is
+// logged and the service starts all the same: the address is a convenience for
+// whoever reads it, and the service works without it.
+async function stateSite(keymaster: Keymaster, publicURL: string, log: Pick<Console, 'log' | 'warn'>): Promise<void> {
+    const site = publicURL ? siteAddress(publicURL) : undefined;
+
+    if (publicURL && !site) {
+        log.warn(`Memepool: ARCHON_MEMEPOOL_PUBLIC_URL ${publicURL} is not an https address with a host name, so the service's DID states no site`);
+    }
+
+    try {
+        const ok = site ? await keymaster.publishSite(site) : await keymaster.unpublishSite();
+
+        if (!ok) {
+            log.warn(`Memepool: the node did not accept the update of the service's site`);
+        }
+    }
+    catch (error) {
+        log.warn(`Memepool: the service's site could not be written: ${error instanceof Error ? error.message : String(error)}`);
+    }
+}
+
 export async function startMemepool(
     settings: MemepoolSettings,
     version: { version: string; commit: string },
@@ -184,6 +210,8 @@ export async function startMemepool(
     if (own.didDocumentRegistration?.registry === 'local') {
         throw new Error(`Memepool's identity ${settings.name} is registered on local, so nothing it publishes can be on a grant's registry. Give the service a wallet whose identity is on another registry.`);
     }
+
+    await stateSite(keymaster, settings.publicURL, log);
 
     // The block lists are read before the service listens, and again every
     // minute. A list that cannot be read blocks nothing until it can.

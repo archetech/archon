@@ -13,6 +13,7 @@ import GatekeeperClient from '@didcid/clients/gatekeeper';
 import Keymaster from '@didcid/keymaster';
 import CipherNode from '@didcid/cipher/node';
 import WalletJson from '@didcid/keymaster/wallet/json';
+import { siteOf } from '@didcid/keymaster/grant';
 import { createGatekeeperApp } from '../../services/gatekeeper/server/src/gatekeeper-api.ts';
 import { addressOwner, startMemepool } from '../../services/memepool/src/service.ts';
 import type { MemepoolSettings } from '../../services/memepool/src/service.ts';
@@ -135,6 +136,78 @@ it('does not start with no passphrase, or with the wrong one for its wallet', as
     await start();
     await expect(start({ passphrase: 'another passphrase' })).rejects.toThrow();
 }, 60_000);
+
+describe('the site the service states on its DID', () => {
+    async function own(did: string) {
+        const doc = await (await connected()).resolveDID(did);
+
+        return { site: siteOf(doc), services: doc.didDocument?.service, version: doc.didDocumentMetadata?.versionSequence };
+    }
+
+    it('states its public address, changes it, keeps it as it is, and removes it when there is none', async () => {
+        const { did } = await start({ publicURL: 'https://pool.example/memepool' });
+        const first = await own(did);
+
+        expect(first.site).toBe('https://pool.example/memepool');
+        expect(first.services).toStrictEqual([{ id: `${did}#site`, type: 'Site', serviceEndpoint: 'https://pool.example/memepool' }]);
+
+        await start({ publicURL: 'https://pool.example/memepool' });
+        expect(await own(did)).toStrictEqual(first);
+
+        await start({ publicURL: 'https://other.example' });
+        const changed = await own(did);
+
+        expect(changed.site).toBe('https://other.example');
+        expect(Number(changed.version)).toBe(Number(first.version) + 1);
+
+        await start({ publicURL: '' });
+        const removed = await own(did);
+
+        expect(removed.site).toBeUndefined();
+        expect(removed.services).toBeUndefined();
+        expect(Number(removed.version)).toBe(Number(changed.version) + 1);
+
+        await start({ publicURL: '' });
+        expect(await own(did)).toStrictEqual(removed);
+        expect(warned).toHaveLength(1);
+    }, 60_000);
+
+    it('states no site for a public address that is not https, and says so', async () => {
+        const { did } = await start({ publicURL: 'https://pool.example' });
+
+        await start({ publicURL: 'http://localhost:4237' });
+
+        expect((await own(did)).site).toBeUndefined();
+        expect(warned).toContainEqual(expect.stringContaining('ARCHON_MEMEPOOL_PUBLIC_URL http://localhost:4237 is not an https address'));
+    }, 60_000);
+
+    it('starts when its site cannot be written, and says so', async () => {
+        const write = jest.spyOn(Keymaster.prototype, 'publishSite').mockRejectedValue(new Error('node unavailable'));
+
+        try {
+            const { did, url } = await start({ publicURL: 'https://pool.example' });
+
+            expect((await request(url).get('/api/v1/config')).body).toStrictEqual({ name: 'memepool', did });
+            expect(warned).toContain('Memepool: the service\'s site could not be written: node unavailable');
+            expect((await own(did)).site).toBeUndefined();
+        }
+        finally {
+            write.mockRestore();
+        }
+    }, 60_000);
+
+    it('starts when the node refuses the update of its site, and says so', async () => {
+        const write = jest.spyOn(Keymaster.prototype, 'unpublishSite').mockResolvedValue(false);
+
+        try {
+            await start();
+            expect(warned).toContain('Memepool: the node did not accept the update of the service\'s site');
+        }
+        finally {
+            write.mockRestore();
+        }
+    }, 60_000);
+});
 
 describe('a started service', () => {
     // The smallest PNG there is: one transparent pixel.

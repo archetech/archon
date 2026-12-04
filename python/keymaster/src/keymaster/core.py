@@ -24,6 +24,10 @@ from .grant import (
     grant_request_of,
     is_date_time,
     is_name_list,
+    is_site_service_id,
+    site_address,
+    SITE_FRAGMENT,
+    SITE_SERVICE_TYPE,
 )
 from .memeplex import Memeplex
 from .net import fetch_public_https, is_private_hostname
@@ -2839,6 +2843,63 @@ class Keymaster:
         """
         did, _, _, _ = await self._own_grant(identifier)
         return await self.revoke_did(did)
+
+    # A client's site ------------------------------------------------------
+
+    @staticmethod
+    def _with_site(did: str, services: list[Any], url: str | None) -> list[Any]:
+        """The service entries of a document with its site entries replaced by
+        one entry stating ``url``, or removed when ``url`` is None. The new
+        entry takes the place of the first site entry, so that the order of
+        the others is kept."""
+
+        def is_site(service: Any) -> bool:
+            return isinstance(service, dict) and is_site_service_id(service.get("id"), did)
+
+        entry = [] if url is None else [{"id": f"{did}{SITE_FRAGMENT}", "type": SITE_SERVICE_TYPE, "serviceEndpoint": url}]
+        first = next((index for index, service in enumerate(services) if is_site(service)), None)
+        others = [service for service in services if not is_site(service)]
+        if first is None:
+            return [*others, *entry]
+        return [*others[:first], *entry, *others[first:]]
+
+    async def _write_site(self, url: str | None) -> bool:
+        """Writes the current ID's service entries with its site set to
+        ``url``, or removed. Nothing is written when the document already says
+        that."""
+        id_info = await self.fetch_id_info()
+        doc = await self.resolve_did(id_info["did"])
+        did_document = dict(doc.get("didDocument") or {})
+        did = did_document.get("id") or id_info["did"]
+        services = did_document.get("service")
+        services = services if isinstance(services, list) else []
+        updated = self._with_site(did, services, url)
+
+        if updated == services:
+            return True
+        if updated:
+            did_document["service"] = updated
+        else:
+            did_document.pop("service", None)
+        return await self._update_from_document(id_info["did"], {"didDocument": did_document}, doc)
+
+    async def publish_site(self, url: str) -> bool:
+        """States the current ID's site: the public address at which it says
+        it can be found, as the entry ``<did>#site`` of type ``Site`` among the
+        services of its DID document. Every other service entry and every
+        other part of the document is kept. Refuses an address that site_of
+        would not return."""
+        site = site_address(url)
+        if site is None:
+            raise KeymasterError(
+                "Invalid parameter: url: an https address with a host name and no user name or password is needed"
+            )
+        return await self._write_site(site)
+
+    async def unpublish_site(self) -> bool:
+        """Removes the current ID's site entry from its DID document, and keeps
+        everything else."""
+        return await self._write_site(None)
 
     # Memeplex, in memeplex.py.
 

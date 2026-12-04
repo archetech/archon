@@ -1282,6 +1282,26 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
+    async publishSite(url: string): Promise<boolean> {
+        try {
+            const response = await this.axios.post(`${this.API}/site`, { url });
+            return response.data.ok;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async unpublishSite(): Promise<boolean> {
+        try {
+            const response = await this.axios.delete(`${this.API}/site`);
+            return response.data.ok;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
     async memeplexRequestGrant(name: string, options?: MemeplexGrantRequestOptions): Promise<MemeplexGrantRequest> {
         try {
             const response = await this.axios.post(`${this.API}/memeplex/grant-requests`, { name, options });

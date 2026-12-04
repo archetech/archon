@@ -457,6 +457,89 @@ export function createAssetRouter(options: CreateKeymasterRouterOptions): expres
 
     /**
      * @swagger
+     * /site:
+     *   post:
+     *     summary: State the current ID's site on its DID document.
+     *     description: >
+     *       Writes the service entry `<did>#site` of type `Site` whose `serviceEndpoint` is the address, and keeps
+     *       every other service entry and every other part of the document. Writes nothing when the document
+     *       already states that address. The address must begin with `https://`, have a host name, and hold no
+     *       user name or password. The entry is the client's own claim of where it can be found.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required:
+     *               - url
+     *             properties:
+     *               url:
+     *                 type: string
+     *                 description: The site's public address, such as `https://example.org/memepool`.
+     *     responses:
+     *       200:
+     *         description: Whether the node accepted the update.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 ok:
+     *                   type: boolean
+     *       400:
+     *         description: The address is not one a site may have.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 error:
+     *                   type: string
+     *   delete:
+     *     summary: Remove the current ID's site from its DID document.
+     *     description: Removes the `#site` service entry and keeps everything else. Writes nothing when there is none.
+     *     responses:
+     *       200:
+     *         description: Whether the node accepted the update.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 ok:
+     *                   type: boolean
+     *       400:
+     *         description: Bad request.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 error:
+     *                   type: string
+     */
+    router.post('/site', async (req, res) => {
+        try {
+            const { url } = req.body || {};
+            const ok = await getKeymaster().publishSite(url);
+            res.json({ ok });
+        } catch (error: any) {
+            sendError(res, error);
+        }
+    });
+
+    router.delete('/site', async (_req, res) => {
+        try {
+            const ok = await getKeymaster().unpublishSite();
+            res.json({ ok });
+        } catch (error: any) {
+            sendError(res, error);
+        }
+    });
+
+    /**
+     * @swagger
      * /assets/{id}:
      *   get:
      *     summary: Resolve (retrieve) an asset by DID or name.

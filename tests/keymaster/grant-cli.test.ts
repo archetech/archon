@@ -63,6 +63,8 @@ beforeEach(() => {
         'PUT /grants/did:cid:grant': () => ({ body: { ok: true } }),
         'DELETE /grants/did:cid:grant': () => ({ body: { ok: true } }),
         'DELETE /grants/clients%2Fexample': () => ({ body: { ok: true } }),
+        'POST /site': () => ({ body: { ok: true } }),
+        'DELETE /site': () => ({ body: { ok: true } }),
     };
 });
 
@@ -230,5 +232,42 @@ describe('revoke-grant', () => {
 
         expect(status).toBe(1);
         expect(stderr).toContain('Invalid parameter: id: not a grant');
+    });
+});
+
+describe('publish-site and unpublish-site', () => {
+    it('states the site and prints OK', async () => {
+        const { status, stdout } = await run('publish-site', 'https://example.org/memepool');
+
+        expect(status).toBe(0);
+        expect(stdout).toBe('OK');
+        expect(requests).toEqual([{ route: 'POST /site', body: { url: 'https://example.org/memepool' } }]);
+    });
+
+    it('removes the site and prints OK', async () => {
+        const { status, stdout } = await run('unpublish-site');
+
+        expect(status).toBe(0);
+        expect(stdout).toBe('OK');
+        expect(requests).toEqual([{ route: 'DELETE /site', body: undefined }]);
+    });
+
+    it('fails when the node did not accept the update', async () => {
+        routes['POST /site'] = () => ({ body: { ok: false } });
+
+        const { status, stdout, stderr } = await run('publish-site', 'https://example.org/memepool');
+
+        expect(status).toBe(1);
+        expect(stdout).toBe('');
+        expect(stderr).toBe('Update failed');
+    });
+
+    it('fails with the refusal Keymaster gives', async () => {
+        routes['POST /site'] = () => ({ status: 400, body: { error: 'Error: Invalid parameter: url: an https address with a host name and no user name or password is needed' } });
+
+        const { status, stderr } = await run('publish-site', 'http://example.org');
+
+        expect(status).toBe(1);
+        expect(stderr).toContain('Invalid parameter: url');
     });
 });

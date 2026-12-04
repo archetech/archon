@@ -2144,6 +2144,32 @@ describe('grants', () => {
     });
 });
 
+describe('publishSite and unpublishSite', () => {
+    it('should state and remove the current ID\'s site', async () => {
+        nock(KeymasterURL)
+            .post('/api/v1/site', { url: 'https://example.org/memepool' })
+            .reply(200, { ok: true })
+            .delete('/api/v1/site')
+            .reply(200, { ok: true });
+
+        const keymaster = await KeymasterClient.create({ url: KeymasterURL });
+
+        expect(await keymaster.publishSite('https://example.org/memepool')).toBe(true);
+        expect(await keymaster.unpublishSite()).toBe(true);
+    });
+
+    it('should throw exception on a site server error', async () => {
+        nock(KeymasterURL)
+            .post('/api/v1/site').reply(500, ServerError)
+            .delete('/api/v1/site').reply(500, ServerError);
+
+        const keymaster = await KeymasterClient.create({ url: KeymasterURL });
+
+        await expect(keymaster.publishSite('https://example.org')).rejects.toMatchObject({ message: ServerError.message });
+        await expect(keymaster.unpublishSite()).rejects.toMatchObject({ message: ServerError.message });
+    });
+});
+
 describe('listAssets', () => {
     const mockAssets = ['did1', 'did2', 'did3'];
 

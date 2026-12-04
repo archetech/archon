@@ -195,6 +195,92 @@ def grant_request_of(doc: dict[str, Any]) -> dict[str, Any]:
     return {"did": did, "app": app, "client": client, "request": request}
 
 
+# A client's site: the public address at which a client, such as a web service
+# that users grant, says it can be found. The client states it on its own DID
+# document as one service entry, ``{"id": "<did>#site", "type": "Site",
+# "serviceEndpoint": "<address>"}``, written as Keymaster writes the
+# ``#email``, ``#lightning`` and ``#didcomm`` entries. It is not
+# ``LinkedDomains``, whose endpoint is an origin: a client can be served under
+# a path.
+#
+# The entry is the client's own claim. Only the holder of the DID can write it,
+# so it says where that client says it is, and nothing more: anyone can write
+# any address on their own DID. Whoever relies on it as more than a claim has
+# to confirm that the site at the address names the same DID.
+#
+# Both ports run tests/fixtures/site-vectors.json.
+
+SITE_FRAGMENT = "#site"
+SITE_SERVICE_TYPE = "Site"
+
+_SITE_MAX_LENGTH = 2048
+# A host name of at least two labels whose last label begins with a letter, so
+# that no IP address or single-label name (``localhost``) is a site's host.
+_SITE_HOST = re.compile(
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+)
+_SITE_PORT = re.compile(r"[0-9]{1,5}")
+# Printable ASCII and nothing else: no white space, no control character.
+_SITE_CHARACTERS = re.compile(r"[!-~]+")
+_SITE_AUTHORITY_END = re.compile(r"[/?#]")
+
+
+def site_address(value: Any) -> str | None:
+    """The address a value states, when it is one a site may have: a string of
+    printable ASCII that begins with ``https://``, whose authority is a host
+    name and an optional port and holds no user name or password, at most 2048
+    characters long. None for anything else. The address is returned as it is
+    written. The rule is stated in characters rather than left to a URL parser,
+    because the parsers of the two Keymaster ports do not accept the same
+    strings, and both must give the same answer."""
+    if (
+        not isinstance(value, str)
+        or len(value) > _SITE_MAX_LENGTH
+        or not value.startswith("https://")
+        or not _SITE_CHARACTERS.fullmatch(value)
+        or "\\" in value
+    ):
+        return None
+
+    rest = value[len("https://"):]
+    end = _SITE_AUTHORITY_END.search(rest)
+    authority = rest if end is None else rest[: end.start()]
+    host, colon, port = authority.partition(":")
+
+    if len(host) > 253 or not _SITE_HOST.fullmatch(host):
+        return None
+    if colon and (not _SITE_PORT.fullmatch(port) or int(port) > 65535):
+        return None
+    return value
+
+
+def is_site_service_id(service_id: Any, did: str | None) -> bool:
+    """Whether a service entry's id names the site entry of a document:
+    ``#site``, or the document's DID followed by ``#site``."""
+    return service_id == SITE_FRAGMENT or (bool(did) and service_id == f"{did}{SITE_FRAGMENT}")
+
+
+def site_of(doc: dict[str, Any] | None) -> str | None:
+    """The site a resolved DID document states for its subject, or None. Only
+    the entry with the site's id and type is read, and only an address that
+    site_address accepts is returned. A document with more than one such entry
+    states none."""
+    document = (doc or {}).get("didDocument") if isinstance(doc, dict) else None
+    document = document if isinstance(document, dict) else {}
+    did = document.get("id")
+    services = document.get("service")
+    if not isinstance(services, list):
+        return None
+    entries = [
+        service
+        for service in services
+        if isinstance(service, dict) and is_site_service_id(service.get("id"), did if isinstance(did, str) else None)
+    ]
+    if len(entries) != 1 or entries[0].get("type") != SITE_SERVICE_TYPE:
+        return None
+    return site_address(entries[0].get("serviceEndpoint"))
+
+
 def anchored_on(doc: dict[str, Any], registry: str) -> bool:
     """Whether a resolved version is anchored on a registry: it names that
     registry as its chain and has the height and time of a block. ``confirmed``
