@@ -1002,7 +1002,7 @@ describe('reading and publishing', () => {
         await user.click(screen.getByRole('button', { name: 'Follow' }));
         expect((await screen.findByRole('alert')).textContent).toBe('bob@example.org could not be looked up.');
 
-        let answer: (did: string) => void = () => undefined;
+        let answer!: (did: string) => void;
         vi.mocked(api.addressOwner).mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
         await user.click(screen.getByRole('button', { name: 'Follow' }));
         await waitFor(() => expect(input.disabled).toBe(true));
