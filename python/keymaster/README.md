@@ -44,6 +44,27 @@ A command exits with status 0 when it did what it was asked and 1 when it did
 not, as the TypeScript CLI does. A write the node refuses is a failure: the
 command prints `Update failed` on standard error, prints no `OK`, and exits 1.
 
+## Memeplex
+
+The `memeplex-*` commands publish [Memeplex](../../docs/plans/memeplex-reference-1436.md)
+objects as the current ID, under its own key (`-r <registry>`) or under a grant
+to it (`--grant <id>`), with the same arguments, checks and output as the
+TypeScript CLI ([packages/keymaster/README.md](../../packages/keymaster/README.md#memeplex)):
+
+| Command | Description |
+|---|---|
+| `memeplex-request-grant <name> [--registries <a,b>] [--actions <a,b>]` | Ask a user for a Memeplex grant to the current ID, with a link a wallet opens |
+| `memeplex-publish <file> (--grant <id> \| -r <registry>) [--body <file>]` | Publish a Memeplex object from a JSON file of its fields |
+| `memeplex-edit <id> <file> [--body <file>]` | Replace a Memeplex object the current ID holds |
+| `memeplex-withdraw <id>` | Withdraw a Memeplex object the current ID holds |
+| `memeplex-hand-over <id> [grant]` | Hand an object to its author, or to the client of a grant from its author |
+| `memeplex-status <id>` | Show what the node's Memeplex indexer reports for an object |
+
+The library validates objects against the Memeplex schemas, which the package
+carries as a copy of `share/schema/memeplex/v1`. `memeplex-status` reads the
+node's indexer through Drawbridge's `/memeplex` mount, so `ARCHON_NODE_URL`
+has to be a Drawbridge with the indexer (the `memeplex` profile).
+
 ## CLI environment variables
 
 | Variable | Default | Description |

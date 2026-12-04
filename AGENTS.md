@@ -407,6 +407,8 @@ These rules apply to coding agents working in this repository.
 - The client library's `holding` reads only an object's versions. The holder of an object the verifier never attributes can change it; the change counts for nothing, and `memeplexStatus` says so.
 - `memeplexStatus` reads the indexer's `GET /publications/:did` through Drawbridge's `/memeplex` mount (`getMemeplexPublication` on `DrawbridgeClient`, which returns every status instead of throwing). The indexer's 404 with reason `no-publication` is `null`; Drawbridge's 501 (no indexer), a 404 without that reason (no mount, or a plain Gatekeeper), 502 and 503 are `MemeplexUnavailableError`, which the service answers with 503. An object is not in the indexer until its creation is anchored.
 - Feeds are not published through these commands, because a feed's document has to be built and stored first.
+- The Python Keymaster has the same operations in `python/keymaster/src/keymaster/memeplex.py` (`memeplex_request_grant` and the rest), with the parts of the client library they use and the same refusals in the same words, routes in `python/keymaster_service` and the same CLI commands. It reads an object's versions with `resolve_versions` and the indexer with `get_memeplex_publication` on its one Gatekeeper client, so a connection to a plain Gatekeeper is reported from the indexer read's 404, not before it. `tests/test_memeplex.py` there is `tests/keymaster/memeplex.test.ts` for that port.
+- The Python port validates objects, grants and grant requests in `memeplex_validate.py`, which reads the schema files with a small JSON Schema reader of its own instead of a dependency. The reader refuses a schema keyword it does not know, and reads patterns as JavaScript reads them (`$` only at the end, JavaScript's `\s`), which the `jsonschema` package does not. The package carries a copy of `share/schema/memeplex/v1` in `keymaster/schemas/memeplex/v1`, and `test_memeplex_validate.py` fails when the copy differs and runs every case of `tests/fixtures/memeplex-v1-vectors.json`.
 
 ### Grants and the wallets
 
@@ -633,7 +635,7 @@ These rules apply to coding agents working in this repository.
 
 ### The schema files
 
-- The schemas in `share/schema/memeplex/v1` are mirrored in `archetech/schemas`; make every change in both.
+- The schemas in `share/schema/memeplex/v1` are mirrored in `archetech/schemas`; make every change in both. The Python Keymaster carries a copy in `python/keymaster/src/keymaster/schemas/memeplex/v1`, which a schema change also updates.
 - The schema files are the schema text of the reference (`docs/plans/memeplex-reference-1436.md`), written out with the definitions each one uses, and `tests/memeplex/schemas.test.ts` checks them against it. To change a schema, change the reference and write the files from it, then run `npm run generate -w @didcid/memeplex` and refresh the signed vectors with `MEMEPLEX_WRITE_VECTORS=1`.
 
 ### Testing and browser checks

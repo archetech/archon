@@ -1,0 +1,73 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Memeplex grant request",
+    "type": "object",
+    "required": [
+        "v",
+        "name",
+        "registries"
+    ],
+    "properties": {
+        "v": {
+            "const": 1
+        },
+        "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+        },
+        "actions": {
+            "$ref": "#/$defs/actions"
+        },
+        "expiresAt": {
+            "$ref": "#/$defs/expiresAt"
+        },
+        "registries": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+                "enum": [
+                    "BTC:mainnet",
+                    "ZEC:mainnet",
+                    "ETH:mainnet",
+                    "SOL:mainnet-beta"
+                ]
+            }
+        }
+    },
+    "$defs": {
+        "pinnedDidUrl": {
+            "type": "string",
+            "pattern": "^did:[a-z0-9]+:[A-Za-z0-9._:%-]+\\?versionId=b[a-z2-7]{20,}$"
+        },
+        "action": {
+            "anyOf": [
+                {
+                    "enum": [
+                        "memeplex:post",
+                        "memeplex:reply",
+                        "memeplex:rate",
+                        "memeplex:tag",
+                        "memeplex:feed"
+                    ]
+                },
+                {
+                    "$ref": "#/$defs/pinnedDidUrl"
+                }
+            ]
+        },
+        "actions": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+                "$ref": "#/$defs/action"
+            }
+        },
+        "expiresAt": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+        }
+    }
+}

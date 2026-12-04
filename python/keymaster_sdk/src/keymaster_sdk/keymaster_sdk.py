@@ -1204,6 +1204,48 @@ def revoke_grant(identifier):
     return response["ok"]
 
 
+def _given(**values):
+    # A value that is not given is left out, as JSON.stringify leaves out undefined.
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def memeplex_request_grant(name, options=None):
+    return proxy_request("POST", f"{_keymaster_api}/memeplex/grant-requests", json=_given(name=name, options=options))
+
+
+def memeplex_publish(fields, options=None):
+    response = proxy_request("POST", f"{_keymaster_api}/memeplex/objects", json=_given(object=fields, options=options))
+    return response["did"]
+
+
+def memeplex_edit(identifier, fields, options=None):
+    response = proxy_request(
+        "PUT",
+        f"{_keymaster_api}/memeplex/objects/{quote(identifier, safe='')}",
+        json=_given(object=fields, options=options),
+    )
+    return response["ok"]
+
+
+def memeplex_withdraw(identifier):
+    response = proxy_request("DELETE", f"{_keymaster_api}/memeplex/objects/{quote(identifier, safe='')}")
+    return response["ok"]
+
+
+def memeplex_hand_over(identifier, grant=None):
+    response = proxy_request(
+        "POST",
+        f"{_keymaster_api}/memeplex/objects/{quote(identifier, safe='')}/hand-over",
+        json=_given(grant=grant),
+    )
+    return response["ok"]
+
+
+def memeplex_status(identifier):
+    response = proxy_request("GET", f"{_keymaster_api}/memeplex/objects/{quote(identifier, safe='')}/status")
+    return response["publication"]
+
+
 def clone_asset(identifier, options=None):
     if options is None:
         options = {}

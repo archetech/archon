@@ -47,3 +47,8 @@ Documentation = "https://github.com/archetech/archon/tree/main/python/keymaster"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["keymaster*"]
+
+# The published Memeplex schemas, copied from share/schema/memeplex/v1, which
+# memeplex_validate.py reads.
+[tool.setuptools.package-data]
+keymaster = ["schemas/memeplex/v1/*.json"]

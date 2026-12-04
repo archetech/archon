@@ -74,6 +74,7 @@ _PATH_NORMALIZERS: tuple[tuple[re.Pattern[str], str], ...] = (
     # The grant routes take an alias that may hold a slash, and the path seen
     # here is decoded, so the identifier is all that follows.
     (re.compile(r"/grants/.+"), "/grants/:id"),
+    (re.compile(r"/memeplex/objects/.+?(/(?:hand-over|status))?$"), r"/memeplex/objects/:id\1"),
     (re.compile(r"/polls/[^/]+/voters/[^/]+"), "/polls/:poll/voters/:voter"),
     (re.compile(r"/polls/ballot/[^/]+"), "/polls/ballot/:did"),
     (re.compile(r"/polls/[^/]+"), "/polls/:poll"),

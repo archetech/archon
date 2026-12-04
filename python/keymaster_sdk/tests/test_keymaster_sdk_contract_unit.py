@@ -92,6 +92,39 @@ def test_grant_helpers_call_the_grant_routes(monkeypatch):
     ]
 
 
+def test_memeplex_helpers_call_the_memeplex_routes(monkeypatch):
+    calls: list[tuple[str, str, dict]] = []
+    made = {"did": "did:test:request", "link": "archon://auth?grant=did:test:request", "request": {"v": 1}}
+    replies = iter([made, made, {"did": "did:test:post"}, {"ok": True}, {"ok": True}, {"ok": True}, {"ok": False}, {"publication": None}])
+
+    def fake_proxy_request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        return next(replies)
+
+    monkeypatch.setattr(sdk, "proxy_request", fake_proxy_request)
+    monkeypatch.setattr(sdk, "_keymaster_api", "http://unit.test/api/v1")
+    fields = {"kind": "post", "text": "A post."}
+
+    assert sdk.memeplex_request_grant("Agent") == made
+    assert sdk.memeplex_request_grant("Agent", {"actions": ["memeplex:post"]}) == made
+    assert sdk.memeplex_publish(fields, {"registry": "BTC:mainnet"}) == "did:test:post"
+    assert sdk.memeplex_edit("posts/first", fields) is True
+    assert sdk.memeplex_withdraw("posts/first") is True
+    assert sdk.memeplex_hand_over("did:test:post") is True
+    assert sdk.memeplex_hand_over("did:test:post", "did:test:grant") is False
+    assert sdk.memeplex_status("did:test:post") is None
+    assert calls == [
+        ("POST", "http://unit.test/api/v1/memeplex/grant-requests", {"json": {"name": "Agent"}}),
+        ("POST", "http://unit.test/api/v1/memeplex/grant-requests", {"json": {"name": "Agent", "options": {"actions": ["memeplex:post"]}}}),
+        ("POST", "http://unit.test/api/v1/memeplex/objects", {"json": {"object": fields, "options": {"registry": "BTC:mainnet"}}}),
+        ("PUT", "http://unit.test/api/v1/memeplex/objects/posts%2Ffirst", {"json": {"object": fields}}),
+        ("DELETE", "http://unit.test/api/v1/memeplex/objects/posts%2Ffirst", {}),
+        ("POST", "http://unit.test/api/v1/memeplex/objects/did%3Atest%3Apost/hand-over", {"json": {}}),
+        ("POST", "http://unit.test/api/v1/memeplex/objects/did%3Atest%3Apost/hand-over", {"json": {"grant": "did:test:grant"}}),
+        ("GET", "http://unit.test/api/v1/memeplex/objects/did%3Atest%3Apost/status", {}),
+    ]
+
+
 def test_list_assets_names_the_owner_asked_for(monkeypatch):
     calls: list[tuple[str, str, dict]] = []
 
