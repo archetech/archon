@@ -585,8 +585,10 @@ pub(crate) async fn import_event_impl(state: &AppState, mut event: EventRecord) 
         Err(_) => return ImportStatus::Rejected,
     };
     event.did = Some(did.clone());
+    let claimed_opid = event.opid.take();
     event.opid = generate_json_cid(&event.operation).ok();
-    let changed = match crate::history::retain_candidates(state, &did, Some(event.clone())).await {
+    // An IPFS or journal error defers the event, which stays queued.
+    let changed = match crate::history::retain_received(state, &did, event.clone(), claimed_opid.as_deref()).await {
         Ok(changed) => changed,
         Err(error) => {
             warn!("Failed to retain candidate: {}", error);

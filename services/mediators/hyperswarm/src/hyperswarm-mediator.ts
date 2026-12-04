@@ -20,6 +20,7 @@ import { createEvents } from './events.js';
 import { ExportDeps, flushQueue } from './export.js';
 import { NodeInfo, PeerTracker } from './peers.js';
 import { TopicSwarm } from './swarm.js';
+import { send, shareDb } from './share.js';
 import { dropStale, trackConnection } from './connections.js';
 import { exit } from 'process';
 
@@ -160,6 +161,16 @@ const mediatorExportDbDuration = new promClient.Histogram({
     name: 'mediator_export_db_duration_seconds',
     help: 'Duration of shareDb (export) operations in seconds',
     buckets: [0.1, 0.5, 1, 2, 5, 10, 30, 60, 120],
+});
+
+// The default metrics report the resident set and V8's external memory, which
+// counts array buffers together with other memory held outside the heap.
+new promClient.Gauge({
+    name: 'nodejs_array_buffers_bytes',
+    help: 'Memory allocated for ArrayBuffers and Buffers, from process.memoryUsage()',
+    collect() {
+        this.set(process.memoryUsage().arrayBuffers);
+    },
 });
 
 const serviceVersionInfo = new promClient.Gauge({
@@ -328,73 +339,34 @@ function shortName(peerKey: string): string {
     return peerKey.slice(0, 4) + '-' + peerKey.slice(-4);
 }
 
-function sendBatch(conn: HyperswarmConnection, batch: Operation[]): number {
-    const limit = 8 * 1024 * 1014; // 8 MB limit
-
-    const msg: BatchMessage = {
-        type: 'batch',
-        time: new Date().toISOString(),
-        node: nodeInfo.name,
-        relays: [],
-        data: batch,
-    };
-
-    const json = JSON.stringify(msg);
-
-    if (json.length < limit) {
-        conn.write(json);
-        mediatorOperationsExported.inc(batch.length);
-        console.log(` * sent ${batch.length} ops in ${json.length} bytes`);
-        return batch.length;
-    }
-    else {
-        if (batch.length < 2) {
-            console.error(`Error: Single operation exceeds the limit of ${limit} bytes. Unable to send.`);
-            return 0;
-        }
-
-        // split batch into 2 halves
-        const midIndex = Math.floor(batch.length / 2);
-        const batch1 = batch.slice(0, midIndex);
-        const batch2 = batch.slice(midIndex);
-
-        return sendBatch(conn, batch1) + sendBatch(conn, batch2);
-    }
-}
-
-function isStringArray(arr: any[]): arr is string[] {
-    return arr.every(item => typeof item === 'string');
-}
-
-async function shareDb(conn: HyperswarmConnection): Promise<void> {
+async function shareDbWith(conn: HyperswarmConnection, peerName: string): Promise<void> {
     const end = mediatorExportDbDuration.startTimer();
     console.time('shareDb');
     try {
-        const batchSize = 1000; // export DIDs in batches of 1000 for scalability
-        const dids = await gatekeeper.getDIDs();
-
-        // Either empty or we got an DidCidDocument[] which should not happen.
-        if (!isStringArray(dids)) {
-            return;
-        }
-
-        for (let i = 0; i < dids.length; i += batchSize) {
-            const didBatch = dids.slice(i, i + batchSize);
-            const exports = await gatekeeper.exportBatch(didBatch);
-
+        const result = await shareDb<Operation>(conn, {
+            getDIDs: () => gatekeeper.getDIDs(),
             // hyperswarm distributes only operations
-            const batch = exports.map(event => event.operation);
-            console.log(`${batch.length} operations fetched`);
+            exportOperations: async dids => (await gatekeeper.exportBatch(dids)).map(event => event.operation),
+            encode: operations => {
+                const msg: BatchMessage = {
+                    type: 'batch',
+                    time: new Date().toISOString(),
+                    node: nodeInfo.name,
+                    relays: [],
+                    data: operations,
+                };
+                return JSON.stringify(msg);
+            },
+            onSent: (count, length) => {
+                mediatorOperationsExported.inc(count);
+                console.log(` * sent ${count} ops in ${length} bytes`);
+            },
+            log: message => console.log(message),
+        });
 
-            if (!batch || batch.length === 0) {
-                continue;
-            }
-
-            const opsCount = batch.length;
-            console.time('sendBatch');
-            const opsSent = sendBatch(conn, batch);
-            console.timeEnd('sendBatch');
-            console.log(` * sent ${opsSent}/${opsCount} operations`);
+        if (!result.complete) {
+            mediatorErrors.inc({ operation: 'export' });
+            console.log(`export to ${peerName} stopped after ${result.sent} operations: the connection closed or stopped reading`);
         }
     }
     catch (error) {
@@ -407,8 +379,13 @@ async function shareDb(conn: HyperswarmConnection): Promise<void> {
     console.timeEnd('shareDb');
 }
 
-async function relayMsg(msg: HyperMessage): Promise<void> {
+// Writes the message to every peer it has not come from. With `wait`, which a
+// caller sending many messages in a row uses, resolves once every peer whose
+// connection reported its buffer full has drained, or has been closed for not
+// reading (see send).
+async function relayMsg(msg: HyperMessage, { wait = false } = {}): Promise<void> {
     const json = JSON.stringify(msg);
+    const writes: Promise<boolean>[] = [];
 
     const connectionsCount = Object.keys(connectionInfo).length;
     console.log(`Connected nodes: ${connectionsCount}`);
@@ -422,7 +399,12 @@ async function relayMsg(msg: HyperMessage): Promise<void> {
         const lastSeen = `last seen ${minutesSinceLastSeen} minutes ago ${last.toISOString()}`;
 
         if (!msg.relays.includes(peerKey)) {
-            conn.connection.write(json);
+            if (wait) {
+                writes.push(send(conn.connection, json));
+            }
+            else {
+                conn.connection.write(json);
+            }
             mediatorMessagesRelayed.inc();
             console.log(`* relaying to: ${conn.peerName} (${conn.nodeName}) ${lastSeen} *`);
         }
@@ -430,6 +412,8 @@ async function relayMsg(msg: HyperMessage): Promise<void> {
             console.log(`* skipping relay to: ${conn.peerName} (${conn.nodeName}) ${lastSeen} *`);
         }
     }
+
+    await Promise.all(writes);
 }
 
 async function importBatch(batch: Operation[]): Promise<void> {
@@ -515,7 +499,7 @@ let exportQueue = asyncLib.queue<ExportQueueTask, asyncLib.ErrorCallback>(
 
             if (ready) {
                 console.log(`* sharing db with: ${shortName(name)} (${msg.node || 'anon'}) *`);
-                await shareDb(conn);
+                await shareDbWith(conn, shortName(name));
             }
         }
         catch (error) {
@@ -614,7 +598,7 @@ const exportDeps: ExportDeps<Operation> = {
             relays: [],
             data: operations,
         };
-        return relayMsg(msg);
+        return relayMsg(msg, { wait: true });
     },
     merge: mergeBatch,
 };

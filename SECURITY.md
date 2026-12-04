@@ -205,7 +205,7 @@ Given the curve-matching argument above, this is defensible. It would only be wo
 
 This section records every place Archon uses a cryptographic algorithm: what it protects, the algorithm and its parameters, the library, where the code is, which implementations have it, whether what it produces is public and permanent, and what replacing the algorithm would involve. It records what is used; it does not grade it. Key derivation, randomness and the mnemonic's encryption are covered in [Key generation and entropy](#key-generation-and-entropy) above and are not repeated here.
 
-"TS" is the TypeScript code under `packages/` and `services/`, "Py" the Python Keymaster under `python/`, and "Rust" the Rust Gatekeeper under `rust/services/gatekeeper`. "Public" means the output is either written to a DID's history on a registry other than `local`, so every node replicates it, or added to a node's IPFS daemon, from which anyone who has the CID can fetch it whatever the DID's registry; either way anyone can keep a copy. "Local" means it stays with one node, wallet or session and can be replaced. A `local` DID's history is not distributed, but two things it produces still reach IPFS: the TS Gatekeeper adds every create and update operation it accepts to IPFS (`generateCID(operation, true)` in `createDID` and `updateDID`; the Rust Gatekeeper does not), and both Keymasters add every vault item's ciphertext to IPFS (below).
+"TS" is the TypeScript code under `packages/` and `services/`, "Py" the Python Keymaster under `python/`, and "Rust" the Rust Gatekeeper under `rust/services/gatekeeper`. "Public" means the output is either written to a DID's history on a registry other than `local`, so every node replicates it, or added to a node's IPFS daemon, from which anyone who has the CID can fetch it whatever the DID's registry; either way anyone can keep a copy. "Local" means it stays with one node, wallet or session and can be replaced. A `local` DID's history is not distributed, but two things it produces still reach IPFS: both Gatekeepers add every create, update and delete operation they accept to IPFS under its operation ID (TS `generateCID(operation, true)` in `createDID` and `updateDID`; Rust `store_operation` in `handle_did_operation`), and both Keymasters add every vault item's ciphertext to IPFS (below). Both Gatekeepers also add the operations they receive from peers and mediators (see "What is public and permanent").
 
 ### Libraries
 
@@ -266,12 +266,12 @@ Every place a Keymaster encrypts for a DID uses one construction (`buildJweCompa
 - A fresh ephemeral secp256k1 key per message; the shared secret is the x-coordinate of the ECDH point.
 - Content key: Concat KDF with SHA-256 (RFC 7518 §4.6.2), AlgorithmID `A256GCM`, empty PartyUInfo and PartyVInfo, 256 bits (`concat-kdf.ts`; `concat_kdf`).
 - AES-256-GCM with a 96-bit random IV; the AAD is the base64url protected header.
-- The recipient key is the `publicKeyJwk` of the recipient document's **first** verification method (`getPublicKeyJwk`; Py `get_public_key_jwk`). The TS Keymaster requires `kty: EC`; the Python Keymaster does not check, but its JWK parser accepts only secp256k1.
-- TS decryption refuses any `alg` other than `ECDH-ES` and any `enc` other than `A256GCM`. Py decryption does not read `alg` or `enc`.
+- The recipient key is the `publicKeyJwk` of the recipient document's **first** verification method (`getPublicKeyJwk`; Py `get_public_key_jwk`). Both Keymasters require `kty: EC`.
+- Decryption in both Keymasters refuses any `alg` other than `ECDH-ES` and any `enc` other than `A256GCM` (`tests/fixtures/jwe-header-vectors.json`).
 - Decryption tries the identity's secp256k1 keys at every index from the current one down to 0 (`decryptWithDerivedKeys`), so ciphertext addressed to a rotated key stays readable.
 - Legacy ciphertext (not a JWE) is decrypted only by the TS Keymaster (`decryptBytesLegacy` in `cipher-base.ts`): ECDH on secp256k1 between the sender's and recipient's identity keys, the first 32 bytes of the 33-byte compressed shared point as the key, and XChaCha20-Poly1305 with the nonce stored with the ciphertext. Nothing encrypts this way; the Python Keymaster cannot read it.
 
-Where it is used. All of these are public and permanent when created on a registry other than `local`. On `local` the DID data stays on the node, but vault item ciphertext is still added to IPFS:
+Where it is used. All of these are public and permanent when created on a registry other than `local`. On `local` the DID's history is not distributed, but its operations and its vault items' ciphertext are still added to the node's IPFS:
 
 | Use | What is encrypted, to which key | Also stored in the clear |
 | --- | --- | --- |
@@ -398,7 +398,7 @@ Once created on any registry other than `local`, these are replicated by every n
 - Every public key in a DID document's history: secp256k1 identity keys, X25519 `keyAgreement` keys and Ed25519 assertion keys.
 - Everything encrypted to an identity and stored as DID data or IPFS content: encrypted messages, issued credentials, challenge responses and presentations, vaults and their items, dmail, poll ballots, Memepool private feeds and settings, and wallet and identity backups. Each is ECDH-ES on secp256k1 with AES-256-GCM, and anyone holding a copy can decrypt it if that key agreement is broken.
 - SHA-256 digests of plaintext stored beside ciphertext (`cipher_hash`, vault `sha256`).
-- Whatever the registry, including `local`: vault item ciphertext added to IPFS by either Keymaster, and every create and update operation accepted by the TS Gatekeeper, which it adds to IPFS. These can be fetched by CID from the node's IPFS daemon.
+- Whatever the registry, including `local`: vault item ciphertext added to IPFS by either Keymaster; every create, update and delete operation either Gatekeeper accepts through `POST /did`; and every operation either Gatekeeper receives through its import queue (from Hyperswarm, a mediator or a DID import), unless the event already names the operation by its ID or the node has already recorded it for that DID. A received operation is stored before it is authorized, so one that is then rejected is stored too. These can be fetched by CID from the node's IPFS daemon.
 - Credentials, files and Memeplex objects published in the clear, and their proofs.
 - Mediator batches and their chain anchors, under each chain's own signature scheme.
 
@@ -408,7 +408,7 @@ These places assume one algorithm and have no way to name another:
 
 - **Agent keys.** An agent create operation's `publicJwk` must be a secp256k1 JWK (`isWellFormedSecp256k1Jwk` in `gatekeeper.ts`; `public_jwk_to_sec1_bytes` in Rust), and both Gatekeepers resolve it as `EcdsaSecp256k1VerificationKey2019`.
 - **Operation proofs.** Both Gatekeepers accept exactly two proof labels, both secp256k1 (`isOperationProofType`, `is_operation_proof_type`). The named verification method must carry a secp256k1 `publicKeyJwk`; a method with any other key fails or is refused (`operationKey`, `operation_key`). `proofValue` must be 64 bytes with scalars below the secp256k1 order (`proofSignatureHex`). Both Keymasters sign operations only with BIP32 secp256k1 keys (`fetchKeyPair`), and key rotation derives the next secp256k1 key.
-- **Encryption to an identity.** The recipient key is always `verificationMethod[0]`, which must be a secp256k1 JWK (`getPublicKeyJwk`). The JWE header's ephemeral key is always secp256k1, and TS decryption accepts only `ECDH-ES` with `A256GCM`. Vault keys (`generateRandomJwk`) and the wallet's own encryption key (the BIP32 master node) are secp256k1.
+- **Encryption to an identity.** The recipient key is always `verificationMethod[0]`, which must be a secp256k1 JWK (`getPublicKeyJwk`). The JWE header's ephemeral key is always secp256k1, and both Keymasters decrypt only `ECDH-ES` with `A256GCM`. Vault keys (`generateRandomJwk`) and the wallet's own encryption key (the BIP32 master node) are secp256k1.
 - **DIDComm.** Key agreement accepts only X25519 (or Ed25519 converted to it); signed messages and relay mailbox access use only ES256K with `verificationMethod[0]`.
 - **Cashu and Nostr.** P2PK locks name the recipient's `verificationMethod[0]` key as compressed secp256k1; Nostr keys are the secp256k1 identity key.
 - **Types.** `EcdsaJwkPublic` in `packages/clients/src/gatekeeper-types.ts` fixes `crv: 'secp256k1'`, and `OkpJwkPublic` fixes `crv: 'X25519'`.

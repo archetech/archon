@@ -1179,8 +1179,23 @@ arrival of their missing predecessor or controller history still triggers recove
 A new hint for an accepted operation is retained and its own DID is rebuilt first;
 if that projection stays unchanged, its dependents do not need reconstruction.
 TypeScript compares stored histories canonically so Redis hydration changing object
-key order cannot manufacture a history change. Known canonical content is not
-rewritten to IPFS merely because a gossip wrapper omitted its operation ID.
+key order cannot manufacture a history change.
+
+Received operations are stored in IPFS. Before an event from the import queue is
+journaled, its operation is stored as its canonical JSON (`addJSON`, §11) under
+its operation ID, unless the event already names the operation by that ID
+(`event.opid` is the canonical CID, as in an exported history or a CID batch whose
+retrieval CID is the operation's ID) or the DID's candidate journal already holds
+that ID. Hyperswarm events carry no `opid`, so every gossiped operation the node
+does not already hold is stored. The write follows shape validation (§8.5) and
+precedes authorization, so an operation that is then rejected or deferred is
+stored too, and a duplicate the journal already holds is not written again. If
+IPFS refuses the write, the event is not journaled and stays queued: TypeScript
+fails `processEvents` (§8.3), Rust defers the event. When the candidate journal is
+first prepared, an existing event whose `opid` is missing or is not the canonical
+CID has its operation stored the same way, and that DID is journaled only after
+the write succeeds; an IPFS error fails history recovery, which runs again at the
+next call. A journal that is already canonical causes no writes at startup.
 
 The following is the insertion algorithm reused during replay:
 
