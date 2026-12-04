@@ -942,6 +942,22 @@ describe('publishing', () => {
         expect((await other.delete('/api/v1/objects/did:cid:bagaaieranothing')).status).toBe(400);
         expect((await agent.delete(`/api/v1/objects/${did}`)).status).toBe(200);
     }, 120_000);
+
+    // What a user publishes under their own key, with no grant, is theirs and
+    // not the service's to change.
+    it('does not edit, withdraw or report on what the user published under their own key', async () => {
+        const { agent } = await granted(alice);
+        const own = await alice.createAsset({ memeplex: { v: 1, kind: 'post', author: aliceDid, text: 'My own.' } }, { registry: REGISTRY });
+        await anchor();
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        expect((await client.publication(own)).state).toBe('published');
+        expect((await agent.put(`/api/v1/objects/${own}`).send({ kind: 'post', text: 'Edited by the service.' })).status).toBe(400);
+        expect((await agent.delete(`/api/v1/objects/${own}`)).status).toBe(400);
+        expect((await agent.get(`/api/v1/objects/${encodeURIComponent(own)}/state`)).status).toBe(404);
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+        expect(await objectOf(own)).toStrictEqual({ v: 1, kind: 'post', author: aliceDid, text: 'My own.' });
+    }, 120_000);
 });
 
 describe('an article', () => {

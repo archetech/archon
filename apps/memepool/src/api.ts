@@ -32,7 +32,7 @@ export interface Responses {
     boosts: Publication[];
     // `applied` is each object that applies the tag, which its author
     // withdraws to take the tag away, and the version of the object it was put on.
-    tags: { tag: string; authors: string[]; applied?: { did: string; author: string; grant: string; version?: string }[] }[];
+    tags: { tag: string; authors: string[]; applied?: { did: string; author: string; grant?: string; version?: string }[] }[];
 }
 
 // Who is signed in: with a grant to publish under, or with the link that asks

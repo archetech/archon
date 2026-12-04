@@ -269,7 +269,8 @@ const tags: Read = (index, params, did) => {
     // Each object that applies a tag, for whoever made one to withdraw,
     // gathered by its tag in one pass.
     const hides = params.hides ?? NONE;
-    const applied = new Map<string, { did?: string; author: string; grant: string; version: string }[]>();
+    // `grant` is absent from an object its author published under their own key.
+    const applied = new Map<string, { did?: string; author: string; grant?: string; version: string }[]>();
 
     for (const each of index.applied(did, hides)) {
         const tag: string = each.memeplex!.tag;

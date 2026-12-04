@@ -1,7 +1,7 @@
 import { attribute } from './attribution.js';
 import type { Publication } from './attribution.js';
 import type { Label } from './index-core.js';
-import { actionFor, readGrant } from './grant.js';
+import { PERMITTED_REGISTRIES, actionFor, readGrant } from './grant.js';
 import type { Grant, ResolvedVersion } from './grant.js';
 import { grantLink } from './grant-link.js';
 import { validateGrantRequest } from './validate.js';
@@ -9,7 +9,9 @@ import { validateObject } from './validate.js';
 
 // What a Memeplex client does with a Keymaster that holds its identity and a
 // Gatekeeper it reads from: ask a user for a grant, find the grant, and publish
-// under it. docs/plans/memeplex-reference-1436.md, "Grant request flow".
+// under it. docs/plans/memeplex-reference-1436.md, "Grant request flow". A client
+// whose identity is the author publishes under its own key instead, with no
+// grant (`publishOwn`, `editOwn`, `withdrawOwn`).
 //
 // Nothing here reaches a network itself. The Keymaster and Gatekeeper are handed
 // in, so the same code serves a client that holds them in-process and one that
@@ -65,7 +67,8 @@ export function allows(grant: Pick<UsableGrant, 'actions'>, kind: string): boole
 }
 
 // The fields of an object a client supplies. `v`, `author` and `grant` are the
-// grant's to state.
+// grant's to state, or, under the client's own key, `v` and `author` are, and
+// there is no `grant`.
 export type ObjectFields = { kind: string } & Record<string, unknown>;
 
 // Why a client would not do what it was asked: the object is not one the rules
@@ -249,7 +252,83 @@ export class MemeplexClient {
         }
     }
 
-    // The grant an object was published under.
+    // Publishes an object under the client's own key: the client's identity is
+    // its author and its controller, and it names no grant. `registry` is one
+    // of the permitted registries. Returns the object's DID. The object is a
+    // publication once the chain anchors it.
+    async publishOwn(registry: string, object: ObjectFields): Promise<string> {
+        if (!PERMITTED_REGISTRIES.some(permitted => permitted === registry)) {
+            throw new MemeplexClientError('invalid', `${registry} is not a registry an object may be published on`);
+        }
+
+        const memeplex = this.ownStated(await this.did(), object);
+
+        return this.keymaster.createAsset({ memeplex }, { registry, controller: this.identity });
+    }
+
+    // Replaces an object published under the client's own key with another
+    // version of it. Its kind and target are fixed at its creation, as under a
+    // grant.
+    async editOwn(did: string, object: ObjectFields): Promise<void> {
+        const author = await this.did();
+        const created = await this.ownCreated(did, author);
+        const memeplex = this.ownStated(author, object);
+
+        for (const field of ['author', 'kind', 'grant', 'target']) {
+            if (created[field] !== memeplex[field]) {
+                throw new MemeplexClientError('invalid', `an edit cannot change an object's ${field}`);
+            }
+        }
+        if (!await this.keymaster.mergeData(did, { memeplex })) {
+            throw new MemeplexClientError('refused', 'the node did not accept the edit');
+        }
+    }
+
+    // Withdraws an object published under the client's own key.
+    async withdrawOwn(did: string): Promise<void> {
+        await this.ownCreated(did, await this.did());
+
+        if (!await this.keymaster.revokeDID(did)) {
+            throw new MemeplexClientError('refused', 'the node did not accept the withdrawal');
+        }
+    }
+
+    // An object as it was created, if it was published under the key of
+    // `author`: it names that author and no grant. One published under a grant
+    // can be changed only by the grant's client, and one published under
+    // another key only by that key.
+    private async ownCreated(did: string, author: string): Promise<Record<string, unknown>> {
+        const [versions] = await this.gatekeeper.resolveVersions([did]);
+        const creation = versions?.[0];
+        const created = (creation?.didDocumentData as { memeplex?: Record<string, unknown> } | undefined)?.memeplex;
+
+        if (!created || typeof created !== 'object') {
+            throw new MemeplexClientError('invalid', `${did} is not a published object`);
+        }
+        // The creation's controller is who published it. An object that names
+        // this author but was created under another key is never attributed.
+        if (created.author !== author || created.grant !== undefined || creation?.didDocument?.controller !== author) {
+            throw new MemeplexClientError('invalid', `${did} was not published under this identity's own key`);
+        }
+
+        return created;
+    }
+
+    private ownStated(author: string, object: ObjectFields): Record<string, unknown> {
+        const { grant, ...fields } = object;
+        void grant;
+        const memeplex = { ...fields, v: 1, author };
+        const validity = validateObject(memeplex);
+
+        if (validity !== 'valid') {
+            throw new MemeplexClientError('invalid', `not a valid ${object.kind}: ${validity}`);
+        }
+
+        return memeplex;
+    }
+
+    // The grant an object was published under, or nothing for one its author
+    // published under their own key.
     async grantOf(did: string): Promise<string | undefined> {
         const { grant } = await this.created(did);
 
@@ -269,8 +348,10 @@ export class MemeplexClient {
     }
 
     // What an object is, as the verifier reads it from the Gatekeeper's evidence.
-    async publication(object: string, grant: string): Promise<Publication> {
-        const [objectVersions, grantVersions] = await this.gatekeeper.resolveVersions([object, grant]);
+    // `grant` is the grant the object names; an object published under its
+    // author's own key names none.
+    async publication(object: string, grant?: string): Promise<Publication> {
+        const [objectVersions, grantVersions = []] = await this.gatekeeper.resolveVersions(grant === undefined ? [object] : [object, grant]);
 
         return attribute(objectVersions, grantVersions);
     }
@@ -336,11 +417,13 @@ export interface ReadLists {
 }
 
 // One tag on an object, as the indexer's `/tags` view lists it: who applied it,
-// and each object that applies it with the version of the target it was put on.
+// and each object that applies it with the version of the target it was put on
+// and the grant it was published under, which a tag its author published under
+// their own key does not have.
 export interface AppliedTag {
     tag: string;
     authors: string[];
-    applied: { did?: string; author: string; grant: string; version: string }[];
+    applied: { did?: string; author: string; grant?: string; version: string }[];
 }
 
 export interface IndexerClientOptions {

@@ -23,7 +23,7 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `v` | integer, `1` | all; required |
 | `kind` | string | all; required |
 | `author` | DID | all; required |
-| `grant` | DID | all; required |
+| `grant` | DID | all; absent when the author publishes the object under their own key |
 | `text` | string, at most 10,000 code points | post, reply |
 | `content` | `{ cid, type, bytes }` | post, paper, reply; feed, required |
 | `target`, `targetVersion` | DID, `versionId` | post, optional; reply, rating, tag, required |
@@ -41,6 +41,14 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `tag` | string, 1–64 code points (see Tags and reactions) | tag; required |
 | `image` | version-pinned DID URL of an image asset (see Custom emoji) | tag |
 
+- **Grant.** `grant` names the grant a client published the object under. An
+  object with no `grant` is one its author publishes under their own key: it is
+  attributed only when its controller is its `author` at creation and at every
+  later version, and it is created on a permitted registry without `validUntil`
+  and anchored there, as an object under a grant is on its grant's registry. It has
+  no scope, expiry or revocation. An edit cannot add or remove `grant`, so an object
+  never moves between the two ways (see
+  [Publishing under the author's own key](memeplex-1436.md#publishing-under-the-authors-own-key)).
 - **Body.** `text` and `content` are mutually exclusive. A reply has one of them; a
   paper has `content`; a post has `text` or `content`, or neither when it has a
   `target` (a plain boost). A feed has `content` and no `text`.
@@ -211,7 +219,7 @@ ignored, as the strictness rule requires.
     "authors": false, "source": false, "pdf": false, "verdict": false,
     "rating": false, "min": false, "max": false, "tag": false, "image": false
   },
-  "required": ["v", "kind", "author", "grant"],
+  "required": ["v", "kind", "author"],
   "dependentRequired": {
     "target": ["targetVersion"],
     "targetVersion": ["target"],
@@ -261,7 +269,7 @@ ignored, as the strictness rule requires.
     "text": false, "target": false, "targetVersion": false, "verdict": false,
     "rating": false, "min": false, "max": false, "tag": false, "image": false
   },
-  "required": ["v", "kind", "author", "grant", "title", "summary", "authors", "content"]
+  "required": ["v", "kind", "author", "title", "summary", "authors", "content"]
 }
 ```
 
@@ -287,7 +295,7 @@ ignored, as the strictness rule requires.
     "source": false, "pdf": false, "rating": false, "min": false, "max": false,
     "tag": false, "image": false
   },
-  "required": ["v", "kind", "author", "grant", "target", "targetVersion"],
+  "required": ["v", "kind", "author", "target", "targetVersion"],
   "allOf": [
     {"not": {"required": ["text", "content"]}},
     {
@@ -321,7 +329,7 @@ ignored, as the strictness rule requires.
     "firstPublished": false, "original": false,
     "pdf": false, "verdict": false, "tag": false, "image": false
   },
-  "required": ["v", "kind", "author", "grant", "target", "targetVersion", "rating", "min", "max"]
+  "required": ["v", "kind", "author", "target", "targetVersion", "rating", "min", "max"]
 }
 ```
 
@@ -345,7 +353,7 @@ ignored, as the strictness rule requires.
     "firstPublished": false, "original": false,
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false
   },
-  "required": ["v", "kind", "author", "grant", "target", "targetVersion", "tag"]
+  "required": ["v", "kind", "author", "target", "targetVersion", "tag"]
 }
 ```
 
@@ -368,7 +376,7 @@ ignored, as the strictness rule requires.
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
     "tag": false, "image": false
   },
-  "required": ["v", "kind", "author", "grant", "title", "content"]
+  "required": ["v", "kind", "author", "title", "content"]
 }
 ```
 
@@ -428,9 +436,10 @@ they are normalized and classified is up to readers (see Tags and reactions).
 
 ### Examples
 
-One object of each kind and common variant, showing `didDocumentData`. Each names
-its [grant](memeplex-1436.md#one-grant-one-client-one-chain): the reply comes from
-Bob's Memepool client, and the paper from a client Alice runs herself. DIDs are
+One object of each kind and common variant, showing `didDocumentData`. Each but
+the last names its [grant](memeplex-1436.md#one-grant-one-client-one-chain): the
+reply comes from Bob's Memepool client, and the paper from a client Alice runs
+herself. The last is published by its author under her own key. DIDs are
 shortened.
 
 **post**
@@ -532,6 +541,14 @@ shortened.
                 "content": { "cid": "bafkrei…", "type": "application/json", "bytes": 5120 } } }
 ```
 
+**post under the author's own key**: no `grant`; the asset's controller is Alice
+herself, and it is created on a permitted registry
+
+```jsonc
+{ "memeplex": { "v": 1, "kind": "post", "author": "did:cid:…alice",
+                "text": "Posted from my own wallet, with no client in between." } }
+```
+
 ### Articles
 
 A post with a `title` is an article: clients give it a long-form layout, with the
@@ -580,13 +597,14 @@ down, and ratings stay comparable:
   "n out of max".
 - An author has one rating per target. Changing it is an edit, so the history stays
   visible; aggregators count each author's current attributed version once. Two
-  clients can still each create a rating for the same author and target. So that
+  clients, or a client and the author under their own key, can still each create a
+  rating for the same author and target. So that
   independent indexers agree, first derive each object's publication state and
   exclude withdrawn objects. Select the remaining rating whose publication version
   was anchored latest, by its anchoring block's time, with
   ties broken by the smallest canonical `versionId`. Block times are set by the chain,
-  not the signer, and stay comparable when the ratings were published under grants on
-  different registries. An attributed deletion makes the next one by the same
+  not the signer, and stay comparable when the ratings were published on different
+  registries. An attributed deletion makes the next one by the same
   rule current; with none left, the author has no rating. Rating a
   new revision of the target is also an edit, which updates `targetVersion`; the
   earlier rating and the revision it rated remain in the history.
@@ -792,7 +810,7 @@ Gatekeeper API. The Memeplex verifier and client are still to be implemented.
 
 | Need | Primitive |
 |---|---|
-| Create a grant or publication | `createAsset(data, { registry, controller })`; create on the grant's chain registry. |
+| Create a grant or publication | `createAsset(data, { registry, controller })`; create on the grant's chain registry. An author publishing under their own key creates the object as its controller, on a permitted registry. |
 | Edit | `updateDID` / `mergeData`; each operation produces another version. |
 | Withdraw or revoke | `revokeDID`; Memeplex interprets the deletion through its attribution rule. |
 | Read history | `POST /api/v1/dids/versions` for every version of a DID as resolved; `resolveDID` with `versionId` for one. Earlier versions remain resolvable while accepted. |
@@ -1009,6 +1027,18 @@ removes authorship. Rendering untrusted material must follow the budgets and
 safe-format rules above.
 
 ## Design choices
+
+An author can publish without a client, under their own key, because the
+author's own signature on each version is the most direct evidence of authorship
+there is. Such an object has nothing in place of a grant's scope, expiry or
+revocation: those limit what a client can do in the author's name, and here no one
+else signs. It keeps to one permitted registry, as an object under a grant keeps
+to its grant's, so that its versions are anchored on one chain, and it carries no
+`validUntil`, which would let nodes delete its history. An object cannot move between the two ways of publishing: a grant's
+client controls the objects it publishes, and an author who could take one over,
+or hand one of their own to a client, would change who answers for its history.
+A grant that names its own creator as its client stays void, because publishing
+under one's own key needs no grant.
 
 V1 uses public grant assets because third parties can read the user's signed
 scope directly. Archon credentials are encrypted to their subjects and would

@@ -5640,6 +5640,1351 @@
      }
     ]
    }
+  },
+  {
+   "name": "published by its author under their own key",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "kind": "post",
+     "text": "Mine."
+    }
+   }
+  },
+  {
+   "name": "published by its author and edited",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    },
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "updated": "2026-11-02T05:00:00Z",
+      "versionId": "bagaaiera3fpwftyffz342uk7crtwmlo4rz2ten47bd6sjdpx234ttutniiva",
+      "versionSequence": "2",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaiera3fpwftyffz342uk7crtwmlo4rz2ten47bd6sjdpx234ttutniiva",
+       "upperBound": {
+        "time": 1793595600,
+        "timeISO": "2026-11-02T05:00:00.000Z",
+        "blockid": "block-300",
+        "height": 300,
+        "txid": "tx-300",
+        "txidx": 0,
+        "batchid": "did:cid:batch-300",
+        "opidx": 1
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine, edited."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "published",
+    "current": 1,
+    "versions": [
+     {
+      "outcome": "attributed"
+     },
+     {
+      "outcome": "attributed"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "kind": "post",
+     "text": "Mine, edited."
+    }
+   }
+  },
+  {
+   "name": "published by its author and withdrawn",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    },
+    {
+     "didDocument": {
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora"
+     },
+     "didDocumentMetadata": {
+      "deactivated": true,
+      "created": "2026-11-02T03:19:00Z",
+      "deleted": "2026-11-02T05:00:00Z",
+      "versionId": "bagaaieranmy6oaacf2jlu4xmlocde2iihefmoqjev2tjul5xxzqeyskhugla",
+      "versionSequence": "2",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieranmy6oaacf2jlu4xmlocde2iihefmoqjev2tjul5xxzqeyskhugla",
+       "upperBound": {
+        "time": 1793595600,
+        "timeISO": "2026-11-02T05:00:00.000Z",
+        "blockid": "block-300",
+        "height": 300,
+        "txid": "tx-300",
+        "txidx": 0,
+        "batchid": "did:cid:batch-300",
+        "opidx": 1
+       }
+      }
+     },
+     "didDocumentData": {},
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "withdrawn",
+    "current": 1,
+    "versions": [
+     {
+      "outcome": "attributed"
+     },
+     {
+      "outcome": "attributed"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "kind": "post",
+     "text": "Mine."
+    }
+   }
+  },
+  {
+   "name": "a rating its author publishes",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaiera6wwfpek6clygkawhtwml5oqhmw6pnuv7vfqaqdn3ypnvdx37av7a",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaiera6wwfpek6clygkawhtwml5oqhmw6pnuv7vfqaqdn3ypnvdx37av7a",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaiera6wwfpek6clygkawhtwml5oqhmw6pnuv7vfqaqdn3ypnvdx37av7a",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "rating",
+       "target": "did:cid:bagaaierakmdzuwpsl3qzhvyp2sqs6qjy7zjtvajjhmxwpdth3cjdfdyjp5qa",
+       "targetVersion": "bagaaieraeqypdivnfgbnabtyqveiutej4inndv6ihmivxkhrwifmzcg7v2ua",
+       "rating": 2,
+       "min": 1,
+       "max": 5
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "kind": "rating",
+     "target": "did:cid:bagaaierakmdzuwpsl3qzhvyp2sqs6qjy7zjtvajjhmxwpdth3cjdfdyjp5qa",
+     "targetVersion": "bagaaieraeqypdivnfgbnabtyqveiutej4inndv6ihmivxkhrwifmzcg7v2ua",
+     "rating": 2,
+     "min": 1,
+     "max": 5
+    }
+   }
+  },
+  {
+   "name": "published by its author on another permitted registry",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaieramihiug7hr5csbk4fmgkbbvfgoq36fkda2mw3y2qjrycawm6evd7a",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaieramihiug7hr5csbk4fmgkbbvfgoq36fkda2mw3y2qjrycawm6evd7a",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "ZEC:mainnet",
+       "opid": "bagaaieramihiug7hr5csbk4fmgkbbvfgoq36fkda2mw3y2qjrycawm6evd7a",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "ZEC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "kind": "post",
+     "text": "Mine."
+    }
+   }
+  },
+  {
+   "name": "published by its author, not anchored",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierapepvdhqi7pyf3j3ds7vsageam5otirowpv5w4woltumykmdqtckq",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-05T11:19:00Z",
+      "versionId": "bagaaierapepvdhqi7pyf3j3ds7vsageam5otirowpv5w4woltumykmdqtckq",
+      "versionSequence": "1",
+      "confirmed": true
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "pending",
+    "versions": [
+     {
+      "outcome": "pending"
+     }
+    ]
+   }
+  },
+  {
+   "name": "published by its author, edit not anchored",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    },
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "updated": "2026-11-05T11:19:00Z",
+      "versionId": "bagaaieramkbadcnpnzeorh37dx7ofkkd6bnbqfc34cdlokv7lzutmnnoztuq",
+      "versionSequence": "2",
+      "confirmed": false
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Later."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     },
+     {
+      "outcome": "pending"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "kind": "post",
+     "text": "Mine."
+    }
+   }
+  },
+  {
+   "name": "published by its author on a registry that is not permitted",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaieranvsjjxkho2zyg772a3ha46l35vkmy5k6lobleq5xsunje6nhiuva",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaieranvsjjxkho2zyg772a3ha46l35vkmy5k6lobleq5xsunje6nhiuva",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:signet",
+       "opid": "bagaaieranvsjjxkho2zyg772a3ha46l35vkmy5k6lobleq5xsunje6nhiuva",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:signet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "none",
+    "versions": [
+     {
+      "outcome": "unattributed",
+      "reason": "registry"
+     }
+    ]
+   }
+  },
+  {
+   "name": "published by its author with validUntil",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaieramccdxetdtv2scggf5vkesz6jmgkj6bdlnjcld6wgvi56kliwoeqq",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaieramccdxetdtv2scggf5vkesz6jmgkj6bdlnjcld6wgvi56kliwoeqq",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieramccdxetdtv2scggf5vkesz6jmgkj6bdlnjcld6wgvi56kliwoeqq",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet",
+      "validUntil": "2099-01-01T00:00:00Z"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "none",
+    "versions": [
+     {
+      "outcome": "unattributed",
+      "reason": "expires-by-registration"
+     }
+    ]
+   }
+  },
+  {
+   "name": "naming no grant, created by an agent that is not its author",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaieramrupymhq5c34krvtmxbmgfr62isftyc7pre6rdzgw3mzgnka5s4q",
+      "controller": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaieramrupymhq5c34krvtmxbmgfr62isftyc7pre6rdzgw3mzgnka5s4q",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieramrupymhq5c34krvtmxbmgfr62isftyc7pre6rdzgw3mzgnka5s4q",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "none",
+    "versions": [
+     {
+      "outcome": "unattributed",
+      "reason": "publisher"
+     }
+    ]
+   }
+  },
+  {
+   "name": "naming no grant, handed the history of a grant",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierak5mzx3d7zmw52vvhq3aryy3he5rgtk56af65wcujpq34bgwfoyxq",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T01:39:00Z",
+      "versionId": "bagaaierak5mzx3d7zmw52vvhq3aryy3he5rgtk56af65wcujpq34bgwfoyxq",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierak5mzx3d7zmw52vvhq3aryy3he5rgtk56af65wcujpq34bgwfoyxq",
+       "upperBound": {
+        "time": 1793583600,
+        "timeISO": "2026-11-02T01:40:00.000Z",
+        "blockid": "block-100",
+        "height": 100,
+        "txid": "tx-100",
+        "txidx": 0,
+        "batchid": "did:cid:batch-100",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplexGrant": {
+       "v": 1,
+       "client": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq",
+       "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestre41"
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "expect": {
+    "state": "none",
+    "versions": [
+     {
+      "outcome": "unattributed",
+      "reason": "grant-mismatch"
+     }
+    ]
+   }
+  },
+  {
+   "name": "published by its author, then a grant added by an edit",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    },
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "updated": "2026-11-02T05:00:00Z",
+      "versionId": "bagaaieraewq5sxiu6yzkpveekwjnjbdx7q6gwaadmiqd3si6uq2nxpzbjm3q",
+      "versionSequence": "2",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieraewq5sxiu6yzkpveekwjnjbdx7q6gwaadmiqd3si6uq2nxpzbjm3q",
+       "upperBound": {
+        "time": 1793595600,
+        "timeISO": "2026-11-02T05:00:00.000Z",
+        "blockid": "block-300",
+        "height": 300,
+        "txid": "tx-300",
+        "txidx": 0,
+        "batchid": "did:cid:batch-300",
+        "opidx": 1
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine.",
+       "grant": "did:cid:bagaaieran2u2jm56cjcbdeovq7i4k6u3naicxckjyhpsre67ca3hxp5eumwa"
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     },
+     {
+      "outcome": "unattributed",
+      "reason": "identity"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "kind": "post",
+     "text": "Mine."
+    }
+   }
+  },
+  {
+   "name": "its grant removed by an edit",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierarf4zrqtrydfkorbcd26v4dgcqqhqhdlu5jw3wkxwjc42b7ieqita",
+      "controller": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierarf4zrqtrydfkorbcd26v4dgcqqhqhdlu5jw3wkxwjc42b7ieqita",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierarf4zrqtrydfkorbcd26v4dgcqqhqhdlu5jw3wkxwjc42b7ieqita",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "grant": "did:cid:bagaaieraqbmpuff27jvd6y5shxsd5rkpvzhl4wnhaf5zaaghzvtkdvmlkhga",
+       "kind": "post",
+       "text": "First."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    },
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierarf4zrqtrydfkorbcd26v4dgcqqhqhdlu5jw3wkxwjc42b7ieqita",
+      "controller": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "updated": "2026-11-02T05:00:00Z",
+      "versionId": "bagaaieraog7hziqrlkdovnrwjmy7i33wvshnqcpjfiuexze6z2zoolpq2l7q",
+      "versionSequence": "2",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieraog7hziqrlkdovnrwjmy7i33wvshnqcpjfiuexze6z2zoolpq2l7q",
+       "upperBound": {
+        "time": 1793595600,
+        "timeISO": "2026-11-02T05:00:00.000Z",
+        "blockid": "block-300",
+        "height": 300,
+        "txid": "tx-300",
+        "txidx": 0,
+        "batchid": "did:cid:batch-300",
+        "opidx": 1
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaieraqbmpuff27jvd6y5shxsd5rkpvzhl4wnhaf5zaaghzvtkdvmlkhga",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T01:39:00Z",
+      "versionId": "bagaaieraqbmpuff27jvd6y5shxsd5rkpvzhl4wnhaf5zaaghzvtkdvmlkhga",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieraqbmpuff27jvd6y5shxsd5rkpvzhl4wnhaf5zaaghzvtkdvmlkhga",
+       "upperBound": {
+        "time": 1793583600,
+        "timeISO": "2026-11-02T01:40:00.000Z",
+        "blockid": "block-100",
+        "height": 100,
+        "txid": "tx-100",
+        "txidx": 0,
+        "batchid": "did:cid:batch-100",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplexGrant": {
+       "v": 1,
+       "client": "did:cid:bagaaiera3okrqx4tzwiisjvwbhjmfrws4aokr3tcu55hfx34tljwrtucadbq",
+       "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestre43"
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     },
+     {
+      "outcome": "unattributed",
+      "reason": "identity"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "grant": "did:cid:bagaaieraqbmpuff27jvd6y5shxsd5rkpvzhl4wnhaf5zaaghzvtkdvmlkhga",
+     "kind": "post",
+     "text": "First."
+    }
+   }
+  },
+  {
+   "name": "published by its author, then transferred and edited by its new controller",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    },
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaieraau5lqwed5hnfnsf5wmb4atc44goujr7742l7qxvtbqdnkzwmfbcq"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "updated": "2026-11-02T05:00:00Z",
+      "versionId": "bagaaieraevkoagz2g3rgj2guwlwogfp65cosoz3un7myf67gi2eaeekssupq",
+      "versionSequence": "2",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieraevkoagz2g3rgj2guwlwogfp65cosoz3un7myf67gi2eaeekssupq",
+       "upperBound": {
+        "time": 1793595600,
+        "timeISO": "2026-11-02T05:00:00.000Z",
+        "blockid": "block-300",
+        "height": 300,
+        "txid": "tx-300",
+        "txidx": 0,
+        "batchid": "did:cid:batch-300",
+        "opidx": 1
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    },
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaieraau5lqwed5hnfnsf5wmb4atc44goujr7742l7qxvtbqdnkzwmfbcq"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "updated": "2026-11-02T05:50:00Z",
+      "versionId": "bagaaieraeazikkkjwfco45x656k2iea6eosmvhuzeeydaha7b3qtyh5qxcpa",
+      "versionSequence": "3",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaieraeazikkkjwfco45x656k2iea6eosmvhuzeeydaha7b3qtyh5qxcpa",
+       "upperBound": {
+        "time": 1793598600,
+        "timeISO": "2026-11-02T05:50:00.000Z",
+        "blockid": "block-350",
+        "height": 350,
+        "txid": "tx-350",
+        "txidx": 0,
+        "batchid": "did:cid:batch-350",
+        "opidx": 2
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Not mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     },
+     {
+      "outcome": "unattributed",
+      "reason": "identity"
+     },
+     {
+      "outcome": "unattributed",
+      "reason": "follows-unattributed"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "kind": "post",
+     "text": "Mine."
+    }
+   }
+  },
+  {
+   "name": "published by its author, then moved to another registry",
+   "object": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "versionId": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "tx-200",
+        "txidx": 0,
+        "batchid": "did:cid:batch-200",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "BTC:mainnet"
+     }
+    },
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierafg4tdcilnffxxb5fah7wc7ygesxe4lj6yetmbig2xux7zdqhtora",
+      "controller": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T03:19:00Z",
+      "updated": "2026-11-02T05:00:00Z",
+      "versionId": "bagaaierakcpnowappwmzyofhad3rcbix74fhgv6iirnwah2caqffwaznpnka",
+      "versionSequence": "2",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "BTC:mainnet",
+       "opid": "bagaaierakcpnowappwmzyofhad3rcbix74fhgv6iirnwah2caqffwaznpnka",
+       "upperBound": {
+        "time": 1793595600,
+        "timeISO": "2026-11-02T05:00:00.000Z",
+        "blockid": "block-300",
+        "height": 300,
+        "txid": "tx-300",
+        "txidx": 0,
+        "batchid": "did:cid:batch-300",
+        "opidx": 1
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplex": {
+       "v": 1,
+       "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+       "kind": "post",
+       "text": "Mine."
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "ZEC:mainnet"
+     }
+    }
+   ],
+   "grant": [],
+   "expect": {
+    "state": "published",
+    "current": 0,
+    "versions": [
+     {
+      "outcome": "attributed"
+     },
+     {
+      "outcome": "unattributed",
+      "reason": "identity"
+     }
+    ],
+    "memeplex": {
+     "v": 1,
+     "author": "did:cid:bagaaiera4yatuanlfd54rosfkqwaboocygvnjytili7zuovh776g7h7andma",
+     "kind": "post",
+     "text": "Mine."
+    }
+   }
   }
  ]
 }

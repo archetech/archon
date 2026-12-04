@@ -89,11 +89,13 @@ export async function build(): Promise<{ description: string; registry: string; 
     const outside = (authority: string) => not('authority', { authority });
     const follows = not('follows-unattributed');
 
-    const add = async (name: string, object: History, grant: History, expect: AttributionCase['expect']) => {
+    // An object its author publishes under their own key names no grant, and
+    // is handed over with no grant versions.
+    const add = async (name: string, object: History, grant: History | undefined, expect: AttributionCase['expect']) => {
         cases.push({
             name,
             object: (await exported(agents, object.steps)).history,
-            grant: (await exported(agents, grant.steps)).history,
+            grant: grant ? (await exported(agents, grant.steps)).history : [],
             expect,
         });
     };
@@ -402,6 +404,85 @@ export async function build(): Promise<{ description: string; registry: string; 
         const grant = await History.create(user, grantData({ actions: ['memeplex:post', 'memeplex:reply', 'memeplex:rate', 'memeplex:tag'] }), 100);
         await add('a feed under a grant that lists every other action', await History.create(client, await feed(grant), 200), grant,
             { state: 'none', versions: [outside('scope')] });
+    }
+
+    // An object its author publishes under their own key: no grant, and the
+    // author as its controller.
+    const own = (more: Operation = {}) => ({ memeplex: { v: 1, author: user.did, kind: 'post', text: 'Mine.', ...more } });
+    {
+        const data = own();
+        await add('published by its author under their own key', await History.create(user, data, 200), undefined,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const edited = own({ text: 'Mine, edited.' });
+        const object = await (await History.create(user, own(), 200)).update(user, { didDocumentData: edited }, 300);
+        await add('published by its author and edited', object, undefined,
+            { state: 'published', current: 1, versions: [attributed, attributed], memeplex: edited.memeplex });
+    }
+    {
+        const data = own();
+        const object = await (await History.create(user, data, 200)).delete(user, 300);
+        await add('published by its author and withdrawn', object, undefined,
+            { state: 'withdrawn', current: 1, versions: [attributed, attributed], memeplex: data.memeplex });
+    }
+    {
+        // No grant means no scope: any kind is the author's to publish.
+        const data = { memeplex: { v: 1, author: user.did, kind: 'rating', target, targetVersion: version1, rating: 2, min: 1, max: 5 } };
+        await add('a rating its author publishes', await History.create(user, data, 200), undefined,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const data = own();
+        await add('published by its author on another permitted registry', await History.create(user, data, 200, { registry: 'ZEC:mainnet' }), undefined,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    await add('published by its author, not anchored', await History.create(user, own()), undefined,
+        { state: 'pending', versions: [pending] });
+    {
+        const data = own();
+        const object = await (await History.create(user, data, 200)).update(user, { didDocumentData: own({ text: 'Later.' }) });
+        await add('published by its author, edit not anchored', object, undefined,
+            { state: 'published', current: 0, versions: [attributed, pending], memeplex: data.memeplex });
+    }
+    await add('published by its author on a registry that is not permitted',
+        await History.create(user, own(), 200, { registry: 'BTC:signet' }), undefined,
+        { state: 'none', versions: [not('registry')] });
+    await add('published by its author with validUntil',
+        await History.create(user, own(), 200, { validUntil: '2099-01-01T00:00:00Z' }), undefined,
+        { state: 'none', versions: [not('expires-by-registration')] });
+    await add('naming no grant, created by an agent that is not its author', await History.create(client, own(), 200), undefined,
+        { state: 'none', versions: [not('publisher')] });
+    await add('naming no grant, handed the history of a grant', await History.create(user, own(), 200), await live(),
+        { state: 'none', versions: [not('grant-mismatch')] });
+    {
+        const grant = await live();
+        const data = own();
+        const object = await (await History.create(user, data, 200)).update(user, { didDocumentData: own({ grant: grant.did }) }, 300);
+        await add('published by its author, then a grant added by an edit', object, undefined,
+            { state: 'published', current: 0, versions: [attributed, not('identity')], memeplex: data.memeplex });
+    }
+    {
+        const grant = await live();
+        const data = post(grant);
+        const object = await (await History.create(client, data, 200)).update(client, { didDocumentData: own() }, 300);
+        await add('its grant removed by an edit', object, grant,
+            { state: 'published', current: 0, versions: [attributed, not('identity')], memeplex: data.memeplex });
+    }
+    {
+        const data = own();
+        const object = await History.create(user, data, 200);
+        await object.update(user, { didDocument: object.document(other) }, 300);
+        await object.update(other, { didDocumentData: own({ text: 'Not mine.' }) }, 350);
+        await add('published by its author, then transferred and edited by its new controller', object, undefined,
+            { state: 'published', current: 0, versions: [attributed, not('identity'), follows], memeplex: data.memeplex });
+    }
+    {
+        const data = own();
+        const object = await (await History.create(user, data, 200))
+            .update(user, { didDocumentRegistration: { version: 1, type: 'asset', registry: 'ZEC:mainnet' } }, 300);
+        await add('published by its author, then moved to another registry', object, undefined,
+            { state: 'published', current: 0, versions: [attributed, not('identity')], memeplex: data.memeplex });
     }
 
     return {

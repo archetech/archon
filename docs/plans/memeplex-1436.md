@@ -5,12 +5,12 @@ publication state; the [reference](memeplex-reference-1436.md) defines formats a
 implementation detail.
 
 **Memeplex lets a person publish through an application without giving it their
-identity keys. Every publication has its own identity, history and place in a
-shared graph.** Memepool is the first client; any client can publish into the same
-graph or build a different view of it.
+identity keys, or under those keys directly. Every publication has its own
+identity, history and place in a shared graph.** Memepool is the first client; any
+client can publish into the same graph or build a different view of it.
 
-A grant authorizes a client. A signed history records its work. The last
-attributed version is the publication.
+A grant authorizes a client, or the author signs for themselves. A signed history
+records the work. The last attributed version is the publication.
 
 ## The model
 
@@ -19,7 +19,7 @@ There are two asset shapes and one relationship:
 | Element | Meaning |
 |---|---|
 | **Grant** | A user authorizes one client to publish particular kinds of objects. |
-| **Object** | A client publishes a versioned work under that grant. |
+| **Object** | A client publishes a versioned work under that grant, or the author publishes it under their own key. |
 | **Target** | An object responds to a particular revision of another object. |
 
 ```mermaid
@@ -32,10 +32,12 @@ flowchart LR
 ```
 
 The **author** is the user to whom a publication is attributed. The **publisher**
-is the separate agent that signs and controls it. Keeping those roles distinct is
-what lets the wallet authorize an application without becoming that application.
-A user who publishes through their own software creates a separate client agent
-and grants it authority in exactly the same way.
+is the agent that signs and controls it. Under a grant, the publisher is a separate
+client agent: keeping those roles distinct is what lets the wallet authorize an
+application without becoming that application. An author can also be their own
+publisher, signing and controlling the object with the identity it is attributed
+to and naming no grant (see
+[Publishing under the author's own key](#publishing-under-the-authors-own-key)).
 
 Archon supplies asset identity, signatures, accepted histories, storage references
 and chain receipts. Memeplex interprets those histories as publications. It adds
@@ -44,8 +46,9 @@ presentation, ranking and moderation.
 
 ## A small vocabulary
 
-Every object carries `didDocumentData.memeplex`, including `v: 1`, `kind`,
-`author` and `grant`. Six kinds describe what the author is doing:
+Every object carries `didDocumentData.memeplex`, including `v: 1`, `kind` and
+`author`, and `grant` unless its author publishes it under their own key. Six
+kinds describe what the author is doing:
 
 | Kind | Meaning | Variations |
 |---|---|---|
@@ -184,7 +187,9 @@ on one chain, and uses no clock but block time, for expiry.
 ## One rule for publication
 
 Read an object's accepted history in predecessor order. Attribute its longest
-prefix whose versions satisfy the following checks:
+prefix whose versions satisfy the following checks. These are the checks for an
+object published under a grant; one that its author publishes under their own key
+is checked as [below](#publishing-under-the-authors-own-key).
 
 | Check | Creation | Each later version |
 |---|---|---|
@@ -222,6 +227,34 @@ at 40, and the client deletes the rating at 50, the publication remains the rati
 from block 30. If its deletion was instead attributed at 35, it is withdrawn.
 No special rule for ratings or revocation is needed.
 
+### Publishing under the author's own key
+
+An object can also be published with no grant. Such an object has no `grant`
+field, and its controller is its `author`. The checks above apply to it with these
+substitutions:
+
+| Check | Creation | Each later version |
+|---|---|---|
+| Author and publisher | Creation controller is `author` | Predecessor controller is `author` |
+| Scope | None: any kind | None |
+| Identity | Establish `author`, `kind`, `target`, controller and registry, and that there is no `grant`; no `validUntil` | Updates preserve them, so `grant` stays absent |
+| Position | Created on a permitted registry; receipt is on that registry | Receipt is on the same registry |
+
+The permitted registries are the ones a grant may be on (see
+[One grant, one client, one chain](#one-grant-one-client-one-chain)). No position
+is compared with another: a version counts once it is anchored on the object's
+registry, in whatever block. There is no expiry or revocation, because the author
+signs each version themselves; withdrawal is a deletion, as for any object.
+
+An object cannot move between the two ways of publishing. An update that adds or
+removes `grant` changes the object's identity and is not attributed, as is an
+update that changes its controller. An object that names a grant is judged by the
+grant rules alone, even when its controller is its author; a grant's client is
+never its user, so such an object is not attributed. An object that names no grant
+and whose controller is not its author is not attributed either. A grant that names
+its own creator as its client is still void: an author who wants to publish under
+their own key names no grant.
+
 ### Reading the evidence
 
 Read every version of a DID from the Gatekeeper (`POST /api/v1/dids/versions`).
@@ -236,8 +269,9 @@ history changes.
 The controller of a version is the one its document names. A verifier relying on
 its trusted Gatekeeper does not repeat signature verification.
 
-A position is the block that anchored the version on the grant's registry
-(`didDocumentMetadata.timestamp.upperBound`, when `timestamp.chain` is that
+A position is the block that anchored the version on the object's registry,
+which is its grant's registry, or the one it was created on when it names no
+grant (`didDocumentMetadata.timestamp.upperBound`, when `timestamp.chain` is that
 registry), with that block's height and time. A version without one is not
 anchored there yet.
 
@@ -304,8 +338,9 @@ When a grant ends, it **freezes existing objects**: no later edit or deletion of
 them is attributed. Extending or rescoping a grant is a scope update, so its objects
 stay editable. A new grant permits new
 publications; republishing does not withdraw an old rating or coauthor confirmation.
-Direct user control remains a separate design question, not an exception to the
-attribution rule.
+An object the author published under their own key has no grant to end, and stays
+the author's to edit and withdraw. An object published under a grant cannot be
+taken over by its author's own key: a transfer to the author ends its attribution.
 
 To withdraw work first, have the client delete it and confirm that its anchor
 precedes revocation under `≺`. Submission order alone is insufficient. If immediate
@@ -332,6 +367,9 @@ Memeplex adds no recovery mechanism of its own.
   scope and lists grants for revocation.
 - **Transferred objects:** ownership cannot confer authorship; the
   [attributed prefix](#one-rule-for-publication) ends at a transfer.
+- **An author's own key:** an object published under it has no grant to revoke.
+  Whoever holds the author's key can edit or withdraw it, as they can act as the
+  author anywhere else.
 - **Untrusted rendering:** enforce safe formats and resource budgets before
   rendering; see [text formatting](memeplex-reference-1436.md#text-formatting).
 - **Spam:** batch anchoring alone is not a rate limit; services and indexers need
