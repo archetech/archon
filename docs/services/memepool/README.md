@@ -34,7 +34,8 @@ timelines, threads, activity and publications through their current feed; a
 visitor's pages read the indexer directly, or the service through a published
 feed.
 
-The rules are in [the Memeplex plan](../../plans/memeplex-1436.md) and its
+The [Memeplex white paper](../../MEMEPLEX-WHITEPAPER.md) explains the protocol
+and this service's place in it. The rules are in [the Memeplex plan](../../plans/memeplex-1436.md) and its
 [reference](../../plans/memeplex-reference-1436.md).
 
 ## API
@@ -199,8 +200,9 @@ service stores the content of what it publishes and takes none on trust.
   with `content: { cid, type: "text/markdown", bytes }` in place of the body. A body
   may be 200,000 bytes.
 - **It takes no reference to content it has not stored.** A request that carries
-  `content`, `pdf` or `source` is refused, since those would be bytes the service
-  never saw and does not keep. An edit may send back the reference the entry already
+  `content` is refused, and so is a `pdf` or `source` other than one the service
+  stored for the same user with `POST /files` within the hour, since those would
+  be bytes the service never saw and does not keep. An edit may send back the reference the entry already
   has, to leave its body as it is, or a new `body` to replace it. An object handed
   to the service by another client keeps the references it has, to content that
   client stored and this service has not pinned, until an edit replaces them.
@@ -215,7 +217,8 @@ service stores the content of what it publishes and takes none on trust.
   IPFS keeps it. Withdrawing an article or replacing its body removes nothing: the
   entry's earlier versions still refer to the earlier body.
 
-A paper's PDF and source are files, which the service does not take yet.
+A paper's PDF and source are files, which the service stores with `POST /files`
+and the pages offer as downloads.
 
 | Status | Meaning |
 |---|---|

@@ -1,6 +1,8 @@
 # Memeplex reference: formats and implementation (#1436)
 
-Status: design; not implemented. Read the [protocol core](memeplex-1436.md) first.
+Status: implemented, except where a section says otherwise. Read the
+[protocol core](memeplex-1436.md) first, or the
+[white paper](../MEMEPLEX-WHITEPAPER.md) for an overview.
 This companion holds the field definitions, schemas, examples and operational
 detail. Object formats and rendering requirements apply to
 Memeplex implementations; the Memepool section records choices of one client.
@@ -107,7 +109,8 @@ and grants, valid and invalid, each with the outcome these rules give it.
 - **Extension kinds are named by their schema DID:** `"kind": "did:cid:…schema?versionId=…"`.
   That gives namespacing without a registry or DNS. A client that does not know an
   extension kind can fetch its schema, and may show the object generically or ignore
-  it.
+  it. The verifier does not support extension kinds yet: it finds an object whose
+  `kind` is not one of the six core kinds invalid.
 - **Evolution.** The schemas and the checks beyond them for a given `v` never
   change. Any change to what is valid, including a new optional field (an unknown
   field that was ignored would now be checked), publishes new schemas under a new
@@ -822,7 +825,8 @@ what the conversion loses (custom macros, complex tables, exact figure placement
 ## Archon mapping
 
 These primitives exist in `packages/keymaster/src/keymaster.ts` and the
-Gatekeeper API. The Memeplex verifier and client are still to be implemented.
+Gatekeeper API. The Memeplex verifier and client library (`@didcid/memeplex`,
+`@didcid/memeplex/client`) use them.
 
 | Need | Primitive |
 |---|---|
@@ -952,17 +956,16 @@ Memepool is the first client and indexer. These choices do not bind other client
 
 ### Reactions
 
-Memepool offers no skin-tone picker, and counts and renders every reaction as its base
-emoji: the fully-qualified RGI emoji that Unicode's `emoji-test.txt` lists as the
-untoned form of the reaction's `tag`. Removing the modifier code points is not
-enough: ☝🏽 without its modifier is the unqualified `☝`, whose base is `☝️`, and a toned
-multi-person sequence can have a different base (👩🏽‍🤝‍👩🏻's base is 👭). The mapping is
-derived from `emoji-test.txt`, which lists each toned emoji with its base.
+Memepool offers three reactions, each a tag: 👍, 👎 and ❤️. It shows every tag on a
+post as a badge with its count, grouped by the value as published, with no
+normalization of emoji variants. It neither creates nor shows ratings.
 
 ### Follows
 
-Memepool keeps follows **private**: on the device, or in a vault the user owns so that
-several clients share them. Follows are never published, so the network does not learn
+Memepool keeps follows **private**: in the user's feeds, which are vaults that the
+Memepool service owns with the user as their only member, so they are the same in
+every browser the user signs in from (see `docs/services/memepool/README.md`). A user
+can publish a feed, which makes its lists public. Follows are never published, so the network does not learn
 whom anyone follows. A hosted indexer that builds a reader's timeline does learn the set
 of authors it is asked about, and computing the timeline locally does not by itself
 avoid this: per-author queries go to a Gatekeeper over HTTP, so a remote Gatekeeper sees
@@ -979,8 +982,8 @@ Neither is part of v1.
 
 Memepool follows the core's
 [history-based discovery and publication rule](memeplex-1436.md#a-graph-anyone-can-reconstruct).
-It builds timelines, thread trees, search, counts and per-tag feeds, and serves
-those views over HTTP behind Drawbridge. Other indexers may rank them differently.
+It builds timelines, activity, thread trees, boosts, ratings, tags, published feeds
+and coauthor status, and serves those views over HTTP behind Drawbridge. Other indexers may rank them differently.
 
 ### Moderation
 
@@ -990,8 +993,9 @@ There is no central moderator. Viewers choose which judgments to apply:
   "nsfw") by publishing a `tag` object from its own DID. A client applies the tags
   from the labellers its reader trusts and ignores the rest, so moderation needs no
   separate mechanism. Memepool asks its indexer for the word tags of the labellers
-  in effect (the site's defaults and the reader's own changes) with `labellers=`,
-  and collapses what is labelled `spam` or `nsfw`. A block list is an Archon group of DIDs that a site applies
+  of the reader's current feed (for a visitor, the site's) with `labellers=`,
+  and collapses what is labelled with one of the feed's hiding labels (by default
+  `spam` and `nsfw`). A block list is an Archon group of DIDs that a site applies
   by its DID (see `memepool-moderation.md`).
 - **Reviews** are replies, so a review's own reputation is visible: who wrote it, who
   replied, whether it was retracted.
@@ -1129,8 +1133,8 @@ the Rust Gatekeeper and about 8 ms in the TypeScript one (#1651), so a node take
 a few hundred objects a second at most.
 
 The benchmark at 1, 5 and 10 million objects is deferred. The first run answered
-whether every object can be a DID. The application workload cannot be measured
-until the verifier exists.
+whether every object can be a DID. The application workload has not been measured
+yet.
 
 ## Milestones
 
@@ -1151,7 +1155,7 @@ until the verifier exists.
 5. **Delegation:** wallet UI to create, list and revoke grants on a permitted registry. The wallets (`packages/wallet-ui`) have grants in their Auth tab, beside signing in: it takes a pasted grant link, resolves the request it names and reads it with Keymaster's `grantRequestOf` (`@didcid/keymaster/grant`), as it would any app's. The wallet knows no app, so it shows a request's actions as the request names them and can narrow a grant's actions but not add one. An agent, which acts through the CLI and the MCP tools and cannot paste a link into a wallet, uses Keymaster's grants: `create-grant <request>`, `list-grants`, `update-grant <id>` and `revoke-grant <id>` in the three CLIs (`scripts/archon-cli.js`, the TypeScript and the Python Keymaster CLI), the MCP tools `archon_create_grant` and the rest, and `/grants` on the Keymaster service. Those grants are not Memeplex's alone. Keymaster knows no app: a client of any app asks with a grant request, an asset it creates holding `<app>GrantRequest`, and Keymaster answers with an asset holding `<app>Grant`, to the identity that created the request (`packages/keymaster/README.md`, "Grants"). Memeplex is the app `memeplex`. Keymaster checks only the shape every request has, so a grant it makes is not thereby valid under these rules: the verifier says. `tests/keymaster/grant.test.ts` has the verifier read the grants Keymaster makes for a `memeplexGrantRequest`. Still to do:
    - A wallet shows a revocation's state only until it is closed.
 6. **Indexer.** The `memeplex-indexer` service, enabled by the `memeplex` profile and offered through Drawbridge at `/memeplex`; see `docs/services/memeplex-indexer/README.md`.
-7. **Memepool client.** Its library is `@didcid/memeplex/client`: `MemeplexClient` asks for a grant, finds it and publishes under it through a Keymaster and a Gatekeeper it is handed, and `IndexerClient` reads an indexer's views. `tests/memeplex/client.test.ts` runs the whole flow, from a grant link to a thread read over HTTP, with the test anchoring as a mediator does. The service that holds Memepool's key and publishes for the users who sign in to it is `services/memepool` (`docs/services/memepool/README.md`). It is deployed by the `memepool` profile and offered through Drawbridge at `/memepool`. Its pages are `apps/memepool`: sign-in, the grant, a timeline of the authors a reader follows, posts, replies and threads. The Memepool service serves them, at `<node>/memepool/` through Drawbridge. The service stores the body of an article on its node's IPFS, which pins it, and publishes the reference; it takes no reference to content it has not stored, and reads back the body of what it published (see Content availability). The pages write, show and edit an article. The pages render text as GitHub Flavored Markdown under the rules of Text formatting for HTML, links and images loaded from elsewhere. They show an embed as what its DID is: an object as a card with what that version said, read from the indexer at that version, and an image asset as the image, which the service serves under the limits above without decoding it. They render math with KaTeX, under the dollar rule above and with its trusted commands off. The service stores an image a user chooses and makes an asset of it, on `hyperswarm`, for text to embed. Still to do there: a paper's PDF and source, which are files, and coauthors.
+7. **Memepool client.** Its library is `@didcid/memeplex/client`: `MemeplexClient` asks for a grant, finds it and publishes under it through a Keymaster and a Gatekeeper it is handed, and `IndexerClient` reads an indexer's views. `tests/memeplex/client.test.ts` runs the whole flow, from a grant link to a thread read over HTTP, with the test anchoring as a mediator does. The service that holds Memepool's key and publishes for the users who sign in to it is `services/memepool` (`docs/services/memepool/README.md`). It is deployed by the `memepool` profile and offered through Drawbridge at `/memepool`. Its pages are `apps/memepool`: sign-in, the grant, a timeline of the authors a reader follows, posts, replies and threads. The Memepool service serves them, at `<node>/memepool/` through Drawbridge. The service stores the body of an article on its node's IPFS, which pins it, and publishes the reference; it takes no reference to content it has not stored, and does not read a body back: the pages read it from the node by its CID (see Content availability). The pages write, show and edit an article. The pages render text as GitHub Flavored Markdown under the rules of Text formatting for HTML, links and images loaded from elsewhere. They show an embed as what its DID is: an object as a card with what that version said, read from the indexer at that version, and an image asset as the image, which the service serves under the limits above without decoding it. They render math with KaTeX, under the dollar rule above and with its trusted commands off. The service stores an image a user chooses and makes an asset of it, on `hyperswarm`, for text to embed, and stores a paper's PDF and source as files (`POST /files`), which the pages offer as downloads. The pages show each listed coauthor's status as the indexer reports it, and a listed coauthor confirms a revision with a `coauthor` tag.
 8. **Moderation:** block lists and labels.
 9. **Zaps:** Lightning payments to an author for something they published, as Nostr
    has. Later; not designed.

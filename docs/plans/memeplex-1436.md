@@ -1,6 +1,7 @@
 # Memeplex: an open publishing graph (#1436)
 
-Status: design; not implemented. This core defines grants, attribution and
+Status: implemented; the [Memeplex white paper](../MEMEPLEX-WHITEPAPER.md) gives an
+account of it for readers outside the project. This core defines grants, attribution and
 publication state; the [reference](memeplex-reference-1436.md) defines formats and
 implementation detail.
 
@@ -442,7 +443,8 @@ Memeplex adds no recovery mechanism of its own.
 
 V1 publishes public plaintext. It defines no private circles, public follow graph,
 central ranking, mandatory moderation authority or payment rail. Memepool keeps
-follows as private reader state, and uses ordinary tags for opt-in moderation.
+follows as private reader state unless a reader publishes a feed, and uses ordinary
+tags for opt-in moderation.
 Clients can differ in their views while agreeing about the underlying publications.
 
 The [companion reference](memeplex-reference-1436.md) contains field-level rules,
