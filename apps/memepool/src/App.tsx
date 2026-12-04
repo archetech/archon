@@ -2715,7 +2715,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
         .filter(each => byMe(each) && each.did && each.memeplex && boosted(each.memeplex)
             && grants.has(String(each.memeplex.grant)) && !withdrawn.dids.has(each.did)) ?? [];
     const own = (each: Responses['tags'][number]) => each.applied
-        ?.filter(made => made.author === me.did && grants.has(made.grant) && !withdrawn.dids.has(made.did)).map(made => made.did) ?? [];
+        ?.filter(made => made.author === me.did && made.grant !== undefined && grants.has(made.grant) && !withdrawn.dids.has(made.did)).map(made => made.did) ?? [];
     // Each tag the reader has put on this, with the objects that apply it, read once.
     const mineByTag = new Map(all?.tags.map(each => [each.tag, own(each)] as const).filter(([, dids]) => dids.length > 0));
     const tagged = (value: string) => mineByTag.get(value) ?? [];
