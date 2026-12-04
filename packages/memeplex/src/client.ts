@@ -298,9 +298,16 @@ export class MemeplexClient {
     // can be changed only by the grant's client, and one published under
     // another key only by that key.
     private async ownCreated(did: string, author: string): Promise<Record<string, unknown>> {
-        const created = await this.created(did);
+        const [versions] = await this.gatekeeper.resolveVersions([did]);
+        const creation = versions?.[0];
+        const created = (creation?.didDocumentData as { memeplex?: Record<string, unknown> } | undefined)?.memeplex;
 
-        if (created.author !== author || created.grant !== undefined) {
+        if (!created || typeof created !== 'object') {
+            throw new MemeplexClientError('invalid', `${did} is not a published object`);
+        }
+        // The creation's controller is who published it. An object that names
+        // this author but was created under another key is never attributed.
+        if (created.author !== author || created.grant !== undefined || creation?.didDocument?.controller !== author) {
             throw new MemeplexClientError('invalid', `${did} was not published under this identity's own key`);
         }
 

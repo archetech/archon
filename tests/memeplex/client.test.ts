@@ -522,6 +522,13 @@ it('does not change under its own key an object published under a grant, nor one
     await expect(client.edit(mine, grant, { kind: 'post', text: 'Taken over.' })).rejects.toThrow('cannot change an object\'s grant');
     await expect(client.withdraw(mine, grant)).rejects.toThrow('was not published under this grant');
     await expect(client.withdrawOwn(mine)).rejects.toThrow('was not published under this identity\'s own key');
+    // An object that names the author but was created under another key and
+    // transferred to the author is not the author's own.
+    const forged = await clientKeymaster.createAsset({ memeplex: { v: 1, kind: 'post', author: userDid, text: 'Not hers.' } }, { registry: REGISTRY });
+    await clientKeymaster.transferAsset(forged, userDid);
+    await anchor();
+    await expect(own.editOwn(forged, { kind: 'post', text: 'Adopted.' })).rejects.toThrow('was not published under this identity\'s own key');
+    await expect(own.withdrawOwn(forged)).rejects.toThrow('was not published under this identity\'s own key');
 
     expect(await indexer.publication(granted)).toMatchObject({ state: 'published', current: 0 });
     expect(await indexer.publication(mine)).toMatchObject({ state: 'published', current: 0 });
