@@ -6617,6 +6617,24 @@ describe('editing', () => {
         expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('As I left it. Fixed.');
     });
 
+    it('keeps an open editor on the pending version it opened on when a later read of the node fails', async () => {
+        const mine = under(post('did:cid:1', ALICE, 'As it was.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        state.unanchored['did:cid:1'] = { versionId: 'op-edit', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        vi.mocked(api.unanchored).mockRejectedValue(new Error('no node'));
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await screen.findByText('As it was.');
+
+        // Unchanged from the pending version, so there is nothing to save.
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('As I left it.');
+        expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
     it('edits a paper from its pending version, keeping that version\'s coauthors and files', async () => {
         const mine = under({
             ...post('did:cid:1', ALICE, ''),

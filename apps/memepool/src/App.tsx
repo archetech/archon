@@ -2909,7 +2909,9 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
 function Edit({ api, publication, onDone }: {
     api: Api; publication: Publication; onDone: (saved?: boolean) => void;
 }) {
-    const object = publication.memeplex!;
+    // The version the editor opened on. What is saved is an edit of that version,
+    // whatever a later read shows.
+    const [object] = useState(publication.memeplex!);
     const article = object.text === undefined && object.content !== undefined;
     const [text, setText] = useState(object.text ?? '');
     const [title, setTitle] = useState(object.title ?? '');
