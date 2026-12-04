@@ -408,6 +408,7 @@ WALLET_OPTIONAL_COMMANDS = {
     "restore-wallet-file",
     "list-registries",
     "check-did",
+    "memeplex-status",
 }
 
 

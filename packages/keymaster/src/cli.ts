@@ -3097,7 +3097,7 @@ async function run() {
         const cipher = new CipherNode();
 
         // Commands in this allowlist can run before a local wallet exists.
-        const walletOptionalCommands = ['create-wallet', 'new-wallet', 'create-id', 'import-wallet', 'restore-wallet-file', 'list-registries', 'check-did'];
+        const walletOptionalCommands = ['create-wallet', 'new-wallet', 'create-id', 'import-wallet', 'restore-wallet-file', 'list-registries', 'check-did', 'memeplex-status'];
         const commandName = process.argv[2];
         const walletOptional = !commandName || walletOptionalCommands.includes(commandName);
 
