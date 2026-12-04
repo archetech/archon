@@ -1626,6 +1626,13 @@ describe('an author\'s name and address', () => {
 
         // It is read by anyone, as a publication is.
         expect((await request(app).get(`/api/v1/identities/${encodeURIComponent(aliceDid)}`)).body).toStrictEqual({ did: aliceDid, name: 'Alice A.', address: 'alice@example.org' });
+
+        // A HEAD request is answered as the GET is, without the body.
+        const head = await request(app).head(`/api/v1/identities/${encodeURIComponent(aliceDid)}`);
+
+        expect(head.status).toBe(200);
+        expect(head.headers['cache-control']).toBe('private, max-age=60');
+        expect((await request(app).head('/api/v1/me')).status).toBe(401);
     }, 120_000);
 
     // The node's client puts a DID in the path of its request.
