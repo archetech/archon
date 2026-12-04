@@ -335,6 +335,9 @@ const DEFAULT_HIDE_LABELS = ['spam', 'nsfw'];
 
 // What the Memepool service takes as a DID in a feed.
 const FEED_DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
+// An address (name@domain) the Memepool service looks up, in the same form the
+// service accepts.
+const AUTHOR_ADDRESS = /^[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 // The longest feed title the service takes, in code points.
 const FEED_TITLE = 300;
 
@@ -5136,8 +5139,11 @@ function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
     // The name as the user is editing it, until they edit it the feed's own.
     const [editing, setTitle] = useState<string | null>(null);
     const [label, setLabel] = useState('');
-    // The DID of an author to follow, as the user is typing it.
+    // The DID or address of an author to follow, as the user is typing it.
     const [following, setFollowing] = useState('');
+    // Whether an address is being looked up, and why the last lookup found no one to follow.
+    const [lookingUp, setLookingUp] = useState(false);
+    const [notFound, setNotFound] = useState<string | null>(null);
     const [deleting, setDeleting] = useState(false);
     const [making, make] = useMaking(feeds, onMade);
     const included = includedBy(feeds.list, did);
@@ -5168,8 +5174,41 @@ function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
     const title = editing ?? doc.title;
     const renamed = feedTitle(title);
     const word = tagWord(label);
-    // An author the feed can follow: a DID, and not the user's own.
-    const followable = FEED_DID.test(following.trim()) && following.trim() !== me.did ? following.trim() : '';
+    // An author the feed can follow: a DID, and not the user's own, or an
+    // address to look up the DID of.
+    const typed = following.trim();
+    const followable = FEED_DID.test(typed) && typed !== me.did ? typed : '';
+    const address = !followable && AUTHOR_ADDRESS.test(typed.toLowerCase()) ? typed.toLowerCase() : '';
+    const follow = (author: string) => change(now => (now.follows.includes(author) ? now : { ...now, follows: [...now.follows, author] }));
+    const followTyped = () => {
+        if (followable) {
+            follow(followable);
+            setFollowing('');
+            return;
+        }
+        if (!address) {
+            return;
+        }
+
+        setLookingUp(true);
+        setNotFound(null);
+        // The feed stores the DID, so a later change to where the address points doesn't change the follow.
+        void api.addressOwner(address)
+            .then(owner => {
+                if (!owner) {
+                    setNotFound(`No DID found for ${address}.`);
+                }
+                else if (owner === me.did) {
+                    setNotFound(`${address} is you.`);
+                }
+                else {
+                    follow(owner);
+                    setFollowing('');
+                }
+            })
+            .catch(() => setNotFound(`${address} could not be looked up.`))
+            .finally(() => setLookingUp(false));
+    };
     // What the service could not apply, which a published feed that reads as none is as well.
     // A published feed read since the service last listed it as unavailable is applied.
     const unavailable = new Set([...(entry.unavailable ?? []).filter(each => !published[each]), ...others.filter(each => published[each] === null)]);
@@ -5234,22 +5273,24 @@ function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
 
             <section className="card" aria-labelledby="feed-follows">
                 <h2 id="feed-follows">Following</h2>
-                {follows.length === 0 && <p className="muted">Nobody yet. Follow an author from their page, or by their DID here.</p>}
+                {follows.length === 0 && <p className="muted">Nobody yet. Follow an author from their page, or by their DID or address here.</p>}
                 <EntryList entries={follows} onRemove={each => change(now => ({ ...now, follows: without(now.follows, each) }))} />
                 <form
                     onSubmit={event => {
                         event.preventDefault();
-                        if (followable) {
-                            change(now => (now.follows.includes(followable) ? now : { ...now, follows: [...now.follows, followable] }));
-                            setFollowing('');
-                        }
+                        followTyped();
                     }}
                 >
                     <label>
                         Follow an author
-                        <input value={following} onChange={event => setFollowing(event.target.value)} placeholder="did:cid:…" />
+                        <input
+                            value={following}
+                            onChange={event => { setFollowing(event.target.value); setNotFound(null); }}
+                            placeholder="did:cid:… or name@domain"
+                        />
                     </label>
-                    <button disabled={!followable}>Follow</button>
+                    <button disabled={(!followable && !address) || lookingUp}>{lookingUp ? 'Looking up…' : 'Follow'}</button>
+                    {notFound && <p role="alert" className="error">{notFound}</p>}
                 </form>
             </section>
 

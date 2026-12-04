@@ -243,6 +243,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         }),
         avatar: (did: string) => `/memepool/api/v1/avatars/${encodeURIComponent(did)}`,
         identity: vi.fn(async (did: string) => state.people[did] ?? {}),
+        addressOwner: vi.fn(async (_address: string): Promise<string | undefined> => undefined),
         image: (did: string, version: string) => `/memepool/api/v1/images/${encodeURIComponent(did)}?versionId=${version}`,
         // The indexer gives each publication the labels the named labellers
         // applied, and marks those whose tag is in `hideLabels`.
@@ -949,6 +950,43 @@ describe('reading and publishing', () => {
         await waitFor(() => expect(screen.queryByText('Bob\'s.')).toBeNull());
         expect(state.feeds[0].feed!.follows).toStrictEqual([]);
         expect(localStorage.getItem('memepool.follows')).toBeNull();
+    });
+
+    it('follows an author by address, storing the DID the address\'s domain gives', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:2', BOB, 'Bob\'s.')] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('link', { name: 'Edit feed' }));
+        const input = await screen.findByLabelText('Follow an author');
+
+        // An address nobody is found for is not followed, and the user is told.
+        vi.mocked(api.addressOwner).mockResolvedValueOnce(undefined);
+        await user.type(input, 'nobody@example.org');
+        await user.click(screen.getByRole('button', { name: 'Follow' }));
+        expect((await screen.findByRole('alert')).textContent).toBe('No DID found for nobody@example.org.');
+        expect(state.feeds[0].feed!.follows).toStrictEqual([]);
+
+        // The user's own address is not followed either.
+        vi.mocked(api.addressOwner).mockResolvedValueOnce(granted.did);
+        await user.clear(input);
+        expect(screen.queryByRole('alert')).toBeNull();
+        await user.type(input, 'me@example.org');
+        await user.click(screen.getByRole('button', { name: 'Follow' }));
+        expect((await screen.findByRole('alert')).textContent).toBe('me@example.org is you.');
+
+        // An address is looked up in lower case, and the DID it gives is followed.
+        vi.mocked(api.addressOwner).mockResolvedValueOnce(BOB);
+        await user.clear(input);
+        await user.type(input, ' Bob@Example.org ');
+        await user.click(screen.getByRole('button', { name: 'Follow' }));
+        await waitFor(() => expect(state.feeds[0].feed!.follows).toStrictEqual([BOB]));
+        expect(api.addressOwner).toHaveBeenLastCalledWith('bob@example.org');
+        expect((input as HTMLInputElement).value).toBe('');
+
+        // What is neither a DID nor an address can't be followed.
+        await user.type(input, 'bob');
+        expect((screen.getByRole('button', { name: 'Follow' }) as HTMLButtonElement).disabled).toBe(true);
     });
 
     it('reads older publications a page at a time', async () => {

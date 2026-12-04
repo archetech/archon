@@ -305,6 +305,9 @@ export interface Api {
     // What an identity says of itself: the name it gives itself, which is a
     // claim, and the address its domain confirms is its own.
     identity(did: string): Promise<Person>;
+    // The DID an address (name@domain) belongs to, as the address's domain
+    // says, or nothing when it gives none. For a signed-in user.
+    addressOwner(address: string): Promise<string | undefined>;
     // The same services, with every read of publications from the indexer
     // (timeline, activity, thread, publication and revision) asking for the
     // labels these DIDs applied, with those in `hideLabels` marked. With no
@@ -655,6 +658,17 @@ export function createApi(
             const { name, address } = await response.json() as Person;
 
             return { name: typeof name === 'string' ? name : undefined, address: typeof address === 'string' ? address : undefined };
+        },
+        async addressOwner(address) {
+            const response = await call(bases.memepool, `/addresses/${encodeURIComponent(address)}`);
+
+            if (!response.ok) {
+                return undefined;
+            }
+
+            const { did } = await response.json() as { did?: unknown };
+
+            return typeof did === 'string' && /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/.test(did) ? did : undefined;
         },
         labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding, undefined, owners),
         through: did => createApi(bases, fetcher, [], [], did, owners),
