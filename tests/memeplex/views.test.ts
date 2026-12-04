@@ -13,7 +13,7 @@ let agents: Signer[];
 let requests = 0;
 
 const publication = async (object: History, grant: History): Promise<Publication> =>
-    attribute((await exported(agents, object.steps)).history, (await exported(agents, grant.steps)).history);
+    attribute((await exported(agents, object.steps)).history, [(await exported(agents, grant.steps)).history]);
 
 // A live grant from a user to a client, anchored at block 100.
 const grantTo = (user: Signer, client: Signer) => History.create(user, {

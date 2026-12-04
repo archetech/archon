@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { attribute } from '@didcid/memeplex';
 import { build } from './attribution-vectors.ts';
+import type { AttributionCase } from './attribution-vectors.ts';
 
 // Attribution and publication state: docs/plans/memeplex-1436.md, "One rule for
 // publication".
@@ -9,6 +10,10 @@ import { build } from './attribution-vectors.ts';
 
 const FIXTURE = new URL('../fixtures/memeplex-v1-attribution-vectors.json', import.meta.url).pathname;
 let vectors: Awaited<ReturnType<typeof build>>;
+
+// The grant versions a case hands over: those of the grant it is made under,
+// when it has one, and those of the other grants its versions name.
+const grantsOf = (each: AttributionCase) => [...(each.grant.length > 0 ? [each.grant] : []), ...(each.grants ?? [])];
 
 beforeAll(async () => {
     const built = await build();
@@ -21,7 +26,7 @@ beforeAll(async () => {
 
 it('derives each publication from the versions of the object and of its grant', () => {
     const wrong = vectors.cases.map(each => {
-        const publication = attribute(each.object, each.grant);
+        const publication = attribute(each.object, grantsOf(each));
         const got = {
             state: publication.state,
             ...(publication.current === undefined ? {} : { current: publication.current }),
@@ -45,7 +50,7 @@ it('derives each publication from the versions of the object and of its grant', 
 
 it('gives each version its operation and each attributed one its position', () => {
     for (const each of vectors.cases) {
-        const { versions } = attribute(each.object, each.grant);
+        const { versions } = attribute(each.object, grantsOf(each));
 
         expect(versions.map(version => version.opid)).toStrictEqual(each.object.map(version => version.didDocumentMetadata!.versionId));
         for (const [index, version] of versions.entries()) {

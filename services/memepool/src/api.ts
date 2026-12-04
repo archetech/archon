@@ -8,8 +8,8 @@ import { pageRoutes } from './pages.js';
 import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
-import { PERMITTED_REGISTRIES, actionFor } from '@didcid/memeplex';
-import { MemeplexClientError, allows, liveGrants } from '@didcid/memeplex/client';
+import { PERMITTED_REGISTRIES, actionFor, readGrant } from '@didcid/memeplex';
+import { MemeplexClientError, allows, holderOf, liveGrants } from '@didcid/memeplex/client';
 import type { FoundGrant, MemeplexClient, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
 
 // The Memepool service over HTTP. Memepool is a Memeplex client: an agent DID
@@ -821,7 +821,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     });
 
     // The grant a user publishes under, or why there is none. A change to an
-    // object (`of`) goes under the grant the object was published under, which
+    // object (`of`) goes under the grant the object is held under now, which
     // is the only one it counts under. A new object goes under the earliest
     // grant whose scope allows its kind: under another it would be created
     // and never attributed.
@@ -835,7 +835,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             const under = await client.grantOf(of);
 
             return live.find(each => each.did === under)
-                ?? new FeedRefusal(400, 'the grant this object was published under is not one of yours in force');
+                ?? new FeedRefusal(400, 'the grant this object is held under is not one of yours in force');
         }
 
         // What is not a kind the rules know, or not a string at all, is
@@ -905,24 +905,14 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             : undefined;
     };
 
-    // An object the service published, as a version of it states it: the
-    // latest, or the one named. Nothing for a DID that is no such object.
-    //
-    // The service published an object it created and still controls. An asset
-    // can be transferred to any identity, which signs nothing, so one the
-    // service controls and did not create is someone else's: what it refers to
-    // was never stored here, and can be anything. Only its controller can
-    // change an asset, so every version of one the service created and still
-    // has is the service's own.
-    const publishedHere = async (did: string, versionId?: string): Promise<Record<string, any> | undefined> => {
-        const own = await client.did();
-        const [first, latest] = await Promise.all([keymaster.resolveDID(did, { versionSequence: 1 }), keymaster.resolveDID(did)]);
+    // An object the service holds now, as its latest version states it.
+    // Nothing for a DID that is no such object. The service may have published
+    // it, or been handed it by another client; `client.edit` refuses one that
+    // is not held under the signed-in user's grant.
+    const heldHere = async (did: string): Promise<Record<string, any> | undefined> => {
+        const latest = (await client.versions(did)).at(-1);
 
-        if (first.didDocument?.controller !== own || latest.didDocument?.controller !== own) {
-            return undefined;
-        }
-
-        return memeplexOf(versionId ? await keymaster.resolveDID(did, { versionId }) : latest);
+        return latest && latest.didDocument?.controller === await client.did() ? memeplexOf(latest as never) : undefined;
     };
 
     // The files stored for papers yet to be published, each by who stored it,
@@ -936,13 +926,15 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     //
     // The service pins the content of what it publishes, so it takes no
     // reference to bytes it did not store. An edit may keep a reference the
-    // object already has, which is to content the service stored before.
+    // object already has: to content the service stored before, or content
+    // that the client which handed the object over stored, which is already
+    // the author's and which this service has not pinned.
     //
     // A body is stored only for an object that would be published: what is
     // stored is pinned, and nothing unpins it.
     const stating = async (req: Request, grant: UsableGrant, did?: string): Promise<ObjectFields> => {
         const { body, ...stated } = fields(req) as ObjectFields & { body?: unknown };
-        const held = did ? await publishedHere(did).catch(() => undefined) : undefined;
+        const held = did ? await heldHere(did).catch(() => undefined) : undefined;
 
         for (const reference of REFERENCES) {
             // A paper's PDF and source are stored apart from it, by the one
@@ -998,8 +990,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // hold what a user published until the indexer shows it, and ask this to
     // know which of those is so.
     //
-    // It is for the object's author, and of an object the service created: the
-    // author is the one its creation names, since nothing later can change it.
+    // It is for the object's author, and of an object the service holds now
+    // under one of that author's grants to it: the author is the one its
+    // creation names, since nothing later can change it, and the holder is the
+    // controller and grant of its last version before any deletion.
     router.get('/objects/:did/state', async (req: Request, res: Response) => {
         const { user } = req as Signed;
         const none = () => { res.status(404).json({ error: 'no object of yours that this service published' }); };
@@ -1011,19 +1005,20 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
 
         try {
-            const first = await keymaster.resolveDID(did, { versionSequence: 1 });
-            const claimed = memeplexOf(first);
+            const own = await client.did();
+            const held = holderOf(await client.versions(did));
+            const grant = held?.grant === undefined ? undefined : readGrant(await client.versions(held.grant));
 
-            if (first.didDocument?.controller !== await client.did() || claimed?.author !== user || typeof claimed.grant !== 'string') {
+            if (!held || held.controller !== own || held.author !== user
+                || !(grant?.status === 'valid' || grant?.status === 'pending') || grant.user !== user || grant.client !== own) {
                 none();
                 return;
             }
 
-            const { state } = await client.publication(did, claimed.grant);
-            // The chain it waits on is the one it was created on, which is its grant's.
-            const registry = first.didDocumentRegistration?.registry;
+            const { state } = await client.publication(did);
 
-            res.json({ state, ...(typeof registry === 'string' ? { registry } : {}) });
+            // The chain it waits on is the one it was created on, which is its grant's.
+            res.json({ state, ...(held.registry === undefined ? {} : { registry: held.registry }) });
         }
         catch {
             none();

@@ -643,7 +643,7 @@ describe('a user with more than one grant', () => {
 
         const { did: late } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Under the second.' })).body;
         await anchor();
-        expect(await client.publication(late, second)).toMatchObject({ state: 'published' });
+        expect(await client.publication(late)).toMatchObject({ state: 'published' });
 
         // A deletion under another grant than the object's would not be attributed.
         expect((await agent.delete(`/api/v1/objects/${early}`)).status).toBe(400);
@@ -673,7 +673,7 @@ describe('a grant that allows some kinds', () => {
         const posted = await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Allowed.' });
         expect(posted.status).toBe(200);
         await anchor();
-        const targetVersion = (await client.publication(posted.body.did, grantDid)).versions[0].opid;
+        const targetVersion = (await client.publication(posted.body.did)).versions[0].opid;
 
         const queued = (await gatekeeper.getQueue(REGISTRY)).length;
         const refused = await agent.post('/api/v1/objects').send({ kind: 'rating', target: posted.body.did, targetVersion, rating: 1, min: 0, max: 1 });
@@ -708,11 +708,11 @@ describe('a grant that allows some kinds', () => {
 
         const posted = await agent.post('/api/v1/objects').send({ kind: 'post', text: 'A post.' });
         await anchor();
-        const targetVersion = (await client.publication(posted.body.did, posts)).versions[0].opid;
+        const targetVersion = (await client.publication(posted.body.did)).versions[0].opid;
         const rated = await agent.post('/api/v1/objects').send({ kind: 'rating', target: posted.body.did, targetVersion, rating: 1, min: 0, max: 1 });
         await anchor();
 
-        expect(await client.publication(rated.body.did, ratings)).toMatchObject({ state: 'published', memeplex: { grant: ratings } });
+        expect(await client.publication(rated.body.did)).toMatchObject({ state: 'published', memeplex: { grant: ratings } });
         expect((await agent.post('/api/v1/objects').send({ kind: 'tag', target: posted.body.did, targetVersion, tag: 'x' })).status).toBe(403);
     }, 120_000);
 
@@ -845,15 +845,15 @@ describe('publishing', () => {
         expect(created.status).toBe(200);
         const { did } = created.body;
         await anchor();
-        expect(await client.publication(did, grantDid)).toMatchObject({ state: 'published', memeplex: { author: aliceDid, grant: grantDid, text: 'Every post is a DID.' } });
+        expect(await client.publication(did)).toMatchObject({ state: 'published', memeplex: { author: aliceDid, grant: grantDid, text: 'Every post is a DID.' } });
 
         expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Edited.' })).body).toBe(true);
         await anchor();
-        expect(await client.publication(did, grantDid)).toMatchObject({ state: 'published', current: 1, memeplex: { text: 'Edited.' } });
+        expect(await client.publication(did)).toMatchObject({ state: 'published', current: 1, memeplex: { text: 'Edited.' } });
 
         expect((await agent.delete(`/api/v1/objects/${did}`)).body).toBe(true);
         await anchor();
-        expect((await client.publication(did, grantDid)).state).toBe('withdrawn');
+        expect((await client.publication(did)).state).toBe('withdrawn');
     }, 120_000);
 
     it('says where an object of the user\'s stands: waiting, published, withdrawn, or never to be', async () => {
@@ -957,6 +957,64 @@ describe('publishing', () => {
         expect((await agent.get(`/api/v1/objects/${encodeURIComponent(own)}/state`)).status).toBe(404);
         expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
         expect(await objectOf(own)).toStrictEqual({ v: 1, kind: 'post', author: aliceDid, text: 'My own.' });
+    }, 120_000);
+
+    // The service changes what it holds now under one of the user's grants to
+    // it, whoever created it.
+    it('edits, withdraws and reports on an object another client of the user\'s hands to it', async () => {
+        const { agent, grantDid } = await granted(alice);
+        const { keymaster: readerKeymaster } = await keymasterFor('reader');
+        const reader = new MemeplexClient({ keymaster: readerKeymaster, gatekeeper, identity: 'reader' });
+        const { link } = await reader.requestGrant({ name: 'Reader', registries: [REGISTRY] });
+        const readerGrant = await grant(alice, link);
+        await anchor();
+        const theirs = (await reader.grantsFrom(aliceDid)).find(each => each.did === readerGrant)!;
+        const usableGrant = { did: theirs.did, user: aliceDid, registry: REGISTRY };
+        const stateOf = async (did: string) => (await agent.get(`/api/v1/objects/${encodeURIComponent(did)}/state`));
+        const unstored = { cid: await gatekeeper.addText('stored by the other client'), type: 'text/markdown', bytes: 26 };
+        const post = await reader.publish(usableGrant, { kind: 'post', text: 'From another client.' });
+        const article = await reader.publish(usableGrant, { kind: 'post', title: 'Elsewhere', content: unstored });
+        await anchor();
+
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Not yet.' })).status).toBe(400);
+        expect((await stateOf(post)).status).toBe(404);
+
+        await reader.handOver(post, grantDid);
+        await reader.handOver(article, grantDid);
+        await anchor();
+
+        expect((await stateOf(post)).body).toStrictEqual({ state: 'published', registry: REGISTRY });
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' })).status).toBe(200);
+        await anchor();
+        expect(await client.publication(post)).toMatchObject({ state: 'published', current: 2, memeplex: { grant: grantDid, text: 'Edited here.' } });
+
+        // An edit keeps the body the other client stored, takes no other
+        // reference, and stores a body it is sent.
+        const other = { cid: await gatekeeper.addText('stored by nobody here'), type: 'text/markdown', bytes: 21 };
+        expect((await agent.put(`/api/v1/objects/${article}`).send({ kind: 'post', title: 'Retitled', content: other })).status).toBe(400);
+        expect((await agent.put(`/api/v1/objects/${article}`).send({ kind: 'post', title: 'Retitled', content: unstored })).status).toBe(200);
+        expect(await objectOf(article)).toMatchObject({ grant: grantDid, title: 'Retitled', content: unstored });
+        expect((await agent.put(`/api/v1/objects/${article}`).send({ kind: 'post', title: 'Retitled', body: 'Stored here.' })).status).toBe(200);
+
+        expect((await agent.delete(`/api/v1/objects/${post}`)).status).toBe(200);
+        await anchor();
+        expect((await stateOf(post)).body).toStrictEqual({ state: 'withdrawn', registry: REGISTRY });
+    }, 120_000);
+
+    it('does not edit, withdraw or report on an object it handed to its author', async () => {
+        const { agent } = await granted(alice);
+        const { did } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Handed on.' })).body;
+        await anchor();
+
+        await client.handOver(did);
+        await anchor();
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        expect(await client.publication(did)).toMatchObject({ state: 'published', current: 1 });
+        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Edited by the service.' })).status).toBe(400);
+        expect((await agent.delete(`/api/v1/objects/${did}`)).status).toBe(400);
+        expect((await agent.get(`/api/v1/objects/${encodeURIComponent(did)}/state`)).status).toBe(404);
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
     }, 120_000);
 });
 

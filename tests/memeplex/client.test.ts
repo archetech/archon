@@ -174,11 +174,11 @@ it('carries a user from a grant link to a thread a reader sees', async () => {
     expect(allows(grant, 'rating')).toBe(true);
 
     const post = await client.publish(grant, { kind: 'post', text: 'Every post is a DID.' });
-    expect((await client.publication(post, grant.did)).state).toBe('pending');
+    expect((await client.publication(post)).state).toBe('pending');
     expect(await indexer.publication(post)).toBeUndefined();
 
     await anchor();
-    const published = await client.publication(post, grant.did);
+    const published = await client.publication(post);
     expect(published).toMatchObject({ state: 'published', memeplex: { kind: 'post', author: userDid, text: 'Every post is a DID.' } });
     expect(await indexer.publication(post)).toEqual(JSON.parse(JSON.stringify(published)));
 
@@ -224,7 +224,7 @@ it('withdraws an object whose creation is not anchored, which is then never publ
     const grant = usable(await client.findGrants(request))!;
     const post = await client.publish(grant, { kind: 'post', text: 'A post to respond to.' });
     await anchor();
-    const about = { target: post, targetVersion: (await client.publication(post, grant.did)).versions[0].opid };
+    const about = { target: post, targetVersion: (await client.publication(post)).versions[0].opid };
 
     // Each is created and withdrawn while both wait in the queue, and the two are anchored together.
     const responses = [
@@ -234,7 +234,7 @@ it('withdraws an object whose creation is not anchored, which is then never publ
     ];
 
     for (const did of responses) {
-        expect((await client.publication(did, grant.did)).state).toBe('pending');
+        expect((await client.publication(did)).state).toBe('pending');
         await client.withdraw(did, grant);
     }
     expect((await gatekeeper.getQueue(REGISTRY)).length).toBe(2 * responses.length);
@@ -245,7 +245,7 @@ it('withdraws an object whose creation is not anchored, which is then never publ
     for (const did of responses) {
         // The node took the deletion of a DID whose creation it had not anchored.
         expect((await gatekeeper.resolveDID(did)).didDocumentMetadata).toMatchObject({ deactivated: true });
-        expect((await client.publication(did, grant.did)).state).toBe('withdrawn');
+        expect((await client.publication(did)).state).toBe('withdrawn');
         expect(await indexer.publication(did)).toMatchObject({ state: 'withdrawn' });
     }
     expect((await indexer.timeline([userDid])).publications.map(each => each.did)).toStrictEqual([post]);
@@ -272,7 +272,7 @@ it('publishes nothing that counts once the user has revoked the grant', async ()
 
     expect(await indexer.publication(before)).toMatchObject({ state: 'published' });
     expect(await indexer.publication(after)).toBeUndefined();
-    expect((await client.publication(after, grantDid)).state).toBe('none');
+    expect((await client.publication(after)).state).toBe('none');
 }, 120_000);
 
 it('finds each grant made from a request, and takes none as its own when there are two', async () => {
@@ -305,7 +305,7 @@ it('refuses to publish what is not a valid object, and what the grant does not a
 
     const post = await client.publish(grant, { kind: 'post', text: 'Allowed.' });
     await anchor();
-    const targetVersion = (await client.publication(post, grant.did)).versions[0].opid;
+    const targetVersion = (await client.publication(post)).versions[0].opid;
 
     // Outside the grant's scope: refused before anything is created.
     expect(grant.actions).toStrictEqual(['memeplex:post']);
@@ -458,7 +458,7 @@ it('refuses an edit that would change what an object is', async () => {
     const post = await client.publish(grant, { kind: 'post', text: 'First.' });
     const other = await client.publish(grant, { kind: 'post', text: 'Second.' });
     await anchor();
-    const targetVersion = (await client.publication(post, grant.did)).versions[0].opid;
+    const targetVersion = (await client.publication(post)).versions[0].opid;
     const reply = await client.publish(grant, { kind: 'reply', target: post, targetVersion, text: 'A reply.' });
     await anchor();
 
@@ -506,6 +506,20 @@ it('publishes, edits and withdraws under the author\'s own key, with no grant', 
     expect(await indexer.publication(rating)).toMatchObject({ state: 'withdrawn' });
 }, 120_000);
 
+it('does not change an object that has a version the verifier does not attribute', async () => {
+    const own = new MemeplexClient({ keymaster: wallet, gatekeeper, identity: 'alice' });
+    const post = await own.publishOwn(REGISTRY, { kind: 'post', text: 'My own.' });
+    await anchor();
+    // An update that changes the object's kind ends attribution for every later version.
+    await wallet.mergeData(post, { memeplex: { v: 1, kind: 'post', author: userDid, title: 'Now an article', text: 'My own.', target: post } });
+    await anchor();
+
+    expect((await own.publication(post)).versions.map(each => each.outcome)).toStrictEqual(['attributed', 'unattributed']);
+    await expect(own.editOwn(post, { kind: 'post', text: 'Edited.' })).rejects.toThrow('has a version that is not attributed');
+    await expect(own.withdrawOwn(post)).rejects.toThrow('has a version that is not attributed');
+    await expect(own.handOver(post)).rejects.toThrow(/has a version that is not attributed|already/);
+}, 120_000);
+
 it('does not change under its own key an object published under a grant, nor one published under another key', async () => {
     const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
     await grantFrom(link);
@@ -516,19 +530,19 @@ it('does not change under its own key an object published under a grant, nor one
     const mine = await own.publishOwn(REGISTRY, { kind: 'post', text: 'My own.' });
     await anchor();
 
-    await expect(own.editOwn(granted, { kind: 'post', text: 'Taken over.' })).rejects.toThrow('was not published under this identity\'s own key');
-    await expect(own.withdrawOwn(granted)).rejects.toThrow('was not published under this identity\'s own key');
+    await expect(own.editOwn(granted, { kind: 'post', text: 'Taken over.' })).rejects.toThrow('is not held under this identity\'s own key');
+    await expect(own.withdrawOwn(granted)).rejects.toThrow('is not held under this identity\'s own key');
     // The client cannot change what the author published under their own key.
     await expect(client.edit(mine, grant, { kind: 'post', text: 'Taken over.' })).rejects.toThrow('cannot change an object\'s grant');
-    await expect(client.withdraw(mine, grant)).rejects.toThrow('was not published under this grant');
-    await expect(client.withdrawOwn(mine)).rejects.toThrow('was not published under this identity\'s own key');
+    await expect(client.withdraw(mine, grant)).rejects.toThrow('is not held under this grant');
+    await expect(client.withdrawOwn(mine)).rejects.toThrow('is not held under this identity\'s own key');
     // An object that names the author but was created under another key and
-    // transferred to the author is not the author's own.
+    // transferred to the author is never attributed, so it is not one to change.
     const forged = await clientKeymaster.createAsset({ memeplex: { v: 1, kind: 'post', author: userDid, text: 'Not hers.' } }, { registry: REGISTRY });
     await clientKeymaster.transferAsset(forged, userDid);
     await anchor();
-    await expect(own.editOwn(forged, { kind: 'post', text: 'Adopted.' })).rejects.toThrow('was not published under this identity\'s own key');
-    await expect(own.withdrawOwn(forged)).rejects.toThrow('was not published under this identity\'s own key');
+    await expect(own.editOwn(forged, { kind: 'post', text: 'Adopted.' })).rejects.toThrow('is not a published object');
+    await expect(own.withdrawOwn(forged)).rejects.toThrow('is not a published object');
 
     expect(await indexer.publication(granted)).toMatchObject({ state: 'published', current: 0 });
     expect(await indexer.publication(mine)).toMatchObject({ state: 'published', current: 0 });
@@ -578,3 +592,106 @@ it('lets a scope that lists no actions or lists the feed action allow a feed, an
     expect(allows({ actions: ['memeplex:feed'] }, 'post')).toBe(false);
     expect(allows({ actions: ['memeplex:post', 'memeplex:reply', 'memeplex:rate', 'memeplex:tag'] }, 'feed')).toBe(false);
 });
+
+it('hands an object to its author, whose own key then edits and withdraws it, even after the grant was revoked', async () => {
+    const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
+    const grantDid = await grantFrom(link);
+    await anchor();
+    const grant = usable(await client.findGrants(request))!;
+    const post = await client.publish(grant, { kind: 'post', text: 'Through a client.' });
+    const kept = await client.publish(grant, { kind: 'post', text: 'Kept by the client.' });
+    await anchor();
+    const own = new MemeplexClient({ keymaster: wallet, gatekeeper, identity: 'alice' });
+
+    await expect(own.editOwn(post, { kind: 'post', text: 'Not yet hers.' })).rejects.toThrow('is not held under this identity\'s own key');
+    await expect(own.handOver(post)).rejects.toThrow('is not held by this client');
+
+    expect(await wallet.revokeDID(grantDid)).toBe(true);
+    await anchor();
+    await client.handOver(post);
+    await anchor();
+
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 1, memeplex: { author: userDid, text: 'Through a client.' } });
+    expect((await indexer.publication(post))!.memeplex).not.toHaveProperty('grant');
+    expect(await client.grantOf(post)).toBeUndefined();
+    await expect(client.edit(post, grant, { kind: 'post', text: 'Not the client\'s.' })).rejects.toThrow('cannot change an object\'s grant');
+    await expect(client.withdraw(post, grant)).rejects.toThrow('is not held under this grant');
+    // A revoked grant is not one to hand an object to.
+    await expect(client.handOver(kept, grantDid)).rejects.toThrow('is not a grant in force');
+
+    await own.editOwn(post, { kind: 'post', text: 'Edited by its author.' });
+    await anchor();
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 2, memeplex: { text: 'Edited by its author.' } });
+    expect((await indexer.timeline([userDid])).publications.map(each => each.did)).toContain(post);
+
+    await own.withdrawOwn(post);
+    await anchor();
+    expect(await indexer.publication(post)).toMatchObject({ state: 'withdrawn' });
+}, 120_000);
+
+it('hands an object to another client of the author\'s, and from the author\'s own key to a client', async () => {
+    const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
+    await grantFrom(link);
+    const { keymaster: otherKeymaster } = await keymasterFor('reader');
+    const other = new MemeplexClient({ keymaster: otherKeymaster, gatekeeper, identity: 'reader' });
+    const { did: otherRequest, link: otherLink } = await other.requestGrant({ name: 'Reader', registries: [REGISTRY] });
+    const otherGrant = await grantFrom(otherLink);
+    const { keymaster: mallory } = await keymasterFor('mallory');
+    const forged = await grantFrom(otherLink, mallory);
+    await anchor();
+    const grant = usable(await client.findGrants(request))!;
+    const theirs = usable(await other.findGrants(otherRequest).then(found => found.filter(each => each.did === otherGrant)))!;
+    const post = await client.publish(grant, { kind: 'post', text: 'Through one client.' });
+    await anchor();
+
+    await expect(client.handOver(post, forged)).rejects.toThrow('is not a grant from the object\'s author');
+    await expect(client.handOver(post, grant.did)).rejects.toThrow('already');
+    const waiting = await grantFrom(otherLink);
+    await expect(client.handOver(post, waiting)).rejects.toThrow('is not a grant in force');
+    await anchor();
+
+    await client.handOver(post, otherGrant);
+    await anchor();
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 1, memeplex: { grant: otherGrant } });
+    expect(await other.grantOf(post)).toBe(otherGrant);
+    await expect(client.edit(post, grant, { kind: 'post', text: 'Not the first client\'s.' })).rejects.toThrow('cannot change an object\'s grant');
+
+    await other.edit(post, theirs, { kind: 'post', text: 'Edited by another client.' });
+    await anchor();
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 2, memeplex: { grant: otherGrant, text: 'Edited by another client.' } });
+
+    // The author hands what they publish under their own key to a client.
+    const own = new MemeplexClient({ keymaster: wallet, gatekeeper, identity: 'alice' });
+    const mine = await own.publishOwn(REGISTRY, { kind: 'post', text: 'My own.' });
+    await anchor();
+    await own.handOver(mine, grant.did);
+    await anchor();
+    await client.edit(mine, grant, { kind: 'post', text: 'My own, edited by a client.' });
+    await anchor();
+    expect(await indexer.publication(mine)).toMatchObject({ state: 'published', current: 2, memeplex: { grant: grant.did, text: 'My own, edited by a client.' } });
+    await expect(own.editOwn(mine, { kind: 'post', text: 'Not held.' })).rejects.toThrow('is not held under this identity\'s own key');
+}, 120_000);
+
+it('moves an object to another grant to the same client once the first has ended, and edits it under that grant', async () => {
+    const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
+    const first = await grantFrom(link);
+    await anchor();
+    const grant = usable(await client.findGrants(request))!;
+    const post = await client.publish(grant, { kind: 'post', text: 'Under the first grant.' });
+    await anchor();
+
+    expect(await wallet.revokeDID(first)).toBe(true);
+    const second = await grantFrom(link);
+    await anchor();
+    const renewed = usable(await client.findGrants(request))!;
+    expect(renewed.did).toBe(second);
+
+    await expect(client.edit(post, renewed, { kind: 'post', text: 'Not yet.' })).rejects.toThrow('cannot change an object\'s grant');
+    await client.handOver(post, second);
+    await anchor();
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 1, memeplex: { grant: second } });
+
+    await client.edit(post, renewed, { kind: 'post', text: 'Under the second grant.' });
+    await anchor();
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 2, memeplex: { grant: second, text: 'Under the second grant.' } });
+}, 120_000);

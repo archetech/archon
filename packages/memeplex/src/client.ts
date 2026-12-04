@@ -1,4 +1,4 @@
-import { attribute } from './attribution.js';
+import { attribute, namedGrants } from './attribution.js';
 import type { Publication } from './attribution.js';
 import type { Label } from './index-core.js';
 import { PERMITTED_REGISTRIES, actionFor, readGrant } from './grant.js';
@@ -11,7 +11,8 @@ import { validateObject } from './validate.js';
 // Gatekeeper it reads from: ask a user for a grant, find the grant, and publish
 // under it. docs/plans/memeplex-reference-1436.md, "Grant request flow". A client
 // whose identity is the author publishes under its own key instead, with no
-// grant (`publishOwn`, `editOwn`, `withdrawOwn`).
+// grant (`publishOwn`, `editOwn`, `withdrawOwn`). Either can hand an object it
+// holds to the author or to another client of the author's (`handOver`).
 //
 // Nothing here reaches a network itself. The Keymaster and Gatekeeper are handed
 // in, so the same code serves a client that holds them in-process and one that
@@ -21,6 +22,7 @@ export interface ClientKeymaster {
     resolveDID(id: string): Promise<{ didDocument?: { id?: string } }>;
     createAsset(data: unknown, options?: { registry?: string; controller?: string; validUntil?: string }): Promise<string>;
     mergeData(did: string, data: Record<string, unknown>): Promise<boolean>;
+    updateDID(did: string, doc: { didDocument?: Record<string, unknown>; didDocumentData?: unknown }): Promise<boolean>;
     revokeDID(did: string): Promise<boolean>;
 }
 
@@ -205,12 +207,14 @@ export class MemeplexClient {
             return memeplex;
         }
 
-        const created = await this.created(did);
+        const held = await this.holding(did);
 
-        for (const field of ['author', 'kind', 'grant', 'target']) {
-            if (created[field] !== memeplex[field]) {
-                throw new MemeplexClientError('invalid', `an edit cannot change an object's ${field}`);
-            }
+        fixed(held.created, memeplex);
+        if (held.grant !== memeplex.grant) {
+            throw new MemeplexClientError('invalid', 'an edit cannot change an object\'s grant');
+        }
+        if (held.controller !== await this.did()) {
+            throw new MemeplexClientError('invalid', `${did} is not held by this client`);
         }
 
         return memeplex;
@@ -228,9 +232,9 @@ export class MemeplexClient {
     }
 
     // Replaces a published object with another version of it. An object's
-    // author, kind, grant and target are fixed at its creation: a version that
-    // changes one is not attributed, and neither is anything after it, so such
-    // an edit is refused.
+    // author, kind and target are fixed at its creation, and an edit keeps the
+    // grant the object is held under: a version that changes one is not
+    // attributed, and neither is anything after it, so such an edit is refused.
     async edit(did: string, grant: UsableGrant, object: ObjectFields): Promise<void> {
         const memeplex = await this.check(grant, object, did);
 
@@ -239,13 +243,13 @@ export class MemeplexClient {
         }
     }
 
-    // Withdraws an object published under the grant. A deletion under another
-    // grant is not attributed, and would leave the publication standing.
+    // Withdraws an object this client holds under the grant. A deletion under
+    // another grant is not attributed, and would leave the publication standing.
     async withdraw(did: string, grant: UsableGrant): Promise<void> {
-        const created = await this.created(did);
+        const held = await this.holding(did);
 
-        if (created.author !== grant.user || created.grant !== grant.did) {
-            throw new MemeplexClientError('invalid', `${did} was not published under this grant`);
+        if (held.created.author !== grant.user || held.grant !== grant.did || held.controller !== await this.did()) {
+            throw new MemeplexClientError('invalid', `${did} is not held under this grant`);
         }
         if (!await this.keymaster.revokeDID(did)) {
             throw new MemeplexClientError('refused', 'the node did not accept the withdrawal');
@@ -266,52 +270,95 @@ export class MemeplexClient {
         return this.keymaster.createAsset({ memeplex }, { registry, controller: this.identity });
     }
 
-    // Replaces an object published under the client's own key with another
-    // version of it. Its kind and target are fixed at its creation, as under a
-    // grant.
+    // Replaces an object held under the client's own key with another version
+    // of it. Its kind and target are fixed at its creation, as under a grant.
     async editOwn(did: string, object: ObjectFields): Promise<void> {
         const author = await this.did();
-        const created = await this.ownCreated(did, author);
+        const held = await this.ownHeld(did, author);
         const memeplex = this.ownStated(author, object);
 
-        for (const field of ['author', 'kind', 'grant', 'target']) {
-            if (created[field] !== memeplex[field]) {
-                throw new MemeplexClientError('invalid', `an edit cannot change an object's ${field}`);
-            }
-        }
+        fixed(held.created, memeplex);
         if (!await this.keymaster.mergeData(did, { memeplex })) {
             throw new MemeplexClientError('refused', 'the node did not accept the edit');
         }
     }
 
-    // Withdraws an object published under the client's own key.
+    // Withdraws an object held under the client's own key.
     async withdrawOwn(did: string): Promise<void> {
-        await this.ownCreated(did, await this.did());
+        await this.ownHeld(did, await this.did());
 
         if (!await this.keymaster.revokeDID(did)) {
             throw new MemeplexClientError('refused', 'the node did not accept the withdrawal');
         }
     }
 
-    // An object as it was created, if it was published under the key of
-    // `author`: it names that author and no grant. One published under a grant
-    // can be changed only by the grant's client, and one published under
-    // another key only by that key.
-    private async ownCreated(did: string, author: string): Promise<Record<string, unknown>> {
-        const [versions] = await this.gatekeeper.resolveVersions([did]);
-        const creation = versions?.[0];
-        const created = (creation?.didDocumentData as { memeplex?: Record<string, unknown> } | undefined)?.memeplex;
+    // An object, if it is held now under the key of `author`: it names that
+    // author, its latest version names no grant, and `author` controls it.
+    // One held under a grant can be changed only by the grant's client, and
+    // one held under another key only by that key.
+    private async ownHeld(did: string, author: string): Promise<Holding> {
+        const held = await this.holding(did);
 
-        if (!created || typeof created !== 'object') {
-            throw new MemeplexClientError('invalid', `${did} is not a published object`);
-        }
-        // The creation's controller is who published it. An object that names
-        // this author but was created under another key is never attributed.
-        if (created.author !== author || created.grant !== undefined || creation?.didDocument?.controller !== author) {
-            throw new MemeplexClientError('invalid', `${did} was not published under this identity's own key`);
+        if (held.created.author !== author || held.grant !== undefined || held.controller !== author) {
+            throw new MemeplexClientError('invalid', `${did} is not held under this identity's own key`);
         }
 
-        return created;
+        return held;
+    }
+
+    // Hands an object this client holds to its author, with no `grant`, or to
+    // the client of `grant`, a grant in force from the object's author on the
+    // object's registry, which may be another grant to this client. It is one
+    // update that changes the object's controller or its grant or both, and
+    // nothing else; the verifier attributes it when
+    // the version before it is attributed. From then on the object is the new
+    // holder's to edit and withdraw, as if it had published it.
+    //
+    // A client whose identity is the author hands an object it publishes under
+    // its own key to a client the same way, naming that client's grant.
+    async handOver(did: string, grant?: string): Promise<void> {
+        const me = await this.did();
+        const held = await this.holding(did);
+        const author = held.author;
+        let controller = author;
+
+        if (held.controller !== me) {
+            throw new MemeplexClientError('invalid', `${did} is not held by this client`);
+        }
+        if (grant !== undefined) {
+            const [versions = []] = await this.gatekeeper.resolveVersions([grant]);
+            const read = readGrant(versions);
+
+            // A grant must be anchored before the handover is, and in force
+            // when the handover is anchored.
+            if (liveGrants([{ did: grant, grant: read }]).length === 0 || read.status !== 'valid') {
+                throw new MemeplexClientError('invalid', `${grant} is not a grant in force`);
+            }
+            if (read.user !== author) {
+                throw new MemeplexClientError('invalid', `${grant} is not a grant from the object's author`);
+            }
+            if (read.registry !== held.registry) {
+                throw new MemeplexClientError('invalid', `${grant} is not on the object's registry`);
+            }
+
+            controller = read.client;
+        }
+        // A handover changes the holder: the controller, the grant or both.
+        if (controller === me && grant === held.grant) {
+            throw new MemeplexClientError('invalid', `${did} is held by ${controller} under ${grant ?? 'no grant'} already`);
+        }
+
+        const { grant: before, ...rest } = held.latest;
+        void before;
+        const memeplex = grant === undefined ? rest : { ...rest, grant };
+        const data = held.version.didDocumentData as Record<string, unknown>;
+
+        if (!await this.keymaster.updateDID(did, {
+            didDocument: { ...held.version.didDocument, controller },
+            didDocumentData: { ...data, memeplex },
+        })) {
+            throw new MemeplexClientError('refused', 'the node did not accept the handover');
+        }
     }
 
     private ownStated(author: string, object: ObjectFields): Record<string, unknown> {
@@ -327,33 +374,55 @@ export class MemeplexClient {
         return memeplex;
     }
 
-    // The grant an object was published under, or nothing for one its author
-    // published under their own key.
+    // The grant an object is held under now, or nothing for one held under its
+    // author's own key.
     async grantOf(did: string): Promise<string | undefined> {
-        const { grant } = await this.created(did);
-
-        return typeof grant === 'string' ? grant : undefined;
+        return (await this.holding(did)).grant;
     }
 
-    // An object as it was created.
-    private async created(did: string): Promise<Record<string, unknown>> {
-        const [versions] = await this.gatekeeper.resolveVersions([did]);
-        const created = (versions?.[0]?.didDocumentData as { memeplex?: Record<string, unknown> } | undefined)?.memeplex;
+    // An object as it was created and as its latest version holds it. Its
+    // latest version says who can change it now: only an asset's controller
+    // can. One the verifier will never attribute is not an object to change.
+    private async holding(did: string): Promise<Holding> {
+        const { versions, publication } = await this.evidence(did);
+        const version = versions.at(-1);
+        const held = holderOf(versions);
+        const latest = memeplexOf(version);
 
-        if (!created || typeof created !== 'object') {
+        if (!held || !isRecord(latest) || version?.didDocumentMetadata?.deactivated || publication.state === 'none') {
             throw new MemeplexClientError('invalid', `${did} is not a published object`);
         }
+        // A version after one that is not attributed is never attributed, so
+        // a change to such an object would be accepted by the node and count
+        // for nothing.
+        if (publication.versions.some(each => each.outcome === 'unattributed' || each.outcome === 'unsupported')) {
+            throw new MemeplexClientError('invalid', `${did} has a version that is not attributed, so no later version of it would be`);
+        }
 
-        return created;
+        return { ...held, created: memeplexOf(versions[0]) as Record<string, unknown>, latest, version: version! };
     }
 
-    // What an object is, as the verifier reads it from the Gatekeeper's evidence.
-    // `grant` is the grant the object names; an object published under its
-    // author's own key names none.
-    async publication(object: string, grant?: string): Promise<Publication> {
-        const [objectVersions, grantVersions = []] = await this.gatekeeper.resolveVersions(grant === undefined ? [object] : [object, grant]);
+    // The versions of a DID, oldest first, as the Gatekeeper resolves them.
+    async versions(did: string): Promise<ResolvedVersion[]> {
+        const [versions = []] = await this.gatekeeper.resolveVersions([did]);
 
-        return attribute(objectVersions, grantVersions);
+        return versions;
+    }
+
+    // The versions of an object and the publication the verifier reads from
+    // them and from the versions of every grant they name.
+    private async evidence(did: string): Promise<{ versions: ResolvedVersion[]; publication: Publication }> {
+        const versions = await this.versions(did);
+        const named = namedGrants(versions);
+        const grants = named.length > 0 ? await this.gatekeeper.resolveVersions(named) : [];
+
+        return { versions, publication: attribute(versions, grants) };
+    }
+
+    // What an object is, as the verifier reads it from the Gatekeeper's
+    // evidence: the versions of the object and of each grant they name.
+    async publication(object: string): Promise<Publication> {
+        return (await this.evidence(object)).publication;
     }
 
     private stated(grant: UsableGrant, object: ObjectFields): Record<string, unknown> {
@@ -365,6 +434,61 @@ export class MemeplexClient {
         }
 
         return memeplex;
+    }
+}
+
+// Who holds an object: its author, as its creation names them, and the
+// controller and grant (none under the author's own key) of its last version
+// that is not a deletion, which is who can change it or withdrew it; with the
+// registry it was created on.
+export interface Holder {
+    author: string;
+    controller?: string;
+    grant?: string;
+    registry?: string;
+}
+
+// An object as it was created and as its latest version holds it.
+interface Holding extends Holder {
+    created: Record<string, unknown>;
+    latest: Record<string, unknown>;
+    version: ResolvedVersion;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const memeplexOf = (version?: ResolvedVersion): unknown => (version?.didDocumentData as { memeplex?: unknown } | undefined)?.memeplex;
+
+// Who holds the object whose versions these are, or nothing when they hold no
+// object. A deletion clears a DID's document, so the holder is read from the
+// last version before it.
+export function holderOf(versions: ResolvedVersion[]): Holder | undefined {
+    const created = memeplexOf(versions[0]);
+    const version = [...versions].reverse().find(each => !each.didDocumentMetadata?.deactivated);
+    const held = memeplexOf(version);
+
+    if (!isRecord(created) || typeof created.author !== 'string' || !isRecord(held)) {
+        return undefined;
+    }
+
+    const controller = version?.didDocument?.controller;
+    const registry = versions[0].didDocumentRegistration?.registry;
+
+    return {
+        author: created.author,
+        ...(typeof controller === 'string' ? { controller } : {}),
+        ...(typeof held.grant === 'string' ? { grant: held.grant } : {}),
+        ...(typeof registry === 'string' ? { registry } : {}),
+    };
+}
+
+// Refuses an edit that changes what is fixed at an object's creation.
+function fixed(created: Record<string, unknown>, memeplex: Record<string, unknown>): void {
+    for (const field of ['author', 'kind', 'target']) {
+        if (created[field] !== memeplex[field]) {
+            throw new MemeplexClientError('invalid', `an edit cannot change an object's ${field}`);
+        }
     }
 }
 
@@ -418,8 +542,8 @@ export interface ReadLists {
 
 // One tag on an object, as the indexer's `/tags` view lists it: who applied it,
 // and each object that applies it with the version of the target it was put on
-// and the grant it was published under, which a tag its author published under
-// their own key does not have.
+// and the grant it is held under at the version shown, which a tag its author
+// holds under their own key does not have.
 export interface AppliedTag {
     tag: string;
     authors: string[];

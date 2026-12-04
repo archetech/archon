@@ -269,7 +269,8 @@ const tags: Read = (index, params, did) => {
     // Each object that applies a tag, for whoever made one to withdraw,
     // gathered by its tag in one pass.
     const hides = params.hides ?? NONE;
-    // `grant` is absent from an object its author published under their own key.
+    // `grant` is the grant the object is held under at the version shown, which a
+    // handover can change, and is absent from one its author holds under their own key.
     const applied = new Map<string, { did?: string; author: string; grant?: string; version: string }[]>();
 
     for (const each of index.applied(did, hides)) {

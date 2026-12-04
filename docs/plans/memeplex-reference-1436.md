@@ -23,7 +23,7 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `v` | integer, `1` | all; required |
 | `kind` | string | all; required |
 | `author` | DID | all; required |
-| `grant` | DID | all; absent when the author publishes the object under their own key |
+| `grant` | DID | all; absent when the author holds the object under their own key |
 | `text` | string, at most 10,000 code points | post, reply |
 | `content` | `{ cid, type, bytes }` | post, paper, reply; feed, required |
 | `target`, `targetVersion` | DID, `versionId` | post, optional; reply, rating, tag, required |
@@ -41,13 +41,14 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `tag` | string, 1–64 code points (see Tags and reactions) | tag; required |
 | `image` | version-pinned DID URL of an image asset (see Custom emoji) | tag |
 
-- **Grant.** `grant` names the grant a client published the object under. An
-  object with no `grant` is one its author publishes under their own key: it is
-  attributed only when its controller is its `author` at creation and at every
-  later version, and it is created on a permitted registry without `validUntil`
-  and anchored there, as an object under a grant is on its grant's registry. It has
-  no scope, expiry or revocation. An edit cannot add or remove `grant`, so an object
-  never moves between the two ways (see
+- **Grant.** `grant` names the grant the object is held under at that version: the
+  one its client published it under, or the one a
+  [handover](memeplex-1436.md#handing-an-object-over) gave it to. An object with no
+  `grant` is held by its author under their own key: such a version is attributed
+  only when its controller is its `author`, and the object is created on a permitted
+  registry without `validUntil` and anchored there, as an object under a grant is on
+  its grant's registry. It has no scope, expiry or revocation. An edit cannot add,
+  remove or change `grant`; only a handover does, alone or with the controller (see
   [Publishing under the author's own key](memeplex-1436.md#publishing-under-the-authors-own-key)).
 - **Body.** `text` and `content` are mutually exclusive. A reply has one of them; a
   paper has `content`; a post has `text` or `content`, or neither when it has a
@@ -549,6 +550,21 @@ herself, and it is created on a permitted registry
                 "text": "Posted from my own wallet, with no client in between." } }
 ```
 
+**a handover**: the post above, published by Alice's Memepool client, handed to
+Alice. It is one update, signed by the client, that sets the asset's controller to
+`did:cid:…alice` and its data to this, which is the post without its `grant`:
+
+```jsonc
+{ "memeplex": { "v": 1, "kind": "post", "author": "did:cid:…alice",
+                "text": "Every post on Memepool is a DID. So is this photo.\n\n![A canvas tent full of people facing a projector screen](did:cid:…photo?versionId=bafyreiimg…)",
+                "tags": ["archon", "memeplex"] } }
+```
+
+Handed instead to another client of Alice's, the update sets the controller to that
+client's DID and `grant` to Alice's grant to it, such as `"grant": "did:cid:…alice-own-client"`.
+When Alice's grant to Memepool ends and she grants Memepool again, the client moves
+the post to the new grant with an update that changes `grant` alone.
+
 ### Articles
 
 A post with a `title` is an article: clients give it a long-form layout, with the
@@ -812,6 +828,7 @@ Gatekeeper API. The Memeplex verifier and client are still to be implemented.
 |---|---|
 | Create a grant or publication | `createAsset(data, { registry, controller })`; create on the grant's chain registry. An author publishing under their own key creates the object as its controller, on a permitted registry. |
 | Edit | `updateDID` / `mergeData`; each operation produces another version. |
+| Hand over | `updateDID` with `didDocument`, naming the new controller, and `didDocumentData`, with `grant` changed to match, in one operation signed by the current controller; to another grant to the same client, `mergeData` changing `grant` alone. |
 | Withdraw or revoke | `revokeDID`; Memeplex interprets the deletion through its attribution rule. |
 | Read history | `POST /api/v1/dids/versions` for every version of a DID as resolved; `resolveDID` with `versionId` for one. Earlier versions remain resolvable while accepted. |
 | Store content | IPFS through the Gatekeeper data API; `createFile` stores `{ cid, filename, type, bytes }`. |
@@ -821,8 +838,9 @@ Gatekeeper API. The Memeplex verifier and client are still to be implemented.
 | Query current data | `POST /api/v1/query`; a discovery shortcut, not a complete publication index. |
 
 Archon also supports `transferAsset` and `changeRegistry`. Using either on a
-publication ends attribution for that version and its successors. They are not
-Memeplex migration mechanisms. Attribution never uses `versionTime` as a grant
+publication ends attribution for that version and its successors: `transferAsset`
+changes the controller and leaves `grant` as it was, so it is not a handover. They
+are not Memeplex migration mechanisms. Attribution never uses `versionTime` as a grant
 cutoff, even though Archon supports historical resolution by time.
 
 ## Grant request flow
@@ -1034,11 +1052,19 @@ there is. Such an object has nothing in place of a grant's scope, expiry or
 revocation: those limit what a client can do in the author's name, and here no one
 else signs. It keeps to one permitted registry, as an object under a grant keeps
 to its grant's, so that its versions are anchored on one chain, and it carries no
-`validUntil`, which would let nodes delete its history. An object cannot move between the two ways of publishing: a grant's
-client controls the objects it publishes, and an author who could take one over,
-or hand one of their own to a client, would change who answers for its history.
-A grant that names its own creator as its client stays void, because publishing
-under one's own key needs no grant.
+`validUntil`, which would let nodes delete its history. A grant that names its own
+creator as its client stays void, because publishing under one's own key needs no
+grant.
+
+An object can be handed from its holder to the author, to another client of the
+author's, or to another grant to the same client, because otherwise the end of a
+grant, or a client that shuts down, would leave the object with no one who can edit
+or withdraw it. Only the holder can sign
+a handover, so an author cannot take an object from a client, and the destination is
+the author or a client the author has granted, so a handover attributes nothing to
+the author that they did not authorize. It needs no authority from the outgoing
+holder's grant, for the same reason: it changes who can edit the object from then on,
+not what the object says.
 
 V1 uses public grant assets because third parties can read the user's signed
 scope directly. Archon credentials are encrypted to their subjects and would

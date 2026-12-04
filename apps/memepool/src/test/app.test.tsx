@@ -5255,6 +5255,35 @@ describe('previewing what is written', () => {
         await user.click(within(editor).getByRole('tab', { name: 'Preview' }));
         expect(within(screen.getByRole('tabpanel', { name: 'Edit preview' })).getByText('more').tagName).toBe('EM');
     });
+
+    // Whether the service can change a post is read from the grant its current
+    // version names, which a handover changes.
+    it.each([
+        ['offers Edit on a post handed to the service from another client', 'did:cid:grant', true],
+        ['offers no Edit on a post the service handed to another client', 'did:cid:elsewhere', false],
+    ])('%s', async (_name, held, offered) => {
+        const handed = under(post('did:cid:1', ALICE, 'A post.', {
+            current: 1,
+            versions: [
+                { opid: 'op-did:cid:1', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'op-handover', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-21T12:10:00Z' } },
+            ],
+        }), held);
+        const { api } = services({ me: granted, timeline: [handed] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByLabelText('Reply');
+        if (offered) {
+            expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
+        }
+        else {
+            // Given the time Edit takes to be offered where it is.
+            await new Promise(resolve => setTimeout(resolve, 200));
+            expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+        }
+    });
 });
 
 describe('an article', () => {

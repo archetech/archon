@@ -64,14 +64,14 @@ Neither reads an operation or checks a signature. What each version of a DID is,
 ```js
 import { attribute } from '@didcid/memeplex';
 
-const publication = attribute(objectVersions, grantVersions);
+const publication = attribute(objectVersions, [grantVersions]);
 
 publication.state;       // 'published', 'withdrawn', 'pending', 'none' or 'unsupported'
 publication.memeplex;    // the object to show, when there is one
 publication.versions;    // each version's outcome, and why one is not attributed
 ```
 
-`attribute` takes the versions of the object's DID and the versions of the DID of the grant its creation names. An object that names no grant is one its author publishes under their own key; pass no grant versions for it (`attribute(objectVersions, [])`). It is attributed while its controller is its `author` and its versions are anchored on the permitted registry it was created on, and it has no scope, expiry or revocation. It attributes the longest prefix of versions that pass every check of the plan's rule for publication, and the publication is the last version of that prefix:
+`attribute` takes the versions of the object's DID and the versions of each grant its versions name, which `namedGrants(objectVersions)` lists. An object that names no grant is one its author publishes under their own key; pass no grant versions for it (`attribute(objectVersions, [])`). It is attributed while its controller is its `author` and its versions are anchored on the permitted registry it was created on, and it has no scope, expiry or revocation. A version that changes the holder, that is the controller, `grant` or both, and nothing else is a handover: it gives the object to the author, with no grant, or to the client of a grant from the author that is in force there, which can be another grant to the same client, and the versions after it are held to that holder (see the plan's [Handing an object over](../../docs/plans/memeplex-1436.md#handing-an-object-over)). It attributes the longest prefix of versions that pass every check of the plan's rule for publication, and the publication is the last version of that prefix:
 
 | State | Meaning |
 |---|---|
@@ -130,7 +130,7 @@ index.applied(target);              // the tag objects themselves, which their a
 index.coauthors(paper);
 ```
 
-`MemeplexIndex` holds the versions of each object and grant it is handed, and derives every answer from those. It fetches nothing: whoever runs it asks a Gatekeeper which DIDs changed and hands over the versions of each. An object is attributed again when its grant's history arrives or changes.
+`MemeplexIndex` holds the versions of each object and grant it is handed, and derives every answer from those. It fetches nothing: whoever runs it asks a Gatekeeper which DIDs changed and hands over the versions of each. An object is attributed again when the history of any grant its versions name arrives or changes.
 
 Because every view is a function of the versions held, an index filled in any order, or filled again from nothing, answers the same as one kept up to date. `snapshot()` returns every publication by DID, for comparing two indexes.
 
@@ -154,7 +154,9 @@ if (grant && allows(grant, 'post')) {
 
 `MemeplexClient` acts through a Keymaster that holds the client's identity and a Gatekeeper it reads from, both handed to it, so this entry adds no dependency. `requestGrant` creates the request, on `hyperswarm` and valid for an hour unless told otherwise. `findGrants` returns each grant that answers a request, as the verifier reads it; `grantsFrom(user)` returns a known user's grants, whatever request they answer. A client checks a kind against the grant's scope with `allows` before it creates anything: an object outside the scope is accepted by the node and never attributed.
 
-A client whose identity is the author publishes with no grant: `publishOwn(registry, object)` creates the object on a permitted registry with the client's identity as author and controller, and `editOwn(did, object)` and `withdrawOwn(did)` change only an object published that way under the same identity. `publication(did)` reads such an object with no grant.
+A client whose identity is the author publishes with no grant: `publishOwn(registry, object)` creates the object on a permitted registry with the client's identity as author and controller, and `editOwn(did, object)` and `withdrawOwn(did)` change only an object held that way under the same identity. `publication(did)` reads any object with the versions of every grant it names.
+
+What a client may change is decided by who holds an object now, read from its latest version: `edit` and `withdraw` change an object the client controls under the grant given, and `editOwn` and `withdrawOwn` one the identity controls with no grant. `handOver(did)` gives an object the client holds to its author, and `handOver(did, grant)` gives it to the client of `grant`, a grant in force from the same author on the object's registry, which can be another grant to the same client; either is one update that changes the controller, the grant or both. `holderOf(versions)` says who holds an object, from its versions.
 
 The client that publishes an object [pins the content](../../docs/plans/memeplex-reference-1436.md#content-availability) the object references. `publish` and `edit` take a reference as given and do not pin it.
 
