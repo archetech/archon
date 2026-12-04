@@ -533,6 +533,7 @@ class Memeplex:
             )
         if grant is not None:
             read = self._live(await self._grant_to_me(grant, me))
+            await self._supported(read["registry"])
             if not allows(read, fields["kind"]):
                 raise _invalid_parameter(f"grant: {read['did']} does not allow a {fields['kind']}")
             stated = await self._with_body(
@@ -545,6 +546,7 @@ class Memeplex:
                     f"options.registry: {registry} is not a registry an object may be published on"
                     f" ({', '.join(PERMITTED_REGISTRIES)})"
                 )
+            await self._supported(registry)
             stated = await self._with_body(
                 await self._with_target_version(fields), body, lambda checked: client.check_own(checked),
             )
@@ -553,6 +555,12 @@ class Memeplex:
         if not published:
             raise _keymaster_error("the node did not accept the object")
         return published
+
+    async def _supported(self, registry: str) -> None:
+        """Refuses a registry the node does not anchor on, before a body is
+        stored for an object the node would not accept."""
+        if registry not in await self.keymaster.list_registries():
+            raise _invalid_parameter(f"this node does not support {registry}")
 
     async def _held_grant(self, client: MemeplexClient, did: str, me: str) -> dict[str, Any] | None:
         """The grant an object is held under at its latest version, read only

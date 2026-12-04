@@ -151,6 +151,18 @@ def test_a_grant_request_is_refused_when_the_node_supports_none_of_the_permitted
 
 # Publishing ------------------------------------------------------------------------
 
+def test_refuses_to_publish_on_a_permitted_registry_the_node_does_not_support(bed):
+    grant = bed.grant_for(bed.agent)
+    bed.node.anchor()
+    bed.node.registries = ["local", "hyperswarm"]
+
+    with refuses(f"this node does not support {REGISTRY}$"):
+        run(bed.agent.memeplex_publish({"kind": "post"}, {"registry": REGISTRY, "body": "A body."}))
+    with refuses(f"this node does not support {REGISTRY}$"):
+        run(bed.agent.memeplex_publish({"kind": "post"}, {"grant": grant, "body": "A body."}))
+    assert run(bed.agent.list_assets()) == []
+
+
 
 def test_publishes_under_a_grant_to_the_current_identity_for_the_grants_user_once_the_grant_is_anchored(bed):
     grant = bed.grant_for(bed.agent)

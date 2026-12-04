@@ -233,6 +233,17 @@ describe('publishing', () => {
             .rejects.toThrow('object.target: the node resolves no version of did:cid:bagaaieranothing');
     });
 
+    it('refuses to publish on a permitted registry the node does not support, and stores no body', async () => {
+        const grant = await grantFor(agent);
+        await anchor();
+        const addText = jest.spyOn(gatekeeper, 'addText');
+        jest.spyOn(gatekeeper, 'listRegistries').mockResolvedValue(['local', 'hyperswarm']);
+
+        await expect(agent.memeplexPublish({ kind: 'post' }, { registry: REGISTRY, body: 'A body.' })).rejects.toThrow(`this node does not support ${REGISTRY}`);
+        await expect(agent.memeplexPublish({ kind: 'post' }, { grant, body: 'A body.' })).rejects.toThrow(`this node does not support ${REGISTRY}`);
+        expect(addText).not.toHaveBeenCalled();
+    }, 60_000);
+
     it('refuses to publish as an identity on the local registry, whose assets are created on local', async () => {
         const addText = jest.spyOn(gatekeeper, 'addText');
         const local = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: 'local' });

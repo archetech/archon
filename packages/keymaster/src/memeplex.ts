@@ -159,6 +159,14 @@ export class Memeplex {
         return grant;
     }
 
+    // Refuses a registry the node does not anchor on, before a body is stored
+    // for an object the node would not accept.
+    private async supported(registry: string): Promise<void> {
+        if (!(await this.keymaster.listRegistries()).includes(registry)) {
+            throw new InvalidParameterError(`this node does not support ${registry}`);
+        }
+    }
+
     // The fields with a response's `targetVersion`, when it names a `target`
     // and no version of it: the version `current` names when it has the same
     // target, and otherwise the target's latest version on the node.
@@ -267,6 +275,7 @@ export class Memeplex {
         if (grant !== undefined && grant !== null) {
             const read = this.live(await this.grantToMe(grant, me));
 
+            await this.supported(read.registry);
             if (!allows(read, fields.kind)) {
                 throw new InvalidParameterError(`grant: ${read.did} does not allow a ${fields.kind}`);
             }
@@ -279,6 +288,8 @@ export class Memeplex {
             if (!isPermitted(registry)) {
                 throw new InvalidParameterError(`options.registry: ${registry} is not a registry an object may be published on (${PERMITTED_REGISTRIES.join(', ')})`);
             }
+
+            await this.supported(registry as string);
 
             const stated = await this.withBody(await this.withTargetVersion(fields), body, checked => client.checkOwn(checked));
 
