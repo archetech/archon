@@ -1,4 +1,4 @@
-import { attribute } from './attribution.js';
+import { attribute, namedGrants } from './attribution.js';
 import { coauthors, currentRatings, ratingValue } from './views.js';
 import type { Publication } from './attribution.js';
 import type { ResolvedVersion } from './grant.js';
@@ -78,8 +78,8 @@ export class MemeplexIndex {
     private publications = new Map<string, Publication>();
     // Where each object is filed, kept apart from the publications handed out so
     // that nothing a caller does to one can leave the index filed wrongly.
-    private filed = new Map<string, { grant?: string; author?: string; target?: string; coauthors?: string[] }>();
-    // The objects naming each grant, each author and each target, and the
+    private filed = new Map<string, { grants?: string[]; author?: string; target?: string; coauthors?: string[] }>();
+    // The objects whose versions name each grant, each author and each target, and the
     // papers listing each coauthor.
     private byGrant = new Map<string, Set<string>>();
     private byAuthor = new Map<string, Set<string>>();
@@ -152,9 +152,12 @@ export class MemeplexIndex {
         const history = this.histories.get(did);
         const claimed = (history?.[0]?.didDocumentData as Record<string, any> | undefined)?.memeplex;
 
-        // The grant link follows what the creation claims, so that the object is
-        // attributed again when that grant's history arrives or changes.
-        this.unlink(this.byGrant, before?.grant, did);
+        // The grant links follow every grant the object's versions name, so that
+        // the object is attributed again when one of those histories arrives or
+        // changes.
+        for (const grant of before?.grants ?? []) {
+            this.unlink(this.byGrant, grant, did);
+        }
         this.unlink(this.byAuthor, before?.author, did);
         this.unlink(this.byTarget, before?.target, did);
         for (const coauthor of before?.coauthors ?? []) {
@@ -167,14 +170,21 @@ export class MemeplexIndex {
             return;
         }
 
-        const filed: { grant?: string; author?: string; target?: string; coauthors?: string[] } = {};
+        const filed: { grants?: string[]; author?: string; target?: string; coauthors?: string[] } = {};
+        const grants = namedGrants(history);
 
-        if (typeof claimed?.grant === 'string') {
-            filed.grant = claimed.grant;
-            this.link(this.byGrant, filed.grant, did);
+        if (grants.length > 0) {
+            filed.grants = grants;
+            for (const grant of grants) {
+                this.link(this.byGrant, grant, did);
+            }
         }
 
-        const publication = attribute(history, this.histories.get(claimed?.grant) ?? []);
+        const publication = attribute(history, grants.flatMap(grant => {
+            const versions = this.histories.get(grant);
+
+            return versions ? [versions] : [];
+        }));
 
         // Only an attributed object appears anywhere: a claim is not a publication.
         if (publication.current !== undefined) {

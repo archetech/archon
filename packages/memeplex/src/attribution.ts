@@ -8,32 +8,33 @@ import type { Kind, Validity } from './validate.js';
 // publishes as a result: docs/plans/memeplex-1436.md, "One rule for publication".
 //
 // The evidence is the versions of the object's DID and the versions of the DID of
-// the grant it names, both as a Gatekeeper resolves them. An object that names no
-// grant is one its author publishes under their own key, and there are no grant
-// versions to hand over.
+// each grant its versions name, all as a Gatekeeper resolves them. An object that
+// names no grant is one its author publishes under their own key, and there are
+// no grant versions to hand over for it.
 
 export type Unattributed =
     // The first version is not an asset holding an object.
     | 'not-an-object'
     // The version's `memeplex` is not valid. `validity` says how.
     | 'invalid'
-    // The grant versions handed over are not those of the grant the object names,
-    // or the object names no grant and grant versions were handed over.
+    // The versions of the grant a version names were not handed over, or
+    // versions were handed over of a grant that no version of the object names.
     | 'grant-mismatch'
     // The grant confers nothing. `grant` says why.
     | 'grant-void'
     // The grant's user is not the object's `author`.
     | 'author'
-    // The asset's controller is not the grant's client or, for an object that
-    // names no grant, not its author.
+    // The creation's controller is not the grant's client or, for an object
+    // that names no grant, not its author.
     | 'publisher'
     // The object is not on the grant's registry or, for an object that names no
     // grant, not on a permitted registry.
     | 'registry'
     // The object was created with `validUntil`, or gained one.
     | 'expires-by-registration'
-    // An update changed `author`, `kind`, `grant` or `target`, the controller or
-    // the registry.
+    // An update changed `author`, `kind` or `target`, or the registry; changed
+    // `grant` but not the controller; or changed the controller and is not a
+    // handover to the author or to the client of the grant it names.
     | 'identity'
     // The grant confers no authority at the version's position. `authority` says why.
     | 'authority'
@@ -80,28 +81,34 @@ type Check = Extract<VersionOutcome, { outcome: 'unattributed' | 'pending' | 'un
 const failed = (reason: Unattributed, detail: Partial<Extract<VersionOutcome, { outcome: 'unattributed' }>> = {}): Check =>
     ({ outcome: 'unattributed', reason, ...detail });
 
-// Who publishes an object, and where: what every version of it is held to.
+// Who holds an object, and where: what every version of it is held to, from
+// its creation or from the handover that gave it to that holder.
 //
-// An object that names a grant is published by the grant's client on the
-// grant's registry, at positions inside the grant's authority. One that names
-// none is published by its author under their own key, on the registry it was
-// created on, at any position there.
+// An object that names a grant is held by the grant's client on the grant's
+// registry, at positions inside the grant's authority. One that names none is
+// held by its author under their own key, on the registry it was created on,
+// at any position there.
 interface Publisher {
     controller: string;
+    // The grant the object names while it is held this way, or none for the
+    // author's own key.
+    grant?: string;
     registry: string;
     // The version's position, or why it has none that counts. With a kind, for
     // the object's creation.
     at(version: ResolvedVersion, kind?: Kind): Check | Position;
 }
 
-function underGrant(grant: Extract<Grant, { status: 'valid' }>): Publisher {
+function underGrant(did: string, grant: Extract<Grant, { status: 'valid' | 'pending' }>): Publisher {
     return {
         controller: grant.client,
+        grant: did,
         registry: grant.registry,
         at(version, kind) {
             const at = positionOn(version, grant.registry);
 
-            if (!at) {
+            // A grant whose creation is not anchored confers nothing yet.
+            if (!at || grant.status === 'pending') {
                 return { outcome: 'pending' };
             }
 
@@ -120,8 +127,12 @@ function underOwnKey(author: string, registry: string): Publisher {
     };
 }
 
-// The parts of an object that every version has to keep.
-const identity = ({ author, kind, grant, target }: Record<string, any>) => ({ author, kind, grant, target });
+// The parts of an object that every version has to keep. `grant` changes only
+// with the controller, in a handover.
+const identity = ({ author, kind, target }: Record<string, any>) => ({ author, kind, target });
+
+// Everything a handover keeps: all of the object but its `grant`.
+const withoutGrant = ({ grant, ...rest }: Record<string, any>) => { void grant; return rest; };
 
 const memeplexOf = (version: ResolvedVersion | undefined): Record<string, any> | undefined => {
     const data = version?.didDocumentData;
@@ -129,7 +140,25 @@ const memeplexOf = (version: ResolvedVersion | undefined): Record<string, any> |
     return data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, any>).memeplex : undefined;
 };
 
-export function attribute(object: ResolvedVersion[], grantVersions: ResolvedVersion[]): Publication {
+// The DIDs of the grants that an object's versions name, in the order they
+// first appear: the grants whose versions `attribute` is handed.
+export function namedGrants(object: ResolvedVersion[]): string[] {
+    const named = new Set<string>();
+
+    for (const version of object) {
+        const grant = memeplexOf(version)?.grant;
+
+        if (typeof grant === 'string') {
+            named.add(grant);
+        }
+    }
+
+    return [...named];
+}
+
+// `grants` holds the versions of each grant the object's versions name
+// (`namedGrants`), each history oldest first.
+export function attribute(object: ResolvedVersion[], grants: ResolvedVersion[][]): Publication {
     const versions: Version[] = object.map((version, index) => ({
         outcome: 'pending',
         ...(version.didDocumentMetadata?.versionId ? { opid: version.didDocumentMetadata.versionId } : {}),
@@ -147,6 +176,66 @@ export function attribute(object: ResolvedVersion[], grantVersions: ResolvedVers
         if (check.outcome === 'unattributed') {
             rest(index + 1, { outcome: 'unattributed', reason: 'follows-unattributed' });
         }
+    };
+
+    const named = namedGrants(object);
+    const held = new Map<string, ResolvedVersion[]>();
+    let unnamed = false;
+
+    for (const history of grants) {
+        const did = history[0]?.didDocument?.id;
+
+        if (history.length === 0) {
+            continue;
+        }
+        if (did === undefined || !named.includes(did)) {
+            unnamed = true;
+        }
+        else {
+            held.set(did, history);
+        }
+    }
+
+    // Who a version states holds the object: its author, when it names no
+    // grant, or the client of the grant it names. `wrong` is the reason for a
+    // controller that is neither.
+    const holder = (stated: Record<string, any>, controller: string | undefined, registry: string | undefined, wrong: Unattributed): Check | Publisher => {
+        if (stated.grant === undefined) {
+            if (controller !== stated.author) {
+                return failed(wrong);
+            }
+            if (!PERMITTED_REGISTRIES.some(permitted => permitted === registry)) {
+                return failed('registry');
+            }
+
+            return underOwnKey(stated.author, registry!);
+        }
+
+        const history = held.get(stated.grant);
+
+        if (!history) {
+            return failed('grant-mismatch');
+        }
+
+        const grant = readGrant(history);
+
+        if (grant.status === 'unsupported') {
+            return { outcome: 'unsupported' };
+        }
+        if (grant.status === 'void') {
+            return failed('grant-void', { grant: grant.reason });
+        }
+        if (grant.user !== stated.author) {
+            return failed('author');
+        }
+        if (controller !== grant.client) {
+            return failed(wrong);
+        }
+        if (registry !== grant.registry) {
+            return failed('registry');
+        }
+
+        return underGrant(stated.grant, grant);
     };
 
     const creation = object[0];
@@ -167,58 +256,20 @@ export function attribute(object: ResolvedVersion[], grantVersions: ResolvedVers
         if (validity !== 'valid') {
             return failed('invalid', { validity });
         }
-
-        const registry = creation.didDocumentRegistration.registry;
-        const grantDid = grantVersions[0]?.didDocument?.id;
-
-        // An object that names no grant is its author's own, and is handed
-        // over with no grant versions.
-        if (memeplex.grant === undefined) {
-            if (grantVersions.length > 0) {
-                return failed('grant-mismatch');
-            }
-            if (creation.didDocument?.controller !== memeplex.author) {
-                return failed('publisher');
-            }
-            if (!PERMITTED_REGISTRIES.some(permitted => permitted === registry)) {
-                return failed('registry');
-            }
-            if (creation.didDocumentRegistration.validUntil !== undefined) {
-                return failed('expires-by-registration');
-            }
-
-            publisher = underOwnKey(memeplex.author, registry!);
-            return publisher.at(creation, memeplex.kind);
-        }
-
-        const grant = readGrant(grantVersions);
-
-        if (grantDid === undefined || grantDid !== memeplex.grant) {
+        if (unnamed) {
             return failed('grant-mismatch');
         }
-        if (grant.status === 'unsupported') {
-            return { outcome: 'unsupported' };
-        }
-        if (grant.status === 'void') {
-            return failed('grant-void', { grant: grant.reason });
-        }
-        if (grant.user !== memeplex.author) {
-            return failed('author');
-        }
-        if (creation.didDocument?.controller !== grant.client) {
-            return failed('publisher');
-        }
-        if (registry !== grant.registry) {
-            return failed('registry');
+
+        const found = holder(memeplex, creation.didDocument?.controller, creation.didDocumentRegistration.registry, 'publisher');
+
+        if (!found || 'outcome' in found) {
+            return found;
         }
         if (creation.didDocumentRegistration.validUntil !== undefined) {
             return failed('expires-by-registration');
         }
-        if (grant.status === 'pending') {
-            return { outcome: 'pending' };
-        }
 
-        publisher = underGrant(grant);
+        publisher = found;
         return publisher.at(creation, memeplex.kind);
     })();
 
@@ -229,15 +280,20 @@ export function attribute(object: ResolvedVersion[], grantVersions: ResolvedVers
         versions[0] = { ...versions[0], outcome: 'attributed', position: first };
         current = 0;
 
+        let holding: Publisher = publisher;
+
         for (let index = 1; index < object.length; index++) {
             const version = object[index];
+            const controller = version.didDocument?.controller;
+            const registry = version.didDocumentRegistration?.registry;
             let next = memeplex;
             let check: Check | Position;
+            let to: Publisher = holding;
 
             // A deletion takes its identity from the version before it and has no
             // data of its own to check.
             if (version.didDocumentMetadata?.deactivated) {
-                check = publisher.at(version);
+                check = holding.at(version);
             }
             else {
                 next = memeplexOf(version);
@@ -253,13 +309,28 @@ export function attribute(object: ResolvedVersion[], grantVersions: ResolvedVers
                 else if (version.didDocumentRegistration?.validUntil !== undefined) {
                     check = failed('expires-by-registration');
                 }
-                else if (!equal(identity(next!), identity(memeplex!))
-                    || version.didDocument?.controller !== publisher.controller
-                    || version.didDocumentRegistration?.registry !== publisher.registry) {
+                else if (!equal(identity(next!), identity(memeplex!)) || registry !== holding.registry) {
                     check = failed('identity');
                 }
+                // An edit: the same holder, under the same grant or none.
+                else if (controller === holding.controller) {
+                    check = next!.grant === memeplex!.grant ? holding.at(version) : failed('identity');
+                }
+                // A handover: a new controller, the grant to match, and
+                // nothing else changed. It is checked as the first version
+                // under its new holder, and needs no authority from the old.
                 else {
-                    check = publisher.at(version);
+                    const found = equal(withoutGrant(next!), withoutGrant(memeplex!))
+                        ? holder(next!, controller, registry, 'identity')
+                        : failed('identity');
+
+                    if (found && !('outcome' in found)) {
+                        to = found;
+                        check = to.at(version);
+                    }
+                    else {
+                        check = found;
+                    }
                 }
             }
 
@@ -271,6 +342,7 @@ export function attribute(object: ResolvedVersion[], grantVersions: ResolvedVers
             versions[index] = { ...versions[index], outcome: 'attributed', position: check as Position };
             current = index;
             memeplex = next;
+            holding = to;
         }
     }
 

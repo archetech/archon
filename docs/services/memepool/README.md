@@ -57,7 +57,7 @@ through a published feed.
 | `POST /objects` | Publishes an object. Takes its fields, with `kind`, and for an article its `body`; returns its `did` |
 | `PUT /objects/:did` | Replaces one of the user's objects with another version |
 | `DELETE /objects/:did` | Withdraws one of the user's objects |
-| `GET /objects/:did/state` | Where an object the user published through this service stands: `{ state, registry? }`, with `pending` while it waits to be anchored and `none` when it never will be |
+| `GET /objects/:did/state` | Where an object of the user's that this service holds stands: `{ state, registry? }`, with `pending` while it waits to be anchored and `none` when it never will be |
 | `GET /identities/:did` | What an identity says of itself: `{ did, name?, address? }`, with the address only when its domain confirms it |
 | `GET /addresses/:address` | The DID an address (`name@domain`) belongs to, as its domain says: `{ address, did }`, or 404 when the domain gives none, does not answer, or gives a DID on the site's block lists. Lets a user follow an author by address |
 | `POST /images` | Stores an image the user means to embed, sent as `application/octet-stream`, and makes an image asset of it; returns its `did`, `versionId`, `type`, `bytes`, `width` and `height` |
@@ -87,6 +87,13 @@ through a published feed.
 
 The service states an object's `v`, `author` and `grant` itself, from the session
 and the grant, whatever the request carries.
+
+The objects of a user's that the service edits, withdraws and reports on are those
+it holds now under one of that user's grants to it: the last version of the object
+before any deletion has the service's DID as its controller and names such a grant,
+and the object's `author` is the user. That includes an object another client of
+the user's [handed](../../plans/memeplex-1436.md#handing-an-object-over) to the
+service, and leaves out one the service handed to the author or to another client.
 
 ### Names and addresses
 
@@ -194,7 +201,10 @@ service stores the content of what it publishes and takes none on trust.
 - **It takes no reference to content it has not stored.** A request that carries
   `content`, `pdf` or `source` is refused, since those would be bytes the service
   never saw and does not keep. An edit may send back the reference the entry already
-  has, to leave its body as it is, or a new `body` to replace it.
+  has, to leave its body as it is, or a new `body` to replace it. A reference the
+  entry already has counts as stored here only when the service has controlled the
+  object at every version: an object handed to it by another client keeps its body
+  only by being sent it again.
 - **It reads no body back.** Publishing is what this service is for. An article's
   body is on IPFS under the CID its entry gives, and the node serves it to whoever
   asks (`GET /api/v1/ipfs/text/:cid`), which is where the pages read it: an article
@@ -210,7 +220,7 @@ A paper's PDF and source are files, which the service does not take yet.
 
 | Status | Meaning |
 |---|---|
-| 400 | The object is not valid, an edit would change what the object is, or the object was not published under a grant of the user's that is in force |
+| 400 | The object is not valid, an edit would change what the object is, or the object is not held by the service under a grant of the user's that is in force |
 | 401 | Not signed in, or the answer is not one this service takes (see Sessions) |
 | 409 | More than one identity answered the challenge |
 | 403 | The user has no grant to publish under (none, one not yet anchored, or one revoked or expired), or none that allows this kind of object |
@@ -331,7 +341,7 @@ A user publishes one of their feeds so that anyone can read through it
 - **A new published feed needs a grant that allows a feed.** A grant that
   lists `actions` without `memeplex:feed` gets `403` for a first publish. A
   scope limits creations only, so publishing again edits the object under the
-  grant it was created under, whatever that grant's scope says now, while the
+  grant it is held under, whatever that grant's scope says now, while the
   grant is in force. The generic `POST /objects` still refuses a `feed`
   object, since it refers to content the service did not store.
 - **A read through a published feed** uses its attributed version, as the
@@ -421,7 +431,7 @@ and nobody loses anything but the session.
 The service keeps no record of its users or their grants. A user's grants are found
 on the node, by who made them, each time they are needed. With more than one in
 force, a new object goes under the earliest, and a change to an object goes under
-the grant the object was published under: under any other it would not be
+the grant the object is held under: under any other it would not be
 attributed.
 
 ## What publishing means

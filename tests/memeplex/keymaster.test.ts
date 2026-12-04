@@ -43,7 +43,7 @@ async function anchor(block: number) {
 
 // What the Gatekeeper returns is what the verifier takes, with no conversion.
 const history = async (did: string): Promise<ResolvedVersion[]> => (await gatekeeper.resolveVersions([did]))[0];
-const publication = async (object: string, grant: string) => attribute(await history(object), await history(grant));
+const publication = async (object: string, grant: string) => attribute(await history(object), [await history(grant)]);
 
 beforeEach(async () => {
     const ipfs = new MemoryClient();

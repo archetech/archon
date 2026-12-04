@@ -363,6 +363,65 @@ describe('Sync', () => {
         expect(index.timeline([userDid]).map(each => each.did)).toStrictEqual([reply, granted]);
         expect(index.applied(granted).map(each => each.did)).toStrictEqual([tag]);
     }, 60_000);
+
+    it('keeps an object handed to its author in the timeline, with the author\'s later edit and the grant it is held under', async () => {
+        const index = new MemeplexIndex();
+        const sync = syncing(index);
+        // One update that changes the controller and the grant to match.
+        const handOver = async (by: Keymaster, did: string, controller: string, memeplex: Record<string, unknown>) => {
+            const { didDocument } = await by.resolveDID(did);
+            await by.updateDID(did, { didDocument: { ...didDocument, controller }, didDocumentData: { memeplex } });
+        };
+        const granted = await post('Through a client.');
+        await anchor(200);
+        await sync.poll();
+        const targetVersion = index.publication(granted)!.versions[0].opid;
+        const tagged = { v: 1, kind: 'tag', author: userDid, target: granted, targetVersion, tag: 'archon' };
+        const tag = await client.createAsset({ memeplex: { ...tagged, grant } }, { registry: REGISTRY });
+        await anchor(250);
+
+        await handOver(client, granted, userDid, { v: 1, kind: 'post', author: userDid, text: 'Through a client.' });
+        await handOver(client, tag, userDid, tagged);
+        await anchor(300);
+        await sync.poll();
+
+        expect(index.publication(granted)).toMatchObject({ state: 'published', current: 1 });
+        expect(index.publication(granted)!.memeplex).not.toHaveProperty('grant');
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version: { version: 'test', commit: 'test' } });
+        expect((await request(app).get(`/api/v1/tags/${granted}`)).body).toStrictEqual([{
+            tag: 'archon', authors: [userDid], applied: [{ did: tag, author: userDid, version: targetVersion }],
+        }]);
+
+        await user.mergeData(granted, { memeplex: { v: 1, kind: 'post', author: userDid, text: 'Edited by its author.' } });
+        await anchor(400);
+        await sync.poll();
+
+        expect(index.timeline([userDid]).map(each => [each.did, each.memeplex!.text])).toStrictEqual([[granted, 'Edited by its author.']]);
+
+        // Handed on to a client whose grant the index receives after the object.
+        const { keymaster: reader, did: readerDid } = await (async () => {
+            const made = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: 'reader' });
+            await made.loadOrCreateWallet();
+            return { keymaster: made, did: await made.createId('reader', { registry: 'hyperswarm' }) };
+        })();
+        const second = await user.createAsset({ memeplexGrant: { v: 1, client: readerDid } }, { registry: REGISTRY });
+        await anchor(450);
+        await handOver(user, granted, readerDid, { v: 1, kind: 'post', author: userDid, grant: second, text: 'Edited by its author.' });
+        await anchor(500);
+        await reader.mergeData(granted, { memeplex: { v: 1, kind: 'post', author: userDid, grant: second, text: 'Edited by another client.' } });
+        await anchor(550);
+
+        const fresh = new MemeplexIndex();
+        const [history, first, grantHistory] = JSON.parse(JSON.stringify(await gatekeeper.resolveVersions([granted, grant, second])));
+
+        fresh.put(grant, first);
+        fresh.put(granted, history);
+        expect(fresh.publication(granted)).toMatchObject({ current: 2 });
+        fresh.put(second, grantHistory);
+        expect(fresh.publication(granted)).toMatchObject({ state: 'published', current: 4, memeplex: { grant: second, text: 'Edited by another client.' } });
+        await sync.poll();
+        expect(index.publication(granted)).toStrictEqual(fresh.publication(granted));
+    }, 60_000);
 });
 
 describe('block lists', () => {
