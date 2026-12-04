@@ -315,6 +315,54 @@ describe('Sync', () => {
         expect(fresh.thread(first)).toStrictEqual(running.thread(first));
         expect(running.snapshot()).toHaveLength(2);
     }, 60_000);
+
+    it('lists in an author\'s timeline what they publish under their own key, with what a client publishes for them', async () => {
+        const index = new MemeplexIndex();
+        const sync = syncing(index);
+        const granted = await post('Through a client.');
+        await anchor(200);
+        const own = await user.createAsset({ memeplex: { v: 1, kind: 'post', author: userDid, text: 'Under my own key.' } }, { registry: REGISTRY });
+        // Naming no grant does not make an object the author's when another agent controls it.
+        const forged = await client.createAsset({ memeplex: { v: 1, kind: 'post', author: userDid, text: 'Not mine.' } }, { registry: REGISTRY });
+        await anchor(300);
+        await sync.poll();
+
+        expect(index.publication(own)).toMatchObject({ state: 'published', memeplex: { author: userDid, text: 'Under my own key.' } });
+        expect(index.publication(forged)).toBeUndefined();
+        expect(index.timeline([userDid]).map(each => each.did)).toStrictEqual([own, granted]);
+
+        const reply = await user.createAsset({
+            memeplex: { v: 1, kind: 'reply', author: userDid, target: granted, targetVersion: index.publication(granted)!.versions[0].opid, text: 'A reply of my own.' },
+        }, { registry: REGISTRY });
+        await user.mergeData(own, { memeplex: { v: 1, kind: 'post', author: userDid, text: 'Under my own key, edited.' } });
+        await anchor(400);
+        await sync.poll();
+
+        expect(index.thread(granted).map(each => each.publication.did)).toStrictEqual([reply]);
+        expect(index.publication(own)).toMatchObject({ state: 'published', current: 1, memeplex: { text: 'Under my own key, edited.' } });
+
+        // A tag its author applies under their own key names no grant.
+        const tag = await user.createAsset({
+            memeplex: { v: 1, kind: 'tag', author: userDid, target: granted, targetVersion: index.publication(granted)!.versions[0].opid, tag: 'archon' },
+        }, { registry: REGISTRY });
+        await anchor(450);
+        await sync.poll();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version: { version: 'test', commit: 'test' } });
+
+        expect((await request(app).get(`/api/v1/tags/${granted}`)).body).toStrictEqual([{
+            tag: 'archon', authors: [userDid], applied: [{ did: tag, author: userDid, version: index.publication(granted)!.versions[0].opid }],
+        }]);
+        expect((await request(app).get('/api/v1/timeline').query({ author: userDid })).body.publications.map((each: { did: string }) => each.did))
+            .toStrictEqual([reply, own, granted]);
+
+        await user.revokeDID(own);
+        await anchor(500);
+        await sync.poll();
+
+        expect(index.publication(own)!.state).toBe('withdrawn');
+        expect(index.timeline([userDid]).map(each => each.did)).toStrictEqual([reply, granted]);
+        expect(index.applied(granted).map(each => each.did)).toStrictEqual([tag]);
+    }, 60_000);
 });
 
 describe('block lists', () => {

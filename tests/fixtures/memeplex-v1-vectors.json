@@ -5112,39 +5112,6 @@
    }
   },
   {
-   "name": "post: lacks grant",
-   "schema": "post",
-   "member": "memeplex",
-   "expect": "schema",
-   "did": "did:cid:bagaaieracjxagguddfyleja7pu26tsxthsoz5lxuhmsto4h64jqvg52ejjga",
-   "operation": {
-    "type": "create",
-    "created": "2026-11-17T00:00:00.000Z",
-    "registration": {
-     "version": 1,
-     "type": "asset",
-     "registry": "BTC:mainnet"
-    },
-    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
-    "data": {
-     "memeplex": {
-      "v": 1,
-      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
-      "kind": "post",
-      "text": "Every post on Memepool is a DID."
-     }
-    },
-    "proof": {
-     "type": "DataIntegrityProof",
-     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
-     "created": "2026-11-17T00:00:00.000Z",
-     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
-     "proofPurpose": "capabilityInvocation",
-     "proofValue": "k_U6GP3Kz2Fk8f6jH7NgB_WIjXkCnMdl0eLXudrANuFPMXVdWXDkMFFxuzfm5XniqkAfK2vcQBGfkn8_rUnPVw"
-    }
-   }
-  },
-  {
    "name": "post: has authors",
    "schema": "post",
    "member": "memeplex",
@@ -5509,49 +5476,6 @@
      "verificationMethod": "did:cid:bagaaieraif4gsaf4bei2g2ctnxzij4ojyc3ka7skx3m7i4ou3yt5mkesyhsq#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "GCGgpjYpPhdRFDmF3j0mJqs4ddOWwkasBmbct8KQbB9ptgmkT-xePaRtY6fBNoopZurmYwcUPY7XdYiQ0Fao8Q"
-    }
-   }
-  },
-  {
-   "name": "paper: lacks grant",
-   "schema": "paper",
-   "member": "memeplex",
-   "expect": "schema",
-   "did": "did:cid:bagaaieraaemgkcjh5u2lwehz4luiletzkvresop6hde7uac5mdl65ihndmjq",
-   "operation": {
-    "type": "create",
-    "created": "2026-11-17T00:00:00.000Z",
-    "registration": {
-     "version": 1,
-     "type": "asset",
-     "registry": "BTC:mainnet"
-    },
-    "controller": "did:cid:bagaaieraif4gsaf4bei2g2ctnxzij4ojyc3ka7skx3m7i4ou3yt5mkesyhsq",
-    "data": {
-     "memeplex": {
-      "v": 1,
-      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
-      "kind": "paper",
-      "title": "Convergent Replay of Signed DID Histories",
-      "summary": "We show that nodes receiving the same signed operations reach the same histories.",
-      "authors": [
-       "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
-       "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a"
-      ],
-      "content": {
-       "cid": "bagaaierarn5m3z4mqo25ql2z5fy7xolljjqwtveioa7s5m7ltephkmncth7a",
-       "type": "text/markdown",
-       "bytes": 61207
-      }
-     }
-    },
-    "proof": {
-     "type": "DataIntegrityProof",
-     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
-     "created": "2026-11-17T00:00:00.000Z",
-     "verificationMethod": "did:cid:bagaaieraif4gsaf4bei2g2ctnxzij4ojyc3ka7skx3m7i4ou3yt5mkesyhsq#key-1",
-     "proofPurpose": "capabilityInvocation",
-     "proofValue": "rrcYsZSeqFc_T7x0F6NVVgIhHRoDnZ5C3DoxaImAmR06xUkQTdbhaOI4VZiuV0UQXXt-u0tIr9nHP_P3sd2pZw"
     }
    }
   },
@@ -6161,41 +6085,6 @@
    }
   },
   {
-   "name": "reply: lacks grant",
-   "schema": "reply",
-   "member": "memeplex",
-   "expect": "schema",
-   "did": "did:cid:bagaaierajwfwvhhe3ealfagwerfgngrsawhktdu5hnuqvxbzrmjgvhh7lj5a",
-   "operation": {
-    "type": "create",
-    "created": "2026-11-17T00:00:00.000Z",
-    "registration": {
-     "version": 1,
-     "type": "asset",
-     "registry": "BTC:mainnet"
-    },
-    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
-    "data": {
-     "memeplex": {
-      "v": 1,
-      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
-      "kind": "reply",
-      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
-      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
-      "text": "Including the reactions?"
-     }
-    },
-    "proof": {
-     "type": "DataIntegrityProof",
-     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
-     "created": "2026-11-17T00:00:00.000Z",
-     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
-     "proofPurpose": "capabilityInvocation",
-     "proofValue": "ky2c_2zF4KgNMTda8GUGXnKQ1W42gjcjP7V4VmOPnXpRJZo3ZlqdoET3SOvxTXtIdNsbpDBIg_gcWyQOidQCvQ"
-    }
-   }
-  },
-  {
    "name": "reply: lacks target",
    "schema": "reply",
    "member": "memeplex",
@@ -6790,43 +6679,6 @@
      "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "apeLw4NEbQkpdve_DwarhkElSFfb3IjRx5n5wT49hutE1OGytHwXdfCzJMabxqvC5g46Fl9_Es_Hi4q_Y1iz4g"
-    }
-   }
-  },
-  {
-   "name": "rating: lacks grant",
-   "schema": "rating",
-   "member": "memeplex",
-   "expect": "schema",
-   "did": "did:cid:bagaaierad53nbt4ubkotpt3kmzwzaxjigh2o5nhelhprfs7t2wjnj3ftncaq",
-   "operation": {
-    "type": "create",
-    "created": "2026-11-17T00:00:00.000Z",
-    "registration": {
-     "version": 1,
-     "type": "asset",
-     "registry": "BTC:mainnet"
-    },
-    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
-    "data": {
-     "memeplex": {
-      "v": 1,
-      "author": "did:cid:bagaaiera73ma7qk3wsnxncgyaourgt4pqdhx2eoe3bklhzehxaoahjmtfnma",
-      "kind": "rating",
-      "target": "did:cid:bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
-      "targetVersion": "bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
-      "rating": 3,
-      "min": 1,
-      "max": 5
-     }
-    },
-    "proof": {
-     "type": "DataIntegrityProof",
-     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
-     "created": "2026-11-17T00:00:00.000Z",
-     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
-     "proofPurpose": "capabilityInvocation",
-     "proofValue": "1Vs7X99qF2b5TTIl-Yu2MGTH3SDg0Pgc_WyGz-AuVlcKcEdL0j2uRLv0fT_gOAbB92cQlZnd2vB6gUSqgvJ2YQ"
     }
    }
   },
@@ -7613,41 +7465,6 @@
    }
   },
   {
-   "name": "tag: lacks grant",
-   "schema": "tag",
-   "member": "memeplex",
-   "expect": "schema",
-   "did": "did:cid:bagaaierafuciipckfrswtmxzla7aukhs5xzpb26czqwcta2flet56b32nyya",
-   "operation": {
-    "type": "create",
-    "created": "2026-11-17T00:00:00.000Z",
-    "registration": {
-     "version": 1,
-     "type": "asset",
-     "registry": "BTC:mainnet"
-    },
-    "controller": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq",
-    "data": {
-     "memeplex": {
-      "v": 1,
-      "author": "did:cid:bagaaiera4ugftayqhts6ohb3w7gqyx7geri7lpps3pqdrt7vmqh46sy76cba",
-      "kind": "tag",
-      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
-      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
-      "tag": "cryptography"
-     }
-    },
-    "proof": {
-     "type": "DataIntegrityProof",
-     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
-     "created": "2026-11-17T00:00:00.000Z",
-     "verificationMethod": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq#key-1",
-     "proofPurpose": "capabilityInvocation",
-     "proofValue": "v4rdrZcW_ftcSojcYT1RpPUsV6fF_G2RhTmlFXNSzr4bClh63eAoPcdXl2JqLS4kUlKtyVqcsMJIUoLvwZU6wg"
-    }
-   }
-  },
-  {
    "name": "tag: lacks target",
    "schema": "tag",
    "member": "memeplex",
@@ -8358,44 +8175,6 @@
      "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "n6GiLXlFW8JmeV_JlrMXvWK4eVjKzAqTyKIYxRvwOJo1wmyCgqbWuIGcqJ5FcpZF0g-6NpngEyZRWube61O54g"
-    }
-   }
-  },
-  {
-   "name": "feed: lacks grant",
-   "schema": "feed",
-   "member": "memeplex",
-   "expect": "schema",
-   "did": "did:cid:bagaaiera4panebwu3w3cloqzb3bjjj2lfy72nocdens2kxnnjq6i7yqcujba",
-   "operation": {
-    "type": "create",
-    "created": "2026-11-17T00:00:00.000Z",
-    "registration": {
-     "version": 1,
-     "type": "asset",
-     "registry": "BTC:mainnet"
-    },
-    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
-    "data": {
-     "memeplex": {
-      "v": 1,
-      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
-      "kind": "feed",
-      "title": "Bitcoin researchers",
-      "content": {
-       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
-       "type": "application/json",
-       "bytes": 5120
-      }
-     }
-    },
-    "proof": {
-     "type": "DataIntegrityProof",
-     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
-     "created": "2026-11-17T00:00:00.000Z",
-     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
-     "proofPurpose": "capabilityInvocation",
-     "proofValue": "9nf2_tNvJzMpISpo2yt7AA16HFdTfVoUdRve6f0I3zUtD1MVdhpCdjfOf5mmCp1YuaehgxAef2kMoTDI0sBqcA"
     }
    }
   },
@@ -9160,6 +8939,295 @@
      "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "d6cGM74kawVaYtlonAaAReLaRIAwoESsOQLp9BqI7q5a6q21j7zPSTJF43njNV7mEW3X_-GCwb-wIr7V_Lb-Tw"
+    }
+   }
+  },
+  {
+   "name": "post: no grant, published by its author",
+   "schema": "post",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieradq3vhsnkuptjgihqyeskercf7snksd622yixfi7mbv2x7sux4g5a",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "kind": "post",
+      "text": "Every post on Memepool is a DID."
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "H4VL5KqQIdRzM7X2muxEC7i6zbVxvLVTEfYA4-DEkossj6UOVzKLXnp85hfrQ7hh2u_7jBguHvTSub6BXMjfFQ"
+    }
+   }
+  },
+  {
+   "name": "paper: no grant, published by its author",
+   "schema": "paper",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieraj46qil6bjjy6oi7oyyojtqsinjcr5yphoo4gobp4f3ohpobhjyaq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "kind": "paper",
+      "title": "Convergent Replay of Signed DID Histories",
+      "summary": "We show that nodes receiving the same signed operations reach the same histories.",
+      "authors": [
+       "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+       "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a"
+      ],
+      "content": {
+       "cid": "bagaaierarn5m3z4mqo25ql2z5fy7xolljjqwtveioa7s5m7ltephkmncth7a",
+       "type": "text/markdown",
+       "bytes": 61207
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "PFkZ6Od2EDjJ1b8-vRKdppaPCh7myw0KE22f03d16NN7Ch2vI1PaLEt1Vdn6KpjEs32wqQlZhgDF2sbEHqQvKQ"
+    }
+   }
+  },
+  {
+   "name": "reply: no grant, published by its author",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieravzerp2kli4axywbj6mlg6ilidcfqwpon47pj2szfgsty2ifxzska",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "OIRZjadmvTL8mSrOl-jIEGqlua4M8fjZWYoY_qN6UqlshaHxmw__WjyYw-jBnAyYKKv9usILbjtaXitd4tWmRg"
+    }
+   }
+  },
+  {
+   "name": "rating: no grant, published by its author",
+   "schema": "rating",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieraw5xddv6m2m3xvl2e3ub5j53qvtyw5ygvz32nrsll7ocu754sk2kq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaiera73ma7qk3wsnxncgyaourgt4pqdhx2eoe3bklhzehxaoahjmtfnma",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaiera73ma7qk3wsnxncgyaourgt4pqdhx2eoe3bklhzehxaoahjmtfnma",
+      "kind": "rating",
+      "target": "did:cid:bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
+      "targetVersion": "bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
+      "rating": 3,
+      "min": 1,
+      "max": 5
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaiera73ma7qk3wsnxncgyaourgt4pqdhx2eoe3bklhzehxaoahjmtfnma#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "bAAZSEmV929Co4HjqFpgEpKOaAt0B890nLgMBggRXJFEVvr6c9q87qi4q05txT1OI01Qn4QmDHZmts8YOhlQOw"
+    }
+   }
+  },
+  {
+   "name": "tag: no grant, published by its author",
+   "schema": "tag",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaiera45aualbvpxo2olq7qxfr654op2reyckxfi77etu7g36gflbiprzq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaiera4ugftayqhts6ohb3w7gqyx7geri7lpps3pqdrt7vmqh46sy76cba",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaiera4ugftayqhts6ohb3w7gqyx7geri7lpps3pqdrt7vmqh46sy76cba",
+      "kind": "tag",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "tag": "cryptography"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaiera4ugftayqhts6ohb3w7gqyx7geri7lpps3pqdrt7vmqh46sy76cba#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "zPz7AVs1tM_c-hN7z84-BGWkdoR3qot1ER_E_sR0xJ91g5KCjyxPPJB1BJDAXWmh03qx1U7kgna1PQtFAo1V_A"
+    }
+   }
+  },
+  {
+   "name": "feed: no grant, published by its author",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaierairtvafvkjf5qxiztxd3dzj43vpqbcaerauz2yi73a6ug63p4pe4q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "S5OtLDB8dd0K7qcpFSm7p-6GKeZxCAJyjUiL7fySvl5gJwtDB_w6s9ao76hANb7H54aplffDbc2yuD5UECHwPw"
+    }
+   }
+  },
+  {
+   "name": "post: grant is not a DID",
+   "schema": "post",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierai7kncrt46uqxt7rdaa2ycrcgjep75lpg2wzpbaqm6biel2aql23a",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "memepool",
+      "kind": "post",
+      "text": "Every post on Memepool is a DID."
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "OLVFDsHtE860jTwIZFYz31U8VWS2WsPMGILxDJc5SdsfrPf8x4gtmjGHHVk1G5NarH6JiceuWvPuSq0pXq4DjQ"
+    }
+   }
+  },
+  {
+   "name": "post: grant is null",
+   "schema": "post",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera64spntjya2n3ktformgosvqqe3txn3oh5giw4fp3nfot7y6b7miq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": null,
+      "kind": "post",
+      "text": "Every post on Memepool is a DID."
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "cyKfmNF9jp3btxtLMWKZW2ZXEDNuCK5ynRVnfhxhOlg5J2XhGN7FnypbQdOzWTUJLq8XMPv4hjysvqpJIHfAMA"
     }
    }
   }

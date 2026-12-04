@@ -176,13 +176,23 @@ describe('the signed vectors', () => {
         const objects = vectors.cases.filter(each => each.member === 'memeplex' && each.expect === 'valid');
 
         expect(objects.length).toBeGreaterThan(0);
-        for (const { operation } of objects) {
+        for (const { operation } of objects.filter(each => (each.operation!.data as Record<string, any>).memeplex.grant !== undefined)) {
             const memeplex = (operation!.data as Record<string, any>).memeplex;
             const grant = grants.get(memeplex.grant) as Record<string, any>;
 
             expect(grant.controller).toBe(memeplex.author);
             expect(grant.data.memeplexGrant.client).toBe(operation!.controller);
             expect(grant.registration.registry).toBe((operation!.registration as Record<string, any>).registry);
+        }
+    });
+
+    it('have each object that names no grant signed by its author, for every kind', () => {
+        const own = vectors.cases.filter(each => each.member === 'memeplex' && each.expect === 'valid'
+            && (each.operation!.data as Record<string, any>).memeplex.grant === undefined);
+
+        expect(own.map(each => each.schema).sort()).toStrictEqual(Object.keys(KINDS).sort());
+        for (const { operation } of own) {
+            expect(operation!.controller).toBe((operation!.data as Record<string, any>).memeplex.author);
         }
     });
 });

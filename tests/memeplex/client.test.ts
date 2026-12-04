@@ -472,6 +472,61 @@ it('refuses an edit that would change what an object is', async () => {
     expect(await indexer.publication(reply)).toMatchObject({ state: 'published', current: 1, memeplex: { text: 'A better reply.' } });
 }, 120_000);
 
+it('publishes, edits and withdraws under the author\'s own key, with no grant', async () => {
+    // A client whose identity is the author.
+    const own = new MemeplexClient({ keymaster: wallet, gatekeeper, identity: 'alice' });
+
+    await expect(own.publishOwn('hyperswarm', { kind: 'post', text: 'Not on a chain.' })).rejects.toThrow('not a registry an object may be published on');
+    await expect(own.publishOwn(REGISTRY, { kind: 'post' })).rejects.toThrow('not a valid post: schema');
+
+    const post = await own.publishOwn(REGISTRY, { kind: 'post', text: 'My own.', author: 'did:cid:someoneelse', grant: 'did:cid:another', v: 7 });
+    expect((await own.publication(post)).state).toBe('pending');
+    await anchor();
+
+    const published = await own.publication(post);
+    expect(published).toMatchObject({ state: 'published', memeplex: { v: 1, kind: 'post', author: userDid, text: 'My own.' } });
+    expect(published.memeplex).not.toHaveProperty('grant');
+    expect(await indexer.publication(post)).toEqual(JSON.parse(JSON.stringify(published)));
+    expect((await indexer.timeline([userDid])).publications.map(each => each.did)).toStrictEqual([post]);
+
+    // No grant means no scope: any kind is the author's to publish.
+    const targetVersion = published.versions[0].opid;
+    const rating = await own.publishOwn(REGISTRY, { kind: 'rating', target: post, targetVersion, rating: 5, min: 1, max: 5 });
+
+    await expect(own.editOwn(post, { kind: 'reply', target: post, targetVersion, text: 'Now a reply.' })).rejects.toThrow('cannot change an object\'s kind');
+    await own.editOwn(post, { kind: 'post', text: 'My own, edited.', grant: 'did:cid:another' });
+    await anchor();
+
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 1, memeplex: { text: 'My own, edited.' } });
+    expect((await indexer.publication(post))!.memeplex).not.toHaveProperty('grant');
+    expect(await indexer.publication(rating)).toMatchObject({ state: 'published', memeplex: { author: userDid, rating: 5 } });
+
+    await own.withdrawOwn(rating);
+    await anchor();
+    expect(await indexer.publication(rating)).toMatchObject({ state: 'withdrawn' });
+}, 120_000);
+
+it('does not change under its own key an object published under a grant, nor one published under another key', async () => {
+    const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
+    await grantFrom(link);
+    await anchor();
+    const grant = usable(await client.findGrants(request))!;
+    const granted = await client.publish(grant, { kind: 'post', text: 'Through a client.' });
+    const own = new MemeplexClient({ keymaster: wallet, gatekeeper, identity: 'alice' });
+    const mine = await own.publishOwn(REGISTRY, { kind: 'post', text: 'My own.' });
+    await anchor();
+
+    await expect(own.editOwn(granted, { kind: 'post', text: 'Taken over.' })).rejects.toThrow('was not published under this identity\'s own key');
+    await expect(own.withdrawOwn(granted)).rejects.toThrow('was not published under this identity\'s own key');
+    // The client cannot change what the author published under their own key.
+    await expect(client.edit(mine, grant, { kind: 'post', text: 'Taken over.' })).rejects.toThrow('cannot change an object\'s grant');
+    await expect(client.withdraw(mine, grant)).rejects.toThrow('was not published under this grant');
+    await expect(client.withdrawOwn(mine)).rejects.toThrow('was not published under this identity\'s own key');
+
+    expect(await indexer.publication(granted)).toMatchObject({ state: 'published', current: 0 });
+    expect(await indexer.publication(mine)).toMatchObject({ state: 'published', current: 0 });
+}, 120_000);
+
 it('does not take an expired grant as one to publish under', async () => {
     const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY], expiresAt: '2027-01-01T00:00:00Z' });
     await grantFrom(link);

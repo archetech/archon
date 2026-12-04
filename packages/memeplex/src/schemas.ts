@@ -64,8 +64,7 @@ export const schemas = {
         "required": [
             "v",
             "kind",
-            "author",
-            "grant"
+            "author"
         ],
         "dependentRequired": {
             "target": [
@@ -244,7 +243,6 @@ export const schemas = {
             "v",
             "kind",
             "author",
-            "grant",
             "title",
             "summary",
             "authors",
@@ -401,7 +399,6 @@ export const schemas = {
             "v",
             "kind",
             "author",
-            "grant",
             "target",
             "targetVersion"
         ],
@@ -541,7 +538,6 @@ export const schemas = {
             "v",
             "kind",
             "author",
-            "grant",
             "target",
             "targetVersion",
             "rating",
@@ -610,7 +606,6 @@ export const schemas = {
             "v",
             "kind",
             "author",
-            "grant",
             "target",
             "targetVersion",
             "tag"
@@ -676,7 +671,6 @@ export const schemas = {
             "v",
             "kind",
             "author",
-            "grant",
             "title",
             "content"
         ],

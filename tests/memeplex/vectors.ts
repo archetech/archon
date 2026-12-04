@@ -129,27 +129,27 @@ const FOREIGN: Record<string, unknown> = {
 export const KINDS: Record<string, { allowed: string[]; required: string[] }> = {
     post: {
         allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'title', 'subtitle', 'summary', 'firstPublished', 'original'],
-        required: ['author', 'grant'],
+        required: ['author'],
     },
     paper: {
         allowed: ['content', 'tags', 'title', 'subtitle', 'summary', 'authors', 'source', 'pdf', 'firstPublished', 'original'],
-        required: ['author', 'grant', 'title', 'summary', 'authors', 'content'],
+        required: ['author', 'title', 'summary', 'authors', 'content'],
     },
     reply: {
         allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'verdict'],
-        required: ['author', 'grant', 'target', 'targetVersion'],
+        required: ['author', 'target', 'targetVersion'],
     },
     rating: {
         allowed: ['target', 'targetVersion', 'rating', 'min', 'max'],
-        required: ['author', 'grant', 'target', 'targetVersion', 'rating', 'min', 'max'],
+        required: ['author', 'target', 'targetVersion', 'rating', 'min', 'max'],
     },
     tag: {
         allowed: ['target', 'targetVersion', 'tag', 'image'],
-        required: ['author', 'grant', 'target', 'targetVersion', 'tag'],
+        required: ['author', 'target', 'targetVersion', 'tag'],
     },
     feed: {
         allowed: ['title', 'content'],
-        required: ['author', 'grant', 'title', 'content'],
+        required: ['author', 'title', 'content'],
     },
 };
 
@@ -440,6 +440,15 @@ export async function build(): Promise<Vectors> {
             await objectCase(`${kind}: has ${field}`, client, 'schema', { ...value, [field]: FOREIGN[field] });
         }
     }
+
+    // An object of any kind may name no grant, which is how its author
+    // publishes it under their own key. The author creates it.
+    const authorOf: Record<string, Signer> = { post: alice, paper: alice, reply: bob, rating: carol, tag: dave, feed: alice };
+    for (const kind of Object.keys(KINDS)) {
+        await objectCase(`${kind}: no grant, published by its author`, authorOf[kind], 'valid', without(whole[kind].value, 'grant'));
+    }
+    await objectCase('post: grant is not a DID', memepool, 'schema', { ...post, grant: 'memepool' });
+    await objectCase('post: grant is null', alice, 'schema', { ...post, grant: null });
 
     const publish = ({ did, operation }: Identity): Identity => ({ did, operation });
     return {

@@ -4,7 +4,7 @@ The verifier for [Memeplex](../../docs/plans/memeplex-1436.md), a protocol for p
 
 It is given evidence and returns a verdict. It makes no network requests, so the same code runs in a browser, a command line and an indexer, and the caller chooses which node's evidence to trust.
 
-A second entry, `@didcid/memeplex/client`, is what a client does to ask for a grant and publish under it. It is at the end of this page.
+A second entry, `@didcid/memeplex/client`, is what a client does to ask for a grant and publish under it, or to publish under its own key as the author. It is at the end of this page.
 
 ## Validity
 
@@ -71,7 +71,7 @@ publication.memeplex;    // the object to show, when there is one
 publication.versions;    // each version's outcome, and why one is not attributed
 ```
 
-`attribute` takes the versions of the object's DID and the versions of the DID of the grant its creation names. It attributes the longest prefix of versions that pass every check of the plan's rule for publication, and the publication is the last version of that prefix:
+`attribute` takes the versions of the object's DID and the versions of the DID of the grant its creation names. An object that names no grant is one its author publishes under their own key; pass no grant versions for it (`attribute(objectVersions, [])`). It is attributed while its controller is its `author` and its versions are anchored on the permitted registry it was created on, and it has no scope, expiry or revocation. It attributes the longest prefix of versions that pass every check of the plan's rule for publication, and the publication is the last version of that prefix:
 
 | State | Meaning |
 |---|---|
@@ -153,6 +153,8 @@ if (grant && allows(grant, 'post')) {
 ```
 
 `MemeplexClient` acts through a Keymaster that holds the client's identity and a Gatekeeper it reads from, both handed to it, so this entry adds no dependency. `requestGrant` creates the request, on `hyperswarm` and valid for an hour unless told otherwise. `findGrants` returns each grant that answers a request, as the verifier reads it; `grantsFrom(user)` returns a known user's grants, whatever request they answer. A client checks a kind against the grant's scope with `allows` before it creates anything: an object outside the scope is accepted by the node and never attributed.
+
+A client whose identity is the author publishes with no grant: `publishOwn(registry, object)` creates the object on a permitted registry with the client's identity as author and controller, and `editOwn(did, object)` and `withdrawOwn(did)` change only an object published that way under the same identity. `publication(did)` reads such an object with no grant.
 
 The client that publishes an object [pins the content](../../docs/plans/memeplex-reference-1436.md#content-availability) the object references. `publish` and `edit` take a reference as given and do not pin it.
 
