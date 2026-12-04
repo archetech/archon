@@ -1,0 +1,77 @@
+{
+  "_comment": [
+    "Shared by tests/cipher/jwe-header-vectors.test.ts and",
+    "python/keymaster/tests/test_jwe_header_vectors.py. Each JWE is decrypted",
+    "by parseJweCompact / parse_jwe_compact with privateJwk: a vector with",
+    "\"plaintext\" decrypts to it, and a vector with \"error\" is refused, with",
+    "that message when it is a string. Every",
+    "refused vector with a header was encrypted the way buildJweCompact",
+    "encrypts, so it is refused because of its header and not because it",
+    "fails to decrypt. The key was generated for this file and is used",
+    "nowhere else."
+  ],
+  "privateJwk": {
+    "kty": "EC",
+    "crv": "secp256k1",
+    "x": "7RDTMem6XWn2Z1TOS_YA45eeYZWfhU1tBVGPIn6jbvQ",
+    "y": "ae7bWRLGiIywuf5gaK6yAlfXcnoSJrDtCCCmLabrjAQ",
+    "d": "ndUp09T5-_EBJLa-yFi0U_S4HOFn4JKKXpyIEdPpBwQ"
+  },
+  "vectors": [
+    {
+      "description": "the header buildJweCompact writes",
+      "jwe": "eyJhbGciOiJFQ0RILUVTIiwiZW5jIjoiQTI1NkdDTSIsImVwayI6eyJrdHkiOiJFQyIsImNydiI6InNlY3AyNTZrMSIsIngiOiJhR21hMnM0YUhhLTl0QkZZV1RyekdhX3FDN3A3VEh4Z1Ffd2gtQmNqdmRRIiwieSI6ImFxMGJ1STVTTGl5cFpfQXNjalJnTDhhcC1TSHR5NDFockJOZ0V0Nks3WTgifX0..uAdqim14hPgKgjiV.XBUeVndGIN_F_yMKkauZgqa36f-VnzzDlGcuewM.ZRlC9PaRfWpq0a1mTyTC6Q",
+      "plaintext": "jwe-header-vectors: plaintext"
+    },
+    {
+      "description": "alg ECDH-ES+A256KW",
+      "jwe": "eyJhbGciOiJFQ0RILUVTK0EyNTZLVyIsImVuYyI6IkEyNTZHQ00iLCJlcGsiOnsia3R5IjoiRUMiLCJjcnYiOiJzZWNwMjU2azEiLCJ4IjoiYnZVN1dqSDN4cFpUZG8wbE5TMExGaVU3WmZEQkdHX2pSa21IaVpvbkcxNCIsInkiOiJmTk1nNC1wUHlrZThQZWRmeXl6WXcyRmJPVTdGOFByeWtpQlRWRnJ6RG9BIn19..WOBTq-h4oUHtRlNd.lYC-gIBR3RmVfPG4e_oTg-uTj8g7wADeExCoeXY.1gkVE9G1o0kANbxTiukT5Q",
+      "error": "Unsupported JWE alg: ECDH-ES+A256KW"
+    },
+    {
+      "description": "alg in lower case",
+      "jwe": "eyJhbGciOiJlY2RoLWVzIiwiZW5jIjoiQTI1NkdDTSIsImVwayI6eyJrdHkiOiJFQyIsImNydiI6InNlY3AyNTZrMSIsIngiOiJXVFBtLWdsVWM0ZEQ0TnEtZmZzQzkwc29uQjFvQ0h2dllobDdlM2wxWjRJIiwieSI6InVqOUlQUHhldV9aQlY4VUZGSVhMWkZONHRzNVN0RlplY096NWNVZUxvUHMifX0..XhZ0N-aDUZ0ECD2H.uUlPVc5YcQlMCu9GdQR23T4pHRuSd4KhcFQxO14.5U1aqZt0A36YWTrtmka4SA",
+      "error": "Unsupported JWE alg: ecdh-es"
+    },
+    {
+      "description": "no alg",
+      "jwe": "eyJlbmMiOiJBMjU2R0NNIiwiZXBrIjp7Imt0eSI6IkVDIiwiY3J2Ijoic2VjcDI1NmsxIiwieCI6Ik9xS1NteGM5NHBvcFRWVE9xcFVCeDh0SmxGWEl2T25DUUhaQkQ4aGxTa1EiLCJ5IjoieENZaS1jX2tfekFnM3BYZnNCZ0M2LWhNWHBaT211Und6U1JfejgweVpCWSJ9fQ..esnmYoA03tDKfr-R.a360ws-rRWhtcpKSS1UofjUQVWriC8ML88vHlLk.DX6EpDhRW8o-SKeT6BE79A",
+      "error": true
+    },
+    {
+      "description": "enc A128GCM",
+      "jwe": "eyJhbGciOiJFQ0RILUVTIiwiZW5jIjoiQTEyOEdDTSIsImVwayI6eyJrdHkiOiJFQyIsImNydiI6InNlY3AyNTZrMSIsIngiOiJIQzdHd0VLNG9JVVZsQVAyRTJDSXNhN3NHOTduUW5BaHZqYldROGN6QUFFIiwieSI6Il9MWVNZSzZxNVhFZGU3VjJYM3djbUktZ2J4Y2pNMDY2MlVic1E0aHdLZVUifX0..Bmt4-3Vft_z1Zjh0.IyCtKgBQIUt1WNrn3XbAk_Yi79z6wOuhm9ApcPg.6UdaO4fyHxRwfs_jRCPczQ",
+      "error": "Unsupported JWE enc: A128GCM"
+    },
+    {
+      "description": "enc A256CBC-HS512",
+      "jwe": "eyJhbGciOiJFQ0RILUVTIiwiZW5jIjoiQTI1NkNCQy1IUzUxMiIsImVwayI6eyJrdHkiOiJFQyIsImNydiI6InNlY3AyNTZrMSIsIngiOiJIUEJvdnp0czhFZVBsb19SMlRoZjZ2ZU9xRFE0NzUzMnNuUUw1YXZ3cjljIiwieSI6ImZGMGxoMGNYOUJkazF4WndUNjRUMDVzY0ZEOXA3NlJ3OUpqR0h3NER1MXMifX0..UVhKGh7X3ZovZD7Y.xoLeFD6dvrBYlkmOeratOi9aIbaXeU2rvqlPG3s.Yd3BullagWH-ZnBDJ9UK7w",
+      "error": "Unsupported JWE enc: A256CBC-HS512"
+    },
+    {
+      "description": "no enc",
+      "jwe": "eyJhbGciOiJFQ0RILUVTIiwiZXBrIjp7Imt0eSI6IkVDIiwiY3J2Ijoic2VjcDI1NmsxIiwieCI6IkU2S2VVWVJiUlh6cGM2OFNoQ21UNE5NUmZUNzdwa0dVdDBzQ3hPVHBENVEiLCJ5IjoiNFlvSkIzMWxlUVJHZ1ZPSzR1NEhQdTdCRjVGSl85Y3VwUnBhSDlSd3REayJ9fQ..fDGNhCZmKqRFKz2n.dg5lQXLBa7-AwoMi7HcXlxZsAIoGZKxmzYkeRZc.cb-a4VnVIMtVh9ch4eK0sQ",
+      "error": true
+    },
+    {
+      "description": "another alg and another enc, alg reported first",
+      "jwe": "eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4R0NNIiwiZXBrIjp7Imt0eSI6IkVDIiwiY3J2Ijoic2VjcDI1NmsxIiwieCI6ImNDaFlSZFNLMFFBWnRZRW82M2pHM1I1bXNYZTQ5T1dTcXd3Z092WWNJbHciLCJ5IjoiWGpZSWxfTVQ3UUNQeUItV3NIdUQzcEFtRzVfb3hyTDZiVmVGcElYTjRiTSJ9fQ..DSz2EkNDSwkiNlMh.wNhsPnirjSmQWpEosVXrs9tQyEi6rUMhuGtoPLQ.EFFpDYN45ueFGVUkk4cLYg",
+      "error": "Unsupported JWE alg: dir"
+    },
+    {
+      "description": "no epk",
+      "jwe": "eyJhbGciOiJFQ0RILUVTIiwiZW5jIjoiQTI1NkdDTSJ9..8QgImb06_89Q9lSR._0WGlxNdV5skbkI0iLR9Bht6J4aMApL0z7fcLoo.mvp0o0F6VfBgUuzRy9gOhg",
+      "error": true
+    },
+    {
+      "description": "four segments",
+      "jwe": "eyJhbGciOiJFQ0RILUVTIiwiZW5jIjoiQTI1NkdDTSIsImVwayI6eyJrdHkiOiJFQyIsImNydiI6InNlY3AyNTZrMSIsIngiOiJhR21hMnM0YUhhLTl0QkZZV1RyekdhX3FDN3A3VEh4Z1Ffd2gtQmNqdmRRIiwieSI6ImFxMGJ1STVTTGl5cFpfQXNjalJnTDhhcC1TSHR5NDFockJOZ0V0Nks3WTgifX0.uAdqim14hPgKgjiV.XBUeVndGIN_F_yMKkauZgqa36f-VnzzDlGcuewM.ZRlC9PaRfWpq0a1mTyTC6Q",
+      "error": "Invalid JWE Compact: expected 5 segments"
+    },
+    {
+      "description": "six segments",
+      "jwe": "eyJhbGciOiJFQ0RILUVTIiwiZW5jIjoiQTI1NkdDTSIsImVwayI6eyJrdHkiOiJFQyIsImNydiI6InNlY3AyNTZrMSIsIngiOiJhR21hMnM0YUhhLTl0QkZZV1RyekdhX3FDN3A3VEh4Z1Ffd2gtQmNqdmRRIiwieSI6ImFxMGJ1STVTTGl5cFpfQXNjalJnTDhhcC1TSHR5NDFockJOZ0V0Nks3WTgifX0..uAdqim14hPgKgjiV.XBUeVndGIN_F_yMKkauZgqa36f-VnzzDlGcuewM.ZRlC9PaRfWpq0a1mTyTC6Q.",
+      "error": "Invalid JWE Compact: expected 5 segments"
+    }
+  ]
+}

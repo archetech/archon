@@ -445,6 +445,19 @@ describe('getPublicKeyJwk', () => {
             expect(error.detail).toBe('The publicKeyJwk is missing in the first verification method.');
         }
     });
+
+    it('should throw exception when the key is not a secp256k1 key', async () => {
+        const bob = await keymaster.createId('Bob');
+        const doc = await keymaster.resolveDID(bob);
+
+        try {
+            doc.didDocument!.verificationMethod![0].publicKeyJwk = { kty: 'OKP', crv: 'Ed25519', x: 'AAAA' } as any;
+            keymaster.getPublicKeyJwk(doc);
+            throw new ExpectedExceptionError();
+        } catch (error: any) {
+            expect(error.detail).toBe('The first verification method is not a secp256k1 key.');
+        }
+    });
 });
 
 describe('getAgentDID', () => {

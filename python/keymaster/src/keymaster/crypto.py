@@ -256,6 +256,10 @@ def parse_jwe_compact(recipient_priv_jwk: dict[str, str], jwe_compact: str) -> b
         raise ValueError("Invalid JWE Compact: expected 5 segments")
     header_b64, _, iv_b64, ciphertext_b64, tag_b64 = parts
     header = json.loads(ub64url(header_b64).decode("utf-8"))
+    if header.get("alg") != "ECDH-ES":
+        raise ValueError(f"Unsupported JWE alg: {header.get('alg')}")
+    if header.get("enc") != "A256GCM":
+        raise ValueError(f"Unsupported JWE enc: {header.get('enc')}")
     epk = header["epk"]
     shared_secret = jwk_to_private_key(recipient_priv_jwk).exchange(ec.ECDH(), jwk_to_public_key(epk))
     cek = concat_kdf(shared_secret, 256, "A256GCM")

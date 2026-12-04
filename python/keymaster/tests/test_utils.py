@@ -132,6 +132,11 @@ def test_agent_did_and_public_key_helpers_validate_documents(testbed):
     with pytest.raises(KeymasterError, match="The publicKeyJwk is missing in the first verification method"):
         run(testbed.keymaster.get_public_key_jwk(missing_key_doc))
 
+    other_key_doc = run(testbed.keymaster.resolve_did(bob))
+    other_key_doc["didDocument"]["verificationMethod"][0]["publicKeyJwk"] = {"kty": "OKP", "crv": "Ed25519", "x": "AAAA"}
+    with pytest.raises(KeymasterError, match="The first verification method is not a secp256k1 key"):
+        run(testbed.keymaster.get_public_key_jwk(other_key_doc))
+
 
 def test_list_registries_returns_configured_values(testbed):
     registries = run(testbed.keymaster.list_registries())
