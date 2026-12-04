@@ -786,6 +786,16 @@
           "expr": "nodejs_heap_size_used_bytes{job=\"hyperswarm-mediator\"}",
           "legendFormat": "Heap Used",
           "refId": "B"
+        },
+        {
+          "expr": "nodejs_external_memory_bytes{job=\"hyperswarm-mediator\"}",
+          "legendFormat": "External",
+          "refId": "C"
+        },
+        {
+          "expr": "nodejs_array_buffers_bytes{job=\"hyperswarm-mediator\"}",
+          "legendFormat": "Array Buffers",
+          "refId": "D"
         }
       ],
       "title": "Memory Usage",

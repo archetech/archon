@@ -187,6 +187,7 @@ for did_batch in chunks(getDIDs(), 1000):
     events = gatekeeper.exportBatch(did_batch)         // non-local events only
     operations = events.map(e => e.operation)
     send_batch(conn, operations)                        // splits if > 8 MB
+    wait until conn has drained                         // see §4.3
 ```
 
 Used at connection time to catch up a new peer with historical state.
@@ -249,7 +250,8 @@ Interval: `ARCHON_HYPR_EXPORT_INTERVAL` seconds (default `2`). On each tick:
    a. `gatekeeper.clearQueue("hyperswarm", part)` — remove those operations
       from the server queue.
    b. Build a `queue` message (`{ type: "queue", data: part, ... }`) and relay
-      it to every connected peer (`relays: []`).
+      it to every connected peer (`relays: []`). The next part waits until every
+      peer whose connection reported its buffer full has drained, as in §4.3.
    If a part cannot be cleared the tick stops there: that part and the ones
    after it stay queued for the next tick.
    c. `mergeBatch` the operations of every part that was sent (re-submits to
@@ -284,6 +286,20 @@ Walks every DID in `gatekeeper.getDIDs()` in 1000-DID chunks, calls
 `gatekeeper.exportBatch(chunk)`, extracts `event.operation` from each
 result, and sends via `batch` messages (split to fit the 8 MB write
 limit).
+
+A connection queues everything written to it; `write` only returns false once
+its buffer is past its high-water mark (16 KB), and the connection emits `drain`
+when the buffer has been handed on. `shareDb` waits for `drain` after each such
+write before it reads the next DIDs from the Gatekeeper, so at most about one
+message is queued for the peer. Without the wait, the whole database is queued in
+memory for each peer that sent `sync`, for as long as that peer takes to read it.
+
+The export to a peer stops when its connection closes or fails, or does not drain
+within 60 seconds. In the last case the mediator also destroys the connection,
+since what was written to it stays queued while it is open. A peer that stops
+reading therefore holds up the export queue, which runs one export at a time, for
+at most a minute. The peer can connect again, and a new connection is synced from
+the start.
 
 The mediator's `shareDb` does no filtering of its own — it simply maps
 `exports.map(event => event.operation)`. It relies on Gatekeeper's
@@ -409,7 +425,10 @@ Gatekeeper / Keymaster cleanup — those are HTTP clients.
 | `service_version_info` | gauge | `version`, `commit` |
 
 Gauges are refreshed on every `/metrics` scrape via `updateGauges()`.
-Plus the standard Prometheus process metrics.
+Plus the standard Prometheus process and Node.js metrics, and
+`nodejs_array_buffers_bytes` (gauge): `process.memoryUsage().arrayBuffers`, the
+memory held by `Buffer`s and `ArrayBuffer`s, including what is queued on peer
+connections.
 
 ### 7.2 No route labels
 
