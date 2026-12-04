@@ -582,7 +582,7 @@ These rules apply to coding agents working in this repository.
 - Preferences are read and written by `usePreferences`, which is separate from `useFeeds` and `useSeen`. Each change is shown at once and sent alone, one request at a time, with only the key it changes; a change that is not saved is undone. The keys are `theme` (`light` or `dark`, absent for the system's), `onlyThisVersion`, and `unread.<kind>` set to `false` for each notification kind left out of the unread count.
 - The stylesheet follows `prefers-color-scheme` unless the root element has `data-theme`. The pages keep a copy of the theme in `localStorage` under `memepool.theme`, which a script in `index.html` applies before the first paint; it is cleared at sign-out and when the user's data is removed.
 - The notification kinds are those `noticesOf` tells apart, with a coauthor tag as its own kind (`NOTICE_KINDS`). Ratings are not among them because the pages show none.
-- "Stop showing" in the "Kept in this browser" section only removes the item from `localStorage`; it withdraws nothing.
+- "Hide" in the "Pending actions" section only removes the item from `localStorage`; it withdraws nothing.
 - Removing the user's data first waits for every pending write of seen state, feeds and preferences, so that none of them creates a new settings vault afterwards. The service ends the session; the pages then remove every `localStorage` key kept under the user's DID and the theme copy.
 
 ### Pages: blocking

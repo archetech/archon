@@ -11258,7 +11258,7 @@ describe('the settings page', () => {
     const atSettings = () => window.history.replaceState(null, '', '/settings');
     const section = (name: string) => screen.findByRole('region', { name });
     // What each item listed in a section says, without the button beside it.
-    const items = (within_: HTMLElement) => [...within_.querySelectorAll('li')].map(each => each.textContent!.replace(/Stop showing$/, '').trim());
+    const items = (within_: HTMLElement) => [...within_.querySelectorAll('li')].map(each => each.textContent!.replace(/Hide$/, '').trim());
 
     afterEach(() => {
         delete document.documentElement.dataset.theme;
@@ -11279,7 +11279,7 @@ describe('the settings page', () => {
         expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
         expect(window.location.pathname).toBe('/settings');
         expect([...document.querySelectorAll('.settings h3')].map(each => each.textContent)).toStrictEqual([
-            'You', 'Your grant', 'Your feeds', 'Reading', 'Notifications', 'Kept in this browser', 'Remove what this site keeps about you',
+            'You', 'Your grant', 'Your feeds', 'Reading', 'Notifications', 'Pending actions', 'Remove what this site keeps about you',
         ]);
 
         const you = await section('You');
@@ -11472,18 +11472,18 @@ describe('the settings page', () => {
         atSettings();
         render(<App api={api} />);
         const user = userEvent.setup();
-        const kept = await section('Kept in this browser');
+        const kept = await section('Pending actions');
         const stored = (key: string) => JSON.parse(localStorage.getItem(`memepool.${key}.${ALICE}`) ?? '[]') as unknown[];
 
-        expect(within(kept).getByText(/This does not withdraw anything/)).toBeTruthy();
+        expect(within(kept).getByText(/It does not cancel or withdraw anything/)).toBeTruthy();
         expect(items(kept)).toStrictEqual(['Post: A post that waits.', 'Reply: A reply that waits.', 'Boost on did:cid:bagaaieratarget', 'Withdrawal of did:cid:gone']);
 
-        await user.click(within(kept).getByRole('button', { name: 'Stop showing Post: A post that waits.' }));
+        await user.click(within(kept).getByRole('button', { name: 'Hide Post: A post that waits.' }));
         expect(items(kept)).toStrictEqual(['Reply: A reply that waits.', 'Boost on did:cid:bagaaieratarget', 'Withdrawal of did:cid:gone']);
         await waitFor(() => expect(stored('waiting')).toStrictEqual([{ did: 'did:cid:w2', target: 'did:cid:x', text: 'A reply that waits.' }]));
 
-        await user.click(within(kept).getByRole('button', { name: 'Stop showing all' }));
-        expect(within(kept).getByText('Nothing is kept.')).toBeTruthy();
+        await user.click(within(kept).getByRole('button', { name: 'Hide all' }));
+        expect(within(kept).getByText('No pending actions.')).toBeTruthy();
         await waitFor(() => expect([stored('waiting'), stored('responding'), stored('withdrawn')]).toStrictEqual([[], [], []]));
         expect(api.withdraw).not.toHaveBeenCalled();
     });

@@ -6184,22 +6184,26 @@ function Settings({ me, now, feeds, site, unstored, preferences, onPreference, k
             </section>
 
             <section className="card" aria-labelledby="settings-kept">
-                <h3 id="settings-kept">Kept in this browser</h3>
+                <h3 id="settings-kept">Pending actions</h3>
                 <p className="muted">
-                    What you did that waits to be anchored is kept in this browser, so that it is shown before it is.
-                    Stop showing something that is stuck. This does not withdraw anything: what was sent to the node stays sent.
+                    When you post, edit, reply, boost or react, it takes some time to be anchored.
+                    Until then, this browser shows it to you as done and lists it here.
                 </p>
-                {kept.length === 0 ? <p className="muted">Nothing is kept.</p> : (
+                <p className="muted">
+                    If something stays here long after it should have been anchored, you can hide it.
+                    Hiding only removes it from this browser. It does not cancel or withdraw anything that was sent to the node.
+                </p>
+                {kept.length === 0 ? <p className="muted">No pending actions.</p> : (
                     <>
                         <ul className="plain">
                             {kept.map(item => (
                                 <li key={item.key}>
                                     {item.what}{' '}
-                                    <button className="quiet" aria-label={`Stop showing ${item.what}`} onClick={item.stop}>Stop showing</button>
+                                    <button className="quiet" aria-label={`Hide ${item.what}`} onClick={item.stop}>Hide</button>
                                 </li>
                             ))}
                         </ul>
-                        <p><button className="quiet" onClick={onStopAll}>Stop showing all</button></p>
+                        <p><button className="quiet" onClick={onStopAll}>Hide all</button></p>
                     </>
                 )}
             </section>
