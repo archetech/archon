@@ -59,6 +59,7 @@ through a published feed.
 | `DELETE /objects/:did` | Withdraws one of the user's objects |
 | `GET /objects/:did/state` | Where an object the user published through this service stands: `{ state, registry? }`, with `pending` while it waits to be anchored and `none` when it never will be |
 | `GET /identities/:did` | What an identity says of itself: `{ did, name?, address? }`, with the address only when its domain confirms it |
+| `GET /addresses/:address` | The DID an address (`name@domain`) belongs to, as its domain says: `{ address, did }`, or 404 when the domain gives none, does not answer, or gives a DID on the site's block lists. Lets a user follow an author by address |
 | `POST /images` | Stores an image the user means to embed, sent as `application/octet-stream`, and makes an image asset of it; returns its `did`, `versionId`, `type`, `bytes`, `width` and `height` |
 | `POST /files?kind=pdf\|source` | Stores a paper's PDF or its source, sent as `application/octet-stream`, 10 MB at most, and returns the reference `{ cid, type, bytes }` that a paper of the user's may carry within the hour. What it is comes from its bytes: a PDF, a gzip archive, or LaTeX as text. Counted with the user's images in the hour |
 | `GET /images/:did?versionId=` | An image asset at a version, as the image it is, for text that embeds it; 404 for anything else |
@@ -112,6 +113,13 @@ author is beside the DID.
   than 16 KiB of its answer read.
 - **It is for a user who has signed in**, since it has the service ask a domain a
   stranger chose.
+- **An address can be looked up the other way.** `GET /addresses/:address` asks the
+  address's domain in the same way and returns the DID it gives, so that a user can
+  follow an author by `name@domain` as well as by DID. The same address rules,
+  timeout and ten-minute cache apply, a DID on the site's block lists is not
+  returned, and only signed-in users can use it. A feed stores the DID, not the
+  address, so a follow doesn't change if the address is later given to another
+  identity.
 
 ### Avatars
 
@@ -442,7 +450,7 @@ For a DID on any list, the service:
   theirs. `DELETE /settings` is allowed so that a listed author can remove what
   the site keeps about them;
 - answers 404 from `GET /identities/:did`, `GET /avatars/:did` and
-  `GET /images/:did`. An image is an asset of the service that stored it, not of
+  `GET /images/:did`, and `GET /addresses/:address` does not return a listed DID. An image is an asset of the service that stored it, not of
   the post's author, so an image is blocked by listing the image's own DID.
   `GET /avatars/:did` also answers 404 when the image the identity names is listed;
 - writes the head of an author's page (`a/<DID>` and the pages under it) without

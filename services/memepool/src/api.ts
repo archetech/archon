@@ -1041,6 +1041,28 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // Asking a domain is a request to somewhere a stranger chose, so what is
     // found out is kept a while.
     const identities = new Expiring<Promise<{ name?: string; address?: string }>>(IDENTITY_KEPT, now);
+
+    // The DID an address's domain gives for it, or null when the domain gives
+    // none, cannot be reached, or does not answer in time. The request is
+    // aborted at the deadline, not just abandoned.
+    const domainSays = async (address: string): Promise<string | null> => {
+        if (!addresses) {
+            return null;
+        }
+
+        const asking = new AbortController();
+        let giveUp: ReturnType<typeof setTimeout> | undefined;
+        const owner = await Promise.race([
+            addresses.owner(address, asking.signal).catch(() => null),
+            new Promise<null>(resolve => { giveUp = setTimeout(() => resolve(null), ADDRESS_TIMEOUT); }),
+        ]);
+
+        clearTimeout(giveUp);
+        asking.abort();
+
+        return owner;
+    };
+
     const identityOf = async (did: string): Promise<{ name?: string; address?: string }> => {
         const doc = await keymaster.resolveDID(did);
         const data = doc.didDocumentData as { name?: unknown; address?: unknown } | undefined;
@@ -1060,20 +1082,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
         const claimed = typeof data.address === 'string' ? data.address.trim().toLowerCase() : '';
 
-        if (addresses && claimed.length <= ADDRESS_LIMIT && ADDRESS.test(claimed)) {
-            // The asking is ended at the deadline, and not only left behind.
-            const asking = new AbortController();
-            let giveUp: ReturnType<typeof setTimeout> | undefined;
-            const owner = await Promise.race([
-                addresses.owner(claimed, asking.signal).catch(() => null),
-                new Promise<null>(resolve => { giveUp = setTimeout(() => resolve(null), ADDRESS_TIMEOUT); }),
-            ]);
-
-            clearTimeout(giveUp);
-            asking.abort();
-            if (owner === did) {
-                found.address = claimed;
-            }
+        if (addresses && claimed.length <= ADDRESS_LIMIT && ADDRESS.test(claimed) && await domainSays(claimed) === did) {
+            found.address = claimed;
         }
 
         return found;
@@ -1096,6 +1106,43 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
         res.setHeader('Cache-Control', 'private, max-age=60');
         res.json({ did, ...await asked });
+    });
+
+    // The DID an address belongs to, as the address's domain says, for a user
+    // who typed an address where a DID is asked for, such as following an
+    // author. The browser can't ask another domain itself, so the service asks.
+    //
+    // It is for signed-in users only, since each lookup is a request to a
+    // domain the caller chose. Answers are cached, as an identity's address is.
+    const addressOwners = new Expiring<Promise<string | null>>(IDENTITY_KEPT, now);
+
+    router.get('/addresses/:address', async (req, res) => {
+        const address = String(req.params.address).trim().toLowerCase();
+        const none = () => { res.status(404).json({ error: 'no DID for that address' }); };
+
+        if (!addresses || address.length > ADDRESS_LIMIT || !ADDRESS.test(address)) {
+            none();
+            return;
+        }
+
+        let asked = addressOwners.get(address);
+
+        if (!asked) {
+            asked = domainSays(address);
+            addressOwners.set(address, asked);
+        }
+
+        const did = await asked;
+
+        // The domain's answer is a stranger's string, so it is passed on only
+        // when it is a DID, and not one on the site's block lists.
+        if (!did || !isDid(did) || blocked(did)) {
+            none();
+            return;
+        }
+
+        res.setHeader('Cache-Control', 'private, max-age=60');
+        res.json({ address, did });
     });
 
     // The bytes of an image asset, where it is an image the service serves: of

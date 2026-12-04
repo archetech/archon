@@ -1739,6 +1739,68 @@ describe('an author\'s name and address', () => {
     }, 120_000);
 });
 
+// Looking up the DID of an address, so that an author can be followed by address.
+describe('looking up an address', () => {
+    let reader: Awaited<ReturnType<typeof signIn>>;
+    const ownerOf = (address: string) => reader.get(`/api/v1/addresses/${encodeURIComponent(address)}`);
+
+    beforeEach(async () => {
+        reader = await signIn(bob);
+    }, 120_000);
+
+    it('returns the DID the address\'s domain gives, for a signed-in user only', async () => {
+        owners['alice@example.org'] = aliceDid;
+
+        const answer = await ownerOf('Alice@Example.org');
+
+        expect(answer.status).toBe(200);
+        expect(answer.headers['cache-control']).toBe('private, max-age=60');
+        expect(answer.body).toStrictEqual({ address: 'alice@example.org', did: aliceDid });
+        expect(lookups).toStrictEqual(['alice@example.org']);
+
+        // Each lookup is a request to a domain the caller chose.
+        expect((await request(app).get('/api/v1/addresses/alice%40example.org')).status).toBe(401);
+        expect(lookups).toHaveLength(1);
+    }, 120_000);
+
+    it('answers 404 when the domain gives no DID, cannot be reached, does not answer, or gives something else', async () => {
+        for (const owner of [null, 'unreachable', 'silent', 'not a did', 'did:cid:x/../..'] as const) {
+            clock += 11 * 60_000;
+            reader = await signIn(bob);
+            owners['bob@example.org'] = owner;
+            expect((await ownerOf('bob@example.org')).status).toBe(404);
+        }
+        expect(lookups).toHaveLength(5);
+        expect(signals.every(each => each.aborted)).toBe(true);
+    }, 120_000);
+
+    it('asks no domain about what is not an address', async () => {
+        for (const address of ['alice', 'alice@example', 'a@b@c.org', 'alice@example.org:8443', 'alice@exаmple.org', `${'a'.repeat(250)}@example.org`]) {
+            expect((await ownerOf(address)).status).toBe(404);
+        }
+        expect(lookups).toStrictEqual([]);
+    }, 120_000);
+
+    it('asks a domain once in a while, however often it is asked itself', async () => {
+        owners['alice@example.org'] = aliceDid;
+
+        await Promise.all([ownerOf('alice@example.org'), ownerOf('alice@example.org'), ownerOf('ALICE@example.org')]);
+        expect(lookups).toHaveLength(1);
+
+        clock += 11 * 60_000;
+        reader = await signIn(bob);
+        expect((await ownerOf('alice@example.org')).body.did).toBe(aliceDid);
+        expect(lookups).toHaveLength(2);
+    }, 120_000);
+
+    it('does not return a DID on the site\'s block lists', async () => {
+        owners['alice@example.org'] = aliceDid;
+        blockedDids.add(aliceDid);
+
+        expect((await ownerOf('alice@example.org')).status).toBe(404);
+    }, 120_000);
+});
+
 describe('block lists', () => {
     const picture = () => sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 0, g: 0, b: 255 } } }).png().toBuffer();
     const setAvatar = async (keymaster: Keymaster, did: string, avatar: string) => {
