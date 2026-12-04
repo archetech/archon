@@ -1,7 +1,6 @@
 {
   "name": "@didcid/memeplex",
   "version": "0.1.0",
-  "private": true,
   "description": "Memeplex verifier and client: validity and attribution of objects published under a grant or under the author's own key, and what a client does to publish them",
   "type": "module",
   "main": "./dist/cjs/index.cjs",

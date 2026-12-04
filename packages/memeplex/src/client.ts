@@ -265,19 +265,32 @@ export class MemeplexClient {
             throw new MemeplexClientError('invalid', `${registry} is not a registry an object may be published on`);
         }
 
-        const memeplex = this.ownStated(await this.did(), object);
+        const memeplex = await this.checkOwn(object);
 
         return this.keymaster.createAsset({ memeplex }, { registry, controller: this.identity });
+    }
+
+    // What `publishOwn` would create for an object, or `editOwn` would write
+    // for the object `did`, refusing what they refuse but the registry, and
+    // writing nothing. It is to `publishOwn` and `editOwn` what `check` is to
+    // `publish` and `edit`.
+    async checkOwn(object: ObjectFields, did?: string): Promise<Record<string, unknown>> {
+        const author = await this.did();
+        const held = did === undefined ? undefined : await this.ownHeld(did, author);
+        const memeplex = this.ownStated(author, object);
+
+        if (held) {
+            fixed(held.created, memeplex);
+        }
+
+        return memeplex;
     }
 
     // Replaces an object held under the client's own key with another version
     // of it. Its kind and target are fixed at its creation, as under a grant.
     async editOwn(did: string, object: ObjectFields): Promise<void> {
-        const author = await this.did();
-        const held = await this.ownHeld(did, author);
-        const memeplex = this.ownStated(author, object);
+        const memeplex = await this.checkOwn(object, did);
 
-        fixed(held.created, memeplex);
         if (!await this.keymaster.mergeData(did, { memeplex })) {
             throw new MemeplexClientError('refused', 'the node did not accept the edit');
         }
@@ -317,6 +330,30 @@ export class MemeplexClient {
     // A client whose identity is the author hands an object it publishes under
     // its own key to a client the same way, naming that client's grant.
     async handOver(did: string, grant?: string): Promise<void> {
+        if (grant === undefined) {
+            return this.handOverTo(did);
+        }
+
+        const [versions = []] = await this.gatekeeper.resolveVersions([grant]);
+        const read = readGrant(versions);
+
+        // A grant must be anchored before the handover is, and in force
+        // when the handover is anchored.
+        if (liveGrants([{ did: grant, grant: read }]).length === 0 || read.status !== 'valid') {
+            throw new MemeplexClientError('invalid', `${grant} is not a grant in force`);
+        }
+
+        return this.handOverTo(did, { did: grant, user: read.user, client: read.client, registry: read.registry });
+    }
+
+    // The update `handOver` writes, to the author when no grant is given, or
+    // to the client of `grant`, whose user, client and registry the caller has
+    // read from it. It checks that this client holds the object, and that the
+    // grant is from the object's author and on the object's registry, and
+    // nothing about whether the grant is in force: `handOver` checks that
+    // first. A caller that reads a grant some other way, without the
+    // attribution rules, hands over through this.
+    async handOverTo(did: string, grant?: { did: string; user: string; client: string; registry: string }): Promise<void> {
         const me = await this.did();
         const held = await this.holding(did);
         const author = held.author;
@@ -326,31 +363,23 @@ export class MemeplexClient {
             throw new MemeplexClientError('invalid', `${did} is not held by this client`);
         }
         if (grant !== undefined) {
-            const [versions = []] = await this.gatekeeper.resolveVersions([grant]);
-            const read = readGrant(versions);
-
-            // A grant must be anchored before the handover is, and in force
-            // when the handover is anchored.
-            if (liveGrants([{ did: grant, grant: read }]).length === 0 || read.status !== 'valid') {
-                throw new MemeplexClientError('invalid', `${grant} is not a grant in force`);
+            if (grant.user !== author) {
+                throw new MemeplexClientError('invalid', `${grant.did} is not a grant from the object's author`);
             }
-            if (read.user !== author) {
-                throw new MemeplexClientError('invalid', `${grant} is not a grant from the object's author`);
-            }
-            if (read.registry !== held.registry) {
-                throw new MemeplexClientError('invalid', `${grant} is not on the object's registry`);
+            if (grant.registry !== held.registry) {
+                throw new MemeplexClientError('invalid', `${grant.did} is not on the object's registry`);
             }
 
-            controller = read.client;
+            controller = grant.client;
         }
         // A handover changes the holder: the controller, the grant or both.
-        if (controller === me && grant === held.grant) {
-            throw new MemeplexClientError('invalid', `${did} is held by ${controller} under ${grant ?? 'no grant'} already`);
+        if (controller === me && grant?.did === held.grant) {
+            throw new MemeplexClientError('invalid', `${did} is held by ${controller} under ${grant?.did ?? 'no grant'} already`);
         }
 
         const { grant: before, ...rest } = held.latest;
         void before;
-        const memeplex = grant === undefined ? rest : { ...rest, grant };
+        const memeplex = grant === undefined ? rest : { ...rest, grant: grant.did };
         const data = held.version.didDocumentData as Record<string, unknown>;
 
         if (!await this.keymaster.updateDID(did, {
@@ -382,21 +411,18 @@ export class MemeplexClient {
 
     // An object as it was created and as its latest version holds it. Its
     // latest version says who can change it now: only an asset's controller
-    // can. One the verifier will never attribute is not an object to change.
+    // can. This reads the object's versions and nothing else: whether the
+    // verifier attributes them is not consulted, so the holder of an object
+    // the verifier never attributes can still change it, and the change counts
+    // for nothing (`publication` says so).
     private async holding(did: string): Promise<Holding> {
-        const { versions, publication } = await this.evidence(did);
+        const versions = await this.versions(did);
         const version = versions.at(-1);
         const held = holderOf(versions);
         const latest = memeplexOf(version);
 
-        if (!held || !isRecord(latest) || version?.didDocumentMetadata?.deactivated || publication.state === 'none') {
+        if (!held || !isRecord(latest) || version?.didDocumentMetadata?.deactivated) {
             throw new MemeplexClientError('invalid', `${did} is not a published object`);
-        }
-        // A version after one that is not attributed is never attributed, so
-        // a change to such an object would be accepted by the node and count
-        // for nothing.
-        if (publication.versions.some(each => each.outcome === 'unattributed' || each.outcome === 'unsupported')) {
-            throw new MemeplexClientError('invalid', `${did} has a version that is not attributed, so no later version of it would be`);
         }
 
         return { ...held, created: memeplexOf(versions[0]) as Record<string, unknown>, latest, version: version! };
