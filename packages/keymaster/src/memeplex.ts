@@ -258,6 +258,12 @@ export class Memeplex {
         const { client, me } = await this.client();
         let published: string | false;
 
+        // createAsset puts a local identity's assets on `local` whatever
+        // registry is asked for, and Memeplex attributes nothing there.
+        if ((await this.keymaster.resolveDID(me, { confirm: true })).didDocumentRegistration?.registry === 'local') {
+            throw new InvalidParameterError('the current identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing');
+        }
+
         if (grant !== undefined && grant !== null) {
             const read = this.live(await this.grantToMe(grant, me));
 

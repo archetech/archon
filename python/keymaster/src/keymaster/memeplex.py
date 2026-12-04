@@ -523,6 +523,14 @@ class Memeplex:
             raise _invalid_parameter("options: a grant or a registry is needed, and not both")
 
         client, me = await self._client()
+        # create_asset puts a local identity's assets on `local` whatever
+        # registry is asked for, and Memeplex attributes nothing there.
+        mine = await self.keymaster.resolve_did(me, {"confirm": True})
+        if (mine.get("didDocumentRegistration") or {}).get("registry") == "local":
+            raise _invalid_parameter(
+                "the current identity is on the local registry, so what it creates is on local,"
+                " where Memeplex attributes nothing"
+            )
         if grant is not None:
             read = self._live(await self._grant_to_me(grant, me))
             if not allows(read, fields["kind"]):

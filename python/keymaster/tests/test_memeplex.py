@@ -210,6 +210,16 @@ def test_states_the_targets_latest_version_in_a_response_that_names_none_and_kee
         run(bed.agent.memeplex_publish({"kind": "reply", "target": "did:cid:bagaaieranothing", "text": "To nothing."}, {"registry": REGISTRY}))
 
 
+def test_refuses_to_publish_as_an_identity_on_the_local_registry_whose_assets_are_created_on_local(bed):
+    local = Keymaster(gatekeeper=bed.node, wallet_store=FakeWalletStore(), passphrase="local")
+    run(local.load_or_create_wallet())
+    run(local.create_id("local", {"registry": "local"}))
+
+    with refuses("the current identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing$"):
+        run(local.memeplex_publish({"kind": "post"}, {"registry": REGISTRY, "body": "A body."}))
+    assert run(local.list_assets()) == []
+
+
 def test_refuses_what_would_never_be_published_and_stores_no_body_for_it(bed):
     scoped = bed.grant_for(bed.agent, actions=["memeplex:post"])
     reader, _ = bed.keymaster("reader")

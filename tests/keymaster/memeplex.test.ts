@@ -108,7 +108,7 @@ beforeEach(async () => {
     servers = [];
     asked = [];
     gatekeeper = new Gatekeeper({
-        db: new DbJsonMemory('keymaster-memeplex'), ipfs: new MemoryClient(), registries: ['hyperswarm', REGISTRY],
+        db: new DbJsonMemory('keymaster-memeplex'), ipfs: new MemoryClient(), registries: ['local', 'hyperswarm', REGISTRY],
         console: { log: () => undefined, error: () => undefined, time: () => undefined, timeEnd: () => undefined } as never,
     });
 
@@ -232,6 +232,18 @@ describe('publishing', () => {
         await expect(agent.memeplexPublish({ kind: 'reply', target: 'did:cid:bagaaieranothing', text: 'To nothing.' }, { registry: REGISTRY }))
             .rejects.toThrow('object.target: the node resolves no version of did:cid:bagaaieranothing');
     });
+
+    it('refuses to publish as an identity on the local registry, whose assets are created on local', async () => {
+        const addText = jest.spyOn(gatekeeper, 'addText');
+        const local = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: 'local' });
+
+        await local.loadOrCreateWallet();
+        await local.createId('local', { registry: 'local' });
+
+        await expect(local.memeplexPublish({ kind: 'post' }, { registry: REGISTRY, body: 'A body.' })).rejects.toThrow('the current identity is on the local registry');
+        expect(addText).not.toHaveBeenCalled();
+        expect(await local.listAssets()).toHaveLength(0);
+    }, 60_000);
 
     it('refuses what would never be published, and stores no body for it', async () => {
         const addText = jest.spyOn(gatekeeper, 'addText');

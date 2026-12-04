@@ -25,7 +25,7 @@ beforeAll(async () => {
     // Away from the repo, so a developer's .env cannot reach the command.
     cwd = mkdtempSync(path.join(tmpdir(), 'memeplex-cli-'));
     writeFileSync(path.join(cwd, 'post.json'), JSON.stringify({ kind: 'post', title: 'An article' }));
-    writeFileSync(path.join(cwd, 'body.md'), '# An article\n\nIts text.\n');
+    writeFileSync(path.join(cwd, 'body.txt'), '# An article\n\nIts text.\n');
     server = http.createServer((req, res) => {
         let raw = '';
         req.on('data', chunk => { raw += chunk; });
@@ -99,7 +99,7 @@ describe('memeplex-request-grant', () => {
 
 describe('memeplex-publish', () => {
     it('sends the fields of the file, the grant and the text of the body, and prints the DID alone', async () => {
-        const { status, stdout } = await run('memeplex-publish', 'post.json', '--grant', 'did:cid:grant', '--body', 'body.md');
+        const { status, stdout } = await run('memeplex-publish', 'post.json', '--grant', 'did:cid:grant', '--body', 'body.txt');
 
         expect(status).toBe(0);
         expect(stdout).toBe(OBJECT);
@@ -137,7 +137,7 @@ describe('memeplex-publish', () => {
 
 describe('memeplex-edit', () => {
     it('sends the fields and the body, and prints OK', async () => {
-        const { status, stdout } = await run('memeplex-edit', OBJECT, 'post.json', '--body', 'body.md');
+        const { status, stdout } = await run('memeplex-edit', OBJECT, 'post.json', '--body', 'body.txt');
 
         expect(status).toBe(0);
         expect(stdout).toBe('OK');
