@@ -2,7 +2,7 @@ import { readFileSync } from 'fs';
 import { jest } from '@jest/globals';
 import express from 'express';
 import request from 'supertest';
-import { InvalidParameterError, LightningNotConfiguredError, LightningStateError, UnknownIDError } from '@didcid/common/errors';
+import { InvalidParameterError, LightningNotConfiguredError, LightningStateError, MemeplexUnavailableError, UnknownIDError } from '@didcid/common/errors';
 
 import { createAddressRouter } from '../../services/keymaster/server/src/keymaster-address-router.ts';
 import { createAgentRouter } from '../../services/keymaster/server/src/keymaster-agent-router.ts';
@@ -19,6 +19,7 @@ import { createIdentityRouter } from '../../services/keymaster/server/src/keymas
 import { createImageRouter } from '../../services/keymaster/server/src/keymaster-image-router.ts';
 import { createKeyRouter } from '../../services/keymaster/server/src/keymaster-key-router.ts';
 import { createLightningRouter } from '../../services/keymaster/server/src/keymaster-lightning-router.ts';
+import { createMemeplexRouter } from '../../services/keymaster/server/src/keymaster-memeplex-router.ts';
 import { createNostrRouter } from '../../services/keymaster/server/src/keymaster-nostr-router.ts';
 import { createNoticeRouter } from '../../services/keymaster/server/src/keymaster-notice-router.ts';
 import { createPollRouter } from '../../services/keymaster/server/src/keymaster-poll-router.ts';
@@ -79,7 +80,7 @@ function mount(configOverrides: Record<string, unknown> = {}) {
     app.use(express.json());
     for (const create of [
         createPublicRouter, createCoreRouter, createIdentityRouter, createAddressRouter,
-        createDidCommRouter, createNostrRouter, createLightningRouter, createCashuRouter, createChallengeRouter,
+        createDidCommRouter, createNostrRouter, createLightningRouter, createCashuRouter, createMemeplexRouter, createChallengeRouter,
         createResponseRouter, createGroupRouter, createSchemaRouter, createSchemaTemplateRouter,
         createAgentRouter, createCredentialRouter, createKeyRouter, createAssetRouter,
         createPollRouter, createImageRouter, createFileRouter, createVaultRouter,
@@ -263,6 +264,13 @@ const ROUTES: Array<[Method, string, number]> = [
     ['POST', '/lightning/unpublish', 400],
     ['POST', '/lightning/zap', 400],
     ['POST', '/lightning/payments', 400],
+    // memeplex
+    ['POST', '/memeplex/grant-requests', 400],
+    ['POST', '/memeplex/objects', 400],
+    ['PUT', '/memeplex/objects/did:cid:object', 400],
+    ['DELETE', '/memeplex/objects/did:cid:object', 400],
+    ['POST', '/memeplex/objects/did:cid:object/hand-over', 400],
+    ['GET', '/memeplex/objects/did:cid:object/status', 400],
     // nostr
     ['POST', '/nostr', 400],
     ['DELETE', '/nostr', 400],
@@ -493,6 +501,50 @@ describe('keymaster lightning routes', () => {
         // removeLightning also takes force, absent here like the identity.
         expect(keymaster[name].mock.calls[0].every((arg: unknown) => arg === undefined)).toBe(true);
         expect(keymaster[name]).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('keymaster memeplex routes', () => {
+    it.each([
+        ['POST', '/memeplex/grant-requests', { name: 'Agent', options: { actions: ['memeplex:post'] } }, 'memeplexRequestGrant', ['Agent', { actions: ['memeplex:post'] }]],
+        ['POST', '/memeplex/objects', { object: { kind: 'post', text: 'Hi.' }, options: { registry: 'BTC:mainnet' } }, 'memeplexPublish', [{ kind: 'post', text: 'Hi.' }, { registry: 'BTC:mainnet' }]],
+        ['PUT', '/memeplex/objects/did:cid:object', { object: { kind: 'post', text: 'Edited.' }, options: { body: '# Text' } }, 'memeplexEdit', ['did:cid:object', { kind: 'post', text: 'Edited.' }, { body: '# Text' }]],
+        ['DELETE', '/memeplex/objects/did:cid:object', {}, 'memeplexWithdraw', ['did:cid:object']],
+        ['POST', '/memeplex/objects/did:cid:object/hand-over', { grant: 'did:cid:grant' }, 'memeplexHandOver', ['did:cid:object', 'did:cid:grant']],
+        ['POST', '/memeplex/objects/did:cid:object/hand-over', {}, 'memeplexHandOver', ['did:cid:object', undefined]],
+        ['GET', '/memeplex/objects/did:cid:object/status', undefined, 'memeplexStatus', ['did:cid:object']],
+    ])('%s %s passes its path and body in the method\'s argument order', async (method, path, body, name, args) => {
+        const { app, keymaster } = mount();
+        const agent = request(app);
+        const call = method === 'GET' ? agent.get(path as string)
+            : method === 'POST' ? agent.post(path as string).send(body as object)
+                : method === 'PUT' ? agent.put(path as string).send(body as object)
+                    : agent.delete(path as string);
+
+        await call.expect(200);
+
+        expect(keymaster[name as string]).toHaveBeenCalledWith(...(args as unknown[]));
+    });
+
+    it('wraps each answer as the client reads it', async () => {
+        const { app, keymaster } = mount();
+
+        keymaster.memeplexPublish.mockResolvedValueOnce('did:cid:object');
+        expect((await request(app).post('/memeplex/objects').send({ object: { kind: 'post' } })).body).toEqual({ did: 'did:cid:object' });
+        keymaster.memeplexWithdraw.mockResolvedValueOnce(false);
+        expect((await request(app).delete('/memeplex/objects/did:cid:object')).body).toEqual({ ok: false });
+        keymaster.memeplexStatus.mockResolvedValueOnce(null);
+        expect((await request(app).get('/memeplex/objects/did:cid:object/status')).body).toEqual({ publication: null });
+    });
+
+    it('answers 503 when the node cannot say whether an object counts', async () => {
+        const { app, keymaster } = mount();
+
+        keymaster.memeplexStatus.mockRejectedValueOnce(new MemeplexUnavailableError('this node runs no Memeplex indexer'));
+        const response = await request(app).get('/memeplex/objects/did:cid:object/status');
+
+        expect(response.status).toBe(503);
+        expect(response.body.error).toContain('Memeplex indexer unavailable: this node runs no Memeplex indexer');
     });
 });
 
@@ -802,6 +854,13 @@ test('metric labels give every asset, and every grant, one label', () => {
     expect(metricLabel('/api/v1/grants?owner=Alice')).toBe('/api/v1/grants');
     expect(metricLabel('/api/v1/grants/did:cid:abcdef')).toBe('/api/v1/grants/:id');
     expect(metricLabel(`/api/v1/grants/${encodeURIComponent('clients/example')}`)).toBe('/api/v1/grants/:id');
+});
+
+test('metric labels give every Memeplex object one label', () => {
+    expect(metricLabel('/api/v1/memeplex/objects')).toBe('/api/v1/memeplex/objects');
+    expect(metricLabel('/api/v1/memeplex/objects/did:cid:abcdef')).toBe('/api/v1/memeplex/objects/:id');
+    expect(metricLabel('/api/v1/memeplex/objects/did:cid:abcdef/status')).toBe('/api/v1/memeplex/objects/:id/status');
+    expect(metricLabel('/api/v1/memeplex/objects/did:cid:abcdef/hand-over')).toBe('/api/v1/memeplex/objects/:id/hand-over');
 });
 
 test('the assets route lists the assets of the owner asked for, and of the current ID when none is', async () => {

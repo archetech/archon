@@ -1,0 +1,423 @@
+import { jest } from '@jest/globals';
+import express from 'express';
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import Gatekeeper from '@didcid/gatekeeper';
+import Keymaster from '@didcid/keymaster';
+import CipherNode from '@didcid/cipher/node';
+import DrawbridgeClient from '@didcid/clients/drawbridge';
+import KeymasterClient from '@didcid/clients/keymaster';
+import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
+import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
+import MemoryClient from '@didcid/ipfs/memory';
+import { MemeplexIndex } from '@didcid/memeplex';
+import { MemeplexUnavailableError } from '@didcid/common/errors';
+import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
+import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
+import { memeplexProxy } from '../../services/drawbridge/server/src/memeplex-proxy.ts';
+import { createMemeplexRouter } from '../../services/keymaster/server/src/keymaster-memeplex-router.ts';
+
+// The Memeplex operations of a Keymaster: asking for a grant, and publishing,
+// editing, withdrawing and handing over objects as the current identity, under
+// a grant or under its own key. The Gatekeeper is in memory, and the test
+// anchors what is queued as a mediator does: objects are valid only on the
+// mainnet registries. Status is read from a real indexer through Drawbridge's
+// own `/memeplex` mount, over HTTP.
+
+const REGISTRY = 'BTC:mainnet';
+const blockTime = (block: number) => new Date(Date.UTC(2026, 10, 2, 0, block)).toISOString();
+
+let gatekeeper: Gatekeeper;
+let alice: Keymaster;
+let aliceDid: string;
+let agent: Keymaster;
+let agentDid: string;
+let sync: Sync;
+let block: number;
+let servers: Server[];
+// What reached the indexer.
+let asked: string[];
+let drawbridgeURL: string;
+
+function listen(app: express.Express): Promise<Server> {
+    return new Promise(resolve => {
+        const server = app.listen(0, '127.0.0.1', () => resolve(server));
+        servers.push(server);
+    });
+}
+
+const urlOf = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+async function anchor() {
+    const operations = await gatekeeper.getQueue(REGISTRY);
+
+    block += 100;
+    await gatekeeper.addBlock(REGISTRY, { height: block, hash: `block-${block}`, time: Date.parse(blockTime(block)) / 1000 });
+    await gatekeeper.importBatch(operations.map((operation, position) => ({
+        registry: REGISTRY,
+        time: blockTime(block),
+        ordinal: [block, 0, position],
+        registration: { height: block, index: 0, txid: `tx-${block}`, batch: `did:cid:batch-${block}`, opidx: position },
+        operation,
+    })) as never);
+    await gatekeeper.processEvents();
+    await gatekeeper.clearQueue(REGISTRY, operations);
+    await sync.poll();
+}
+
+// A Gatekeeper connection that is the in-memory Gatekeeper but for reads of
+// the node's Memeplex indexer, which go to a Drawbridge over HTTP.
+function throughDrawbridge(url: string): Gatekeeper {
+    const drawbridge = new DrawbridgeClient();
+    const ready = drawbridge.connect({ url });
+
+    return new Proxy(gatekeeper, {
+        get(target, name) {
+            if (name === 'getMemeplexPublication') {
+                return async (did: string) => {
+                    await ready;
+                    return drawbridge.getMemeplexPublication(did);
+                };
+            }
+
+            const value = (target as any)[name];
+            return typeof value === 'function' ? value.bind(target) : value;
+        },
+    });
+}
+
+async function keymasterFor(name: string, node: Gatekeeper = gatekeeper) {
+    const made = new Keymaster({ gatekeeper: node, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: name });
+
+    await made.loadOrCreateWallet();
+
+    return { keymaster: made, did: await made.createId(name, { registry: 'hyperswarm' }) };
+}
+
+// A grant from alice to whoever made the request, as a wallet makes it.
+async function grantFor(keymaster: Keymaster, options: { actions?: string[] } = {}): Promise<string> {
+    const { link } = await keymaster.memeplexRequestGrant('Agent', options);
+
+    return alice.createGrant(link);
+}
+
+const memeplexOf = async (did: string) => ((await alice.resolveDID(did)).didDocumentData as { memeplex: Record<string, any> }).memeplex;
+
+beforeEach(async () => {
+    block = 0;
+    servers = [];
+    asked = [];
+    gatekeeper = new Gatekeeper({
+        db: new DbJsonMemory('keymaster-memeplex'), ipfs: new MemoryClient(), registries: ['hyperswarm', REGISTRY],
+        console: { log: () => undefined, error: () => undefined, time: () => undefined, timeEnd: () => undefined } as never,
+    });
+
+    const index = new MemeplexIndex();
+
+    sync = new Sync({
+        index,
+        gatekeeper: {
+            getDIDs: () => gatekeeper.getDIDs() as Promise<string[]>,
+            listChanges: options => gatekeeper.listChanges(options),
+            resolveVersions: async dids => JSON.parse(JSON.stringify(await gatekeeper.resolveVersions(dids))),
+        },
+    });
+    await sync.poll();
+
+    const indexer = express();
+
+    indexer.use((req, _res, next) => {
+        asked.push(`${req.method} ${req.originalUrl}`);
+        next();
+    });
+    indexer.use(createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version: { version: 'test', commit: 'test' } }));
+
+    const indexerURL = urlOf(await listen(indexer));
+
+    drawbridgeURL = urlOf(await listen(express().use('/memeplex', memeplexProxy({ indexerURL }))));
+
+    ({ keymaster: alice, did: aliceDid } = await keymasterFor('alice'));
+    ({ keymaster: agent, did: agentDid } = await keymasterFor('agent', throughDrawbridge(drawbridgeURL)));
+});
+
+afterEach(async () => {
+    await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
+});
+
+describe('grant requests', () => {
+    it('asks as the current identity for the permitted registries the node supports, and gives the link a wallet opens', async () => {
+        const made = await agent.memeplexRequestGrant('Agent', { actions: ['memeplex:post', 'memeplex:reply'] });
+
+        expect(made.link).toBe(`archon://auth?grant=${made.did}`);
+        expect(made.request).toStrictEqual({ v: 1, name: 'Agent', actions: ['memeplex:post', 'memeplex:reply'], registries: [REGISTRY] });
+
+        const resolved = await alice.resolveDID(made.did);
+
+        expect(resolved.didDocument?.controller).toBe(agentDid);
+        expect(resolved.didDocumentData).toStrictEqual({ memeplexGrantRequest: made.request });
+        expect(resolved.didDocumentRegistration).toMatchObject({ type: 'asset', registry: 'hyperswarm' });
+        expect(Date.parse(resolved.didDocumentRegistration!.validUntil!)).toBeGreaterThan(Date.now() + 50 * 60_000);
+
+        // The generic grant command answers it.
+        const grant = await alice.createGrant(made.link);
+        expect((await alice.resolveDID(grant)).didDocumentData).toMatchObject({ memeplexGrant: { client: agentDid, request: made.did } });
+    });
+
+    it('refuses a registry Memeplex does not permit, an empty name and an action it does not know', async () => {
+        await expect(agent.memeplexRequestGrant('Agent', { registries: ['BTC:signet'] })).rejects.toThrow('registries: one or more of BTC:mainnet');
+        await expect(agent.memeplexRequestGrant(' ')).rejects.toThrow('name: the name of the client is needed');
+        await expect(agent.memeplexRequestGrant('Agent', { actions: ['memeplex:shout'] })).rejects.toThrow('not a valid grant request: schema');
+    });
+
+    it('refuses when the node supports none of the permitted registries', async () => {
+        jest.spyOn(gatekeeper, 'listRegistries').mockResolvedValueOnce(['hyperswarm']);
+
+        await expect(agent.memeplexRequestGrant('Agent')).rejects.toThrow('registries: this node supports none of');
+    });
+});
+
+describe('publishing', () => {
+    it('publishes under a grant to the current identity, for the grant\'s user, once the grant is anchored', async () => {
+        const grant = await grantFor(agent);
+
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Too soon.' }, { grant })).rejects.toThrow(`grant: ${grant} is not anchored on ${REGISTRY} yet`);
+        await anchor();
+
+        const post = await agent.memeplexPublish({ kind: 'post', text: 'Through an agent.', author: 'did:cid:someone', v: 9 }, { grant });
+        const resolved = await alice.resolveDID(post);
+
+        expect(resolved.didDocument?.controller).toBe(agentDid);
+        expect(resolved.didDocumentRegistration?.registry).toBe(REGISTRY);
+        expect(await memeplexOf(post)).toStrictEqual({ kind: 'post', text: 'Through an agent.', v: 1, author: aliceDid, grant });
+
+        await anchor();
+        expect(await agent.memeplexStatus(post)).toMatchObject({ state: 'published', current: 0, memeplex: { author: aliceDid, grant } });
+        expect(asked).toContain(`GET /api/v1/publications/${post}`);
+    });
+
+    it('publishes under the current identity\'s own key, with a body stored on the node and referred to', async () => {
+        const body = '# An article\n\nIts text, in Markdown: ünïcödé.';
+        const article = await agent.memeplexPublish({ kind: 'post', title: 'An article', summary: 'Its summary.' }, { registry: REGISTRY, body });
+        const stated = await memeplexOf(article);
+
+        expect(stated).toMatchObject({ v: 1, kind: 'post', author: agentDid, title: 'An article', content: { type: 'text/markdown', bytes: Buffer.byteLength(body) } });
+        expect(stated).not.toHaveProperty('grant');
+        expect(await gatekeeper.getText(stated.content.cid)).toBe(body);
+        expect((await alice.resolveDID(article)).didDocument?.controller).toBe(agentDid);
+
+        await anchor();
+        expect(await agent.memeplexStatus(article)).toMatchObject({ state: 'published', memeplex: { content: stated.content } });
+    });
+
+    it('states the target\'s latest version in a response that names none, and keeps the one an edit does not change', async () => {
+        const post = await agent.memeplexPublish({ kind: 'post', text: 'A post.' }, { registry: REGISTRY });
+        const first = (await alice.resolveDID(post)).didDocumentMetadata?.versionId;
+        const reply = await agent.memeplexPublish({ kind: 'reply', target: post, text: 'A reply.' }, { registry: REGISTRY });
+
+        expect(await memeplexOf(reply)).toMatchObject({ target: post, targetVersion: first });
+
+        expect(await agent.memeplexEdit(post, { kind: 'post', text: 'A post, edited.' })).toBe(true);
+        const second = (await alice.resolveDID(post)).didDocumentMetadata?.versionId;
+        expect(second).not.toBe(first);
+
+        expect(await agent.memeplexEdit(reply, { kind: 'reply', target: post, text: 'A reply, edited.' })).toBe(true);
+        expect(await memeplexOf(reply)).toMatchObject({ text: 'A reply, edited.', targetVersion: first });
+
+        const rating = await agent.memeplexPublish({ kind: 'rating', target: post, rating: 4, min: 1, max: 5 }, { registry: REGISTRY });
+        expect(await memeplexOf(rating)).toMatchObject({ targetVersion: second });
+
+        const given = await agent.memeplexPublish({ kind: 'tag', target: post, targetVersion: first, tag: 'old' }, { registry: REGISTRY });
+        expect(await memeplexOf(given)).toMatchObject({ targetVersion: first });
+
+        await expect(agent.memeplexPublish({ kind: 'reply', target: 'did:cid:bagaaieranothing', text: 'To nothing.' }, { registry: REGISTRY }))
+            .rejects.toThrow('object.target: the node resolves no version of did:cid:bagaaieranothing');
+    });
+
+    it('refuses what would never be published, and stores no body for it', async () => {
+        const addText = jest.spyOn(gatekeeper, 'addText');
+        const scoped = await grantFor(agent, { actions: ['memeplex:post'] });
+        const { keymaster: reader } = await keymasterFor('reader');
+        const theirs = await grantFor(reader);
+        await anchor();
+
+        // A post has its text in `text` or in a body, not both.
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Text.' }, { registry: REGISTRY, body: 'And a body.' })).rejects.toThrow('not a valid post: schema');
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Off chain.' }, { registry: 'hyperswarm' })).rejects.toThrow('options.registry: hyperswarm is not a registry an object may be published on');
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Where?' })).rejects.toThrow('options: a grant or a registry is needed, and not both');
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Both.' }, { grant: scoped, registry: REGISTRY })).rejects.toThrow('options: a grant or a registry is needed, and not both');
+        await expect(agent.memeplexPublish({ kind: 'reply', target: scoped, text: 'Out of scope.' }, { grant: scoped })).rejects.toThrow(`grant: ${scoped} does not allow a reply`);
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Not mine.' }, { grant: theirs })).rejects.toThrow(`grant: ${theirs} is a grant to`);
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Not a grant.' }, { grant: aliceDid })).rejects.toThrow(`grant: ${aliceDid} is not a Memeplex grant`);
+        await expect(agent.memeplexPublish({ kind: 'rating', target: scoped, rating: 1, min: 1, max: 5 }, { registry: REGISTRY, body: 'Text.' })).rejects.toThrow('options.body: a rating has no body');
+        await expect(agent.memeplexPublish({ kind: 'feed', title: 'Mine' }, { registry: REGISTRY })).rejects.toThrow('a feed is not published this way');
+        await expect(agent.memeplexPublish('a post' as never, { registry: REGISTRY })).rejects.toThrow('object: an object with a kind is needed');
+
+        expect(addText).not.toHaveBeenCalled();
+
+        expect(await alice.revokeGrant(scoped)).toBe(true);
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Revoked.' }, { grant: scoped })).rejects.toThrow(`grant: ${scoped} is revoked`);
+    });
+});
+
+describe('changing an object', () => {
+    it('edits and withdraws under the grant or the key it is held under', async () => {
+        const grant = await grantFor(agent);
+        await anchor();
+        const granted = await agent.memeplexPublish({ kind: 'post', text: 'Granted.' }, { grant });
+        const own = await agent.memeplexPublish({ kind: 'post', text: 'Own.' }, { registry: REGISTRY });
+        await anchor();
+
+        expect(await agent.memeplexEdit(granted, { kind: 'post', title: 'Granted, edited.' }, { body: 'The body.' })).toBe(true);
+        expect(await agent.memeplexEdit(own, { kind: 'post', text: 'Own, edited.' })).toBe(true);
+        await anchor();
+
+        expect(await agent.memeplexStatus(granted)).toMatchObject({ state: 'published', current: 1, memeplex: { author: aliceDid, grant, title: 'Granted, edited.', content: { type: 'text/markdown' } } });
+        expect(await agent.memeplexStatus(own)).toMatchObject({ state: 'published', current: 1, memeplex: { author: agentDid, text: 'Own, edited.' } });
+
+        expect(await agent.memeplexWithdraw(granted)).toBe(true);
+        expect(await agent.memeplexWithdraw(own)).toBe(true);
+        await anchor();
+
+        expect(await agent.memeplexStatus(granted)).toMatchObject({ state: 'withdrawn' });
+        expect(await agent.memeplexStatus(own)).toMatchObject({ state: 'withdrawn' });
+        await expect(agent.memeplexEdit(own, { kind: 'post', text: 'Back.' })).rejects.toThrow(`${own} is not a published object`);
+    });
+
+    it('refuses an object it does not hold, one held under a grant to another client, and a change to what is fixed', async () => {
+        const { keymaster: reader, did: readerDid } = await keymasterFor('reader');
+        const theirs = await grantFor(reader);
+        await anchor();
+        const hers = await alice.memeplexPublish({ kind: 'post', text: 'Hers.' }, { registry: REGISTRY });
+        const readers = await reader.memeplexPublish({ kind: 'post', text: 'Through a reader.' }, { grant: theirs });
+        const mine = await agent.memeplexPublish({ kind: 'post', text: 'Mine.' }, { registry: REGISTRY });
+        const reply = await agent.memeplexPublish({ kind: 'reply', target: mine, text: 'A reply.' }, { registry: REGISTRY });
+
+        await expect(agent.memeplexEdit(hers, { kind: 'post', text: 'Taken.' })).rejects.toThrow(`${hers} is not held under this identity's own key`);
+        await expect(agent.memeplexWithdraw(hers)).rejects.toThrow(`${hers} is not held under this identity's own key`);
+        await expect(agent.memeplexEdit(readers, { kind: 'post', text: 'Taken.' })).rejects.toThrow(`${readers} is held by ${readerDid} under ${theirs}, not by the current identity`);
+        await expect(agent.memeplexWithdraw(readers)).rejects.toThrow(`${readers} is held by ${readerDid} under ${theirs}`);
+        await expect(agent.memeplexEdit(mine, { kind: 'reply', target: hers, text: 'A reply instead.' })).rejects.toThrow('an edit cannot change an object\'s kind');
+        await expect(agent.memeplexEdit(reply, { kind: 'reply', target: hers, text: 'Moved.' })).rejects.toThrow('an edit cannot change an object\'s target');
+        await expect(agent.memeplexEdit(mine, { kind: 'feed', title: 'A feed instead.' })).rejects.toThrow('a feed is not published this way');
+        await expect(agent.memeplexEdit(theirs, { kind: 'post', text: 'A grant.' })).rejects.toThrow(`${theirs} is not a published object`);
+        await expect(agent.memeplexEdit(mine, { kind: 'post' })).rejects.toThrow('not a valid post: schema');
+    });
+
+    it('hands an object to its author, who then changes it, and from the author\'s own key to a grant\'s client', async () => {
+        const grant = await grantFor(agent);
+        await anchor();
+        const post = await agent.memeplexPublish({ kind: 'post', text: 'Through an agent.' }, { grant });
+        await anchor();
+
+        await expect(alice.memeplexEdit(post, { kind: 'post', text: 'Not yet hers.' })).rejects.toThrow(`${post} is held by ${agentDid} under ${grant}, not by the current identity`);
+        expect(await agent.memeplexHandOver(post)).toBe(true);
+        await anchor();
+
+        expect((await alice.resolveDID(post)).didDocument?.controller).toBe(aliceDid);
+        expect(await memeplexOf(post)).not.toHaveProperty('grant');
+        expect(await alice.memeplexEdit(post, { kind: 'post', text: 'Edited by its author.' })).toBe(true);
+        await anchor();
+        expect(await agent.memeplexStatus(post)).toMatchObject({ state: 'published', current: 2, memeplex: { text: 'Edited by its author.' } });
+        await expect(agent.memeplexEdit(post, { kind: 'post', text: 'Not the agent\'s.' })).rejects.toThrow('is not held under this identity\'s own key');
+
+        // The author hands what they publish under their own key to the agent.
+        const hers = await alice.memeplexPublish({ kind: 'post', text: 'Her own.' }, { registry: REGISTRY });
+        await anchor();
+        expect(await alice.memeplexHandOver(hers, grant)).toBe(true);
+        await anchor();
+        expect(await agent.memeplexEdit(hers, { kind: 'post', text: 'Her own, edited by the agent.' })).toBe(true);
+        await anchor();
+        expect(await agent.memeplexStatus(hers)).toMatchObject({ state: 'published', current: 2, memeplex: { grant, text: 'Her own, edited by the agent.' } });
+    });
+
+    it('refuses a handover to a grant that is not from the author, is not anchored, or to the holder it has', async () => {
+        const grant = await grantFor(agent);
+        const { keymaster: mallory } = await keymasterFor('mallory');
+        const { link } = await agent.memeplexRequestGrant('Agent');
+        const forged = await mallory.createGrant(link);
+        await anchor();
+        const post = await agent.memeplexPublish({ kind: 'post', text: 'Through an agent.' }, { grant });
+        await anchor();
+        const waiting = await alice.createGrant(link);
+
+        await expect(agent.memeplexHandOver(post, forged)).rejects.toThrow(`${forged} is not a grant from the object's author`);
+        await expect(agent.memeplexHandOver(post, waiting)).rejects.toThrow(`grant: ${waiting} is not anchored on ${REGISTRY} yet`);
+        await expect(agent.memeplexHandOver(post, grant)).rejects.toThrow('already');
+        await expect(alice.memeplexHandOver(post)).rejects.toThrow('is not held by this client');
+    });
+});
+
+describe('status', () => {
+    it('is null for what the indexer has no attributed publication of, and says why a later version is not attributed yet', async () => {
+        const post = await agent.memeplexPublish({ kind: 'post', text: 'Waiting.' }, { registry: REGISTRY });
+        await sync.poll();
+
+        expect(await agent.memeplexStatus(agentDid)).toBeNull();
+        // Nothing of it is attributed until its creation is anchored.
+        expect(await agent.memeplexStatus(post)).toBeNull();
+
+        await anchor();
+        expect(await agent.memeplexEdit(post, { kind: 'post', text: 'Edited, waiting.' })).toBe(true);
+        await sync.poll();
+
+        expect(await agent.memeplexStatus(post)).toMatchObject({
+            state: 'published', current: 0, memeplex: { text: 'Waiting.' },
+            versions: [{ outcome: 'attributed', type: 'create' }, { outcome: 'pending', type: 'update' }],
+        });
+        expect(asked).toStrictEqual([`GET /api/v1/publications/${agentDid}`, ...Array(2).fill(`GET /api/v1/publications/${post}`)]);
+    });
+
+    it('tells a Gatekeeper connection that is not Drawbridge, a node with no indexer and an indexer that does not answer', async () => {
+        await expect(alice.memeplexStatus(aliceDid)).rejects.toThrow(new MemeplexUnavailableError('the Gatekeeper connection is not Drawbridge, which serves the node\'s Memeplex indexer'));
+
+        const at = async (app: express.Express) => (await keymasterFor('probe', throughDrawbridge(urlOf(await listen(app))))).keymaster;
+        const closed = await listen(express());
+        const gone = urlOf(closed);
+        await new Promise(resolve => closed.close(resolve));
+
+        const none = await at(express().use('/memeplex', memeplexProxy({ indexerURL: '' })));
+        const unmounted = await at(express());
+        const down = await at(express().use('/memeplex', memeplexProxy({ indexerURL: gone })));
+        const building = await at(express().use('/memeplex', (_req, res) => { res.status(503).json({ error: 'the index is still being built' }); }));
+        const limited = await at(express().use('/memeplex', (_req, res) => { res.status(429).json({ error: 'Too many requests' }); }));
+
+        await expect(none.memeplexStatus(aliceDid)).rejects.toThrow('Memeplex indexer unavailable: this node runs no Memeplex indexer');
+        await expect(unmounted.memeplexStatus(aliceDid)).rejects.toThrow('Memeplex indexer unavailable: this node serves no Memeplex indexer at /memeplex');
+        await expect(down.memeplexStatus(aliceDid)).rejects.toThrow('Memeplex indexer unavailable: the node\'s Memeplex indexer did not answer');
+        await expect(building.memeplexStatus(aliceDid)).rejects.toThrow('the node\'s Memeplex indexer is not ready: the index is still being built');
+        await expect(limited.memeplexStatus(aliceDid)).rejects.toThrow('Keymaster: the node\'s Memeplex indexer answered 429: Too many requests');
+    });
+});
+
+describe('the Keymaster service and its client', () => {
+    it('reach each operation by the paths the client sends', async () => {
+        const service = express();
+
+        service.use(express.json());
+        service.use('/api/v1', createMemeplexRouter({ getKeymaster: () => agent } as never));
+
+        const remote = new KeymasterClient();
+        await remote.connect({ url: urlOf(await listen(service)) });
+
+        const grant = await alice.createGrant((await remote.memeplexRequestGrant('Agent', { actions: ['memeplex:post'] })).link);
+        await anchor();
+
+        const post = await remote.memeplexPublish({ kind: 'post', title: 'Remote' }, { grant, body: 'Its body.' });
+        await agent.addAlias('remote-post', post);
+        expect(await remote.memeplexEdit('remote-post', { kind: 'post', title: 'Remote, edited' }, { body: 'Its body, edited.' })).toBe(true);
+        await anchor();
+
+        expect(await remote.memeplexStatus('remote-post')).toMatchObject({ state: 'published', current: 1, memeplex: { title: 'Remote, edited', grant } });
+        expect(await remote.memeplexStatus(agentDid)).toBeNull();
+        await expect(remote.memeplexPublish({ kind: 'reply', target: post, text: 'Out of scope.' }, { grant }))
+            .rejects.toMatchObject({ error: `Error: Invalid parameter: grant: ${grant} does not allow a reply` });
+
+        expect(await remote.memeplexHandOver(post)).toBe(true);
+        await anchor();
+        expect((await alice.resolveDID(post)).didDocument?.controller).toBe(aliceDid);
+
+        const own = await remote.memeplexPublish({ kind: 'post', text: 'Own.' }, { registry: REGISTRY });
+        expect(await remote.memeplexWithdraw(own)).toBe(true);
+        expect((await alice.resolveDID(own)).didDocumentMetadata?.deactivated).toBe(true);
+    });
+});

@@ -7,8 +7,10 @@ import {
     LightningPayment,
     LightningPaymentRecord,
     LightningPaymentStatus,
+    MemeplexIndexerAnswer,
 } from './gatekeeper-types.js';
 import GatekeeperClient, { throwError } from './gatekeeper-client.js';
+import { segment } from './path.js';
 
 export * from './gatekeeper-types.js';
 
@@ -121,6 +123,21 @@ export default class DrawbridgeClient extends GatekeeperClient implements Drawbr
         try {
             const response = await this.axios.post(`${this.API}/lightning/payments`, { adminKey });
             return response.data.payments;
+        } catch (error) {
+            throwError(error);
+        }
+    }
+
+    // The node's Memeplex indexer's answer for one object, read through the
+    // public `/memeplex` mount, which is beside the node's API and not under
+    // it. Every status is answered, not thrown; only a request that got no
+    // answer at all throws.
+    async getMemeplexPublication(did: string): Promise<MemeplexIndexerAnswer> {
+        try {
+            const response = await this.axios.get(`${this.baseUrl}/memeplex/api/v1/publications/${segment(did)}`, {
+                validateStatus: () => true,
+            });
+            return { status: response.status, body: response.data };
         } catch (error) {
             throwError(error);
         }

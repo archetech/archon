@@ -4,6 +4,7 @@ import {
     ArchonError,
     CashuUnavailableError,
     LightningUnavailableError,
+    MemeplexUnavailableError,
     UnknownIDError,
     WalletNotFoundError,
 } from '@didcid/common/errors';
@@ -23,7 +24,7 @@ export function statusForError(error: unknown): number {
     if (error instanceof GatekeeperUnavailableError) {
         return 503;
     }
-    if (error instanceof LightningUnavailableError || error instanceof CashuUnavailableError) {
+    if (error instanceof LightningUnavailableError || error instanceof CashuUnavailableError || error instanceof MemeplexUnavailableError) {
         // An upstream service is down -- not the caller's fault, not this
         // node's bug either.
         return 503;
