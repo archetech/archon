@@ -3083,6 +3083,9 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // known until the node has said. A post is another's to edit, or nobody's,
     // until then.
     const [waits, setWaits] = useState<NonNullable<Publication['memeplex']> | null | undefined>(undefined);
+    // The node's last version of the reader's post, as last read. It stays the
+    // same when that version is anchored.
+    const [lastId, setLastId] = useState<string | undefined>(undefined);
     // How many times the thread has been read, for what is read with it.
     const [loads, setLoads] = useState(0);
     // An earlier version of the post that is being looked at, and the post as
@@ -3160,6 +3163,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 // Where the node could not say, it is not known that no edit waits.
                 setWaits(own(shown) && mineLast === undefined ? undefined : awaited(shown, mineLast));
                 if (mineLast !== undefined) {
+                    setLastId(mineLast.versionId);
                     setEdited(undefined);
                 }
                 setError('');
@@ -3310,7 +3314,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 )}
                 {/* An editor is of one version. When another is shown it starts again from that one,
                     so that what is saved was written against what the reader saw. */}
-                {editing && !gone && <Edit key={versionKey(root)} api={api} publication={current} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
+                {editing && !gone && <Edit key={lastId ?? versionKey(root)} api={api} publication={current} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
             </div>
             {/* Below whichever version of the post is shown, at the head of the responses it filters. */}
             {(revisions.length > 1 || looking) && (
