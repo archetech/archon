@@ -2906,14 +2906,12 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
 
 // The reader's own post or reply, being rewritten. Its kind and what it answers
 // stay as they are: an edit that changed them would not be the same object.
-function Edit({ api, publication, blocked = false, onDone }: {
+function Edit({ api, publication, onDone }: {
     api: Api; publication: Publication; onDone: (saved?: boolean) => void;
-    // Whether what is written cannot be saved: an edit of this already waits,
-    // or the node cannot say that none does, and this one would be made of
-    // the version before it.
-    blocked?: boolean;
 }) {
-    const object = publication.memeplex!;
+    // The version the editor opened on. What is saved is an edit of that version,
+    // whatever a later read shows.
+    const [object] = useState(publication.memeplex!);
     const article = object.text === undefined && object.content !== undefined;
     const [text, setText] = useState(object.text ?? '');
     const [title, setTitle] = useState(object.title ?? '');
@@ -3031,8 +3029,7 @@ function Edit({ api, publication, blocked = false, onDone }: {
                 />
                 <FirstFields date={first} original={original} disabled={busy} onDate={setFirst} onOriginal={setOriginal} />
                 {error && <p role="alert" className="error">{error}</p>}
-                {blocked && <p className="muted">An edit of this is waiting to be anchored, and another cannot be saved until it is.</p>}
-                <button disabled={blocked || busy || storing || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={save}>Save</button>{' '}
+                <button disabled={busy || storing || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={save}>Save</button>{' '}
                 <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
             </div>
         );
@@ -3042,8 +3039,7 @@ function Edit({ api, publication, blocked = false, onDone }: {
         <div className="composer">
             <Draft label="Edit" value={text} onChange={setText} disabled={busy} rows={3} published={text.trim()} onStoring={setStoring} />
             {error && <p role="alert" className="error">{error}</p>}
-            {blocked && <p className="muted">An edit of this is waiting to be anchored, and another cannot be saved until it is.</p>}
-            <button disabled={blocked || busy || storing || !text.trim() || text.trim() === object.text} onClick={save}>Save</button>{' '}
+            <button disabled={busy || storing || !text.trim() || text.trim() === object.text} onClick={save}>Save</button>{' '}
             <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
         </div>
     );
@@ -3075,8 +3071,9 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // version than the one shown here.
     useEffect(() => { setRoot(opened); }, [opened]);
     const [editing, setEditing] = useState(false);
-    // The version an edit was made of, while its chain has not anchored the
-    // edit: the edit is anchored once another version is the one shown.
+    // The version shown when the reader saved an edit, until the node reports
+    // the edit or the indexer shows another version. Edit is not offered in
+    // that time, since the page does not yet have the version just saved.
     const [edited, setEdited] = useState<string | undefined>(undefined);
     const [replies, setReplies] = useState<Reply[] | null>(null);
     const [error, setError] = useState('');
@@ -3086,6 +3083,9 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // known until the node has said. A post is another's to edit, or nobody's,
     // until then.
     const [waits, setWaits] = useState<NonNullable<Publication['memeplex']> | null | undefined>(undefined);
+    // The node's last version of the reader's post, as last read. It stays the
+    // same when that version is anchored.
+    const [lastId, setLastId] = useState<string | undefined>(undefined);
     // How many times the thread has been read, for what is read with it.
     const [loads, setLoads] = useState(0);
     // An earlier version of the post that is being looked at, and the post as
@@ -3162,6 +3162,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 }
                 // Where the node could not say, it is not known that no edit waits.
                 setWaits(own(shown) && mineLast === undefined ? undefined : awaited(shown, mineLast));
+                if (mineLast !== undefined) {
+                    setLastId(mineLast.versionId);
+                    setEdited(undefined);
+                }
                 setError('');
             }
         }
@@ -3247,6 +3251,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // A post the reader withdrew is shown as the indexer will show it once
     // that is anchored, at any version, with nothing to answer or change.
     const gone = root.state === 'withdrawn' || taken.dids.has(root.did ?? '');
+    // The post as the reader's pending edit leaves it, or as the indexer shows it where no edit is pending.
+    const current: Publication = waits ? { ...root, memeplex: waits } : root;
     const asGone = (publication: Publication): Publication => (gone ? { ...publication, state: 'withdrawn' } : publication);
 
     const withdraw = async () => {
@@ -3289,7 +3295,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 {/* The reader's own post is shown as their edit leaves it, with a tooltip saying that the edit waits. */}
                 <Reads.Provider value={loads}>
                     <Post
-                        publication={asGone(waits ? { ...root, memeplex: waits } : root)}
+                        publication={asGone(current)}
                         full={api}
                         waiting={Boolean(waits) || edited !== undefined}
                         reader={me}
@@ -3301,13 +3307,14 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         onWithdraw={mine && root.state === 'published' ? withdraw : undefined}
                     />
                 </Reads.Provider>
-                {/* One edit at a time: the next is of the post as the last one left it. */}
-                {mine && !gone && (root.memeplex?.text !== undefined || root.memeplex?.content !== undefined) && !editing && edited === undefined && waits === null && (
+                {/* An edit is made of the post's last version, pending or not, so Edit is offered only
+                    once the node has said which version that is. */}
+                {mine && !gone && (current.memeplex?.text !== undefined || current.memeplex?.content !== undefined) && !editing && edited === undefined && waits !== undefined && (
                     <button className="quiet" onClick={() => setEditing(true)}>Edit</button>
                 )}
                 {/* An editor is of one version. When another is shown it starts again from that one,
                     so that what is saved was written against what the reader saw. */}
-                {editing && !gone && <Edit key={versionKey(root)} api={api} publication={root} blocked={waits !== null} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
+                {editing && !gone && <Edit key={lastId ?? versionKey(root)} api={api} publication={current} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
             </div>
             {/* Below whichever version of the post is shown, at the head of the responses it filters. */}
             {(revisions.length > 1 || looking) && (
@@ -3328,7 +3335,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     past={Boolean(looking)}
                     onBoosts={onBoosts && (version => onBoosts(version, looking && then && then !== 'no-revision'
                         ? asGone(then)
-                        : asGone(waits ? { ...root, memeplex: waits } : root)))}
+                        : asGone(current)))}
                 />
             )}
             {!looking && error && <p role="alert" className="error">{error}</p>}

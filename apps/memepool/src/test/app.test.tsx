@@ -529,6 +529,28 @@ const under = (publication: Publication, grant: string): Publication => ({ ...pu
 // which is the only sign that it does; and the time that carries it, if any.
 const EDIT_WAITS = 'Waiting to be anchored. Until it is, others see this as it was.';
 const editWaits = (root: ParentNode = document) => root.querySelector(`time[title="${EDIT_WAITS}"]`);
+// Makes the node take each edit as the object's last version, as the service
+// writes it: a body is stored and replaced by a reference to it. The versions
+// are `op-edit-1`, `op-edit-2` and so on.
+const nodeTakesEdits = ({ api, state }: ReturnType<typeof services>) => {
+    vi.mocked(api.edit).mockImplementation(async (did, object) => {
+        state.edited.push({ did, object });
+        const { body, ...fields } = object;
+        const versionId = `op-edit-${state.edited.length}`;
+        const cid = `bafkrei${versionId.replace(/\W/g, '')}`;
+
+        if (typeof body === 'string') {
+            state.bodies[cid] = body;
+        }
+        state.unanchored[did] = {
+            versionId,
+            memeplex: {
+                ...fields, kind: String(fields.kind), author: state.me!.did, grant: state.me!.grant,
+                ...(typeof body === 'string' ? { content: { cid, type: 'text/markdown', bytes: body.length } } : {}),
+            } as NonNullable<Publication['memeplex']>,
+        };
+    });
+};
 
 // A badge's button is named for what pressing it does, then its count.
 const named = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(, \\d+)?$`);
@@ -5464,9 +5486,10 @@ describe('an article', () => {
 
     it('reads the body again when another version is shown, and lets it be edited again', async () => {
         const first = article('did:cid:1');
-        const { api, state } = services({ me: granted, timeline: [first] });
+        const services_ = services({ me: granted, timeline: [first] });
+        const { api, state } = services_;
         state.bodies.bafkreibody = BODY;
-        state.bodies.bafkreisecond = 'Rewritten.';
+        nodeTakesEdits(services_);
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -5475,17 +5498,20 @@ describe('an article', () => {
         await user.click(screen.getByRole('button', { name: 'Edit' }));
         await waitFor(() => expect((screen.getByLabelText('Article') as HTMLTextAreaElement).value).toBe(BODY));
         await user.clear(screen.getByLabelText('Summary'));
+        await user.clear(screen.getByLabelText('Article'));
+        await user.type(screen.getByLabelText('Article'), 'Rewritten.');
         await user.click(screen.getByRole('button', { name: 'Save' }));
 
-        // Not anchored: the version shown is the one before, with its body.
+        // Not anchored: the author is shown the pending version, with its body, and may edit it.
         await waitFor(() => expect(editWaits()).not.toBeNull());
-        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-        expect(screen.getByText(/Every post is one\./)).toBeTruthy();
+        expect(await screen.findByText('Rewritten.')).toBeTruthy();
+        expect(screen.queryByText(/Every post is one\./)).toBeNull();
+        expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
 
         vi.mocked(api.publication).mockResolvedValue({
             ...first, current: 1,
-            versions: [...first.versions, { opid: 'op-second', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } }],
-            memeplex: { ...first.memeplex!, summary: undefined, content: { cid: 'bafkreisecond', type: 'text/markdown', bytes: 10 } },
+            versions: [...first.versions, { opid: 'op-edit-1', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } }],
+            memeplex: state.unanchored['did:cid:1'].memeplex,
         });
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
 
@@ -5510,12 +5536,14 @@ describe('an article', () => {
         await waitFor(() => expect((screen.getByLabelText('Article') as HTMLTextAreaElement).value).toBe(BODY));
         await user.type(screen.getByLabelText('Article'), 'Not to be saved over what was not seen.');
 
-        // Changed from another device while the editor is open.
+        // Changed from another device while the editor is open: the node and the indexer both have the new version.
+        const second = { ...paper.memeplex!, title: 'On every DID', content: { cid: 'bafkreisecond', type: 'text/markdown', bytes: 20 } };
         vi.mocked(api.publication).mockResolvedValue({
             ...paper, current: 1,
             versions: [...paper.versions, { opid: 'op-second', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } }],
-            memeplex: { ...paper.memeplex!, title: 'On every DID', content: { cid: 'bafkreisecond', type: 'text/markdown', bytes: 20 } },
+            memeplex: second,
         });
+        state.unanchored['did:cid:1'] = { versionId: 'op-second', memeplex: second };
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
 
         await waitFor(() => expect((screen.getByLabelText('Article') as HTMLTextAreaElement).value).toBe('Rewritten elsewhere.'));
@@ -6471,7 +6499,9 @@ describe('the earlier versions of a post', () => {
 describe('editing', () => {
     it('rewrites the reader\'s own reply, keeping what it answers', async () => {
         const mine = under({ ...post('did:cid:1', ALICE, 'A reply.'), memeplex: { kind: 'reply', author: ALICE, text: 'A reply.', target: 'did:cid:0', targetVersion: 'op-0', v: 1 } }, 'did:cid:grant');
-        const { api, state } = services({ me: granted, timeline: [mine] });
+        const services_ = services({ me: granted, timeline: [mine] });
+        const { api, state } = services_;
+        nodeTakesEdits(services_);
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -6489,11 +6519,16 @@ describe('editing', () => {
             { did: 'did:cid:1', object: { kind: 'reply', target: 'did:cid:0', targetVersion: 'op-0', text: 'A better reply.' } },
         ]));
         await waitFor(() => expect(editWaits()).not.toBeNull());
-        // One edit at a time, and the post is as it was until the edit is anchored.
-        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-        expect(screen.getByText('A reply.')).toBeTruthy();
+        // The author is shown the pending version, and may edit it again.
+        expect(await screen.findByText('A better reply.')).toBeTruthy();
+        expect(screen.queryByText('A reply.')).toBeNull();
+        expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
 
-        vi.mocked(api.publication).mockResolvedValue({ ...mine, current: 1, memeplex: { ...mine.memeplex!, text: 'A better reply.' } });
+        vi.mocked(api.publication).mockResolvedValue({
+            ...mine, current: 1,
+            versions: [...mine.versions, { opid: 'op-edit-1', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } }],
+            memeplex: { ...mine.memeplex!, text: 'A better reply.' },
+        });
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
 
         expect(await screen.findByText('A better reply.')).toBeTruthy();
@@ -6504,14 +6539,17 @@ describe('editing', () => {
 
     // The page may be read anew, or the post left and come back to, while an
     // edit waits: only the node still knows of the edit.
-    it('shows an edit that waits, and offers no other, when the post is opened once the page has forgotten it', async () => {
+    it('shows a pending edit when the post is opened after the page has forgotten it, and edits from that version', async () => {
         const mine = under({ ...post('did:cid:1', ALICE, ''), memeplex: { kind: 'post', author: ALICE, title: 'On DIDs', content: { cid: 'bafyold', type: 'text/markdown', bytes: 9 } } }, 'did:cid:grant');
         const { api, state } = services({ me: granted, timeline: [mine] });
         state.bodies.bafyold = 'The old text.';
         state.bodies.bafynew = 'The new text, with an image.';
         state.unanchored['did:cid:1'] = {
             versionId: 'op-edit',
-            memeplex: { ...mine.memeplex!, title: 'On DIDs, again', content: { cid: 'bafynew', type: 'text/markdown', bytes: 28 } },
+            memeplex: {
+                ...mine.memeplex!, title: 'On DIDs, again', subtitle: 'A second look', firstPublished: '2026-01-02', original: 'https://example.org/dids',
+                content: { cid: 'bafynew', type: 'text/markdown', bytes: 28 },
+            },
         };
         render(<App api={api} />);
         const user = userEvent.setup();
@@ -6524,8 +6562,25 @@ describe('editing', () => {
         expect(screen.getByText('On DIDs, again')).toBeTruthy();
         expect(editWaits()).not.toBeNull();
         expect(screen.queryByText('The old text.')).toBeNull();
-        // An edit made over it would be of the old text, and would undo it.
-        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+
+        // The editor starts from the pending version, and the update is made on top of it.
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await waitFor(() => expect((screen.getByLabelText('Article') as HTMLTextAreaElement).value).toBe('The new text, with an image.'));
+        expect(api.content).toHaveBeenCalledWith('bafynew');
+        expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('On DIDs, again');
+        expect((screen.getByLabelText('Subtitle') as HTMLInputElement).value).toBe('A second look');
+        expect((screen.getByLabelText('First published') as HTMLInputElement).value).toBe('2026-01-02');
+        expect((screen.getByLabelText('Original') as HTMLInputElement).value).toBe('https://example.org/dids');
+        await user.type(screen.getByLabelText('Title'), '!');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(state.edited).toStrictEqual([{
+            did: 'did:cid:1',
+            object: {
+                kind: 'post', title: 'On DIDs, again!', subtitle: 'A second look', firstPublished: '2026-01-02', original: 'https://example.org/dids',
+                content: { cid: 'bafynew', type: 'text/markdown', bytes: 28 },
+            },
+        }]));
+        state.unanchored['did:cid:1'] = { versionId: 'op-edit', memeplex: { ...state.unanchored['did:cid:1'].memeplex, title: 'On DIDs, again!' } };
 
         // Once the indexer shows that version, the edit waits no more.
         vi.mocked(api.publication).mockResolvedValue({
@@ -6538,6 +6593,103 @@ describe('editing', () => {
         await waitFor(() => expect(editWaits()).toBeNull());
         expect(editWaits()).toBeNull();
         expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
+    });
+
+    it('edits a post from its pending version, and offers Edit again on the version just saved', async () => {
+        const mine = under(post('did:cid:1', ALICE, 'As it was.'), 'did:cid:grant');
+        const services_ = services({ me: granted, timeline: [mine] });
+        const { api, state } = services_;
+        state.unanchored['did:cid:1'] = { versionId: 'op-edit', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        nodeTakesEdits(services_);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await waitFor(() => expect(editWaits()).not.toBeNull());
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('As I left it.');
+        await user.type(screen.getByLabelText('Edit'), ' Fixed.');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(state.edited).toStrictEqual([{ did: 'did:cid:1', object: { kind: 'post', text: 'As I left it. Fixed.' } }]));
+        const shown = (await screen.findByText('As I left it. Fixed.')).closest('article')!;
+
+        expect(editWaits(shown)).not.toBeNull();
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('As I left it. Fixed.');
+    });
+
+    it('keeps an open editor on the pending version it opened on when a later read of the node fails', async () => {
+        const mine = under(post('did:cid:1', ALICE, 'As it was.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        state.unanchored['did:cid:1'] = { versionId: 'op-edit', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        vi.mocked(api.unanchored).mockRejectedValue(new Error('no node'));
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await screen.findByText('As it was.');
+
+        // Unchanged from the pending version, so there is nothing to save.
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('As I left it.');
+        expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('keeps what is written in an open editor when the pending version it opened on is anchored', async () => {
+        const mine = under(post('did:cid:1', ALICE, 'As it was.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        const edit = { ...mine.memeplex!, text: 'As I left it.' };
+        state.unanchored['did:cid:1'] = { versionId: 'op-edit', memeplex: edit };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await user.type(screen.getByLabelText('Edit'), ' More.');
+
+        state.known['did:cid:1'] = {
+            ...mine, memeplex: edit, current: 1,
+            versions: [mine.versions[0], { opid: 'op-edit', type: 'update', outcome: 'attributed' }],
+        };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(editWaits()).toBeNull());
+
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('As I left it. More.');
+    });
+
+    it('edits a paper from its pending version, keeping that version\'s coauthors and files', async () => {
+        const mine = under({
+            ...post('did:cid:1', ALICE, ''),
+            memeplex: { kind: 'paper', author: ALICE, title: 'On DIDs', summary: 'A summary.', authors: [ALICE], content: { cid: 'bafkreibody', type: 'text/markdown', bytes: 14 } },
+        }, 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        const pdf = { cid: 'bafypdf', type: 'application/pdf', bytes: 100 };
+        state.bodies.bafkreibody = 'The old body.';
+        state.bodies.bafkreinew = 'The pending body.';
+        state.unanchored['did:cid:1'] = {
+            versionId: 'op-edit',
+            memeplex: {
+                ...mine.memeplex!, summary: 'The pending summary.', authors: [ALICE, BOB], pdf,
+                content: { cid: 'bafkreinew', type: 'text/markdown', bytes: 17 },
+            },
+        };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await waitFor(() => expect(editWaits()).not.toBeNull());
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await waitFor(() => expect((screen.getByLabelText('Article') as HTMLTextAreaElement).value).toBe('The pending body.'));
+        expect((screen.getByLabelText('Summary') as HTMLTextAreaElement).value).toBe('The pending summary.');
+        await user.type(screen.getByLabelText('Article'), ' More.');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(state.edited).toStrictEqual([{
+            did: 'did:cid:1',
+            object: { kind: 'paper', title: 'On DIDs', summary: 'The pending summary.', authors: [ALICE, BOB], pdf, body: 'The pending body. More.' },
+        }]));
     });
 
     it('has nothing said of an edit that waits but the tooltip on its time, in the thread and in the list', async () => {
@@ -6746,29 +6898,6 @@ describe('editing', () => {
         await waitFor(() => expect(api.thread).toHaveBeenCalledWith('did:cid:2'));
         expect(await screen.findByText('Two, as it was.')).toBeTruthy();
         expect(screen.queryByText('Two, as I left it.')).toBeNull();
-    });
-
-    it('saves nothing from an editor that was open when an edit was found to be waiting', async () => {
-        const mine = under(post('did:cid:1', ALICE, 'A post.'), 'did:cid:grant');
-        const { api, state } = services({ me: granted, timeline: [mine] });
-        state.unanchored['did:cid:1'] = { versionId: 'op-did:cid:1', memeplex: mine.memeplex! };
-        render(<App api={api} />);
-        const user = userEvent.setup();
-
-        await user.click(await toOpen());
-        await user.click(await screen.findByRole('button', { name: 'Edit' }));
-        await user.type(screen.getByLabelText('Edit'), ' More.');
-        expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
-
-        // An edit made elsewhere is found, of the version this editor was opened on.
-        state.unanchored['did:cid:1'] = { versionId: 'op-edit', memeplex: { ...mine.memeplex!, text: 'Edited elsewhere.' } };
-        await user.click(screen.getByRole('button', { name: 'Refresh' }));
-
-        expect(await screen.findByText(/another cannot be saved until it is/)).toBeTruthy();
-        expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
-        // What was written is still there, to keep.
-        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('A post. More.');
-        expect(state.edited).toStrictEqual([]);
     });
 
     it('shows the author their post as an edit leaves it though another client made the post, and their reply in another\'s thread', async () => {
