@@ -73,6 +73,7 @@ fn prepare_candidates(
     dependents: &mut HashMap<String, HashSet<String>>,
     histories: Option<&HashMap<String, Vec<EventRecord>>>,
     mut progress: Option<&mut ProgressLogger>,
+    unstored: &mut Vec<Unstored>,
 ) -> Result<()> {
     let mut dids: HashSet<String> = store.candidate_dids()?.into_iter().collect();
     dids.extend(store.list_dids(&config.did_prefix, None));
@@ -93,16 +94,30 @@ fn prepare_candidates(
                     true,
                 ),
             };
+            // An operation named by a CID other than its ID is stored in IPFS
+            // under its ID, as the TypeScript port's `normalizeEvent` does.
+            let mut operations = Vec::new();
             for event in events.iter_mut() {
                 let previous = (event.opid.clone(), event.time.clone());
                 normalize_candidate_event(store, event)?;
+                if event.opid != previous.0 {
+                    operations.push(event.operation.clone());
+                }
                 changed |= event.opid != previous.0 || event.time != previous.1;
             }
             let count = events.len();
             let events = preferred_candidates(events);
             changed |= events.len() != count;
             index_candidates(dependents, did, &events);
-            if changed {
+            if !operations.is_empty() {
+                // Journaled only once the operations are stored, so that a
+                // failed write is found and retried at the next preparation.
+                unstored.push(Unstored {
+                    did: did.clone(),
+                    events,
+                    operations,
+                });
+            } else if changed {
                 store.set_candidates(did, events)?;
             }
         }
@@ -114,33 +129,121 @@ fn prepare_candidates(
     Ok(())
 }
 
+// A DID whose journal entry preparation holds back until its operations are
+// stored in IPFS.
+struct Unstored {
+    did: String,
+    events: Vec<EventRecord>,
+    operations: Vec<Value>,
+}
+
+// Prepares the journal once. The operations preparation finds named by a CID
+// other than their ID are stored in IPFS before their entries are journaled; an
+// IPFS error fails preparation, which runs again at the next call.
+async fn ensure_candidates_prepared(
+    state: &AppState,
+    histories: Option<&HashMap<String, Vec<EventRecord>>>,
+    progress: Option<&mut ProgressLogger>,
+) -> Result<()> {
+    let mut ready = state.candidates_ready.lock().await;
+    if *ready {
+        return Ok(());
+    }
+    let mut unstored = Vec::new();
+    {
+        let mut dependents = state.dependents.lock().await;
+        let mut store = state.store.lock().await;
+        prepare_candidates(
+            &state.config,
+            &mut store,
+            &mut dependents,
+            histories,
+            progress,
+            &mut unstored,
+        )?;
+    }
+    for operation in unstored.iter().flat_map(|entry| &entry.operations) {
+        crate::api::store_operation(state, operation)
+            .await
+            .map_err(anyhow::Error::msg)?;
+    }
+    if !unstored.is_empty() {
+        let mut store = state.store.lock().await;
+        for entry in unstored {
+            store.set_candidates(&entry.did, entry.events)?;
+        }
+    }
+    *ready = true;
+    Ok(())
+}
+
 async fn retain_candidates_with_histories(
     state: &AppState,
     did: &str,
     incoming: Option<EventRecord>,
     histories: Option<&HashMap<String, Vec<EventRecord>>>,
 ) -> Result<bool> {
-    let mut ready = state.candidates_ready.lock().await;
+    ensure_candidates_prepared(state, histories, None).await?;
     let mut dependents = state.dependents.lock().await;
     let mut store = state.store.lock().await;
-    if !*ready {
-        prepare_candidates(&state.config, &mut store, &mut dependents, histories, None)?;
-        *ready = true;
+    let stored = stored_candidates(&store, did)?;
+    merge_candidates(&mut store, &mut dependents, did, stored, incoming)
+}
+
+// Retains an event received from elsewhere. Its operation is first stored in
+// IPFS, as the TypeScript port's `normalizeEvent` does, unless the event already
+// named the operation by its ID (`claimed_opid`) or the journal already holds
+// that ID. An IPFS error leaves the journal unchanged. Call with history_lock
+// held, so that the journal entry read here is the one merged below.
+pub(crate) async fn retain_received(
+    state: &AppState,
+    did: &str,
+    incoming: EventRecord,
+    claimed_opid: Option<&str>,
+) -> Result<bool> {
+    if incoming.opid.is_none() || incoming.opid.as_deref() == claimed_opid {
+        return retain_candidates(state, did, Some(incoming)).await;
     }
+    ensure_candidates_prepared(state, None, None).await?;
+    let stored = stored_candidates(&*state.store.lock().await, did)?;
+    let held = stored
+        .iter()
+        .flatten()
+        .any(|event| event.opid == incoming.opid);
+    if !held {
+        crate::api::store_operation(state, &incoming.operation)
+            .await
+            .map_err(anyhow::Error::msg)?;
+    }
+    let mut dependents = state.dependents.lock().await;
+    let mut store = state.store.lock().await;
+    merge_candidates(&mut store, &mut dependents, did, stored, Some(incoming))
+}
+
+fn stored_candidates(store: &JsonDb, did: &str) -> Result<Option<Vec<EventRecord>>> {
     let key = did.to_string();
-    let stored = store
+    Ok(store
         .get_candidates_for(std::slice::from_ref(&key))?
-        .remove(did);
+        .remove(did))
+}
+
+fn merge_candidates(
+    store: &mut JsonDb,
+    dependents: &mut HashMap<String, HashSet<String>>,
+    did: &str,
+    stored: Option<Vec<EventRecord>>,
+    incoming: Option<EventRecord>,
+) -> Result<bool> {
     let mut events = stored.clone().unwrap_or_default();
     // The journal is authoritative after migration; a stale projection cannot
     // resurrect evidence withdrawn by a reorg.
     events.extend(incoming);
     for event in &mut events {
-        normalize_candidate_event(&mut store, event)?;
+        normalize_candidate_event(store, event)?;
     }
     let events = preferred_candidates(events);
     let changed = stored.as_ref() != Some(&events);
-    index_candidates(&mut dependents, did, &events);
+    index_candidates(dependents, did, &events);
     if changed {
         store.set_candidates(did, events)?;
     }
@@ -268,21 +371,7 @@ pub(crate) async fn ensure_history_ready(state: &AppState) -> Result<()> {
     let histories = state.store.lock().await.get_histories(&dids)?;
     loading.update(dids.len());
     let mut preparing = ProgressLogger::new("candidate preparation", dids.len());
-    {
-        let mut ready = state.candidates_ready.lock().await;
-        let mut dependents = state.dependents.lock().await;
-        let mut store = state.store.lock().await;
-        if !*ready {
-            prepare_candidates(
-                &state.config,
-                &mut store,
-                &mut dependents,
-                Some(&histories),
-                Some(&mut preparing),
-            )?;
-            *ready = true;
-        }
-    }
+    ensure_candidates_prepared(state, Some(&histories), Some(&mut preparing)).await?;
     rebuild_histories(state, dids, Some(histories)).await?;
     // Replay builds the event index from its snapshot; an empty store has none.
     state.store.lock().await.ensure_event_index(&state.config.did_prefix)?;

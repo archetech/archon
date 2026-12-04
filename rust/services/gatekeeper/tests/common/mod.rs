@@ -8,7 +8,10 @@ use std::{
     net::TcpListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -199,13 +202,21 @@ pub async fn respawn_service(
 // operations it accepts. `block/put` keeps the bytes under their CID with the
 // json codec and SHA-256, and `block/get` returns them. Returns the base URL.
 pub async fn spawn_ipfs() -> Result<String> {
+    Ok(spawn_counting_ipfs().await?.0)
+}
+
+// The same stand-in, with the number of `block/put` requests it has received.
+pub async fn spawn_counting_ipfs() -> Result<(String, Arc<AtomicUsize>)> {
     let blocks: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
     let stored = blocks.clone();
+    let puts = Arc::new(AtomicUsize::new(0));
+    let counted = puts.clone();
     let app = Router::new()
         .route(
             "/block/put",
             post(move |mut multipart: Multipart| {
                 let stored = stored.clone();
+                counted.fetch_add(1, Ordering::SeqCst);
                 async move {
                     let mut bytes = Vec::new();
                     while let Ok(Some(field)) = multipart.next_field().await {
@@ -237,7 +248,7 @@ pub async fn spawn_ipfs() -> Result<String> {
         .context("failed to bind IPFS stand-in")?;
     let url = format!("http://{}", listener.local_addr()?);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    Ok(url)
+    Ok((url, puts))
 }
 
 pub fn deterministic_vectors() -> Value {
