@@ -201,10 +201,9 @@ service stores the content of what it publishes and takes none on trust.
 - **It takes no reference to content it has not stored.** A request that carries
   `content`, `pdf` or `source` is refused, since those would be bytes the service
   never saw and does not keep. An edit may send back the reference the entry already
-  has, to leave its body as it is, or a new `body` to replace it. A reference the
-  entry already has counts as stored here only when the service has controlled the
-  object at every version: an object handed to it by another client keeps its body
-  only by being sent it again.
+  has, to leave its body as it is, or a new `body` to replace it. An object handed
+  to the service by another client keeps the references it has, to content that
+  client stored and this service has not pinned, until an edit replaces them.
 - **It reads no body back.** Publishing is what this service is for. An article's
   body is on IPFS under the CID its entry gives, and the node serves it to whoever
   asks (`GET /api/v1/ipfs/text/:cid`), which is where the pages read it: an article

@@ -905,22 +905,14 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             : undefined;
     };
 
-    // An object the service published, as its latest version states it.
-    // Nothing for a DID that is no such object.
-    //
-    // The service published an object that it has controlled at every version.
-    // Only its controller can change an asset, and an object can be handed to
-    // the service by another client, so one the service holds now may refer to
-    // content that was never stored here and can be anything.
-    const publishedHere = async (did: string): Promise<Record<string, any> | undefined> => {
-        const own = await client.did();
-        const versions = await client.versions(did);
+    // An object the service holds now, as its latest version states it.
+    // Nothing for a DID that is no such object. The service may have published
+    // it, or been handed it by another client; `client.edit` refuses one that
+    // is not held under the signed-in user's grant.
+    const heldHere = async (did: string): Promise<Record<string, any> | undefined> => {
+        const latest = (await client.versions(did)).at(-1);
 
-        if (versions.length === 0 || versions.some(each => each.didDocument?.controller !== own)) {
-            return undefined;
-        }
-
-        return memeplexOf(versions[versions.length - 1]);
+        return latest && latest.didDocument?.controller === await client.did() ? memeplexOf(latest as never) : undefined;
     };
 
     // The files stored for papers yet to be published, each by who stored it,
@@ -934,13 +926,15 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     //
     // The service pins the content of what it publishes, so it takes no
     // reference to bytes it did not store. An edit may keep a reference the
-    // object already has, which is to content the service stored before.
+    // object already has: to content the service stored before, or content
+    // that the client which handed the object over stored, which is already
+    // the author's and which this service has not pinned.
     //
     // A body is stored only for an object that would be published: what is
     // stored is pinned, and nothing unpins it.
     const stating = async (req: Request, grant: UsableGrant, did?: string): Promise<ObjectFields> => {
         const { body, ...stated } = fields(req) as ObjectFields & { body?: unknown };
-        const held = did ? await publishedHere(did).catch(() => undefined) : undefined;
+        const held = did ? await heldHere(did).catch(() => undefined) : undefined;
 
         for (const reference of REFERENCES) {
             // A paper's PDF and source are stored apart from it, by the one

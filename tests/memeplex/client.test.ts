@@ -506,6 +506,20 @@ it('publishes, edits and withdraws under the author\'s own key, with no grant', 
     expect(await indexer.publication(rating)).toMatchObject({ state: 'withdrawn' });
 }, 120_000);
 
+it('does not change an object that has a version the verifier does not attribute', async () => {
+    const own = new MemeplexClient({ keymaster: wallet, gatekeeper, identity: 'alice' });
+    const post = await own.publishOwn(REGISTRY, { kind: 'post', text: 'My own.' });
+    await anchor();
+    // An update that changes the object's kind ends attribution for every later version.
+    await wallet.mergeData(post, { memeplex: { v: 1, kind: 'post', author: userDid, title: 'Now an article', text: 'My own.', target: post } });
+    await anchor();
+
+    expect((await own.publication(post)).versions.map(each => each.outcome)).toStrictEqual(['attributed', 'unattributed']);
+    await expect(own.editOwn(post, { kind: 'post', text: 'Edited.' })).rejects.toThrow('has a version that is not attributed');
+    await expect(own.withdrawOwn(post)).rejects.toThrow('has a version that is not attributed');
+    await expect(own.handOver(post)).rejects.toThrow(/has a version that is not attributed|already/);
+}, 120_000);
+
 it('does not change under its own key an object published under a grant, nor one published under another key', async () => {
     const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
     await grantFrom(link);

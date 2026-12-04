@@ -392,6 +392,12 @@ export class MemeplexClient {
         if (!held || !isRecord(latest) || version?.didDocumentMetadata?.deactivated || publication.state === 'none') {
             throw new MemeplexClientError('invalid', `${did} is not a published object`);
         }
+        // A version after one that is not attributed is never attributed, so
+        // a change to such an object would be accepted by the node and count
+        // for nothing.
+        if (publication.versions.some(each => each.outcome === 'unattributed' || each.outcome === 'unsupported')) {
+            throw new MemeplexClientError('invalid', `${did} has a version that is not attributed, so no later version of it would be`);
+        }
 
         return { ...held, created: memeplexOf(versions[0]) as Record<string, unknown>, latest, version: version! };
     }

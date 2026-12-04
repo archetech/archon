@@ -988,9 +988,12 @@ describe('publishing', () => {
         await anchor();
         expect(await client.publication(post)).toMatchObject({ state: 'published', current: 2, memeplex: { grant: grantDid, text: 'Edited here.' } });
 
-        // What the other client referred to was not stored here, so an edit
-        // that keeps it is refused, and one that sends the body is not.
-        expect((await agent.put(`/api/v1/objects/${article}`).send({ kind: 'post', title: 'Retitled', content: unstored })).status).toBe(400);
+        // An edit keeps the body the other client stored, takes no other
+        // reference, and stores a body it is sent.
+        const other = { cid: await gatekeeper.addText('stored by nobody here'), type: 'text/markdown', bytes: 21 };
+        expect((await agent.put(`/api/v1/objects/${article}`).send({ kind: 'post', title: 'Retitled', content: other })).status).toBe(400);
+        expect((await agent.put(`/api/v1/objects/${article}`).send({ kind: 'post', title: 'Retitled', content: unstored })).status).toBe(200);
+        expect(await objectOf(article)).toMatchObject({ grant: grantDid, title: 'Retitled', content: unstored });
         expect((await agent.put(`/api/v1/objects/${article}`).send({ kind: 'post', title: 'Retitled', body: 'Stored here.' })).status).toBe(200);
 
         expect((await agent.delete(`/api/v1/objects/${post}`)).status).toBe(200);
