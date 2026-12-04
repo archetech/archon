@@ -249,6 +249,12 @@ It then uses `ARCHON_NODE_URL` and `ARCHON_PASSPHRASE` during setup, creates the
 | Grants | `list-grants` | List the grants made by the current ID |
 | Grants | `update-grant <id> [--actions <a,b>] [--all-actions] [--expires <instant>] [--no-expiry]` | Change a grant's actions or expiry |
 | Grants | `revoke-grant <id>` | Revoke a grant |
+| Memeplex | `memeplex-request-grant <name> [--registries <a,b>] [--actions <a,b>]` | Ask a user for a Memeplex grant to the current ID, with a link a wallet opens |
+| Memeplex | `memeplex-publish <file> (--grant <id> \| -r <registry>) [--body <file>]` | Publish a Memeplex object from a JSON file of its fields |
+| Memeplex | `memeplex-edit <id> <file> [--body <file>]` | Replace a Memeplex object the current ID holds |
+| Memeplex | `memeplex-withdraw <id>` | Withdraw a Memeplex object the current ID holds |
+| Memeplex | `memeplex-hand-over <id> [grant]` | Hand an object to its author, or to the client of a grant from its author |
+| Memeplex | `memeplex-status <id>` | Show what the node's Memeplex indexer reports for an object |
 | Polls | `create-poll-template` | Create poll template |
 | Polls | `create-poll <file>` | Create poll from file |
 | Polls | `view-poll <poll>` | View poll details |
@@ -300,7 +306,7 @@ It then uses `ARCHON_NODE_URL` and `ARCHON_PASSPHRASE` during setup, creates the
 
 #### Exit status
 
-A command exits with status 0 when it did what it was asked and 1 when it did not. A write the node refuses is a failure: the command prints `Update failed` on standard error, prints no `OK`, and exits 1. So `keymaster revoke-did <id> && next-step` does not run `next-step` after a revocation that did not happen. This holds for every command that reports `OK`, such as `revoke-did`, `rotate-keys`, `change-registry`, the `update-asset-*` commands, `update-grant` and `revoke-grant`, and for `publish-didcomm` and `unpublish-didcomm`, which print `failed`.
+A command exits with status 0 when it did what it was asked and 1 when it did not. A write the node refuses is a failure: the command prints `Update failed` on standard error, prints no `OK`, and exits 1. So `keymaster revoke-did <id> && next-step` does not run `next-step` after a revocation that did not happen. This holds for every command that reports `OK`, such as `revoke-did`, `rotate-keys`, `change-registry`, the `update-asset-*` commands, `update-grant`, `revoke-grant`, `memeplex-edit`, `memeplex-withdraw` and `memeplex-hand-over`, and for `publish-didcomm` and `unpublish-didcomm`, which print `failed`.
 
 Results go to standard output, and errors and notes to standard error.
 
@@ -360,6 +366,44 @@ Keymaster applies no app's rules. Whether a grant's actions mean anything, wheth
 The rules for reading a request and a grant are pure functions in `@didcid/keymaster/grant` (`grantRequestOf`, `grantIn`, `grantRequestFault`, `anchoredOn` and the rest), for a program that shows a request before anything is granted. The wallets' Auth tab uses them, and Keymaster's own commands do.
 
 `update-grant` changes `actions` and `expiresAt` and keeps everything else the grant and its asset hold. It is refused when the grant has changed since it was read. `update-grant` and `revoke-grant` refuse a DID that is not a live grant of the current ID. On a chain registry a revocation takes effect once it is anchored.
+
+#### Memeplex
+
+[Memeplex](../../docs/plans/memeplex-reference-1436.md) is Archon's protocol for publishing posts, papers, replies, ratings and tags, each an asset whose data holds one `memeplex` object. These commands publish as the current ID, in one of two ways:
+
+- **Under its own key** (`-r <registry>`): the current ID is the object's author.
+- **Under a grant** (`--grant <id>`): the current ID is a client that a user granted, and the object is the user's. `memeplex-request-grant` creates the request and prints the link `archon://auth?grant=<did>` that the user opens in a wallet; the wallet, or `create-grant`, creates the grant.
+
+The object's fields come from a JSON file. Keymaster states `v`, `author` and, under a grant, `grant`, whatever the file says.
+
+```bash
+# A post under the current ID's own key
+echo '{ "kind": "post", "text": "Hello, Memeplex." }' > post.json
+keymaster memeplex-publish post.json -r BTC:mainnet
+
+# A reply: Keymaster adds the target's latest versionId as targetVersion
+echo '{ "kind": "reply", "target": "did:cid:…post", "text": "Agreed." }' > reply.json
+keymaster memeplex-publish reply.json -r BTC:mainnet
+
+# An article: a post with a title, whose Markdown body is stored on the node
+echo '{ "kind": "post", "title": "On publishing", "summary": "Why every post is a DID." }' > article.json
+keymaster memeplex-publish article.json -r BTC:mainnet --body article.md
+
+# As a client of a user, once the user has granted the request
+keymaster memeplex-request-grant 'My agent' --actions memeplex:post,memeplex:reply
+keymaster memeplex-publish post.json --grant did:cid:…grant
+
+keymaster memeplex-edit did:cid:…post post.json
+keymaster memeplex-status did:cid:…post
+keymaster memeplex-hand-over did:cid:…post               # to its author
+keymaster memeplex-withdraw did:cid:…post
+```
+
+Before anything is created, `memeplex-publish` checks that the object is valid under the Memeplex schemas, that the registry is one Memeplex permits (`BTC:mainnet`, `ZEC:mainnet`, `ETH:mainnet`, `SOL:mainnet-beta`), and, under a grant, that the grant is to the current ID, is not revoked, is anchored on its registry and allows the object's kind. A `--body` is stored only for a post or a paper, and only after those checks; the object's `content` then refers to it. A feed is not published this way, since its document has to be built and stored first.
+
+`memeplex-edit`, `memeplex-withdraw` and `memeplex-hand-over` act on an object the current ID holds at its latest version: under its own key, or as the client of the grant the object names. An edit cannot change the object's `author`, `kind` or `target`. `memeplex-hand-over` with a grant gives the object to that grant's client, and the grant has to be from the object's author and on the object's registry.
+
+These commands do not apply the attribution rules, which decide whether an object counts. An object counts once its registry anchors it, and only if the verifier attributes it. `memeplex-status` asks the node's Memeplex indexer through Drawbridge, so it needs a node with Drawbridge and an indexer (the `memeplex` profile). It prints the indexer's answer, with each version's outcome and the reason a version is not attributed, or `null` when the indexer has no attributed publication of the object, which is so until its creation is anchored.
 
 ### Client
 

@@ -73,6 +73,8 @@ repair reports `submitted` separately from `confirmed`.
 
 Use `archon_create_grant` with `{ "request": "did:cid:…" }` to let a client application act in an identity's name. A client asks with a grant request, an asset it created whose data holds one `<app>GrantRequest` member; `request` is that asset's DID, an alias for it, or a link `archon://auth?grant=<did>`. The grant is an asset holding the matching `<app>Grant`, to the identity that created the request. Keymaster applies no app's rules: it refuses a request that is missing, deleted, changed since it was created or not of the shape of a request, and leaves whether the grant is valid to the app. `registry` must be one the request lists, and defaults to the first it lists that the node supports; the result is `{ "did", "registry" }`. `actions` picks from the actions the request lists, and `expiresAt` sets the expiry, or as `null` leaves out the one the request asks for. `archon_list_grants` lists an identity's grants with the app of each, `archon_update_grant` changes a grant's `actions` or `expiresAt` (`null` removes either), and `archon_revoke_grant` revokes one with `"confirm": true`.
 
+Use `archon_memeplex_publish` to publish a Memeplex post, paper, reply, rating or tag as the current identity: with `{ "object": { "kind": "post", "text": "…" }, "registry": "BTC:mainnet" }` under its own key, as the author, or with `"grant": "did:cid:…"` for a user who granted it. A user grants it by opening, in a wallet, the link that `archon_memeplex_request_grant` returns. A reply, rating or tag names a `target`; Keymaster adds the target's latest version as `targetVersion` when none is given. `body` is the Markdown text of a post or paper, which is stored on the node. Keymaster refuses an object that is not valid, a registry Memeplex does not permit, and a grant that is not to the current identity, is revoked, is not anchored or does not allow the kind. `archon_memeplex_edit`, `archon_memeplex_hand_over` and `archon_memeplex_withdraw` (with `"confirm": true`) act on an object the current identity holds. Whether an object counts is the verifier's to say: `archon_memeplex_status` returns what the node's Memeplex indexer reports, or `null` until the indexer has an attributed version of the object.
+
 Set `ARCHON_MCP_READ_ONLY=true` to omit mutating tools from the advertised MCP tool list.
 
 ### Structured inputs
@@ -438,6 +440,12 @@ Pay a Lightning invoice:
 | `list-grants` | `archon_list_grants` |
 | `update-grant` | `archon_update_grant` |
 | `revoke-grant` | `archon_revoke_grant` |
+| `memeplex-request-grant` | `archon_memeplex_request_grant` |
+| `memeplex-publish` | `archon_memeplex_publish` |
+| `memeplex-edit` | `archon_memeplex_edit` |
+| `memeplex-withdraw` | `archon_memeplex_withdraw` |
+| `memeplex-hand-over` | `archon_memeplex_hand_over` |
+| `memeplex-status` | `archon_memeplex_status` |
 | `create-poll-template` | `archon_create_poll_template` |
 | `create-poll` | `archon_create_poll` |
 | `add-poll-voter` | `archon_add_poll_voter` |
