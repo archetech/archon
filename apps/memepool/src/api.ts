@@ -662,8 +662,12 @@ export function createApi(
         async addressOwner(address) {
             const response = await call(bases.memepool, `/addresses/${encodeURIComponent(address)}`);
 
-            if (!response.ok) {
+            // Only a 404 says the address has no DID. Any other failure is a lookup that did not happen.
+            if (response.status === 404) {
                 return undefined;
+            }
+            if (!response.ok) {
+                throw await failure(response);
             }
 
             const { did } = await response.json() as { did?: unknown };

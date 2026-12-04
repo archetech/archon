@@ -989,6 +989,28 @@ describe('reading and publishing', () => {
         expect((screen.getByRole('button', { name: 'Follow' }) as HTMLButtonElement).disabled).toBe(true);
     });
 
+    it('says a lookup that failed could not be made, and takes no typing while one is under way', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:2', BOB, 'Bob\'s.')] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('link', { name: 'Edit feed' }));
+        const input = await screen.findByLabelText('Follow an author') as HTMLInputElement;
+
+        vi.mocked(api.addressOwner).mockRejectedValueOnce(new Error('the service answered 502'));
+        await user.type(input, 'bob@example.org');
+        await user.click(screen.getByRole('button', { name: 'Follow' }));
+        expect((await screen.findByRole('alert')).textContent).toBe('bob@example.org could not be looked up.');
+
+        let answer: (did: string) => void = () => undefined;
+        vi.mocked(api.addressOwner).mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+        await user.click(screen.getByRole('button', { name: 'Follow' }));
+        await waitFor(() => expect(input.disabled).toBe(true));
+        answer(BOB);
+        await waitFor(() => expect(state.feeds[0].feed!.follows).toStrictEqual([BOB]));
+        expect(input.disabled).toBe(false);
+    });
+
     it('reads older publications a page at a time', async () => {
         const { api } = services({ me: granted, timeline: Array.from({ length: 60 }, (_, index) => post(`did:cid:p${index}`, ALICE, `Post ${index}.`)) });
         render(<App api={api} />);
@@ -8537,6 +8559,15 @@ describe('the services\' client', () => {
         // Asked for neither, nothing is said of titles.
         await api.timeline([BOB], 0, ['post', 'paper']);
         expect(asked[2]).not.toContain('titled');
+    });
+
+    it('takes only a 404 to mean an address has no DID', async () => {
+        const answers = [new Response(JSON.stringify({ address: 'bob@example.org', did: BOB }), { status: 200 }), new Response('{}', { status: 404 }), new Response('{}', { status: 502 })];
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, (async () => answers.shift()!) as unknown as typeof fetch);
+
+        expect(await api.addressOwner('bob@example.org')).toBe(BOB);
+        expect(await api.addressOwner('nobody@example.org')).toBeUndefined();
+        await expect(api.addressOwner('bob@example.org')).rejects.toThrow('the service answered 502');
     });
 
     it('reads a body from the node by its CID, as text, and none when the node has none', async () => {

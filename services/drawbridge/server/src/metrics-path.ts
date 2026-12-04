@@ -106,6 +106,8 @@ export function normalizePath(path: string): string {
         // the identity whose avatar or name it serves, an image it serves, a
         // user's feed, a published feed, and an object read through a feed.
         .replace(/\/memepool\/api\/v1\/(objects|avatars|identities|images|feeds|published|publications|threads|boosts|tags)\/[^/]+/, '/memepool/api/v1/$1/:did')
+        // An address (name@domain) that Memepool looks up the DID of.
+        .replace(/\/memepool\/api\/v1\/addresses\/[^/]+/, '/memepool/api/v1/addresses/:address')
         // The page at the address of a publication, an author, a user's feed
         // or a published feed, which the service makes for each request, apart
         // from the pages' files.
@@ -129,7 +131,7 @@ export function normalizePath(path: string): string {
     return label;
 }
 
-const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|settings|feeds\/:did|f\/:did|p\/:did(?:\/boosts|\/r\/:reply)?|a\/:did(?:\/(?:articles|papers|replies|feeds))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|objects(?:\/:did(?:\/state)?)?|images|files|(?:avatars|identities|images|published)\/:did|feeds(?:\/:did(?:\/publish)?)?|settings(?:\/(?:current|seen|preferences))?|timeline|activity|(?:publications|threads|boosts|tags)\/:did))$/;
+const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|settings|feeds\/:did|f\/:did|p\/:did(?:\/boosts|\/r\/:reply)?|a\/:did(?:\/(?:articles|papers|replies|feeds))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|objects(?:\/:did(?:\/state)?)?|images|files|(?:avatars|identities|images|published)\/:did|addresses\/:address|feeds(?:\/:did(?:\/publish)?)?|settings(?:\/(?:current|seen|preferences))?|timeline|activity|(?:publications|threads|boosts|tags)\/:did))$/;
 // The admin page and its routes.
 const MEMEPOOL_ADMIN_ROUTES = /^\/memepool\/(?:admin|api\/v1\/admin\/(?:status|settings|use|sessions(?:\/:id)?|blocklists|blocklist(?:\/members(?:\/:did)?)?))$/;
 const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|activity|feeds|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;

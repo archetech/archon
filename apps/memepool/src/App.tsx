@@ -5286,6 +5286,7 @@ function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
                         <input
                             value={following}
                             onChange={event => { setFollowing(event.target.value); setNotFound(null); }}
+                            disabled={lookingUp}
                             placeholder="did:cid:… or name@domain"
                         />
                     </label>
