@@ -68,7 +68,7 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
     router.post('/memeplex/grant-requests', async (req, res) => {
         try {
             const { name, options } = req.body;
-            const made = await getKeymaster().memeplexRequestGrant(name, options);
+            const made = await getKeymaster().memeplexRequestGrant(name, options ?? undefined);
             res.json(made);
         } catch (error: any) {
             sendError(res, error);
@@ -128,7 +128,7 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
     router.post('/memeplex/objects', async (req, res) => {
         try {
             const { object, options } = req.body;
-            const did = await getKeymaster().memeplexPublish(object, options);
+            const did = await getKeymaster().memeplexPublish(object, options ?? undefined);
             res.json({ did });
         } catch (error: any) {
             sendError(res, error);
@@ -206,7 +206,7 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
     router.put('/memeplex/objects/:id', async (req, res) => {
         try {
             const { object, options } = req.body;
-            const ok = await getKeymaster().memeplexEdit(req.params.id, object, options);
+            const ok = await getKeymaster().memeplexEdit(req.params.id, object, options ?? undefined);
             res.json({ ok });
         } catch (error: any) {
             sendError(res, error);
