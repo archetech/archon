@@ -1,0 +1,479 @@
+"""The Memeplex operations of a Keymaster: asking for a grant, and publishing,
+editing, withdrawing and handing over objects as the current identity, under
+a grant or under its own key.
+
+tests/keymaster/memeplex.test.ts is this file for the TypeScript port, and
+both state every refusal in the same words. There the Gatekeeper is a real one
+in memory and status is read from a real indexer through Drawbridge. Here the
+Gatekeeper is the test double, which anchors what is on the chain registry when
+a test calls ``anchor``, and the indexer's answer is what a test sets.
+"""
+
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timedelta, timezone
+import hashlib
+from typing import Any
+
+import pytest
+
+from keymaster import Keymaster, KeymasterError, MemeplexUnavailableError, UnknownIDError
+
+from .helpers import FakeGatekeeper, FakeWalletStore, run
+
+REGISTRY = "BTC:mainnet"
+
+
+class Node(FakeGatekeeper):
+    """The test double with what the Memeplex operations read: version IDs
+    that are CIDs, every version of a DID, blocks that anchor the chain
+    registry, and the node's Memeplex indexer."""
+
+    def __init__(self) -> None:
+        super().__init__(["local", "hyperswarm", REGISTRY])
+        self.block = 0
+        # What the indexer answers, by DID; anything else has no publication.
+        self.indexer: dict[str, dict[str, Any]] = {}
+        self.asked: list[str] = []
+        self.texts_added: list[str] = []
+
+    def _record(self, did: str) -> None:
+        metadata = self.docs[did]["didDocumentMetadata"]
+        digest = hashlib.sha256(f"{did}#{metadata['versionSequence']}".encode()).digest()
+        metadata["versionId"] = "b" + base64.b32encode(digest).decode().lower().rstrip("=")
+        super()._record(did)
+
+    async def resolve_versions(self, dids: list[str]) -> list[list[dict[str, Any]]]:
+        return [[{key: value for key, value in version.items() if key != "didResolutionMetadata"}
+                 for version in self.history.get(did, [])] for did in dids]
+
+    async def add_text(self, text: str) -> str:
+        self.texts_added.append(text)
+        return "b" + base64.b32encode(hashlib.sha256(text.encode()).digest()).decode().lower().rstrip("=")
+
+    def anchor(self) -> None:
+        """Anchors in one block every version on the chain registry that is
+        not anchored yet, as a mediator does."""
+        self.block += 100
+        upper_bound = {"height": self.block, "timeISO": f"2026-11-02T00:{self.block // 100:02d}:00.000Z"}
+        for did, versions in self.history.items():
+            if (self.docs[did].get("didDocumentRegistration") or {}).get("registry") != REGISTRY:
+                continue
+            for version in [*versions, self.docs[did]]:
+                metadata = version["didDocumentMetadata"]
+                if "upperBound" not in (metadata.get("timestamp") or {}):
+                    metadata["timestamp"] = {"chain": REGISTRY, "upperBound": dict(upper_bound)}
+
+    async def get_memeplex_publication(self, did: str) -> dict[str, Any]:
+        self.asked.append(did)
+        return self.indexer.get(did, {"status": 404, "body": {"error": "Not found", "reason": "no-publication"}})
+
+
+class Bed:
+    def __init__(self) -> None:
+        self.node = Node()
+        self.alice, self.alice_did = self.keymaster("alice")
+        self.agent, self.agent_did = self.keymaster("agent")
+
+    def keymaster(self, name: str, node: Any = None) -> tuple[Keymaster, str]:
+        made = Keymaster(gatekeeper=node or self.node, wallet_store=FakeWalletStore(), passphrase=name)
+        run(made.load_or_create_wallet())
+        return made, run(made.create_id(name, {"registry": "hyperswarm"}))
+
+    def grant_for(self, keymaster: Keymaster, **options: Any) -> str:
+        """A grant from alice to whoever made the request, as a wallet makes it."""
+        made = run(keymaster.memeplex_request_grant("Agent", options))
+        return run(self.alice.create_grant(made["link"]))
+
+    def memeplex_of(self, did: str) -> dict[str, Any]:
+        return run(self.alice.resolve_did(did))["didDocumentData"]["memeplex"]
+
+    def resolved(self, did: str) -> dict[str, Any]:
+        return run(self.alice.resolve_did(did))
+
+
+@pytest.fixture
+def bed(monkeypatch) -> Bed:
+    monkeypatch.setenv("PBKDF2_ITERATIONS", "1")
+    return Bed()
+
+
+def refuses(message: str):
+    return pytest.raises(KeymasterError, match="^Invalid parameter: " + message)
+
+
+# Grant requests ------------------------------------------------------------------
+
+
+def test_a_grant_request_asks_as_the_current_identity_for_the_permitted_registries_the_node_supports(bed):
+    made = run(bed.agent.memeplex_request_grant("Agent", {"actions": ["memeplex:post", "memeplex:reply"]}))
+
+    assert made["link"] == f"archon://auth?grant={made['did']}"
+    assert made["request"] == {"v": 1, "name": "Agent", "actions": ["memeplex:post", "memeplex:reply"], "registries": [REGISTRY]}
+    assert list(made) == ["did", "link", "request"]
+
+    resolved = bed.resolved(made["did"])
+    assert resolved["didDocument"]["controller"] == bed.agent_did
+    assert resolved["didDocumentData"] == {"memeplexGrantRequest": made["request"]}
+    assert resolved["didDocumentRegistration"]["type"] == "asset"
+    assert resolved["didDocumentRegistration"]["registry"] == "hyperswarm"
+    valid_until = datetime.fromisoformat(resolved["didDocumentRegistration"]["validUntil"].replace("Z", "+00:00"))
+    assert valid_until > datetime.now(timezone.utc) + timedelta(minutes=50)
+
+    # The generic grant command answers it.
+    grant = run(bed.alice.create_grant(made["link"]))
+    assert bed.resolved(grant)["didDocumentData"]["memeplexGrant"] == {"v": 1, "client": bed.agent_did, "request": made["did"], "actions": ["memeplex:post", "memeplex:reply"]}
+
+
+def test_a_grant_request_refuses_a_registry_memeplex_does_not_permit_an_empty_name_and_an_unknown_action(bed):
+    with refuses("registries: one or more of BTC:mainnet, ZEC:mainnet, ETH:mainnet, SOL:mainnet-beta are needed$"):
+        run(bed.agent.memeplex_request_grant("Agent", {"registries": ["BTC:signet"]}))
+    with refuses("registries: one or more of"):
+        run(bed.agent.memeplex_request_grant("Agent", {"registries": []}))
+    with refuses("name: the name of the client is needed$"):
+        run(bed.agent.memeplex_request_grant(" "))
+    with refuses("name: the name of the client is needed$"):
+        run(bed.agent.memeplex_request_grant(None))
+    with refuses("not a valid grant request: schema$"):
+        run(bed.agent.memeplex_request_grant("Agent", {"actions": ["memeplex:shout"]}))
+    # An empty list is a list given, as it is in JavaScript.
+    with refuses("not a valid grant request: schema$"):
+        run(bed.agent.memeplex_request_grant("Agent", {"actions": []}))
+
+
+def test_a_grant_request_is_refused_when_the_node_supports_none_of_the_permitted_registries(bed):
+    bed.node.registries = ["local", "hyperswarm"]
+
+    with refuses("registries: this node supports none of BTC:mainnet, ZEC:mainnet, ETH:mainnet, SOL:mainnet-beta$"):
+        run(bed.agent.memeplex_request_grant("Agent"))
+
+
+# Publishing ------------------------------------------------------------------------
+
+def test_refuses_to_publish_on_a_permitted_registry_the_node_does_not_support(bed):
+    grant = bed.grant_for(bed.agent)
+    bed.node.anchor()
+    bed.node.registries = ["local", "hyperswarm"]
+
+    with refuses(f"this node does not support {REGISTRY}$"):
+        run(bed.agent.memeplex_publish({"kind": "post"}, {"registry": REGISTRY, "body": "A body."}))
+    with refuses(f"this node does not support {REGISTRY}$"):
+        run(bed.agent.memeplex_publish({"kind": "post"}, {"grant": grant, "body": "A body."}))
+    assert run(bed.agent.list_assets()) == []
+
+
+
+def test_publishes_under_a_grant_to_the_current_identity_for_the_grants_user_once_the_grant_is_anchored(bed):
+    grant = bed.grant_for(bed.agent)
+
+    with refuses(f"grant: {grant} is not anchored on {REGISTRY} yet$"):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "Too soon."}, {"grant": grant}))
+    bed.node.anchor()
+
+    post = run(bed.agent.memeplex_publish(
+        {"kind": "post", "text": "Through an agent.", "author": "did:cid:someone", "v": 9}, {"grant": grant},
+    ))
+    resolved = bed.resolved(post)
+
+    assert resolved["didDocument"]["controller"] == bed.agent_did
+    assert resolved["didDocumentRegistration"]["registry"] == REGISTRY
+    assert bed.memeplex_of(post) == {"kind": "post", "text": "Through an agent.", "v": 1, "author": bed.alice_did, "grant": grant}
+    assert list(bed.memeplex_of(post)) == ["kind", "text", "author", "v", "grant"]
+
+
+def test_publishes_under_the_current_identitys_own_key_with_a_body_stored_on_the_node_and_referred_to(bed):
+    body = "# An article\n\r\nIts text, in Markdown: ünïcödé."
+    article = run(bed.agent.memeplex_publish(
+        {"kind": "post", "title": "An article", "summary": "Its summary."}, {"registry": REGISTRY, "body": body},
+    ))
+    stated = bed.memeplex_of(article)
+
+    assert stated["content"]["type"] == "text/markdown"
+    assert stated["content"]["bytes"] == len(body.encode("utf-8"))
+    assert {key: stated[key] for key in ("v", "kind", "author", "title")} == {"v": 1, "kind": "post", "author": bed.agent_did, "title": "An article"}
+    assert "grant" not in stated
+    assert bed.node.texts_added == [body]
+    assert bed.resolved(article)["didDocument"]["controller"] == bed.agent_did
+
+
+def test_states_the_targets_latest_version_in_a_response_that_names_none_and_keeps_the_one_an_edit_does_not_change(bed):
+    post = run(bed.agent.memeplex_publish({"kind": "post", "text": "A post."}, {"registry": REGISTRY}))
+    first = bed.resolved(post)["didDocumentMetadata"]["versionId"]
+    reply = run(bed.agent.memeplex_publish({"kind": "reply", "target": post, "text": "A reply."}, {"registry": REGISTRY}))
+
+    assert bed.memeplex_of(reply)["targetVersion"] == first
+
+    assert run(bed.agent.memeplex_edit(post, {"kind": "post", "text": "A post, edited."})) is True
+    second = bed.resolved(post)["didDocumentMetadata"]["versionId"]
+    assert second != first
+
+    assert run(bed.agent.memeplex_edit(reply, {"kind": "reply", "target": post, "text": "A reply, edited."})) is True
+    assert bed.memeplex_of(reply)["text"] == "A reply, edited."
+    assert bed.memeplex_of(reply)["targetVersion"] == first
+
+    rating = run(bed.agent.memeplex_publish({"kind": "rating", "target": post, "rating": 4, "min": 1, "max": 5}, {"registry": REGISTRY}))
+    assert bed.memeplex_of(rating)["targetVersion"] == second
+
+    given = run(bed.agent.memeplex_publish({"kind": "tag", "target": post, "targetVersion": first, "tag": "old"}, {"registry": REGISTRY}))
+    assert bed.memeplex_of(given)["targetVersion"] == first
+
+    with refuses("object.target: the node resolves no version of did:cid:bagaaieranothing$"):
+        run(bed.agent.memeplex_publish({"kind": "reply", "target": "did:cid:bagaaieranothing", "text": "To nothing."}, {"registry": REGISTRY}))
+
+
+def test_refuses_to_publish_as_an_identity_on_the_local_registry_whose_assets_are_created_on_local(bed):
+    local = Keymaster(gatekeeper=bed.node, wallet_store=FakeWalletStore(), passphrase="local")
+    run(local.load_or_create_wallet())
+    run(local.create_id("local", {"registry": "local"}))
+
+    with refuses("the current identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing$"):
+        run(local.memeplex_publish({"kind": "post"}, {"registry": REGISTRY, "body": "A body."}))
+    assert run(local.list_assets()) == []
+
+
+def test_refuses_what_would_never_be_published_and_stores_no_body_for_it(bed):
+    scoped = bed.grant_for(bed.agent, actions=["memeplex:post"])
+    reader, _ = bed.keymaster("reader")
+    theirs = bed.grant_for(reader)
+    bed.node.anchor()
+    publish = bed.agent.memeplex_publish
+
+    # A post has its text in `text` or in a body, not both.
+    with refuses("not a valid post: schema$"):
+        run(publish({"kind": "post", "text": "Text."}, {"registry": REGISTRY, "body": "And a body."}))
+    with refuses(r"options.registry: hyperswarm is not a registry an object may be published on \(BTC:mainnet, ZEC:mainnet, ETH:mainnet, SOL:mainnet-beta\)$"):
+        run(publish({"kind": "post", "text": "Off chain."}, {"registry": "hyperswarm"}))
+    with refuses("options: a grant or a registry is needed, and not both$"):
+        run(publish({"kind": "post", "text": "Where?"}))
+    with refuses("options: a grant or a registry is needed, and not both$"):
+        run(publish({"kind": "post", "text": "Both."}, {"grant": scoped, "registry": REGISTRY}))
+    with refuses(f"grant: {scoped} does not allow a reply$"):
+        run(publish({"kind": "reply", "target": scoped, "text": "Out of scope."}, {"grant": scoped}))
+    with refuses(f"grant: {theirs} is a grant to .+, not to the current identity$"):
+        run(publish({"kind": "post", "text": "Not mine."}, {"grant": theirs}))
+    with refuses(f"grant: {bed.alice_did} is not a Memeplex grant$"):
+        run(publish({"kind": "post", "text": "Not a grant."}, {"grant": bed.alice_did}))
+    with refuses("grant: a DID or an alias is needed$"):
+        run(publish({"kind": "post", "text": "Empty."}, {"grant": ""}))
+    with refuses("options.body: a rating has no body$"):
+        run(publish({"kind": "rating", "target": scoped, "rating": 1, "min": 1, "max": 5}, {"registry": REGISTRY, "body": "Text."}))
+    with refuses("options.body: the text of the post or paper is needed$"):
+        run(publish({"kind": "post", "title": "Empty"}, {"registry": REGISTRY, "body": ""}))
+    with refuses("object: a feed is not published this way"):
+        run(publish({"kind": "feed", "title": "Mine"}, {"registry": REGISTRY}))
+    with refuses("object: an object with a kind is needed$"):
+        run(publish("a post", {"registry": REGISTRY}))
+    with pytest.raises(UnknownIDError):
+        run(publish({"kind": "post", "text": "Unknown."}, {"grant": "no-such-grant"}))
+
+    assert bed.node.texts_added == []
+
+    assert run(bed.alice.revoke_grant(scoped)) is True
+    with refuses(f"grant: {scoped} is revoked$"):
+        run(publish({"kind": "post", "text": "Revoked."}, {"grant": scoped}))
+
+
+def test_refuses_a_grant_on_a_registry_memeplex_does_not_permit(bed):
+    bed.node.registries = ["local", "hyperswarm", REGISTRY, "BTC:signet"]
+    made = run(bed.agent.memeplex_request_grant("Agent"))
+    grant = run(bed.alice.create_grant(made["link"]))
+    # A grant moved to another registry still names its creation's.
+    bed.node.history[grant][0]["didDocumentRegistration"]["registry"] = "BTC:signet"
+
+    with refuses(f"grant: {grant} is on BTC:signet, which is not a registry an object may be published on$"):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "Elsewhere."}, {"grant": grant}))
+
+
+# Changing an object --------------------------------------------------------------
+
+
+def test_edits_and_withdraws_under_the_grant_or_the_key_it_is_held_under(bed):
+    grant = bed.grant_for(bed.agent)
+    bed.node.anchor()
+    granted = run(bed.agent.memeplex_publish({"kind": "post", "text": "Granted."}, {"grant": grant}))
+    own = run(bed.agent.memeplex_publish({"kind": "post", "text": "Own."}, {"registry": REGISTRY}))
+    bed.node.anchor()
+
+    assert run(bed.agent.memeplex_edit(granted, {"kind": "post", "title": "Granted, edited."}, {"body": "The body."})) is True
+    assert run(bed.agent.memeplex_edit(own, {"kind": "post", "text": "Own, edited."})) is True
+
+    edited = bed.memeplex_of(granted)
+    assert (edited["author"], edited["grant"], edited["title"], edited["content"]["type"]) == (bed.alice_did, grant, "Granted, edited.", "text/markdown")
+    assert bed.memeplex_of(own) == {"kind": "post", "text": "Own, edited.", "v": 1, "author": bed.agent_did}
+
+    assert run(bed.agent.memeplex_withdraw(granted)) is True
+    assert run(bed.agent.memeplex_withdraw(own)) is True
+    assert bed.resolved(granted)["didDocumentMetadata"]["deactivated"] is True
+    assert bed.resolved(own)["didDocumentMetadata"]["deactivated"] is True
+
+    with refuses(f"{own} is not a published object$"):
+        run(bed.agent.memeplex_edit(own, {"kind": "post", "text": "Back."}))
+
+
+def test_an_edit_a_withdrawal_or_a_handover_the_node_refuses_is_false(bed, monkeypatch):
+    grant = bed.grant_for(bed.agent)
+    bed.node.anchor()
+    hers = run(bed.alice.memeplex_publish({"kind": "post", "text": "Hers."}, {"registry": REGISTRY}))
+
+    async def refuse(operation):
+        return False
+
+    monkeypatch.setattr(bed.node, "update_did", refuse)
+    monkeypatch.setattr(bed.node, "delete_did", refuse)
+    assert run(bed.alice.memeplex_edit(hers, {"kind": "post", "text": "Refused."})) is False
+    assert run(bed.alice.memeplex_hand_over(hers, grant)) is False
+    assert run(bed.alice.memeplex_withdraw(hers)) is False
+
+
+def test_refuses_an_object_it_does_not_hold_one_held_under_a_grant_to_another_client_and_a_change_to_what_is_fixed(bed):
+    reader, reader_did = bed.keymaster("reader")
+    theirs = bed.grant_for(reader)
+    bed.node.anchor()
+    hers = run(bed.alice.memeplex_publish({"kind": "post", "text": "Hers."}, {"registry": REGISTRY}))
+    readers = run(reader.memeplex_publish({"kind": "post", "text": "Through a reader."}, {"grant": theirs}))
+    mine = run(bed.agent.memeplex_publish({"kind": "post", "text": "Mine."}, {"registry": REGISTRY}))
+    reply = run(bed.agent.memeplex_publish({"kind": "reply", "target": mine, "text": "A reply."}, {"registry": REGISTRY}))
+    agent = bed.agent
+
+    with refuses(f"{hers} is not held under this identity's own key$"):
+        run(agent.memeplex_edit(hers, {"kind": "post", "text": "Taken."}))
+    with refuses(f"{hers} is not held under this identity's own key$"):
+        run(agent.memeplex_withdraw(hers))
+    with refuses(f"{readers} is held by {reader_did} under {theirs}, not by the current identity$"):
+        run(agent.memeplex_edit(readers, {"kind": "post", "text": "Taken."}))
+    with refuses(f"{readers} is held by {reader_did} under {theirs}"):
+        run(agent.memeplex_withdraw(readers))
+    with refuses("an edit cannot change an object's kind$"):
+        run(agent.memeplex_edit(mine, {"kind": "reply", "target": hers, "text": "A reply instead."}))
+    with refuses("an edit cannot change an object's target$"):
+        run(agent.memeplex_edit(reply, {"kind": "reply", "target": hers, "text": "Moved."}))
+    with refuses("object: a feed is not published this way"):
+        run(agent.memeplex_edit(mine, {"kind": "feed", "title": "A feed instead."}))
+    with refuses(f"{theirs} is not a published object$"):
+        run(agent.memeplex_edit(theirs, {"kind": "post", "text": "A grant."}))
+    with refuses("not a valid post: schema$"):
+        run(agent.memeplex_edit(mine, {"kind": "post"}))
+    with refuses("did: a DID or an alias is needed$"):
+        run(agent.memeplex_edit("", {"kind": "post", "text": "Nothing."}))
+
+
+def test_an_edit_under_a_grant_cannot_change_the_objects_author(bed):
+    grant = bed.grant_for(bed.agent)
+    bed.node.anchor()
+    post = run(bed.agent.memeplex_publish({"kind": "post", "text": "Granted."}, {"grant": grant}))
+    bed.node.history[post][0]["didDocumentData"]["memeplex"]["author"] = "did:cid:someone"
+
+    with refuses("an edit cannot change an object's author$"):
+        run(bed.agent.memeplex_edit(post, {"kind": "post", "text": "Edited."}))
+
+
+def test_hands_an_object_to_its_author_who_then_changes_it_and_from_the_authors_own_key_to_a_grants_client(bed):
+    grant = bed.grant_for(bed.agent)
+    bed.node.anchor()
+    post = run(bed.agent.memeplex_publish({"kind": "post", "text": "Through an agent."}, {"grant": grant}))
+    bed.node.anchor()
+
+    with refuses(f"{post} is held by {bed.agent_did} under {grant}, not by the current identity$"):
+        run(bed.alice.memeplex_edit(post, {"kind": "post", "text": "Not yet hers."}))
+    assert run(bed.agent.memeplex_hand_over(post)) is True
+    bed.node.anchor()
+
+    assert bed.resolved(post)["didDocument"]["controller"] == bed.alice_did
+    assert "grant" not in bed.memeplex_of(post)
+    assert run(bed.alice.memeplex_edit(post, {"kind": "post", "text": "Edited by its author."})) is True
+    assert bed.memeplex_of(post)["text"] == "Edited by its author."
+    with refuses(f"{post} is not held under this identity's own key$"):
+        run(bed.agent.memeplex_edit(post, {"kind": "post", "text": "Not the agent's."}))
+
+    # The author hands what they publish under their own key to the agent.
+    hers = run(bed.alice.memeplex_publish({"kind": "post", "text": "Her own."}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    assert run(bed.alice.memeplex_hand_over(hers, grant)) is True
+    bed.node.anchor()
+    assert bed.resolved(hers)["didDocument"]["controller"] == bed.agent_did
+    assert run(bed.agent.memeplex_edit(hers, {"kind": "post", "text": "Her own, edited by the agent."})) is True
+    assert bed.memeplex_of(hers) == {"kind": "post", "text": "Her own, edited by the agent.", "v": 1, "author": bed.alice_did, "grant": grant}
+
+
+def test_refuses_a_handover_to_a_grant_that_is_not_from_the_author_is_not_anchored_or_to_the_holder_it_has(bed):
+    grant = bed.grant_for(bed.agent)
+    mallory, _ = bed.keymaster("mallory")
+    link = run(bed.agent.memeplex_request_grant("Agent"))["link"]
+    forged = run(mallory.create_grant(link))
+    bed.node.anchor()
+    post = run(bed.agent.memeplex_publish({"kind": "post", "text": "Through an agent."}, {"grant": grant}))
+    bed.node.anchor()
+    waiting = run(bed.alice.create_grant(link))
+
+    with refuses(f"{forged} is not a grant from the object's author$"):
+        run(bed.agent.memeplex_hand_over(post, forged))
+    with refuses(f"grant: {waiting} is not anchored on {REGISTRY} yet$"):
+        run(bed.agent.memeplex_hand_over(post, waiting))
+    with refuses(f"{post} is held by {bed.agent_did} under {grant} already$"):
+        run(bed.agent.memeplex_hand_over(post, grant))
+    with refuses(f"{post} is not held by this client$"):
+        run(bed.alice.memeplex_hand_over(post))
+
+
+def test_refuses_a_handover_of_what_is_held_under_the_authors_own_key_to_the_author(bed):
+    own = run(bed.agent.memeplex_publish({"kind": "post", "text": "Own."}, {"registry": REGISTRY}))
+
+    with refuses(f"{own} is held by {bed.agent_did} under no grant already$"):
+        run(bed.agent.memeplex_hand_over(own))
+
+
+# Status --------------------------------------------------------------------------------
+
+
+PUBLICATION = {"state": "published", "versions": [{"outcome": "attributed", "type": "create"}], "current": 0}
+
+
+def test_status_is_what_the_indexer_reports_and_none_for_what_it_has_no_attributed_publication_of(bed):
+    post = run(bed.agent.memeplex_publish({"kind": "post", "text": "Waiting."}, {"registry": REGISTRY}))
+    run(bed.agent.add_alias("waiting", post))
+
+    assert run(bed.agent.memeplex_status(post)) is None
+    bed.node.indexer[post] = {"status": 200, "body": {**PUBLICATION, "did": post}}
+    assert run(bed.agent.memeplex_status("waiting")) == {**PUBLICATION, "did": post}
+    assert bed.node.asked == [post, post]
+
+    with pytest.raises(UnknownIDError):
+        run(bed.agent.memeplex_status("no-such-name"))
+
+
+@pytest.mark.parametrize("answer, error", [
+    ({"status": 501, "body": {"error": "no indexer"}}, MemeplexUnavailableError("this node runs no Memeplex indexer")),
+    ({"status": 404, "body": "<html>Cannot GET</html>"}, MemeplexUnavailableError(
+        "this node serves no Memeplex indexer at /memeplex: its Gatekeeper connection is not Drawbridge,"
+        " or its Drawbridge does not have the mount")),
+    ({"status": 404, "body": {"error": "Not found"}}, MemeplexUnavailableError(
+        "this node serves no Memeplex indexer at /memeplex: its Gatekeeper connection is not Drawbridge,"
+        " or its Drawbridge does not have the mount")),
+    ({"status": 502, "body": {"error": "Bad gateway"}}, MemeplexUnavailableError("the node's Memeplex indexer did not answer")),
+    ({"status": 504, "body": ""}, MemeplexUnavailableError("the node's Memeplex indexer did not answer")),
+    ({"status": 503, "body": {"error": "the index is still being built"}},
+     MemeplexUnavailableError("the node's Memeplex indexer is not ready: the index is still being built")),
+    ({"status": 503, "body": {}}, MemeplexUnavailableError("the node's Memeplex indexer is not ready")),
+    ({"status": 429, "body": {"error": "Too many requests"}},
+     KeymasterError("Keymaster: the node's Memeplex indexer answered 429: Too many requests")),
+    ({"status": 200, "body": {"publication": {}}},
+     KeymasterError("Keymaster: the node's Memeplex indexer answered with something that is not a publication")),
+])
+def test_status_tells_what_kept_the_indexer_from_answering(bed, answer, error):
+    bed.node.indexer[bed.agent_did] = answer
+
+    with pytest.raises(type(error)) as raised:
+        run(bed.agent.memeplex_status(bed.agent_did))
+    assert str(raised.value) == str(error)
+
+
+def test_status_tells_a_gatekeeper_connection_that_is_not_drawbridge(bed):
+    plain = FakeGatekeeper(["local", "hyperswarm", REGISTRY])
+    keymaster, did = bed.keymaster("plain", plain)
+
+    with pytest.raises(MemeplexUnavailableError) as raised:
+        run(keymaster.memeplex_status(did))
+    assert str(raised.value) == (
+        "Memeplex indexer unavailable: the Gatekeeper connection is not Drawbridge, which serves the node's Memeplex indexer"
+    )

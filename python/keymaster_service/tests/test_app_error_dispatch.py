@@ -34,6 +34,7 @@ from keymaster.gatekeeper_client import (  # noqa: E402
     GatekeeperTimeoutError,
     GatekeeperUnavailableError,
 )
+from keymaster.memeplex import MemeplexUnavailableError  # noqa: E402
 import keymaster_service.app as app_module  # noqa: E402
 
 
@@ -219,6 +220,69 @@ def test_grant_routes_accept_encoded_slashes_and_pass_null_changes(monkeypatch):
         assert revoked.status_code == 200
         assert revoked.json() == {"ok": True}
         assert calls[-2:] == [("update", identifier, changes), ("revoke", identifier)]
+
+
+def test_memeplex_routes_pass_what_they_are_sent_and_take_a_name_with_slashes(monkeypatch):
+    calls = []
+    made = {"did": "did:cid:request", "link": "archon://auth?grant=did:cid:request", "request": {"v": 1}}
+
+    def record(name, result):
+        async def call(*args):
+            calls.append((name, *args))
+            return result
+
+        monkeypatch.setattr(app_module.service, name, call)
+
+    record("memeplex_request_grant", made)
+    record("memeplex_publish", "did:cid:object")
+    record("memeplex_edit", True)
+    record("memeplex_withdraw", True)
+    record("memeplex_hand_over", False)
+    record("memeplex_status", None)
+    client = _cashu_client()
+    fields = {"kind": "post", "title": "A post"}
+
+    assert client.post("/api/v1/memeplex/grant-requests", json={"name": "Agent", "options": {"actions": ["memeplex:post"]}}).json() == made
+    assert client.post("/api/v1/memeplex/grant-requests").status_code == 200
+    assert client.post("/api/v1/memeplex/objects", json={"object": fields, "options": {"registry": "BTC:mainnet"}}).json() == {"did": "did:cid:object"}
+    assert calls == [
+        ("memeplex_request_grant", "Agent", {"actions": ["memeplex:post"]}),
+        ("memeplex_request_grant", None, None),
+        ("memeplex_publish", fields, {"registry": "BTC:mainnet"}),
+    ]
+
+    for identifier in ["did:cid:object", "posts/first", "posts/hand-over", "Alice / status"]:
+        path = f"/api/v1/memeplex/objects/{quote(identifier, safe='')}"
+        calls.clear()
+        assert client.put(path, json={"object": fields, "options": {"body": "Text."}}).json() == {"ok": True}
+        assert client.delete(path).json() == {"ok": True}
+        assert client.post(f"{path}/hand-over", json={"grant": "did:cid:grant"}).json() == {"ok": False}
+        assert client.post(f"{path}/hand-over").json() == {"ok": False}
+        assert client.get(f"{path}/status").json() == {"publication": None}
+        assert calls == [
+            ("memeplex_edit", identifier, fields, {"body": "Text."}),
+            ("memeplex_withdraw", identifier),
+            ("memeplex_hand_over", identifier, "did:cid:grant"),
+            ("memeplex_hand_over", identifier, None),
+            ("memeplex_status", identifier),
+        ]
+
+
+@pytest.mark.parametrize("error, status", [
+    (MemeplexUnavailableError("this node runs no Memeplex indexer"), 503),
+    (KeymasterError("Keymaster: the node's Memeplex indexer answered 429"), 400),
+    (KeymasterError("Invalid parameter: did: a DID or an alias is needed"), 400),
+    (UnknownIDError("Unknown ID"), 404),
+])
+def test_memeplex_errors_dispatch_like_the_typescript_service(monkeypatch, error, status):
+    async def fail(*args):
+        raise error
+
+    monkeypatch.setattr(app_module.service, "memeplex_status", fail)
+    response = _cashu_client().get("/api/v1/memeplex/objects/did:cid:object/status")
+
+    assert response.status_code == status
+    assert response.json() == {"error": str(error)}
 
 
 def test_cashu_errors_dispatch_like_the_typescript_service():

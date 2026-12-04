@@ -7,6 +7,7 @@ import { DidComm } from './didcomm.js';
 import { Lightning, hasLightningKeys } from './lightning.js';
 import { Addresses } from './addresses.js';
 import { Grants } from './grants.js';
+import { Memeplex } from './memeplex.js';
 import { Groups } from './groups.js';
 import { Nostr } from './nostr.js';
 import type { CashuHost } from './cashu.js';
@@ -50,6 +51,12 @@ import {
     CreateGrantOptions,
     GrantChanges,
     GrantInfo,
+    MemeplexEditOptions,
+    MemeplexGrantRequest,
+    MemeplexGrantRequestOptions,
+    MemeplexObjectFields,
+    MemeplexPublication,
+    MemeplexPublishOptions,
     EncryptedMessage,
     FileAssetOptions,
     CreateResponseOptions,
@@ -274,6 +281,7 @@ export default class Keymaster implements KeymasterInterface {
     private readonly lightning: Lightning;
     private readonly addresses: Addresses;
     private readonly grants: Grants;
+    private readonly memeplex: Memeplex;
     private readonly groups: Groups;
     private readonly nostr: Nostr;
     private _mutations: Promise<unknown> = Promise.resolve();
@@ -362,6 +370,9 @@ export default class Keymaster implements KeymasterInterface {
         });
         this.grants = new Grants(this, {
             updateFromDocument: (did, doc, current) => this.updateFromDocument(did, doc, current),
+        });
+        this.memeplex = new Memeplex(this, {
+            gatekeeper: this.gatekeeper,
         });
         this.groups = new Groups(this);
         this.nostr = new Nostr(this, {
@@ -2116,6 +2127,14 @@ export default class Keymaster implements KeymasterInterface {
     listGrants(owner?: string): Promise<GrantInfo[]> { return this.grants.listGrants(owner); }
     updateGrant(id: string, changes: GrantChanges): Promise<boolean> { return this.grants.updateGrant(id, changes); }
     revokeGrant(id: string): Promise<boolean> { return this.grants.revokeGrant(id); }
+
+    // Memeplex methods (see memeplex.ts)
+    memeplexRequestGrant(name: string, options: MemeplexGrantRequestOptions = {}): Promise<MemeplexGrantRequest> { return this.memeplex.requestGrant(name, options); }
+    memeplexPublish(object: MemeplexObjectFields, options: MemeplexPublishOptions = {}): Promise<string> { return this.memeplex.publish(object, options); }
+    memeplexEdit(id: string, object: MemeplexObjectFields, options: MemeplexEditOptions = {}): Promise<boolean> { return this.memeplex.edit(id, object, options); }
+    memeplexWithdraw(id: string): Promise<boolean> { return this.memeplex.withdraw(id); }
+    memeplexHandOver(id: string, grant?: string): Promise<boolean> { return this.memeplex.handOver(id, grant); }
+    memeplexStatus(id: string): Promise<MemeplexPublication | null> { return this.memeplex.status(id); }
 
     async changeRegistry(id: string, registry: string): Promise<boolean> {
         if (!registry) {

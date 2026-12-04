@@ -179,6 +179,21 @@ describe('CLI parity across entry points', () => {
         }
     });
 
+    const memeplexCommands = ['memeplex-request-grant', 'memeplex-publish', 'memeplex-edit', 'memeplex-withdraw', 'memeplex-hand-over', 'memeplex-status'];
+
+    it('runs the same Memeplex handlers in both JS CLIs', () => {
+        const handler = (source: string, command: string) => {
+            const block = commandBlock(source, command);
+            return withoutTypes(block.slice(0, block.lastIndexOf('\n    });')));
+        };
+
+        expect(expected.filter(command => command.startsWith('memeplex-'))).toStrictEqual([...memeplexCommands].sort());
+        for (const command of memeplexCommands) {
+            expect(handler(packageCli, command)).toBe(handler(scriptCli, command));
+            expect(handler(packageCli, command)).toContain('keymaster.memeplex');
+        }
+    });
+
     it('does not let a script-only command quietly become a general exception', () => {
         // If a SCRIPT_ONLY command ever does appear in the other CLIs, the
         // exception is stale and should be deleted rather than left to hide drift.
@@ -248,6 +263,7 @@ describe('wallet-optional command policy', () => {
         'restore-wallet-file': /saveWallet\(/,
         'list-registries': null,
         'check-did': null,
+        'memeplex-status': null,
     };
     const READS_THE_WALLET = /\.(loadWallet|mutateWallet|decryptMnemonic)\(/;
 
@@ -271,6 +287,7 @@ describe('wallet-optional command policy', () => {
         'restore-wallet-file': /save_wallet\(/,
         'list-registries': null,
         'check-did': null,
+        'memeplex-status': null,
     };
     const PY_READS_THE_WALLET = /\.(load_wallet|decrypt_mnemonic)\(/;
 

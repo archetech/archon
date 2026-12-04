@@ -31,6 +31,7 @@ import { createIdentityRouter } from './keymaster-identity-router.js';
 import { createImageRouter } from './keymaster-image-router.js';
 import { createKeyRouter } from './keymaster-key-router.js';
 import { createLightningRouter } from './keymaster-lightning-router.js';
+import { createMemeplexRouter } from './keymaster-memeplex-router.js';
 import { createCashuRouter } from './keymaster-cashu-router.js';
 import { createNostrRouter } from './keymaster-nostr-router.js';
 import { createNoticeRouter } from './keymaster-notice-router.js';
@@ -119,6 +120,7 @@ function normalizePath(path: string): string {
         .replace(/\/credentials\/issued\/[^/]+/g, '/credentials/issued/:did')
         .replace(/\/assets\/[^/]+/g, '/assets/:id')
         .replace(/\/grants\/[^/]+/g, '/grants/:id')
+        .replace(/\/memeplex\/objects\/[^/]+/g, '/memeplex/objects/:id')
         .replace(/\/polls\/[^/]+\/voters\/[^/]+/g, '/polls/:poll/voters/:voter')
         .replace(/\/polls\/ballot\/[^/]+/g, '/polls/ballot/:did')
         .replace(/\/polls\/[^/]+/g, '/polls/:poll')
@@ -193,6 +195,7 @@ v1router.use(createDidCommRouter(routerOptions));
 v1router.use(createNostrRouter(routerOptions));
 v1router.use(createLightningRouter(routerOptions));
 v1router.use(createCashuRouter(routerOptions));
+v1router.use(createMemeplexRouter(routerOptions));
 v1router.use(createChallengeRouter(routerOptions));
 v1router.use(createResponseRouter(routerOptions));
 v1router.use(createGroupRouter(routerOptions));

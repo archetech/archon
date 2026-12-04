@@ -408,6 +408,7 @@ WALLET_OPTIONAL_COMMANDS = {
     "restore-wallet-file",
     "list-registries",
     "check-did",
+    "memeplex-status",
 }
 
 
@@ -1353,6 +1354,61 @@ async def cmd_revoke_grant(km: Keymaster, args: argparse.Namespace) -> None:
     _report_write(ok)
 
 
+# Memeplex --------------------------------------------------------------------
+
+def _read_text(file: str) -> str:
+    # As Node reads a file into a string: line endings as they are, and bytes
+    # that are not UTF-8 replaced.
+    return Path(file).read_bytes().decode("utf-8", errors="replace")
+
+
+async def cmd_memeplex_request_grant(km: Keymaster, args: argparse.Namespace) -> None:
+    opts: dict[str, Any] = {}
+    if args.registries is not None:
+        opts["registries"] = _split_actions(args.registries)
+    if args.actions is not None:
+        opts["actions"] = _split_actions(args.actions)
+    _print_json(await km.memeplex_request_grant(args.name, opts))
+
+
+async def cmd_memeplex_publish(km: Keymaster, args: argparse.Namespace) -> None:
+    fields = json.loads(_read_text(args.file))
+    opts: dict[str, Any] = {}
+    if args.grant is not None:
+        opts["grant"] = args.grant
+    if args.registry is not None:
+        opts["registry"] = args.registry
+    if args.body is not None:
+        opts["body"] = _read_text(args.body)
+    print(await km.memeplex_publish(fields, opts))
+
+
+async def cmd_memeplex_edit(km: Keymaster, args: argparse.Namespace) -> None:
+    fields = json.loads(_read_text(args.file))
+    opts: dict[str, Any] = {}
+    if args.body is not None:
+        opts["body"] = _read_text(args.body)
+    ok = await km.memeplex_edit(args.id, fields, opts)
+    _report_write(ok)
+
+
+async def cmd_memeplex_withdraw(km: Keymaster, args: argparse.Namespace) -> None:
+    ok = await km.memeplex_withdraw(args.id)
+    _report_write(ok)
+
+
+async def cmd_memeplex_hand_over(km: Keymaster, args: argparse.Namespace) -> None:
+    ok = await km.memeplex_hand_over(args.id, args.grant)
+    _report_write(ok)
+
+
+async def cmd_memeplex_status(km: Keymaster, args: argparse.Namespace) -> None:
+    publication = await km.memeplex_status(args.id)
+    _print_json(publication)
+    if publication is None:
+        print(f"The node's Memeplex indexer has no attributed publication of {args.id}", file=sys.stderr)
+
+
 # Polls -----------------------------------------------------------------------
 
 async def cmd_create_poll_template(km: Keymaster, args: argparse.Namespace) -> None:
@@ -2006,6 +2062,28 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--expires", metavar="INSTANT", help="when the grant expires, such as 2027-01-31T00:00:00Z")
     sp.add_argument("--no-expiry", action="store_true", help="remove the expiry")
     sp = add("revoke-grant", "Revoke a grant", cmd_revoke_grant)
+    sp.add_argument("id")
+
+    # Memeplex
+    sp = add("memeplex-request-grant", "Ask a user for a Memeplex grant to the current ID, with a link a wallet opens", cmd_memeplex_request_grant)
+    sp.add_argument("name")
+    sp.add_argument("--registries", help="comma-separated registries the client can publish on (default: the permitted registries the node supports)")
+    sp.add_argument("--actions", help="comma-separated actions to ask for, such as memeplex:post (default: every core kind)")
+    sp = add("memeplex-publish", "Publish a Memeplex object from a JSON file of its fields", cmd_memeplex_publish)
+    sp.add_argument("file")
+    sp.add_argument("--grant", help="publish under this grant to the current ID, for the grant's user")
+    sp.add_argument("-r", "--registry", help="publish under the current ID's own key on this registry, such as BTC:mainnet")
+    sp.add_argument("--body", metavar="FILE", help="a Markdown file to store on the node as the body of a post or paper")
+    sp = add("memeplex-edit", "Replace a Memeplex object the current ID holds with the fields in a JSON file", cmd_memeplex_edit)
+    sp.add_argument("id")
+    sp.add_argument("file")
+    sp.add_argument("--body", metavar="FILE", help="a Markdown file to store on the node as the body of a post or paper")
+    sp = add("memeplex-withdraw", "Withdraw a Memeplex object the current ID holds", cmd_memeplex_withdraw)
+    sp.add_argument("id")
+    sp = add("memeplex-hand-over", "Hand a Memeplex object the current ID holds to its author, or to the client of a grant from its author", cmd_memeplex_hand_over)
+    sp.add_argument("id")
+    sp.add_argument("grant", nargs="?")
+    sp = add("memeplex-status", "Show what the node's Memeplex indexer reports for an object", cmd_memeplex_status)
     sp.add_argument("id")
 
     # Polls

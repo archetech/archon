@@ -35,6 +35,12 @@ import {
     CreateGrantOptions,
     GrantChanges,
     GrantInfo,
+    MemeplexEditOptions,
+    MemeplexGrantRequest,
+    MemeplexGrantRequestOptions,
+    MemeplexObjectFields,
+    MemeplexPublication,
+    MemeplexPublishOptions,
     DidCommReceivedMessage,
     DidCommUnpackResult,
     DmailItem,
@@ -1270,6 +1276,66 @@ export default class KeymasterClient implements KeymasterInterface {
         try {
             const response = await this.axios.delete(`${this.API}/grants/${segment(id)}`);
             return response.data.ok;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async memeplexRequestGrant(name: string, options?: MemeplexGrantRequestOptions): Promise<MemeplexGrantRequest> {
+        try {
+            const response = await this.axios.post(`${this.API}/memeplex/grant-requests`, { name, options });
+            return response.data;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async memeplexPublish(object: MemeplexObjectFields, options?: MemeplexPublishOptions): Promise<string> {
+        try {
+            const response = await this.axios.post(`${this.API}/memeplex/objects`, { object, options });
+            return response.data.did;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async memeplexEdit(id: string, object: MemeplexObjectFields, options?: MemeplexEditOptions): Promise<boolean> {
+        try {
+            const response = await this.axios.put(`${this.API}/memeplex/objects/${segment(id)}`, { object, options });
+            return response.data.ok;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async memeplexWithdraw(id: string): Promise<boolean> {
+        try {
+            const response = await this.axios.delete(`${this.API}/memeplex/objects/${segment(id)}`);
+            return response.data.ok;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async memeplexHandOver(id: string, grant?: string): Promise<boolean> {
+        try {
+            const response = await this.axios.post(`${this.API}/memeplex/objects/${segment(id)}/hand-over`, { grant });
+            return response.data.ok;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async memeplexStatus(id: string): Promise<MemeplexPublication | null> {
+        try {
+            const response = await this.axios.get(`${this.API}/memeplex/objects/${segment(id)}/status`);
+            return response.data.publication;
         }
         catch (error) {
             throwError(error);

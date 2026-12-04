@@ -25,6 +25,7 @@ from .grant import (
     is_date_time,
     is_name_list,
 )
+from .memeplex import Memeplex
 from .net import fetch_public_https, is_private_hostname
 from bolt11 import decode as decode_bolt11
 from cryptography.exceptions import InvalidTag
@@ -203,6 +204,7 @@ class GatekeeperProtocol(Protocol):
     async def list_registries(self) -> list[str]: ...
     async def create_did(self, operation: dict[str, Any]) -> str: ...
     async def resolve_did(self, did: str, options: dict[str, Any] | None = None) -> dict[str, Any]: ...
+    async def resolve_versions(self, dids: list[str]) -> list[list[dict[str, Any]]]: ...
     async def update_did(self, operation: dict[str, Any]) -> bool: ...
     async def delete_did(self, operation: dict[str, Any]) -> bool: ...
     async def get_block(self, registry: str, block: str | None = None) -> dict[str, Any] | None: ...
@@ -262,6 +264,7 @@ class Keymaster:
         self._root_cache: _RootCache | None = None
         self._lock = asyncio.Lock()
         self.cashu = CashuWallet(self)
+        self.memeplex = Memeplex(self)
         # Node capability manifest (<nodeURL>/api/v1/capabilities), fetched once and
         # memoized. _UNFETCHED until first read; None = node has no manifest (older
         # node / not a gateway) → callers proceed lazily rather than regress.
@@ -2836,6 +2839,26 @@ class Keymaster:
         """
         did, _, _, _ = await self._own_grant(identifier)
         return await self.revoke_did(did)
+
+    # Memeplex, in memeplex.py.
+
+    async def memeplex_request_grant(self, name: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        return await self.memeplex.request_grant(name, options)
+
+    async def memeplex_publish(self, fields: dict[str, Any], options: dict[str, Any] | None = None) -> str:
+        return await self.memeplex.publish(fields, options)
+
+    async def memeplex_edit(self, identifier: str, fields: dict[str, Any], options: dict[str, Any] | None = None) -> bool:
+        return await self.memeplex.edit(identifier, fields, options)
+
+    async def memeplex_withdraw(self, identifier: str) -> bool:
+        return await self.memeplex.withdraw(identifier)
+
+    async def memeplex_hand_over(self, identifier: str, grant: str | None = None) -> bool:
+        return await self.memeplex.hand_over(identifier, grant)
+
+    async def memeplex_status(self, identifier: str) -> dict[str, Any] | None:
+        return await self.memeplex.status(identifier)
 
     async def change_registry(self, identifier: str, registry: str) -> bool:
         if not isinstance(registry, str) or not registry:

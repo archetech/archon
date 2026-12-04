@@ -60,6 +60,15 @@ def test_normalize_path_gives_every_grant_one_label() -> None:
     assert normalize_path("/api/v1/grants/Alice / grant") == "/api/v1/grants/:id"
 
 
+def test_normalize_path_gives_every_memeplex_object_one_label() -> None:
+    assert normalize_path("/api/v1/memeplex/objects") == "/api/v1/memeplex/objects"
+    assert normalize_path("/api/v1/memeplex/grant-requests") == "/api/v1/memeplex/grant-requests"
+    assert normalize_path("/api/v1/memeplex/objects/did:cid:abcdef") == "/api/v1/memeplex/objects/:id"
+    assert normalize_path("/api/v1/memeplex/objects/posts/first") == "/api/v1/memeplex/objects/:id"
+    assert normalize_path("/api/v1/memeplex/objects/did:cid:abcdef/hand-over") == "/api/v1/memeplex/objects/:id/hand-over"
+    assert normalize_path("/api/v1/memeplex/objects/posts/first/status") == "/api/v1/memeplex/objects/:id/status"
+
+
 def test_normalize_path_passthrough_for_static_routes() -> None:
     assert normalize_path("/api/v1/ready") == "/api/v1/ready"
     assert normalize_path("/metrics") == "/metrics"

@@ -109,6 +109,8 @@ const toolArgOverrides: Record<string, Record<string, unknown>> = {
     archon_encrypt_message: { message: 'hello' },
     archon_remove_vault_item: { item: 'hello.txt' },
     archon_get_vault_item: { item: 'hello.txt' },
+    archon_memeplex_publish: { object: { kind: 'post', text: 'hello' }, registry: 'BTC:mainnet' },
+    archon_memeplex_edit: { object: { kind: 'post', text: 'hello' } },
 };
 
 // Asserts a spec-shaped success: no isError, and structuredContent (when the result is a
@@ -261,6 +263,12 @@ function mockRuntime(overrides: Record<string, unknown> = {}) {
         listGrants: jest.fn<any>().mockResolvedValue([{ did: 'did:cid:grant', status: 'pending' }]),
         updateGrant: jest.fn<any>().mockResolvedValue(true),
         revokeGrant: jest.fn<any>().mockResolvedValue(true),
+        memeplexRequestGrant: jest.fn<any>().mockResolvedValue({ did: 'did:cid:request', link: 'archon://auth?grant=did:cid:request', request: { v: 1, name: 'Agent', registries: ['BTC:mainnet'] } }),
+        memeplexPublish: jest.fn<any>().mockResolvedValue('did:cid:object'),
+        memeplexEdit: jest.fn<any>().mockResolvedValue(true),
+        memeplexWithdraw: jest.fn<any>().mockResolvedValue(true),
+        memeplexHandOver: jest.fn<any>().mockResolvedValue(true),
+        memeplexStatus: jest.fn<any>().mockResolvedValue(null),
         createAsset: jest.fn<any>().mockResolvedValue('did:cid:asset'),
         createImage: jest.fn<any>().mockResolvedValue('did:cid:image'),
         createFile: jest.fn<any>().mockResolvedValue('did:cid:file'),
@@ -502,6 +510,43 @@ describe('mcp server tools', () => {
         expect(runtime.keymaster.revokeGrant).toHaveBeenCalledWith('did:cid:grant');
     });
 
+    it('passes Memeplex objects and their options to Keymaster, and asks before withdrawing one', async () => {
+        const server = new FakeServer();
+        const runtime = mockRuntime();
+        registerArchonTools(server, runtime as any, baseConfig);
+        const call = (name: string, args: Record<string, unknown>) => server.tools.get(name)!.handler(args);
+        const reply = { kind: 'reply', target: 'did:cid:post', text: 'A reply.', tags: ['note'] };
+
+        expect(expectOk(await call('archon_memeplex_request_grant', { name: 'Agent', actions: ['memeplex:post'] })))
+            .toStrictEqual({ did: 'did:cid:request', link: 'archon://auth?grant=did:cid:request', request: { v: 1, name: 'Agent', registries: ['BTC:mainnet'] } });
+        expect(runtime.keymaster.memeplexRequestGrant).toHaveBeenLastCalledWith('Agent', { actions: ['memeplex:post'] });
+
+        expect(expectOk(await call('archon_memeplex_publish', { object: reply, grant: 'did:cid:grant' }))).toBe('did:cid:object');
+        expect(runtime.keymaster.memeplexPublish).toHaveBeenLastCalledWith(reply, { grant: 'did:cid:grant' });
+        expectOk(await call('archon_memeplex_publish', { object: { kind: 'post', title: 'An article' }, registry: 'BTC:mainnet', body: '# Text' }));
+        expect(runtime.keymaster.memeplexPublish).toHaveBeenLastCalledWith({ kind: 'post', title: 'An article' }, { registry: 'BTC:mainnet', body: '# Text' });
+        expect(expectFail(await call('archon_memeplex_publish', { object: { text: 'No kind.' }, registry: 'BTC:mainnet' }))).toContain('kind');
+
+        expectOk(await call('archon_memeplex_edit', { id: 'did:cid:object', object: reply }));
+        expect(runtime.keymaster.memeplexEdit).toHaveBeenLastCalledWith('did:cid:object', reply, undefined);
+
+        expectOk(await call('archon_memeplex_hand_over', { id: 'did:cid:object' }));
+        expect(runtime.keymaster.memeplexHandOver).toHaveBeenLastCalledWith('did:cid:object', undefined);
+        expectOk(await call('archon_memeplex_hand_over', { id: 'did:cid:object', grant: 'did:cid:grant' }));
+        expect(runtime.keymaster.memeplexHandOver).toHaveBeenLastCalledWith('did:cid:object', 'did:cid:grant');
+
+        expect(expectOk(await call('archon_memeplex_status', { id: 'did:cid:object' }))).toBeNull();
+        expect(runtime.keymaster.memeplexStatus).toHaveBeenLastCalledWith('did:cid:object');
+
+        expect(expectFail(await call('archon_memeplex_withdraw', { id: 'did:cid:object' }))).toContain('Invalid input: expected true');
+        expect(runtime.keymaster.memeplexWithdraw).not.toHaveBeenCalled();
+        expectOk(await call('archon_memeplex_withdraw', { id: 'did:cid:object', confirm: true }));
+        expect(runtime.keymaster.memeplexWithdraw).toHaveBeenCalledWith('did:cid:object');
+
+        const writes = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => definition.name.startsWith('archon_memeplex_') && definition.mutates).map(definition => definition.name);
+        expect(writes.sort()).toStrictEqual(['archon_memeplex_edit', 'archon_memeplex_hand_over', 'archon_memeplex_publish', 'archon_memeplex_request_grant', 'archon_memeplex_withdraw']);
+    });
+
     it('adds an alias that is given to an accepted credential, an empty one included', async () => {
         const server = new FakeServer();
         const runtime = mockRuntime();
@@ -526,6 +571,13 @@ describe('mcp server tools', () => {
 
         expect(['archon_create_grant', 'archon_list_grants', 'archon_update_grant', 'archon_revoke_grant'].filter(name => server.tools.has(name)))
             .toStrictEqual(['archon_list_grants']);
+    });
+
+    it('offers only the Memeplex status in read-only mode', () => {
+        const server = new FakeServer();
+        registerArchonTools(server, mockRuntime() as any, { ...baseConfig, readOnly: true });
+
+        expect([...server.tools.keys()].filter(name => name.startsWith('archon_memeplex_'))).toStrictEqual(['archon_memeplex_status']);
     });
 
     describe('archon_cashu_mint', () => {

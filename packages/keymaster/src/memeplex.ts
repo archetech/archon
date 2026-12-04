@@ -1,0 +1,406 @@
+import { ArchonError, InvalidParameterError, KeymasterError, MemeplexUnavailableError } from '@didcid/common/errors';
+import type { DrawbridgeInterface, GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
+import type {
+    MemeplexEditOptions,
+    MemeplexGrantRequest,
+    MemeplexGrantRequestOptions,
+    MemeplexObjectFields,
+    MemeplexPublication,
+    MemeplexPublishOptions,
+} from '@didcid/keymaster/types';
+import { PERMITTED_REGISTRIES, validateGrant } from '@didcid/memeplex';
+import { MemeplexClient, MemeplexClientError, allows } from '@didcid/memeplex/client';
+import type { ClientGatekeeper, ClientKeymaster, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
+import { anchoredOn } from './grant.js';
+import type Keymaster from './keymaster.js';
+
+// Publishing Memeplex objects as the current identity: under its own key, as
+// the author, or under a grant from a user to it, as that user's client
+// (docs/plans/memeplex-reference-1436.md). The checks are those of the client
+// library in @didcid/memeplex: the object is valid, it is on a registry
+// Memeplex permits, a grant's scope allows its kind, and only its holder
+// changes it. Whether the verifier attributes an object is not consulted
+// here; `status` asks the node's indexer.
+//
+// The Python Keymaster has to do the same with no verifier, so nothing here
+// may depend on the attribution rules (`attribute`, `readGrant`).
+
+// The kinds that have a body, and what stands for the reference to a body
+// while the object is checked, before the body is stored.
+const BODY_KINDS = ['post', 'paper'];
+const BODY_TYPE = 'text/markdown';
+const UNSTORED = 'bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+const isRecord = (value: unknown): value is Record<string, any> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const isPermitted = (registry: unknown): boolean => PERMITTED_REGISTRIES.some(permitted => permitted === registry);
+
+// A grant as this file reads it from the grant's asset: who granted it, to
+// which client, on which registry, and the scope its latest version states.
+interface ReadGrant extends UsableGrant {
+    client: string;
+    // The creation, which is anchored once the grant is.
+    creation: Record<string, any>;
+    deleted: boolean;
+}
+
+// The private member of the Keymaster that the Memeplex code uses.
+export interface MemeplexInternals {
+    readonly gatekeeper: GatekeeperInterface;
+}
+
+export class Memeplex {
+    constructor(private readonly keymaster: Keymaster, private readonly internals: MemeplexInternals) { }
+
+    // A client library client acting as the current identity, and its DID.
+    private async client(): Promise<{ client: MemeplexClient; me: string }> {
+        const me = (await this.keymaster.fetchIdInfo()).did;
+        const client = new MemeplexClient({
+            keymaster: this.keymaster as unknown as ClientKeymaster,
+            gatekeeper: this.internals.gatekeeper as unknown as ClientGatekeeper,
+            identity: me,
+        });
+
+        return { client, me };
+    }
+
+    // Runs a client library operation, reporting what it refuses as a
+    // Keymaster error. One the node refused is `false`.
+    private async run<T>(work: () => Promise<T>): Promise<T | false> {
+        try {
+            return await work();
+        }
+        catch (error) {
+            if (error instanceof MemeplexClientError) {
+                if (error.reason === 'refused') {
+                    return false;
+                }
+                throw new InvalidParameterError(error.message);
+            }
+            throw error;
+        }
+    }
+
+    private fields(object: unknown): ObjectFields {
+        if (!isRecord(object) || typeof object.kind !== 'string') {
+            throw new InvalidParameterError('object: an object with a kind is needed');
+        }
+        if (object.kind === 'feed') {
+            throw new InvalidParameterError('object: a feed is not published this way, since its document has to be built and stored first');
+        }
+
+        return object as ObjectFields;
+    }
+
+    private async lookup(id: unknown, label: string): Promise<string> {
+        if (typeof id !== 'string' || id === '') {
+            throw new InvalidParameterError(`${label}: a DID or an alias is needed`);
+        }
+
+        return this.keymaster.lookupDID(id);
+    }
+
+    // A grant from its asset: the creation's controller is the user, and its
+    // `memeplexGrant` names the client; the latest version states the scope.
+    // Whether the grant confers authority, and when, is the verifier's to say,
+    // and is not read here.
+    private async readGrant(id: unknown): Promise<ReadGrant> {
+        const did = await this.lookup(id, 'grant');
+        const [versions = []] = await this.internals.gatekeeper.resolveVersions([did]) as unknown as Record<string, any>[][];
+        const creation = versions[0];
+        const user = creation?.didDocument?.controller;
+        const granted = creation?.didDocumentData?.memeplexGrant;
+
+        if (!creation || creation.didDocumentRegistration?.type !== 'asset' || typeof user !== 'string' || validateGrant(granted) !== 'valid') {
+            throw new InvalidParameterError(`grant: ${did} is not a Memeplex grant`);
+        }
+
+        const latest = versions[versions.length - 1];
+        const deleted = latest.didDocumentMetadata?.deactivated === true;
+        const scope = deleted ? granted : latest.didDocumentData?.memeplexGrant ?? granted;
+
+        return {
+            did,
+            user,
+            client: granted.client,
+            registry: creation.didDocumentRegistration?.registry,
+            ...(Array.isArray(scope.actions) ? { actions: scope.actions } : {}),
+            creation,
+            deleted,
+        };
+    }
+
+    // A grant to the current identity, which it can act under.
+    private async grantToMe(id: unknown, me: string): Promise<ReadGrant> {
+        const grant = await this.readGrant(id);
+
+        if (grant.client !== me) {
+            throw new InvalidParameterError(`grant: ${grant.did} is a grant to ${grant.client}, not to the current identity`);
+        }
+
+        return grant;
+    }
+
+    // A grant that an object can be put under: not revoked, on a permitted
+    // registry, and anchored there, since an object or a handover anchored no
+    // later than its grant is never attributed.
+    private live(grant: ReadGrant): ReadGrant {
+        if (grant.deleted) {
+            throw new InvalidParameterError(`grant: ${grant.did} is revoked`);
+        }
+        if (!isPermitted(grant.registry)) {
+            throw new InvalidParameterError(`grant: ${grant.did} is on ${grant.registry}, which is not a registry an object may be published on`);
+        }
+        if (!anchoredOn(grant.creation, grant.registry)) {
+            throw new InvalidParameterError(`grant: ${grant.did} is not anchored on ${grant.registry} yet`);
+        }
+
+        return grant;
+    }
+
+    // Refuses a registry the node does not anchor on, before a body is stored
+    // for an object the node would not accept.
+    private async supported(registry: string): Promise<void> {
+        if (!(await this.keymaster.listRegistries()).includes(registry)) {
+            throw new InvalidParameterError(`this node does not support ${registry}`);
+        }
+    }
+
+    // The fields with a response's `targetVersion`, when it names a `target`
+    // and no version of it: the version `current` names when it has the same
+    // target, and otherwise the target's latest version on the node.
+    private async withTargetVersion(fields: ObjectFields, current?: Record<string, any>): Promise<ObjectFields> {
+        const { target } = fields;
+
+        if (typeof target !== 'string' || fields.targetVersion !== undefined) {
+            return fields;
+        }
+        if (current?.target === target && typeof current.targetVersion === 'string') {
+            return { ...fields, targetVersion: current.targetVersion };
+        }
+
+        let versionId: string | undefined;
+
+        try {
+            versionId = (await this.keymaster.resolveDID(target)).didDocumentMetadata?.versionId;
+        }
+        catch (error) {
+            if (!(error instanceof ArchonError)) {
+                throw error;
+            }
+        }
+        if (!versionId) {
+            throw new InvalidParameterError(`object.target: the node resolves no version of ${target}`);
+        }
+
+        return { ...fields, targetVersion: versionId };
+    }
+
+    // The fields with `body` stored on the node and referred to as `content`.
+    // `check` refuses what the operation would refuse, so that nothing is
+    // stored for an object that would not be published: what is stored is
+    // pinned, and nothing unpins it.
+    private async withBody(fields: ObjectFields, body: unknown, check: (fields: ObjectFields) => Promise<unknown>): Promise<ObjectFields> {
+        if (body === undefined || body === null) {
+            return fields;
+        }
+        if (typeof body !== 'string' || body.length === 0) {
+            throw new InvalidParameterError('options.body: the text of the post or paper is needed');
+        }
+        if (!BODY_KINDS.includes(fields.kind)) {
+            throw new InvalidParameterError(`options.body: a ${fields.kind} has no body`);
+        }
+
+        const bytes = new TextEncoder().encode(body).length;
+
+        await this.run(() => check({ ...fields, content: { cid: UNSTORED, type: BODY_TYPE, bytes } }));
+
+        const cid = await this.internals.gatekeeper.addText(body);
+
+        return { ...fields, content: { cid, type: BODY_TYPE, bytes } };
+    }
+
+    // Creates a grant request as the current identity: an asset on
+    // hyperswarm, valid for an hour, that a wallet answers with a grant.
+    async requestGrant(name: string, options: MemeplexGrantRequestOptions = {}): Promise<MemeplexGrantRequest> {
+        if (typeof name !== 'string' || name.trim() === '') {
+            throw new InvalidParameterError('name: the name of the client is needed');
+        }
+
+        let { registries } = options;
+        const { actions } = options;
+
+        if (registries === undefined || registries === null) {
+            const supported = await this.keymaster.listRegistries();
+
+            registries = PERMITTED_REGISTRIES.filter(registry => supported.includes(registry));
+            if (registries.length === 0) {
+                throw new InvalidParameterError(`registries: this node supports none of ${PERMITTED_REGISTRIES.join(', ')}`);
+            }
+        }
+        else if (!Array.isArray(registries) || registries.length === 0 || !registries.every(isPermitted)) {
+            throw new InvalidParameterError(`registries: one or more of ${PERMITTED_REGISTRIES.join(', ')} are needed`);
+        }
+
+        const { client } = await this.client();
+        const made = await this.run(() => client.requestGrant({ name, registries, ...(actions === undefined || actions === null ? {} : { actions }) }));
+
+        if (!made) {
+            throw new KeymasterError('the node did not accept the grant request');
+        }
+
+        return { did: made.did, link: made.link, request: made.request as unknown as Record<string, unknown> };
+    }
+
+    // Publishes an object, under a grant to the current identity or under its
+    // own key on a registry. Returns the object's DID.
+    async publish(object: MemeplexObjectFields, options: MemeplexPublishOptions = {}): Promise<string> {
+        const fields = this.fields(object);
+        const { grant, registry, body } = options;
+
+        if ((grant === undefined || grant === null) === (registry === undefined || registry === null)) {
+            throw new InvalidParameterError('options: a grant or a registry is needed, and not both');
+        }
+
+        const { client, me } = await this.client();
+        let published: string | false;
+
+        // createAsset puts a local identity's assets on `local` whatever
+        // registry is asked for, and Memeplex attributes nothing there.
+        if ((await this.keymaster.resolveDID(me, { confirm: true })).didDocumentRegistration?.registry === 'local') {
+            throw new InvalidParameterError('the current identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing');
+        }
+
+        if (grant !== undefined && grant !== null) {
+            const read = this.live(await this.grantToMe(grant, me));
+
+            await this.supported(read.registry);
+            if (!allows(read, fields.kind)) {
+                throw new InvalidParameterError(`grant: ${read.did} does not allow a ${fields.kind}`);
+            }
+
+            const stated = await this.withBody(await this.withTargetVersion(fields), body, checked => client.check(read, checked));
+
+            published = await this.run(() => client.publish(read, stated));
+        }
+        else {
+            if (!isPermitted(registry)) {
+                throw new InvalidParameterError(`options.registry: ${registry} is not a registry an object may be published on (${PERMITTED_REGISTRIES.join(', ')})`);
+            }
+
+            await this.supported(registry as string);
+
+            const stated = await this.withBody(await this.withTargetVersion(fields), body, checked => client.checkOwn(checked));
+
+            published = await this.run(() => client.publishOwn(registry as string, stated));
+        }
+
+        if (!published) {
+            throw new KeymasterError('the node did not accept the object');
+        }
+
+        return published;
+    }
+
+    // The grant an object is held under at its latest version, read only when it is one the
+    // current identity can act under, or undefined for an object held under
+    // a key.
+    private async heldGrant(client: MemeplexClient, did: string, me: string): Promise<ReadGrant | undefined> {
+        const held = await this.run(() => client.grantOf(did));
+
+        if (held === undefined || held === false) {
+            return undefined;
+        }
+
+        const grant = await this.readGrant(held);
+
+        if (grant.client !== me) {
+            throw new InvalidParameterError(`${did} is held by ${grant.client} under ${grant.did}, not by the current identity`);
+        }
+
+        return grant;
+    }
+
+    // Replaces an object the current identity holds with another version of
+    // it, under the grant or the key it is held under.
+    async edit(id: string, object: MemeplexObjectFields, options: MemeplexEditOptions = {}): Promise<boolean> {
+        const fields = this.fields(object);
+        const did = await this.lookup(id, 'did');
+        const { client, me } = await this.client();
+        const grant = await this.heldGrant(client, did, me);
+        let current: Record<string, any> | undefined;
+
+        if (typeof fields.target === 'string' && fields.targetVersion === undefined) {
+            current = (await this.keymaster.resolveDID(did)).didDocumentData as Record<string, any> | undefined;
+        }
+
+        const targeted = await this.withTargetVersion(fields, current?.memeplex);
+        const stated = await this.withBody(targeted, options.body, grant
+            ? checked => client.check(grant, checked, did)
+            : checked => client.checkOwn(checked, did));
+        const edited = await this.run(() => grant ? client.edit(did, grant, stated) : client.editOwn(did, stated));
+
+        return edited !== false;
+    }
+
+    // Withdraws an object the current identity holds.
+    async withdraw(id: string): Promise<boolean> {
+        const did = await this.lookup(id, 'did');
+        const { client, me } = await this.client();
+        const grant = await this.heldGrant(client, did, me);
+        const withdrawn = await this.run(() => grant ? client.withdraw(did, grant) : client.withdrawOwn(did));
+
+        return withdrawn !== false;
+    }
+
+    // Hands an object the current identity holds to its author, or to the
+    // client of a grant from its author on its registry.
+    async handOver(id: string, grant?: string): Promise<boolean> {
+        const did = await this.lookup(id, 'did');
+        const to = grant === undefined || grant === null ? undefined : this.live(await this.readGrant(grant));
+        const { client } = await this.client();
+        const handed = await this.run(() => client.handOverTo(did, to));
+
+        return handed !== false;
+    }
+
+    // What the node's Memeplex indexer reports for an object, read through
+    // Drawbridge, or null when the indexer has no attributed publication of it.
+    async status(id: string): Promise<MemeplexPublication | null> {
+        const drawbridge = this.internals.gatekeeper as DrawbridgeInterface;
+
+        if (typeof drawbridge.getMemeplexPublication !== 'function') {
+            throw new MemeplexUnavailableError('the Gatekeeper connection is not Drawbridge, which serves the node\'s Memeplex indexer');
+        }
+
+        const did = await this.lookup(id, 'did');
+        const { status, body } = await drawbridge.getMemeplexPublication(did);
+        const reason = isRecord(body) ? body.reason : undefined;
+        const said = isRecord(body) && typeof body.error === 'string' ? ': ' + body.error : '';
+
+        if (status === 200) {
+            if (!isRecord(body) || typeof body.state !== 'string') {
+                throw new KeymasterError('the node\'s Memeplex indexer answered with something that is not a publication');
+            }
+            return body as MemeplexPublication;
+        }
+        if (status === 404 && reason === 'no-publication') {
+            return null;
+        }
+        if (status === 501) {
+            throw new MemeplexUnavailableError('this node runs no Memeplex indexer');
+        }
+        if (status === 404) {
+            throw new MemeplexUnavailableError('this node serves no Memeplex indexer at /memeplex: its Gatekeeper connection is not Drawbridge, or its Drawbridge does not have the mount');
+        }
+        if (status === 502 || status === 504) {
+            throw new MemeplexUnavailableError('the node\'s Memeplex indexer did not answer');
+        }
+        if (status === 503) {
+            throw new MemeplexUnavailableError(`the node's Memeplex indexer is not ready${said}`);
+        }
+
+        throw new KeymasterError(`the node's Memeplex indexer answered ${status}${said}`);
+    }
+}

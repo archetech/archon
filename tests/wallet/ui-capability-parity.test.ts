@@ -62,6 +62,20 @@ const ABSENT_FROM_CLIENTS: Record<string, string> = {
     signNostrEvent: 'The NIP-07 approval flow in the browser extension, which signs on behalf of a visited page. A client demo has no page asking it to sign.',
 };
 
+// Capabilities that neither surface offers, by decision. The comparisons above
+// see only what one surface or the other calls, so a capability that reaches
+// neither would pass them unnoticed; one recorded here fails the test as soon
+// as either surface starts to call it, so that its line is moved to the list
+// above or removed.
+const ABSENT_FROM_BOTH: Record<string, string> = {
+    memeplexRequestGrant: 'Memeplex publishing is for agents and the command line (the CLIs and the MCP server). The wallets create grants for a client from its request; they do not publish.',
+    memeplexPublish: 'Memeplex publishing is for agents and the command line. A user publishes through a Memeplex client such as Memepool, which holds its own key; the wallets do not publish.',
+    memeplexEdit: 'Editing a Memeplex object belongs with publishing it, which the wallets and the client demos do not offer.',
+    memeplexWithdraw: 'Withdrawing a Memeplex object belongs with publishing it, which the wallets and the client demos do not offer.',
+    memeplexHandOver: 'Handing a Memeplex object over belongs with publishing it, which the wallets and the client demos do not offer.',
+    memeplexStatus: 'Whether a Memeplex object counts is read by whoever published it, through the CLIs, the MCP server or a Memeplex client.',
+};
+
 function sourceFiles(dir: string, found: string[] = []): string[] {
     // A missing root yields nothing here so that the surface-root test below
     // can report it by name. Letting readdirSync throw instead would abort the
@@ -302,6 +316,15 @@ describe('UI capability parity', () => {
         expect(absent).toStrictEqual(Object.keys(ABSENT_FROM_CLIENTS).sort());
     });
 
+    it('records the capabilities neither surface offers, each one implemented and called by neither', () => {
+        const implemented = implementedMethods();
+
+        for (const capability of Object.keys(ABSENT_FROM_BOTH)) {
+            expect({ capability, implemented: implemented.has(capability), offered: union.has(capability) })
+                .toStrictEqual({ capability, implemented: true, offered: false });
+        }
+    });
+
     it.each([
         'apps/keymaster-client/src/App.jsx',
         'apps/gatekeeper-client/src/App.jsx',
@@ -319,7 +342,7 @@ describe('UI capability parity', () => {
         // An empty string would satisfy the key comparison above while
         // recording nothing, which is the state this whole test exists to
         // prevent.
-        for (const reasons of [ABSENT_FROM_WALLETS, ABSENT_FROM_CLIENTS]) {
+        for (const reasons of [ABSENT_FROM_WALLETS, ABSENT_FROM_CLIENTS, ABSENT_FROM_BOTH]) {
             for (const [capability, reason] of Object.entries(reasons)) {
                 expect(reason.length).toBeGreaterThan(20);
                 expect(capability).not.toBe('');

@@ -278,6 +278,16 @@ export interface LightningPaymentRecord {
     expiry?: string;  // ISO timestamp, invoices only
 }
 
+// What the node's Memeplex indexer answered to a read through Drawbridge's
+// `/memeplex` mount: the status and the parsed body, whatever the status. The
+// caller tells the indexer's own answers (a publication, or 404 with the reason
+// `no-publication`) from Drawbridge's (501 when the node runs no indexer, 502
+// when the indexer did not answer).
+export interface MemeplexIndexerAnswer {
+    status: number;
+    body: unknown;
+}
+
 export interface DrawbridgeInterface extends GatekeeperInterface {
     readonly url: string;
     isLightningSupported(): Promise<boolean>;
@@ -292,6 +302,8 @@ export interface DrawbridgeInterface extends GatekeeperInterface {
     getCashuMint(): Promise<string | undefined>;
     zapLightning(adminKey: string, did: string, amount: number, memo?: string): Promise<LightningPayment>;
     getLightningPayments(adminKey: string): Promise<LightningPaymentRecord[]>;
+    // `GET <node>/memeplex/api/v1/publications/<did>`.
+    getMemeplexPublication(did: string): Promise<MemeplexIndexerAnswer>;
 }
 
 /** Complete chain batch evidence. Position integers share JavaScript's safe range.

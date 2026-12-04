@@ -17,6 +17,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from keymaster.cashu import CashuUnavailableError
 from keymaster.core import KeymasterError, UnknownIDError, WalletNotFoundError
 from keymaster.gatekeeper_client import GatekeeperTimeoutError, GatekeeperUnavailableError
+from keymaster.memeplex import MemeplexUnavailableError
 
 from .metrics import (
     http_request_duration_seconds,
@@ -135,6 +136,12 @@ async def keymaster_bad_request_handler(_: Request, exc: KeymasterError):
 # An unreachable mint is an upstream outage, as for Gatekeeper below.
 @app.exception_handler(CashuUnavailableError)
 async def cashu_unavailable_handler(_: Request, exc: CashuUnavailableError):
+    return JSONResponse(status_code=503, content={"error": str(exc)})
+
+
+# As is a node's Memeplex indexer that cannot be reached.
+@app.exception_handler(MemeplexUnavailableError)
+async def memeplex_unavailable_handler(_: Request, exc: MemeplexUnavailableError):
     return JSONResponse(status_code=503, content={"error": str(exc)})
 
 
@@ -597,6 +604,43 @@ async def zap_lightning(body: LightningBody) -> dict[str, Any]:
 @protected_api.post("/lightning/payments")
 async def get_lightning_payments(body: LightningBody) -> dict[str, Any]:
     return {"payments": await service.get_lightning_payments(body.get("id"))}
+
+
+# A request may omit the body, and Keymaster reports a missing required field
+# as bad input. An object's DID or alias is all that follows /objects/ (or
+# precedes the action after it), since the path is decoded before it is
+# matched and a name an older wallet holds may contain a slash.
+MemeplexBody = Annotated[dict[str, Any], Body(default_factory=dict)]
+
+
+@protected_api.post("/memeplex/grant-requests")
+async def memeplex_request_grant(body: MemeplexBody) -> dict[str, Any]:
+    return await service.memeplex_request_grant(body.get("name"), body.get("options"))
+
+
+@protected_api.post("/memeplex/objects")
+async def memeplex_publish(body: MemeplexBody) -> dict[str, str]:
+    return {"did": await service.memeplex_publish(body.get("object"), body.get("options"))}
+
+
+@protected_api.put("/memeplex/objects/{identifier:path}")
+async def memeplex_edit(identifier: str, body: MemeplexBody) -> dict[str, bool]:
+    return {"ok": await service.memeplex_edit(identifier, body.get("object"), body.get("options"))}
+
+
+@protected_api.delete("/memeplex/objects/{identifier:path}")
+async def memeplex_withdraw(identifier: str) -> dict[str, bool]:
+    return {"ok": await service.memeplex_withdraw(identifier)}
+
+
+@protected_api.post("/memeplex/objects/{identifier:path}/hand-over")
+async def memeplex_hand_over(identifier: str, body: MemeplexBody) -> dict[str, bool]:
+    return {"ok": await service.memeplex_hand_over(identifier, body.get("grant"))}
+
+
+@protected_api.get("/memeplex/objects/{identifier:path}/status")
+async def memeplex_status(identifier: str) -> dict[str, Any]:
+    return {"publication": await service.memeplex_status(identifier)}
 
 
 @protected_api.get("/did/{identifier}")

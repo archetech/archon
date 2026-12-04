@@ -2240,6 +2240,108 @@ program
         }
     });
 
+// Memeplex commands
+program
+    .command('memeplex-request-grant <name>')
+    .description('Ask a user for a Memeplex grant to the current ID, with a link a wallet opens')
+    .option('--registries <registries>', 'comma-separated registries the client can publish on (default: the permitted registries the node supports)')
+    .option('--actions <actions>', 'comma-separated actions to ask for, such as memeplex:post (default: every core kind)')
+    .action(async (name, options) => {
+        try {
+            const { registries, actions } = options;
+            const made = await keymaster.memeplexRequestGrant(name, {
+                registries: registries === undefined ? undefined : splitActions(registries),
+                actions: actions === undefined ? undefined : splitActions(actions),
+            });
+            console.log(JSON.stringify(made, null, 4));
+        }
+        catch (error: any) {
+            fail(error.error || error.message || error);
+        }
+    });
+
+program
+    .command('memeplex-publish <file>')
+    .description('Publish a Memeplex object from a JSON file of its fields')
+    .option('--grant <grant>', 'publish under this grant to the current ID, for the grant\'s user')
+    .option('-r, --registry <registry>', 'publish under the current ID\'s own key on this registry, such as BTC:mainnet')
+    .option('--body <file>', 'a Markdown file to store on the node as the body of a post or paper')
+    .action(async (file, options) => {
+        try {
+            const { grant, registry, body } = options;
+            const object = JSON.parse(fs.readFileSync(file).toString());
+            const did = await keymaster.memeplexPublish(object, {
+                grant,
+                registry,
+                body: body === undefined ? undefined : fs.readFileSync(body).toString(),
+            });
+            console.log(did);
+        }
+        catch (error: any) {
+            fail(error.error || error.message || error);
+        }
+    });
+
+program
+    .command('memeplex-edit <id> <file>')
+    .description('Replace a Memeplex object the current ID holds with the fields in a JSON file')
+    .option('--body <file>', 'a Markdown file to store on the node as the body of a post or paper')
+    .action(async (id, file, options) => {
+        try {
+            const { body } = options;
+            const object = JSON.parse(fs.readFileSync(file).toString());
+            const ok = await keymaster.memeplexEdit(id, object, {
+                body: body === undefined ? undefined : fs.readFileSync(body).toString(),
+            });
+            reportWrite(ok);
+        }
+        catch (error: any) {
+            fail(error.error || error.message || error);
+        }
+    });
+
+program
+    .command('memeplex-withdraw <id>')
+    .description('Withdraw a Memeplex object the current ID holds')
+    .action(async (id) => {
+        try {
+            const ok = await keymaster.memeplexWithdraw(id);
+            reportWrite(ok);
+        }
+        catch (error: any) {
+            fail(error.error || error.message || error);
+        }
+    });
+
+program
+    .command('memeplex-hand-over <id> [grant]')
+    .description('Hand a Memeplex object the current ID holds to its author, or to the client of a grant from its author')
+    .action(async (id, grant) => {
+        try {
+            const ok = await keymaster.memeplexHandOver(id, grant);
+            reportWrite(ok);
+        }
+        catch (error: any) {
+            fail(error.error || error.message || error);
+        }
+    });
+
+program
+    .command('memeplex-status <id>')
+    .description('Show what the node\'s Memeplex indexer reports for an object')
+    .action(async (id) => {
+        try {
+            const publication = await keymaster.memeplexStatus(id);
+            console.log(JSON.stringify(publication, null, 4));
+            if (!publication) {
+                note(`The node's Memeplex indexer has no attributed publication of ${id}`);
+            }
+        }
+        catch (error: any) {
+            fail(error.error || error.message || error);
+        }
+    });
+
 // Poll commands
 program
     .command('create-poll-template')
@@ -2995,7 +3097,7 @@ async function run() {
         const cipher = new CipherNode();
 
         // Commands in this allowlist can run before a local wallet exists.
-        const walletOptionalCommands = ['create-wallet', 'new-wallet', 'create-id', 'import-wallet', 'restore-wallet-file', 'list-registries', 'check-did'];
+        const walletOptionalCommands = ['create-wallet', 'new-wallet', 'create-id', 'import-wallet', 'restore-wallet-file', 'list-registries', 'check-did', 'memeplex-status'];
         const commandName = process.argv[2];
         const walletOptional = !commandName || walletOptionalCommands.includes(commandName);
 

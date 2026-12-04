@@ -723,6 +723,61 @@ export interface GrantInfo {
     created?: boolean;
 }
 
+// The fields of a Memeplex object that a caller supplies: its `kind` and the
+// fields that kind has (docs/plans/memeplex-reference-1436.md). `v`, `author`
+// and `grant` are stated by Keymaster, whatever the caller gives for them.
+export interface MemeplexObjectFields {
+    kind: string;
+    [field: string]: unknown;
+}
+
+export interface MemeplexGrantRequestOptions {
+    // The registries the client can publish on, each one of the registries
+    // Memeplex permits. Defaults to those of them the node supports.
+    registries?: string[];
+    // The actions asked for, such as `memeplex:post`. Defaults to none named,
+    // which asks for every core kind.
+    actions?: string[];
+}
+
+export interface MemeplexGrantRequest {
+    // The DID of the request, an asset of the current identity.
+    did: string;
+    // `archon://auth?grant=<did>`, which a wallet opens.
+    link: string;
+    // The request as created: `{ v, name, actions?, registries }`.
+    request: Record<string, unknown>;
+}
+
+export interface MemeplexPublishOptions {
+    // The DID or alias of a grant to the current identity: the object is
+    // published for the grant's user, on the grant's registry.
+    grant?: string;
+    // A registry Memeplex permits: the object is published under the current
+    // identity's own key, with it as the author.
+    registry?: string;
+    // The text of a post or a paper, in Markdown. It is stored on the node and
+    // the object's `content` refers to it.
+    body?: string;
+}
+
+export interface MemeplexEditOptions {
+    // As for publishing.
+    body?: string;
+}
+
+// What a Memeplex indexer reports for an object (`GET /publications/:did`):
+// its state, each version with whether it is attributed and why not, the
+// index of the current version and the object as published.
+export interface MemeplexPublication {
+    state: string;
+    did?: string;
+    versions: Record<string, unknown>[];
+    current?: number;
+    memeplex?: Record<string, unknown>;
+    [other: string]: unknown;
+}
+
 export interface CheckDIDResult {
     did: string;
     type?: string;
@@ -873,6 +928,14 @@ export interface KeymasterInterface {
     listGrants(owner?: string): Promise<GrantInfo[]>;
     updateGrant(did: string, changes: GrantChanges): Promise<boolean>;
     revokeGrant(did: string): Promise<boolean>;
+
+    // Memeplex
+    memeplexRequestGrant(name: string, options?: MemeplexGrantRequestOptions): Promise<MemeplexGrantRequest>;
+    memeplexPublish(object: MemeplexObjectFields, options?: MemeplexPublishOptions): Promise<string>;
+    memeplexEdit(did: string, object: MemeplexObjectFields, options?: MemeplexEditOptions): Promise<boolean>;
+    memeplexWithdraw(did: string): Promise<boolean>;
+    memeplexHandOver(did: string, grant?: string): Promise<boolean>;
+    memeplexStatus(did: string): Promise<MemeplexPublication | null>;
 
     // Encryption
     encryptMessage(msg: string, receiver: string, options?: EncryptOptions): Promise<string>;

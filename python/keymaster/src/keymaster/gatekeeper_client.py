@@ -112,6 +112,13 @@ class GatekeeperClient:
         response.raise_for_status()
         return response.json()
 
+    async def resolve_versions(self, dids: list[str]) -> list[list[dict[str, Any]]]:
+        """Every version of each DID, oldest first, each as resolution
+        returns it at that version (``POST /api/v1/dids/versions``)."""
+        response = await self._client.post("/dids/versions", json={"dids": dids})
+        response.raise_for_status()
+        return response.json()
+
     async def resolve_version_id(self, version_id: str) -> dict[str, Any]:
         response = await self._client.get(f"/versions/{_segment(version_id)}")
         response.raise_for_status()
@@ -224,6 +231,21 @@ class GatekeeperClient:
             return response.json().get("url") or None
         except Exception:
             return None
+
+    async def get_memeplex_publication(self, did: str) -> dict[str, Any]:
+        """The node's Memeplex indexer's answer for one object, read through
+        Drawbridge's public ``/memeplex`` mount, which is beside the node's API
+        and not under it: ``status`` and ``body`` whatever the status. Only a
+        request that got no answer at all raises. The caller tells the
+        indexer's own answers (a publication, or 404 with the reason
+        ``no-publication``) from Drawbridge's (501 when the node runs no
+        indexer, 502 when the indexer did not answer)."""
+        response = await self._client.get(f"{self.url}/memeplex/api/v1/publications/{_segment(did)}")
+        try:
+            body: Any = response.json()
+        except ValueError:
+            body = response.text
+        return {"status": response.status_code, "body": body}
 
     async def zap_lightning(self, admin_key: str, did: str, amount: int, memo: str | None = None) -> dict[str, Any]:
         response = await self._client.post("/lightning/zap", json={"adminKey": admin_key, "did": did, "amount": amount, "memo": memo})

@@ -158,6 +158,17 @@ export class CashuStateError extends ArchonError {
     }
 }
 
+// The node cannot say whether a Memeplex object counts: its Gatekeeper
+// connection is not Drawbridge, it runs no Memeplex indexer, or the indexer
+// did not answer.
+export class MemeplexUnavailableError extends ArchonError {
+    static type = 'Memeplex indexer unavailable';
+
+    constructor(detail?: string) {
+        super(MemeplexUnavailableError.type, detail);
+    }
+}
+
 export class WalletNotFoundError extends ArchonError {
     static type = 'Wallet not found';
 

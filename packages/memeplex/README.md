@@ -156,8 +156,37 @@ if (grant && allows(grant, 'post')) {
 
 A client whose identity is the author publishes with no grant: `publishOwn(registry, object)` creates the object on a permitted registry with the client's identity as author and controller, and `editOwn(did, object)` and `withdrawOwn(did)` change only an object held that way under the same identity. `publication(did)` reads any object with the versions of every grant it names.
 
-What a client may change is decided by who holds an object now, read from its latest version: `edit` and `withdraw` change an object the client controls under the grant given, and `editOwn` and `withdrawOwn` one the identity controls with no grant. `handOver(did)` gives an object the client holds to its author, and `handOver(did, grant)` gives it to the client of `grant`, a grant in force from the same author on the object's registry, which can be another grant to the same client; either is one update that changes the controller, the grant or both. `holderOf(versions)` says who holds an object, from its versions.
+What a client may change is decided by who holds an object now, read from its latest version: `edit` and `withdraw` change an object the client controls under the grant given, and `editOwn` and `withdrawOwn` one the identity controls with no grant. Whether the verifier attributes the object is not consulted, so the holder of an object that is never attributed can still change it, and the change counts for nothing; `publication` says so. `check` and `checkOwn` refuse what publishing or editing would refuse and write nothing, for a client that has work to do first, such as storing a body. `handOver(did)` gives an object the client holds to its author, and `handOver(did, grant)` gives it to the client of `grant`, a grant in force from the same author on the object's registry, which can be another grant to the same client; either is one update that changes the controller, the grant or both. `handOverTo(did, grant)` writes the same update for a grant the caller has read itself, and checks only that it is from the object's author and on its registry. `holderOf(versions)` says who holds an object, from its versions.
 
 The client that publishes an object [pins the content](../../docs/plans/memeplex-reference-1436.md#content-availability) the object references. `publish` and `edit` take a reference as given and do not pin it.
 
 `IndexerClient` reads an indexer over HTTP: whether it is `ready`, a `publication` (at a `versionId` when given), a `timeline`, `activity`, a `thread`, an object's `boosts` and `tags`, and an author's `feeds`. With `{ post: true }` it sends each read's lists in a POST body, which has no limit from the length of a URL. An answer that is not a success throws an `IndexerError` carrying the indexer's `status` and `body`; a `publication` with no attributed version is `undefined`.
+
+## Publishing with the CLI
+
+The Keymaster CLIs and the MCP server publish objects with this client (`memeplex-publish`, `memeplex-edit`, `memeplex-withdraw`, `memeplex-hand-over`, `memeplex-status`; [packages/keymaster/README.md](../keymaster/README.md#memeplex)). An object's fields are a JSON file. Keymaster states `v` and `author`, and `grant` when the object is published under one.
+
+A post:
+
+```json
+{ "kind": "post", "text": "Every post is a DID." }
+```
+
+A reply. Keymaster adds the target's latest `versionId` as `targetVersion` when the file names none:
+
+```json
+{ "kind": "reply", "target": "did:cid:…post", "text": "And so is every reply." }
+```
+
+An article is a post with a title. Its text is a Markdown file given with `--body`, which Keymaster stores on the node and refers to as `content`; a post has `text` or `content`, not both:
+
+```json
+{ "kind": "post", "title": "On publishing", "summary": "Why every post is a DID." }
+```
+
+```bash
+keymaster memeplex-publish post.json -r BTC:mainnet
+keymaster memeplex-publish reply.json --grant did:cid:…grant
+keymaster memeplex-publish article.json -r BTC:mainnet --body article.md
+keymaster memeplex-status did:cid:…post
+```

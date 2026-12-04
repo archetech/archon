@@ -506,18 +506,22 @@ it('publishes, edits and withdraws under the author\'s own key, with no grant', 
     expect(await indexer.publication(rating)).toMatchObject({ state: 'withdrawn' });
 }, 120_000);
 
-it('does not change an object that has a version the verifier does not attribute', async () => {
+it('lets its holder change an object that has a version the verifier does not attribute, and the change counts for nothing', async () => {
     const own = new MemeplexClient({ keymaster: wallet, gatekeeper, identity: 'alice' });
     const post = await own.publishOwn(REGISTRY, { kind: 'post', text: 'My own.' });
     await anchor();
-    // An update that changes the object's kind ends attribution for every later version.
-    await wallet.mergeData(post, { memeplex: { v: 1, kind: 'post', author: userDid, title: 'Now an article', text: 'My own.', target: post } });
+    // An update that adds a target ends attribution for every later version.
+    await wallet.mergeData(post, { memeplex: { v: 1, kind: 'post', author: userDid, text: 'My own.', target: post } });
+    await anchor();
+    expect((await own.publication(post)).versions.map(each => each.outcome)).toStrictEqual(['attributed', 'unattributed']);
+
+    // What an edit checks is the creation it would change, not the version before it.
+    await own.editOwn(post, { kind: 'post', text: 'Edited.' });
     await anchor();
 
-    expect((await own.publication(post)).versions.map(each => each.outcome)).toStrictEqual(['attributed', 'unattributed']);
-    await expect(own.editOwn(post, { kind: 'post', text: 'Edited.' })).rejects.toThrow('has a version that is not attributed');
-    await expect(own.withdrawOwn(post)).rejects.toThrow('has a version that is not attributed');
-    await expect(own.handOver(post)).rejects.toThrow(/has a version that is not attributed|already/);
+    expect((await own.publication(post)).versions.map(each => each.outcome)).toStrictEqual(['attributed', 'unattributed', 'unattributed']);
+    expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 0, memeplex: { text: 'My own.' } });
+    await expect(own.handOver(post)).rejects.toThrow('already');
 }, 120_000);
 
 it('does not change under its own key an object published under a grant, nor one published under another key', async () => {
@@ -537,12 +541,18 @@ it('does not change under its own key an object published under a grant, nor one
     await expect(client.withdraw(mine, grant)).rejects.toThrow('is not held under this grant');
     await expect(client.withdrawOwn(mine)).rejects.toThrow('is not held under this identity\'s own key');
     // An object that names the author but was created under another key and
-    // transferred to the author is never attributed, so it is not one to change.
+    // transferred to the author is never attributed. The key that created it
+    // does not hold it after the transfer, so cannot change it; the author
+    // holds it, and a change the author makes counts for nothing.
     const forged = await clientKeymaster.createAsset({ memeplex: { v: 1, kind: 'post', author: userDid, text: 'Not hers.' } }, { registry: REGISTRY });
     await clientKeymaster.transferAsset(forged, userDid);
     await anchor();
-    await expect(own.editOwn(forged, { kind: 'post', text: 'Adopted.' })).rejects.toThrow('is not a published object');
-    await expect(own.withdrawOwn(forged)).rejects.toThrow('is not a published object');
+    await expect(client.handOver(forged)).rejects.toThrow('is not held by this client');
+    await expect(client.editOwn(forged, { kind: 'post', text: 'Taken back.' })).rejects.toThrow('is not held under this identity\'s own key');
+    await own.editOwn(forged, { kind: 'post', text: 'Adopted.' });
+    await anchor();
+    expect(await own.publication(forged)).toMatchObject({ state: 'none' });
+    expect(await indexer.publication(forged)).toBeUndefined();
 
     expect(await indexer.publication(granted)).toMatchObject({ state: 'published', current: 0 });
     expect(await indexer.publication(mine)).toMatchObject({ state: 'published', current: 0 });

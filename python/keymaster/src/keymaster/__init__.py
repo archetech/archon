@@ -20,6 +20,7 @@ from .core import (
     UnknownIDError,
     WalletNotFoundError,
 )
+from .memeplex import MemeplexUnavailableError
 
 __all__ = [
     "CashuInsufficientFundsError",
@@ -37,6 +38,7 @@ __all__ = [
     "KeymasterError",
     "LightningNotConfiguredError",
     "LightningStateError",
+    "MemeplexUnavailableError",
     "NoticeTags",
     "UnknownIDError",
     "WalletNotFoundError",
