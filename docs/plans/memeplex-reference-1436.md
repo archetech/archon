@@ -965,8 +965,8 @@ normalization of emoji variants. It neither creates nor shows ratings.
 Memepool keeps follows **private**: in the user's feeds, which are vaults that the
 Memepool service owns with the user as their only member, so they are the same in
 every browser the user signs in from (see `docs/services/memepool/README.md`). A user
-can publish a feed, which makes its lists public. Follows are never published, so the network does not learn
-whom anyone follows. A hosted indexer that builds a reader's timeline does learn the set
+can publish a feed, which makes that feed's lists public. The follows of a feed that is not published are never published, so the network does not learn
+whom its reader follows. A hosted indexer that builds a reader's timeline does learn the set
 of authors it is asked about, and computing the timeline locally does not by itself
 avoid this: per-author queries go to a Gatekeeper over HTTP, so a remote Gatekeeper sees
 the same author set. Readers who want their follows private from every service query a

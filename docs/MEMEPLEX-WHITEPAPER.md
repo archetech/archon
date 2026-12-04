@@ -353,7 +353,7 @@ Labels are signed, attributed objects like any other. Their weight is the reader
 
 ### 7.3 Feeds: the reader's own lists
 
-A **feed** is a way of reading: the authors to follow, the authors to hide, the labellers to trust and the labels that hide. Follows are the reader's private state. The protocol publishes no follow graph, so the network does not learn whom anyone follows.
+A **feed** is a way of reading: the authors to follow, the authors to hide, the labellers to trust and the labels that hide. Follows are the reader's private state. The protocol publishes no follow graph, so the network does not learn whom a reader follows unless the reader publishes it.
 
 A reader can choose to publish a feed as a `feed` object, whose `content` refers to a JSON document of its lists. Anyone can then read through it, or build on it. A published feed is a publication like any other, attributed by the same rule.
 
@@ -479,7 +479,7 @@ An indexer is an optional service of an Archon node (the `memeplex` Compose prof
 - **Transferred objects.** Ownership cannot create authorship. A transfer ends attribution unless it is a handover to the author or to a client the author granted, and a handover changes only who can edit and withdraw the object.
 - **The author's own key.** An object published under it has no grant to revoke. Whoever holds the author's key can edit or withdraw it, as they can act as the author anywhere else. Archon's key rotation (§8.8 of the Archon white paper) applies to that key.
 - **Sign-in.** Anyone can see and answer a challenge, so Memepool signs a browser in only with an answer at its first version, from the browser that asked, and asks the user to confirm the identity that answered.
-- **Untrusted rendering.** Every object is untrusted input. Clients render Markdown to elements, never to raw HTML, follow only `https:` and `did:` links, load no remote images, render math with trusted commands disabled, and bound the bytes, embeds and pixels they fetch before rendering.
+- **Untrusted rendering.** Every object is untrusted input. Clients render Markdown to elements, never to raw HTML, follow only `https:` and `did:` links, load no remote images, render math with trusted commands disabled, and bound the bytes and the number of embeds they fetch before rendering. Memepool also refuses an image whose asset states more pixels than its limit; that figure is the asset's own statement, not a measurement of the decoded image.
 - **Spam.** Anchoring has a cost but is not a rate limit. Services limit what they publish and store, and readers choose labellers and block lists.
 - **Unavailable content.** A CID names content; it does not keep it. Content stays available only while some node pins it. The client that published it pins it, so it lasts as long as that client keeps it, and anyone who needs it to last longer can pin it too.
 - **Evidence can change.** Attribution is computed from the evidence a node holds. Late evidence of an earlier anchor or a chain reorganization can change a history, and indexers then compute the publications again. Archon's own rules decide which history a node accepts.
