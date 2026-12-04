@@ -250,6 +250,7 @@ The suites are defined in [docs/scheme.md](docs/scheme.md#cryptosuites).
 | `EcdsaSecp256k1Signature2019` | ECDSA secp256k1 over `SHA-256(JCS(document))` | Verified only |
 
 - Verification is in the Keymasters (`verifyProof`, `verifyOneProof`; Py `verify_proof`), not the Gatekeepers. One valid proof of a supported suite is enough. The key type is chosen by the verification method: `publicKeyMultibase` must decode to an Ed25519 key, and `publicKeyJwk` must have `kty: EC`.
+- A secp256k1 signature is accepted by both Keymasters only in its low-S form, 64 bytes with `r` and `s` in `[1, n)`: `verifySig` in `cipher-base.ts` through `@noble/secp256k1`, and `verify_sig` in `crypto.py`, which checks the same before handing the signature to OpenSSL. A proof in the high-S form, or one that is not a well-formed signature, does not verify. Both ports run `tests/fixtures/ecdsa-signature-vectors.json`.
 - Ed25519 verification differs between ports: TS uses `@noble/curves` with the cofactored ZIP-215 rule (`verifyEd25519` in `cipher-base.ts`); Py uses OpenSSL, which is uncofactored (`verify_ed25519` in `didcomm_crypto.py`). [docs/scheme.md](docs/scheme.md) describes the difference.
 - Issued and updated credentials are signed and then encrypted to the holder (below), so their signatures are public only to those who can decrypt them; a credential or file a user publishes in the clear is public and permanent.
 - Challenges, responses, grants, grant requests, polls, Memeplex objects and mediator batches carry no signature of their own. Each is an asset, and its author is established by the operation proof of its creation.
@@ -294,7 +295,7 @@ DIDComm v2 envelopes (`packages/cipher/src/didcomm.ts`; `python/keymaster/src/ke
 | Anoncrypt | `ECDH-ES+A256KW`: ephemeral X25519, Concat KDF with SHA-256 (AlgorithmID = `alg`, `apv` = SHA-256 of the sorted recipient key IDs), AES-256 key wrap (RFC 3394) of one content key per recipient |
 | Authcrypt | `ECDH-1PU+A256KW`: as above, with `Z = Ze ‖ Zs` (ephemeral and sender static X25519) and the content tag as SuppPrivInfo |
 | Content encryption | `XC20P` (XChaCha20-Poly1305, 192-bit nonce; the anoncrypt default and the Forward wrapper), `A256CBC-HS512` (AES-256-CBC with HMAC-SHA-512 truncated to 256 bits; the authcrypt default), `A256GCM` (on request) |
-| Signed messages | JWS `ES256K`: ECDSA secp256k1 over SHA-256 of the signing input, with the identity key in `verificationMethod[0]`. There is no Ed25519 DIDComm signature. |
+| Signed messages | JWS `ES256K`: ECDSA secp256k1 over SHA-256 of the signing input, with the identity key in `verificationMethod[0]`. There is no Ed25519 DIDComm signature. A high-S or malformed signature fails verification, as for a credential proof. |
 | Long-form `did:peer:4` | SHA-256 multihash of the encoded document, checked on resolution |
 
 - The X25519 key is derived from the seed (see the derivation table above). Ephemeral keys, content keys and IVs come from `x25519.utils.randomSecretKey` and `@noble/hashes` `randomBytes` (TS), and `X25519PrivateKey.generate` and `os.urandom` (Py).

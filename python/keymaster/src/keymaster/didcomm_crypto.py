@@ -443,7 +443,11 @@ def verify_jws(jws: str, public_jwk: dict[str, str]) -> dict[str, Any]:
     sig_entry = obj["signatures"][0]
     signing_input = f"{sig_entry['protected']}.{obj['payload']}".encode("ascii")
     sig_hex = ub64url(sig_entry["signature"]).hex()
-    if not verify_sig(_sha256(signing_input).hex(), sig_hex, public_jwk):
+    try:
+        verified = verify_sig(_sha256(signing_input).hex(), sig_hex, public_jwk)
+    except ValueError:
+        verified = False
+    if not verified:
         raise ValueError("JWS signature verification failed")
     return {"payload": ub64url(obj["payload"]), "kid": sig_entry.get("header", {}).get("kid")}
 
