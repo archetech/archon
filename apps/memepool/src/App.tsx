@@ -6186,7 +6186,7 @@ function Settings({ me, now, feeds, site, unstored, preferences, onPreference, k
             <section className="card" aria-labelledby="settings-kept">
                 <h3 id="settings-kept">Pending actions</h3>
                 <p className="muted">
-                    When you post, edit, reply, boost or react, it takes some time to be anchored.
+                    When you post, reply, boost, react or withdraw something, it takes some time to be anchored.
                     Until then, this browser shows it to you as done and lists it here.
                 </p>
                 <p className="muted">
