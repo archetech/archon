@@ -89,14 +89,7 @@ and the block time of P is before the grant's expiry, if it has one
 
 Authority is therefore an interval on the chain. It begins when the grant is recorded and ends when its revocation is recorded or its expiry passes. The design gives the rule in full [2].
 
-```mermaid
-flowchart LR
-    U["Author"] -->|"signs"| G["Grant"]
-    G -->|"names"| C["Application"]
-    C -->|"signs"| O["Publication"]
-    O -->|"names"| G
-    O -->|"claims"| U
-```
+![How a grant ties a publication to its author](images/memeplex-grant.svg)
 
 ## 6. The Publication Rule
 
@@ -130,12 +123,7 @@ Only the key that controls an asset can change it, so an application is the only
 
 A **handover** is a version that changes who holds an object and nothing else. The new holder is either the author, or another application that holds a grant from the author in force at that position. The outgoing holder signs it.
 
-```mermaid
-flowchart LR
-    A["Held by application A"] -->|"handover"| U["Held by the author"]
-    A -->|"handover"| B["Held by application B"]
-    U -->|"handover"| B
-```
+![Handovers between holders](images/memeplex-handover.svg)
 
 A handover needs no authority from the outgoing holder's grant, so an application whose grant has expired or been revoked can still hand over what it published. It attributes nothing new to the author: the content does not change, and the new holder is the author or an application the author chose.
 
@@ -174,14 +162,7 @@ An **indexer** reads histories from a node, applies the publication rule, and se
 
 Applications read from an indexer and publish through a node. Since the rule and the data are public, applications can differ in what they present while agreeing on what was published and by whom.
 
-```mermaid
-flowchart LR
-    W["Wallet"] -->|"grant"| N["Archon nodes"]
-    A["Application"] -->|"publications"| N
-    N -->|"batches"| B["Blockchain"]
-    N -->|"histories"| I["Indexer"]
-    I -->|"graph"| R["Readers"]
-```
+![The Memeplex network](images/memeplex-network.svg)
 
 ## 12. Moderation
 
