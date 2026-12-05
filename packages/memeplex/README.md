@@ -49,9 +49,11 @@ import { readGrant, authorityAt, positionOn } from '@didcid/memeplex';
 const grant = readGrant(versions);        // the versions of the grant's DID, as resolved
 
 if (grant.status === 'valid') {
-    const position = positionOn(objectVersion, grant.registry);   // where it is anchored, if it is
+    const position = positionOn(objectVersion, grant.registry);   // undefined until it is anchored there
 
-    authorityAt(grant, position, 'post');   // 'permitted', or why not
+    if (position) {
+        authorityAt(grant, position, 'post');   // 'permitted', or why not
+    }
 }
 ```
 
