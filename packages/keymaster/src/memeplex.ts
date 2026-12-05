@@ -411,6 +411,8 @@ export class Memeplex {
             throw new KeymasterError('the node did not accept the object');
         }
 
+        // A feed is refused as the other commands refuse it.
+        this.fields(unchanged.memeplex);
         await this.supported(unchanged.registry);
 
         const stated = await this.withBody({ kind: unchanged.memeplex.kind as string, ...changed }, body,

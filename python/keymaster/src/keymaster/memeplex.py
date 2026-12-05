@@ -387,7 +387,14 @@ class MemeplexClient:
             raise MemeplexClientError("invalid", f"{did} is not a valid Memeplex object at {at_version}: {validity}")
 
         rest = {key: value for key, value in shown.items() if key not in ("v", "grant", "continues", "continuesVersion")}
-        fields = {key: value for key, value in {**rest, **(changes or {})}.items() if value is not None}
+        # The version's fields are kept as they are, null ones included; a
+        # change to None removes the field.
+        fields = dict(rest)
+        for key, value in (changes or {}).items():
+            if value is None:
+                fields.pop(key, None)
+            else:
+                fields[key] = value
 
         for field in ("author", "kind", "target"):
             if fields.get(field, _ABSENT) != shown.get(field, _ABSENT):
@@ -753,6 +760,8 @@ class Memeplex:
         unchanged = await self._run(client.check_continuation(did, at))
         if not unchanged:
             raise _keymaster_error("the node did not accept the object")
+        # A feed is refused as the other commands refuse it.
+        self._fields(unchanged["memeplex"])
         await self._supported(unchanged["registry"])
 
         stated = await self._with_body(

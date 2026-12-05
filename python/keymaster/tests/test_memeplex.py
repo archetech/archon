@@ -474,6 +474,24 @@ def test_continues_under_the_authors_own_key_with_a_body_stored_on_the_node(bed)
     assert bed.node.texts_added == ["Its body.", "Its body, again."]
 
 
+def test_continuing_keeps_a_null_field_of_the_version_and_removes_a_field_the_changes_set_to_null(bed):
+    post = run(bed.alice.memeplex_publish({"kind": "post", "title": "A title", "text": "First.", "x": None}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    assert bed.memeplex_of(post)["x"] is None
+    version = version_of(bed, post)
+
+    kept = run(bed.alice.memeplex_continue(post, {"changes": {"text": "Kept."}}))
+    assert bed.memeplex_of(kept) == {
+        "kind": "post", "title": "A title", "text": "Kept.", "x": None, "v": 1, "author": bed.alice_did,
+        "continues": post, "continuesVersion": version,
+    }
+
+    removed = run(bed.alice.memeplex_continue(post, {"changes": {"x": None, "title": None}}))
+    assert bed.memeplex_of(removed) == {
+        "kind": "post", "text": "First.", "v": 1, "author": bed.alice_did, "continues": post, "continuesVersion": version,
+    }
+
+
 def test_continues_an_earlier_version_and_a_withdrawn_object_from_the_version_before_its_deletion(bed):
     post = run(bed.alice.memeplex_publish({"kind": "post", "text": "First."}, {"registry": REGISTRY}))
     bed.node.anchor()
@@ -506,6 +524,10 @@ def test_continuing_refuses_a_version_that_cannot_be_continued_a_change_to_what_
     off_chain = run(bed.alice.create_asset(
         {"memeplex": {"v": 1, "kind": "post", "author": bed.alice_did, "text": "Off chain."}}, {"registry": "hyperswarm"},
     ))
+    feed = run(bed.alice.create_asset({"memeplex": {
+        "v": 1, "kind": "feed", "author": bed.alice_did, "title": "A feed",
+        "content": {"cid": "bagaaierafeeddocumentaaaaaaaaaa", "type": "application/json", "bytes": 2},
+    }}, {"registry": REGISTRY}))
     gone = run(bed.alice.memeplex_publish({"kind": "post", "text": "Gone."}, {"registry": REGISTRY}))
     bed.node.anchor()
     assert run(bed.alice.memeplex_withdraw(gone)) is True
@@ -532,6 +554,8 @@ def test_continuing_refuses_a_version_that_cannot_be_continued_a_change_to_what_
         run(alice.memeplex_continue(post, {"body": "And a body."}))
     with refuses("hyperswarm is not a registry an object may be published on$"):
         run(alice.memeplex_continue(off_chain))
+    with refuses("object: a feed is not published this way, since its document has to be built and stored first$"):
+        run(alice.memeplex_continue(feed))
     with refuses(f"{post} is not a publication of this identity's$"):
         run(bed.agent.memeplex_continue(post))
     with refuses("options.versionId: a version ID is needed$"):
@@ -543,6 +567,7 @@ def test_continuing_refuses_a_version_that_cannot_be_continued_a_change_to_what_
 
     assert bed.node.texts_added == []
     assert run(bed.agent.list_assets()) == []
+    assert len(run(bed.alice.list_assets())) == 4
 
 
 def test_continuing_refuses_a_grant_not_to_the_identity_not_from_the_author_revoked_not_anchored_elsewhere_or_too_narrow(bed):

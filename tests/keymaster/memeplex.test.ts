@@ -450,6 +450,22 @@ describe('continuing a publication', () => {
         expect(await agent.memeplexStatus(mine)).toMatchObject({ did: post, chain: [post, mine, again], head: again });
     });
 
+    it('keeps a null field of the version continued, and removes a field that the changes set to null', async () => {
+        const post = await alice.memeplexPublish({ kind: 'post', title: 'A title', text: 'First.', x: null }, { registry: REGISTRY });
+        await anchor();
+        expect(await memeplexOf(post)).toHaveProperty('x', null);
+
+        const kept = await alice.memeplexContinue(post, { changes: { text: 'Kept.' } });
+        expect(await memeplexOf(kept)).toStrictEqual({
+            kind: 'post', title: 'A title', text: 'Kept.', x: null, v: 1, author: aliceDid, continues: post, continuesVersion: await versionOf(post),
+        });
+
+        const removed = await alice.memeplexContinue(post, { changes: { x: null, title: null } });
+        expect(await memeplexOf(removed)).toStrictEqual({
+            kind: 'post', text: 'First.', v: 1, author: aliceDid, continues: post, continuesVersion: await versionOf(post),
+        });
+    });
+
     it('continues an earlier version, and a withdrawn object from the version before its deletion', async () => {
         const post = await alice.memeplexPublish({ kind: 'post', text: 'First.' }, { registry: REGISTRY });
         await anchor();
@@ -490,6 +506,9 @@ describe('continuing a publication, refused', () => {
         const post = await alice.memeplexPublish({ kind: 'post', text: 'Hers.' }, { registry: REGISTRY });
         const reply = await alice.memeplexPublish({ kind: 'reply', target: post, text: 'Her reply.' }, { registry: REGISTRY });
         const offChain = await alice.createAsset({ memeplex: { v: 1, kind: 'post', author: aliceDid, text: 'Off chain.' } }, { registry: 'hyperswarm' });
+        const feed = await alice.createAsset({ memeplex: {
+            v: 1, kind: 'feed', author: aliceDid, title: 'A feed', content: { cid: 'bagaaierafeeddocumentaaaaaaaaaa', type: 'application/json', bytes: 2 },
+        } }, { registry: REGISTRY });
         const gone = await alice.memeplexPublish({ kind: 'post', text: 'Gone.' }, { registry: REGISTRY });
         await anchor();
         expect(await alice.memeplexWithdraw(gone)).toBe(true);
@@ -506,6 +525,7 @@ describe('continuing a publication, refused', () => {
         await expect(alice.memeplexContinue(post, { changes: { text: null } })).rejects.toThrow('not a valid post: schema');
         await expect(alice.memeplexContinue(post, { body: 'And a body.' })).rejects.toThrow('not a valid post: schema');
         await expect(alice.memeplexContinue(offChain)).rejects.toThrow('hyperswarm is not a registry an object may be published on');
+        await expect(alice.memeplexContinue(feed)).rejects.toThrow('object: a feed is not published this way, since its document has to be built and stored first');
         await expect(agent.memeplexContinue(post)).rejects.toThrow(`${post} is not a publication of this identity's`);
         await expect(alice.memeplexContinue(post, { versionId: 7 as never })).rejects.toThrow('options.versionId: a version ID is needed');
         await expect(alice.memeplexContinue(post, { changes: 'Text.' as never })).rejects.toThrow('options.changes: an object of fields is needed');
@@ -513,6 +533,7 @@ describe('continuing a publication, refused', () => {
 
         expect(addText).not.toHaveBeenCalled();
         expect(await agent.listAssets()).toHaveLength(0);
+        expect(await alice.listAssets()).toHaveLength(4);
     });
 
     it('refuses a grant that is not to the identity, not from the author, revoked, not anchored, on another registry or too narrow', async () => {
