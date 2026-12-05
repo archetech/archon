@@ -47,9 +47,16 @@ published is put away for the indexer to show, and one that will never be, made
 under a grant that ended before it was anchored, says so and is the reader's to
 dismiss.
 
-A reader's timeline is the posts, articles and boosts of the reader and of those
-they follow. It holds no replies: a reply is part of a conversation, and is read in
-the thread of what it answers.
+A reader's timeline is what the reader and those they follow publish, on three
+tabs, each read from the indexer on its own: **Posts** (posts without a title,
+including boosts and quote posts), **Articles** (posts with a title) and **Papers**.
+Posts is at the pages' own address, and the other two at `articles` and `papers`.
+The heading counts what is new on the tab shown, and the label of each other tab
+counts what is new there, so an article or paper by someone the reader follows is
+noticed without opening its tab. A visitor's landing page and a published feed's
+page (`f/<DID>`, `f/<DID>/articles`, `f/<DID>/papers`) have the same tabs. The
+timeline holds no replies: a reply is part of a conversation, and is read in the
+thread of what it answers.
 
 An author, wherever one is shown, is the way to that author's own posts: a list of
 what the author published and nothing else, read from the indexer a page at a time,

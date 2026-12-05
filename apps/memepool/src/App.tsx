@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { linkTo, pathOf, routeOf } from './route';
-import type { Listing } from './route';
+import { linkTo, pathOf, routeOf, TABS } from './route';
+import type { Listing, Tab } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { FeedChanged, FeedConflict, MOVE_LIMIT, StillPublished } from './api';
@@ -3602,6 +3602,16 @@ function BoostList({ api, me, target, shown, version, onBack }: {
 // What each list of an author's is called.
 const HEADINGS: Record<Listing, string> = { posts: 'Posts', articles: 'Articles', papers: 'Papers', replies: 'Replies', feeds: 'Feeds' };
 
+// What the indexer's timeline is asked for to list posts, articles, papers or
+// replies: the kinds, and for posts and articles whether they have a title.
+// Posts are those without one, boosts and quote posts among them.
+const kindsOf = (listing: Listing): [string[], boolean?] =>
+    (listing === 'replies' ? [['reply']] : listing === 'papers' ? [['paper']] : [['post'], listing === 'articles']);
+
+// The tabs of a timeline, each named with its count of new publications, if any.
+const timelineTabs = (counts: Partial<Record<Tab, string>> = {}): [Tab, string][] =>
+    TABS.map(tab => [tab, counts[tab] ? `${HEADINGS[tab]} (${counts[tab]})` : HEADINGS[tab]]);
+
 // One of an author's published feeds, as their Feeds tab lists it: its title,
 // which links to its page, and when it was published.
 function FeedItem({ publication }: { publication: Publication }) {
@@ -4184,17 +4194,42 @@ function useSeen(api: Api, kept: SeenState | undefined, reader: string) {
         }
     }, [queue]);
 
-    // Marks timeline posts seen, and gives those by others that were not seen before.
-    const seeTimeline = useCallback((posts: Publication[], full: boolean): Fresh => {
-        const before = timeline.current;
-        const next = addSeen(before ?? { seen: [] }, posts);
+    // Marks timeline posts seen, and gives those by others that were not seen
+    // before. `first` says that the page was read on the user's first visit,
+    // which another tab's page may have been marked seen since.
+    const seeTimeline = useCallback((posts: Publication[], full: boolean, first = false): Fresh => {
+        const before = first ? null : timeline.current;
+        const next = addSeen(timeline.current ?? { seen: [] }, posts);
 
-        if (next !== before) {
+        if (next !== timeline.current) {
             timeline.current = next;
             queue('timeline', posts);
         }
 
         return freshIn(before, reader, posts, full);
+    }, [queue, reader]);
+
+    // Whether no timeline seen state is kept yet, which is the user's first visit.
+    const firstVisit = useCallback(() => timeline.current === null, []);
+
+    // The posts by others on the first page of a timeline tab that is not
+    // shown and were not seen before, for the count on its tab. The tabs share
+    // one seen state, since it is kept by DID. Nothing is marked seen, except
+    // on the user's first visit (`first`, asked when the page was read), when
+    // the page is marked seen as the tab shown is and nothing is new.
+    const seeAside = useCallback((posts: Publication[], full: boolean, first: boolean): Fresh => {
+        if (!first) {
+            return freshIn(timeline.current, reader, posts, full);
+        }
+
+        const next = addSeen(timeline.current ?? { seen: [] }, posts);
+
+        if (next !== timeline.current) {
+            timeline.current = next;
+            queue('timeline', posts);
+        }
+
+        return NOTHING_NEW;
     }, [queue, reader]);
 
     // Reads the seen state again, as another browser of the user's may have added to it.
@@ -4207,7 +4242,7 @@ function useSeen(api: Api, kept: SeenState | undefined, reader: string) {
     // Sends what has not been sent, and waits for the answer.
     const flush = useCallback(() => send(), [send]);
 
-    return { notifications, markNotifications, seeTimeline, refresh, flush };
+    return { notifications, markNotifications, seeTimeline, firstVisit, seeAside, refresh, flush };
 }
 
 const SNIPPET = 80;
@@ -5468,11 +5503,12 @@ function FeedPage({ api, me, did, feeds, site, onChoose, onMade, onDeleted }: {
 // to it, which makes a feed of their own that includes it, or copy it, which
 // makes one with the same lists. Its author is shown the feed it was
 // published from instead.
-function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onMade, onOpen }: {
+function PublishedFeedPage({ base, api, me, did, list, onList, feeds, listed: feedsListed, onMade, onOpen }: {
     // `base` reads the service; `api` reads through this feed. `listed` is
     // whether the user's feeds could be listed: where they could not, nothing
-    // is known of which of them this feed was published from.
-    base: Api; api: Api; me: Me; did: string; feeds: FeedControl; listed: boolean;
+    // is known of which of them this feed was published from. `list` is the
+    // tab of its timeline that is shown.
+    base: Api; api: Api; me: Me; did: string; list: Tab; onList: (list: Tab) => void; feeds: FeedControl; listed: boolean;
     onMade: (did: string) => void;
     onOpen: (publication: Publication) => void;
 }) {
@@ -5517,7 +5553,7 @@ function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onM
             );
         }
         try {
-            const page = await api.timeline(null, older?.from ?? 0, ['post', 'paper']);
+            const page = await api.timeline(null, older?.from ?? 0, ...kindsOf(list));
 
             if (mine !== reads.current) {
                 return;
@@ -5538,7 +5574,14 @@ function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onM
                 setError(message(failure));
             }
         }
-    }, [api, base, did]);
+    }, [api, base, did, list]);
+
+    // Another tab's list is put away until this one's is read.
+    useLayoutEffect(() => {
+        setTimeline(null);
+        setFetched(0);
+        setTotal(0);
+    }, [list]);
 
     const exists = Boolean(found);
 
@@ -5630,7 +5673,8 @@ function PublishedFeedPage({ base, api, me, did, feeds, listed: feedsListed, onM
                     </p>
                 )}
             </section>
-            <section aria-labelledby="published-timeline">
+            <Tabs label="What of the feed's timeline is listed" tabs={timelineTabs()} selected={list} onSelect={onList} panel="published-list" />
+            <section id="published-list" role="tabpanel" aria-labelledby="published-timeline">
                 <h2 id="published-timeline">Timeline <button className="quiet" onClick={() => load()}>Refresh</button></h2>
                 {error && <p role="alert" className="error">{error}</p>}
                 {timeline === null && <p className="muted">Loading…</p>}
@@ -6954,6 +6998,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         return route !== null && 'published' in route ? route.published : null;
     });
     const [readingFeed, setReadingFeed] = useState(publishedPage);
+    // The tab of the published feed's page that is shown.
+    const [publishedList, setPublishedList] = useState<Tab>(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && 'published' in route ? route.list ?? 'posts' : 'posts';
+    });
     // Another browser's changes to the feeds are taken up with the unread count.
     const refreshFeeds = stored ? feeds.refresh : undefined;
     const doc = feeds.doc;
@@ -6981,7 +7031,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // The feed the user reads through, if any.
     const through = feeds.current;
     // Which notifications and timeline posts the user has seen.
-    const { notifications: seen, markNotifications: markSeen, seeTimeline, refresh: refreshSeen, flush: flushSeen } = useSeen(base, stored?.seen, me.did);
+    const { notifications: seen, markNotifications: markSeen, seeTimeline, firstVisit, seeAside, refresh: refreshSeen, flush: flushSeen } = useSeen(base, stored?.seen, me.did);
     const trustLabeller = (did: string, on: boolean) => {
         if (feeds.current) {
             feeds.change(feeds.current, now => (on
@@ -7106,9 +7156,17 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const [error, setError] = useState('');
     // The posts on the home timeline that are marked new, and their count.
     const [fresh, setFresh] = useState<Fresh>(NOTHING_NEW);
+    // The count of new publications on each of the home timeline's other tabs.
+    const [aside, setAside] = useState<Partial<Record<Tab, string>>>({});
+    // Whether each timeline tab's first page, as last read, has anything on
+    // it. The landing section is shown while any tab has something.
+    const [filled, setFilled] = useState<Partial<Record<Tab, boolean>>>({});
+    // Counts reads of the timeline from its start, which the reads of the
+    // other tabs' first pages belong to. Reading an older page does not count.
+    const firstReads = useRef(0);
     // The home timeline's last first page, until it has been shown and
     // compared with the seen state.
-    const unmarked = useRef<{ posts: Publication[]; full: boolean } | null>(null);
+    const unmarked = useRef<{ posts: Publication[]; full: boolean; first: boolean } | null>(null);
 
     // Reads the timeline from its start, or the page after what has been given.
     // A read that another has followed, or that the reader's follows have
@@ -7129,17 +7187,48 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             return;
         }
 
+        // A signed-in user's timeline is their feed's.
+        const authors = author ? [author] : visitor ? (siteReads ? null : featured) : through ? null : [me.did];
+
+        // The first pages of a timeline's other tabs are read beside the first
+        // page of the one shown: for a signed-in user, for the counts of new
+        // publications on their tabs, and for a visitor, to tell whether the
+        // landing section has anything to show. One that cannot be read keeps
+        // its count, and counts as empty for a visitor.
+        const first = !author && !visitor && !older && firstVisit();
+
+        if (!author && !older) {
+            const generation = firstReads.current += 1;
+
+            if (!visitor) {
+                // The tab shown has its count in its heading.
+                setAside(had => ({ ...had, [listing]: '' }));
+            }
+            for (const tab of TABS.filter(each => each !== listing)) {
+                api.timeline(authors, 0, ...kindsOf(tab)).then(other => {
+                    if (generation === firstReads.current) {
+                        setFilled(had => ({ ...had, [tab]: other.publications.length > 0 || other.total > 0 }));
+                        if (!visitor) {
+                            const { count } = seeAside(other.publications, other.publications.length >= TIMELINE_PAGE, first);
+
+                            setAside(had => ({ ...had, [tab]: count }));
+                        }
+                    }
+                }, () => {
+                    if (generation === firstReads.current) {
+                        setFilled(had => ({ ...had, [tab]: false }));
+                    }
+                });
+            }
+        }
+
         try {
             // An author's published feeds are listed by the indexer, and no feed applies to them.
-            const page: { total: number; publications: Publication[]; read?: number } = author && listing === 'feeds' ? await base.feedsBy(author, older?.from ?? 0) : await api.timeline(
-                // A signed-in user's timeline is their feed's.
-                author ? [author] : visitor ? (siteReads ? null : featured) : through ? null : [me.did],
-                older?.from ?? 0,
-                // An author's posts, articles, papers and replies are each
-                // listed apart. A reader's timeline is all but the replies.
-                author ? [listing === 'replies' ? 'reply' : listing === 'papers' ? 'paper' : 'post'] : ['post', 'paper'],
-                ...(author && (listing === 'posts' || listing === 'articles') ? [listing === 'articles'] : []),
-            );
+            // An author's posts, articles, papers and replies are each listed
+            // apart, as a timeline's posts, articles and papers are.
+            const page: { total: number; publications: Publication[]; read?: number } = author && listing === 'feeds'
+                ? await base.feedsBy(author, older?.from ?? 0)
+                : await api.timeline(authors, older?.from ?? 0, ...kindsOf(listing));
 
             if (mine !== reads.current) {
                 return;
@@ -7153,8 +7242,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             if (!older) {
                 setRefreshes(count => count + 1);
             }
+            if (!author && !older) {
+                setFilled(had => ({ ...had, [listing]: page.publications.length > 0 || page.total > 0 }));
+            }
             if (!author && !visitor && !older) {
-                unmarked.current = { posts: page.publications, full: page.publications.length >= TIMELINE_PAGE };
+                unmarked.current = { posts: page.publications, full: page.publications.length >= TIMELINE_PAGE, first };
             }
             else if (!author && !visitor) {
                 seeTimeline(page.publications, false);
@@ -7171,6 +7263,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             if (mine === reads.current && visitor && !author) {
                 setTimeline(older?.shown ?? []);
                 if (!older) {
+                    setFilled(had => ({ ...had, [listing]: false }));
                     setFetched(0);
                     setTotal(0);
                 }
@@ -7179,12 +7272,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 setError(message(failure));
             }
         }
-    }, [api, base, me.did, visitor, featured, siteReads, through, author, listing, seeTimeline]);
+    }, [api, base, me.did, visitor, featured, siteReads, through, author, listing, seeTimeline, firstVisit, seeAside]);
 
     useEffect(() => {
         loadTimeline();
 
-        return () => { reads.current += 1; };
+        return () => {
+            reads.current += 1;
+            firstReads.current += 1;
+        };
     }, [loadTimeline]);
 
     // A first page is marked when the home timeline is first on screen with
@@ -7199,7 +7295,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setFresh(NOTHING_NEW);
         }
         else if (unmarked.current) {
-            setFresh(seeTimeline(unmarked.current.posts, unmarked.current.full));
+            setFresh(seeTimeline(unmarked.current.posts, unmarked.current.full, unmarked.current.first));
             unmarked.current = null;
         }
     }, [onTimeline, refreshes, seeTimeline]);
@@ -7209,7 +7305,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage } : notifying ? { notifications: true } : settingsShown ? { settings: true } : adminPage ? { admin: true } : author ? { author, list: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -7505,6 +7601,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setOpen(null);
             setFeedPage(null);
             setPublishedPage(route.published);
+            setPublishedList(route.list ?? 'posts');
             return;
         }
         // A feed's page stays shown until what replaces it is: a list here,
@@ -7537,7 +7634,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setNotifying(false);
             setSettingsShown(false);
             setAdminPage(false);
-            list(route ? route.author : null, route ? route.list ?? 'posts' : 'posts');
+            list(route && 'author' in route ? route.author : null, route && 'author' in route ? route.list ?? 'posts' : route ? route.timeline : 'posts');
             return;
         }
         // The list of boosts is opened by its address, and closed by the post's.
@@ -7680,8 +7777,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
     // Shows an author's posts, or the author's replies. What was shown is the
     // other list, so it is put away until this one is read.
+    // It compares with the list shown now, which may have changed while a
+    // publication that asks for its list was being submitted.
     const list = (which: Listing) => {
-        if (which === listing) {
+        if (which === shown.current.listing) {
             return;
         }
         setTimeline(null);
@@ -7744,9 +7843,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // list: a paper among the papers, an article, which has a title, among the
     // articles, and a post among the posts.
     const belongs = (each: Waiting): Listing => (each.target ? 'replies' : each.paper ? 'papers' : each.title !== undefined ? 'articles' : 'posts');
-    const pending = author
-        ? (author !== me.did ? [] : waiting.filter(each => belongs(each) === listing))
-        : waiting.filter(each => !each.target);
+    const pending = author && author !== me.did ? [] : waiting.filter(each => belongs(each) === listing);
     const currentHides = feeds.doc?.hides;
     const blocking = useMemo<Blocking>(() => ({
         me: me.did,
@@ -7772,7 +7869,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // The reader's boosts that wait to be anchored, which are kept with their
     // other responses, and are among the reader's posts until the indexer lists them.
     const boosting = pendings.filter(each => each.boost && !each.withdrawn);
-    const boosts = !author || (author === me.did && listing === 'posts')
+    const boosts = (!author || author === me.did) && listing === 'posts'
         ? boosting.filter(each => !undoing.has(each.did) && !timeline?.some(shown => shown.did === each.did))
         : [];
 
@@ -8161,10 +8258,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
                 {nowhere && !arriving && (
                     <Introduction>
-                        {(timeline?.length !== 0 || fetched < total) && (featured.length > 0 || siteReads) && (
-                            <section>
+                        {(timeline?.length !== 0 || fetched < total || TABS.some(tab => tab !== listing && filled[tab])) && (featured.length > 0 || siteReads) && (
+                            <section id="landing-list">
                                 <h2>Published here</h2>
+                                <Tabs label="What is listed" tabs={timelineTabs()} selected={listing as Tab} onSelect={list} panel="landing-list" />
                                 {timeline === null && <p className="muted">Loading…</p>}
+                                {timeline?.length === 0 && <p className="muted">Nothing here yet.</p>}
                                 <Reads.Provider value={refreshes}>{timeline?.map(each => (
                                     <Post key={each.did} publication={each} answers onOpen={opened => setOpen(opened.did === each.did ? each : opened)} />
                                 ))}</Reads.Provider>
@@ -8240,6 +8339,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         api={api}
                         me={me}
                         did={publishedPage}
+                        list={publishedList}
+                        onList={setPublishedList}
                         feeds={feeds}
                         listed={!unstored}
                         onMade={did => { feeds.choose(did); setPublishedPage(null); setReadingFeed(null); setFeedPage(did); }}
@@ -8336,6 +8437,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                         const did = await api.publish({ kind: 'post', text });
 
                                         setWaiting(current => [...current, { did, text }]);
+                                        // What waits is shown on the tab it belongs to.
+                                        list('posts');
                                     }}
                                 />
                                 <p>
@@ -8358,11 +8461,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
                                     setWaiting(current => [...current, { did, title: article.title, ...(article.subtitle ? { subtitle: article.subtitle } : {}), ...(writing === 'paper' ? { paper: true } : {}) }]);
                                     setWriting(false);
+                                    list(writing === 'paper' ? 'papers' : 'articles');
                                 }}
                             />
                         )}
 
-                        <section id={author ? 'author-list' : undefined} role={author ? 'tabpanel' : undefined} aria-label={author ? HEADINGS[listing] : undefined}>
+                        {!author && (
+                            <Tabs label="What of the timeline is listed" tabs={timelineTabs(aside)} selected={listing as Tab} onSelect={list} panel="timeline-list" />
+                        )}
+                        <section id={author ? 'author-list' : 'timeline-list'} role="tabpanel" aria-label={HEADINGS[listing]}>
                             <h2>{author ? HEADINGS[listing] : freshCount ? `Timeline (${freshCount} new)` : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
                             {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
