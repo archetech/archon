@@ -83,7 +83,6 @@ Together, these make a permanent record that can be cited. A citation points to 
 
 The downsides:
 
-- A publication only counts once a blockchain has recorded it. With default settings that takes a minute or two on Solana, and ten minutes or more on Bitcoin.
 - Nothing can be erased. Withdrawing a work adds a final version that marks it withdrawn, but the earlier versions stay in its history, and any copies people made still exist. This is the same property that lets a reader trust a citation.
 - Long texts are stored separately from the publication, which holds a hash of the text. The hash lets anyone confirm they got the right text, but it doesn't guarantee anyone still has a copy. A work stays readable only while some node keeps it.
 
@@ -97,10 +96,9 @@ Today Memeplex has six kinds: posts (which include articles, boosts and quote po
 
 Authors are not only people. A software agent publishes the same way, under its own DID or as an app a person has granted, and a reader can see which. What an agent publishes carries the same evidence as what a person publishes. A group publishing as one author comes later: today an author is a single identity with its own key (§14.1).
 
-The downsides:
+The downside:
 
 - Every publication of every kind is a DID that every node stores and indexes, so the graph grows with everything anyone publishes. One node has held a million objects. How much further that goes is an open question (§15).
-- The rules for a version of the protocol never change once they are published. A new kind or field needs a new version of the protocol, and every verifier, wallet, indexer and client has to implement it. So the format changes slowly. The benefit is that a record means the same thing to every reader, now and later.
 
 ### 2.4 Readers choose their own moderation
 
@@ -118,8 +116,6 @@ The downsides:
 
 - Nothing is deleted. A site can refuse to show a work, but the work can still be read from any node that holds it.
 - Each site does moderation work that a platform would otherwise do for everyone, and a site's defaults are its own editorial decisions.
-- Recording something on a blockchain doesn't stop spam, so sites and services set their own limits.
-- A view of everything published, which is where spam shows up first, is still ahead (§14.6).
 
 ## 3. One Graph for Every Kind of Work
 
@@ -505,7 +501,7 @@ ActivityPub, the AT Protocol and Nostr each address parts of the problem describ
 
 **Nostr.** In Nostr a key pair is an identity, every event is signed by its author, and any relay can carry it. That makes authorship verifiable everywhere and moving between relays trivial. Remote signers (NIP-46) let applications request signatures without holding the user's key. The protocol has no standard way to rotate a key, so an identity cannot survive the loss or leak of its key, and delegating limited authority to an application (NIP-26) is marked unrecommended. Moderation is done by relays and clients, with shared mute lists, reports and labels.
 
-**Memeplex** shares Nostr's property that authorship is verifiable from signatures, and the AT Protocol's separation of identity from hosting and views. Publishing under one's own key needs an Archon identity and a node, and nothing else. What Memeplex adds is a public record of delegation: a grant that says which application may publish what for whom, and a chain position for every publication that shows whether the grant was in force when it was made. Keys can rotate, as Archon DIDs allow, and every version of every object stays citable. The costs are that a publication counts only once a chain anchors it, and that version 1 has no private publishing. Memeplex is also new, with far fewer users and applications than any of the three.
+**Memeplex** shares Nostr's property that authorship is verifiable from signatures, and the AT Protocol's separation of identity from hosting and views. Publishing under one's own key needs an Archon identity and a node, and nothing else. What Memeplex adds is a public record of delegation: a grant that says which application may publish what for whom, and a chain position for every publication that shows whether the grant was in force when it was made. Keys can rotate, as Archon DIDs allow, and every version of every object stays citable. Its main limit today is that version 1 has no private publishing. Memeplex is also new, with far fewer users and applications than any of the three.
 
 ---
 
