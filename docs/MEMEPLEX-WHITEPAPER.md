@@ -58,7 +58,7 @@ To decide whether an application was authorized when it published, we need to kn
 
 Archon nodes collect operations into batches and record each batch in a transaction on a public blockchain. Every node that follows the chain learns which block recorded each operation. That block is the operation's **position**. A publisher cannot place an operation in an earlier block than the one that recorded it.
 
-Memeplex accepts four chains: Bitcoin, Zcash, Ethereum and Solana. A grant and everything published under it are recorded on the same chain, so their positions can be compared. Positions are compared by block only. Two operations in the same block are unordered.
+Memeplex accepts four chains: the main networks of Bitcoin, Zcash, Ethereum and Solana. A grant and everything published under it are recorded on the same chain, so their positions can be compared. Positions are compared by block only. Two operations in the same block are unordered.
 
 ## 5. Grants
 
@@ -87,7 +87,7 @@ and P is in an earlier block than any version that ended the grant
 and the block time of P is before the grant's expiry, if it has one
 ```
 
-Authority is therefore an interval on the chain. It begins when the grant is recorded and ends when its revocation is recorded or its expiry passes.
+Authority is therefore an interval on the chain. It begins when the grant is recorded and ends when its revocation is recorded or its expiry passes. The design gives the rule in full [2].
 
 ```mermaid
 flowchart LR
@@ -105,7 +105,7 @@ A verifier reads the history of an object from its creation onward and accepts v
 1. **Shape.** The object is valid for its kind.
 2. **Author.** The grant it names was created and signed by the DID it names as author, and the version was signed by the application that grant names.
 3. **Scope.** When the object was created, the grant allowed its kind.
-4. **Identity.** The object's author, kind and target never change.
+4. **Identity.** The object's author, kind, target and chain never change.
 5. **Position.** The version is recorded on the grant's chain, at a position the grant permits.
 
 A version that is not yet recorded on the chain is pending, and so is every version after it. A version that fails a check ends the sequence. Neither affects the versions already accepted.
@@ -128,7 +128,7 @@ An identity and a node are all that is required to publish.
 
 Only the key that controls an asset can change it, so an application is the only party that can edit or withdraw what it published. If that were permanent, an author's work would be tied to the application.
 
-A **handover** is a version that changes who holds an object and nothing else. The new holder is either the author, or another application that holds a grant from the author. The outgoing holder signs it.
+A **handover** is a version that changes who holds an object and nothing else. The new holder is either the author, or another application that holds a grant from the author in force at that position. The outgoing holder signs it.
 
 ```mermaid
 flowchart LR
