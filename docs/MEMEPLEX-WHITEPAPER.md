@@ -4,7 +4,9 @@
 
 **Abstract**
 
-Publishing should belong to the people who do it. A published work should carry its own evidence of who wrote it, when, and every revision since, and it should stay readable and citable whatever becomes of the site where it first appeared. Memeplex is an open publishing protocol, built on the [Archon](WHITEPAPER.md) decentralized identity system, that aims to make this true for every kind of published work and every kind of author. Today it publishes posts, articles, papers, replies, reviews, ratings, tags and feeds. Each one is an Archon asset with its own DID and its own signed history, anchored on a public chain. An author publishes under their own key, or through an application that holds a public, scoped and revocable grant and never holds the author's key. One public rule decides what each author has published, so anyone can rebuild the record from evidence that any Archon node holds, while each site and each reader chooses what to show. Memepool is the first application.
+When you publish something, it should stay yours. Anyone should be able to check that you wrote it, see when, and see every change since, and it should stay readable and citable even if the site you published it on shuts down. Memeplex is an open publishing protocol, built on the [Archon](WHITEPAPER.md) decentralized identity system, that aims to make this true for every kind of published work and every kind of author.
+
+Today it handles posts, articles, papers, replies, reviews, ratings, tags and feeds. Each one is an Archon asset with its own DID and signed version history, recorded on a public blockchain. You can publish under your own key, or through an app that you give a public, limited and revocable grant. The app never holds your key. One public rule decides what each author has published, so anyone can rebuild the record from data that any Archon node holds, and each site and reader chooses what to show. Memepool is the first app built on it.
 
 ---
 
@@ -13,7 +15,7 @@ Publishing should belong to the people who do it. A published work should carry 
 **[Part I: The Vision](#part-i-the-vision)**
 
 1. [What Publishing Should Be](#1-what-publishing-should-be)
-2. [Four Convictions](#2-four-convictions)
+2. [Four Principles](#2-four-principles)
 3. [One Graph for Every Kind of Work](#3-one-graph-for-every-kind-of-work)
 
 **[Part II: How It Works Today](#part-ii-how-it-works-today)**
@@ -40,75 +42,101 @@ Publishing should belong to the people who do it. A published work should carry 
 
 ## 1. What Publishing Should Be
 
-To publish is to put a work before the public under your name, so that others can read it and answer it. That act should leave a record that belongs to the author and that anyone can check. Today it usually leaves a row in someone else's database.
+When you publish something, it should stay yours. Anyone should be able to check that you wrote it, see when, and see every change you made afterwards. It should stay readable and citable even if the site you published it on shuts down.
 
-On a platform, the account, the work and the list of readers are the platform's records. The platform says who wrote a post. It keeps whatever history of the post it chooses, and it can change the post or remove it. When an author leaves, the readers who followed them stay behind, because they followed an account on that platform. When the platform closes, the work closes with it. An application that posts for an author holds either the author's key, with which it can sign anything as the author, or a token to the platform's server, whose records alone show what the application did with it. Federation spreads this power across many servers. An account still belongs to the server that hosts it.
+That is not how publishing works today. On a platform, your account, your posts and your followers are records in the platform's database. The platform decides who wrote what. It keeps whatever history it likes, and it can change or remove a post. If you leave, your followers stay behind, because they followed an account on that platform and not you. If the platform closes, your work goes with it.
 
-Each kind of work also lives apart from the others. Papers sit in journals and preprint archives, articles on their sites, conversation on social networks, data in repositories, books with their publishers. They refer to each other by addresses that break, and to text that can change after it is cited. A review cannot show a reader which draft of a paper it reviewed. A correction does not travel with the work it corrects. The links between kinds of work are the weakest part of the record, and they are where scholarship and public argument meet.
+Apps that post on your behalf make this worse. Either the app holds your key, so it can sign anything as you, or it holds a token for the platform's server, and only the platform knows what the app did with it. Federated networks spread the control across many servers, but your account still belongs to whichever server hosts it.
 
-Memeplex is our answer. Every publication is a DID: a permanent identifier with a signed history of versions, in which each version is named by a hash of its content and dated by the public chain that anchored it. An author signs for themselves, or authorizes an application with a public grant that the application cannot exceed. One deterministic rule, applied to evidence that any Archon node holds, decides what each author has published. No platform stands between an author and the record of their work.
+Different kinds of work are also kept apart. Papers are in journals and preprint archives. Articles are on their own sites. Conversation is on social networks, data is in repositories, and books are with publishers. They point to each other with links that break, and to text that can change after someone cites it. A review can't show you which draft of a paper it reviewed. A correction doesn't travel with the work it corrects.
 
-The design rests on four convictions. Each one has a cost, and we state the costs with the convictions.
+Memeplex is built to fix this. Every publication gets a DID: a permanent identifier with a signed history of versions. Each version is named by a hash of its content and dated by the public blockchain that recorded it. You sign your own work, or you give an app a public grant that says exactly what it may publish for you. One public rule, applied to data that any Archon node holds, decides what each author has published. No platform sits between you and the record of your work.
 
-## 2. Four Convictions
+The design follows from four principles. Each has a downside, and we say what it is.
+
+## 2. Four Principles
 
 ### 2.1 Authors own their work
 
-An author's identity, publications and audience belong to the author. Applications and sites are tools the author chooses. Any of them can be replaced, and an author who leaves one should be able to take everything with them.
+Your identity, your publications and your audience are yours. Apps and sites are tools you choose, and you can replace any of them without losing anything.
 
-The identity is an Archon DID whose key stays in the author's own wallet. No site holds it, so no site can lose it or sign with it. Each publication is a DID that records its author, and it stays attributed to that author whichever site the author uses next. An application publishes for an author only under a grant, which is a public statement signed by the author: this application may publish these kinds of work for me, until this date or until I revoke it. The application signs with its own key. A reader who follows an author follows the author's DID. When a reader follows `name@domain`, the address is looked up once and the DID is what is kept, so the follow survives the author's move to another site, and survives the domain giving the name to someone else.
+Your identity is an Archon DID, and its key stays in your own wallet. No site holds it, so no site can lose it or sign with it. Each thing you publish is a DID that records you as its author, and it stays attributed to you whichever site you use next.
 
-An object published through one application can be handed to the author's own key, or to another application the author has granted. The protocol and the command-line tools do this today. Memepool's pages do not offer it yet (§14.8).
+An app can publish for you only if you give it a grant. A grant is a public, signed statement: this app may publish these kinds of work for me, until this date or until I revoke it. The app signs with its own key and never has yours.
 
-Holding this conviction has costs. Authority given by a grant is public, and it begins and ends at a block on a chain. A revocation takes effect when it is anchored, not when the author presses a button. An application keeps control of what it published: revoking its grant stops it from publishing more, and no one can make it delete what it published before. An author who holds their own key must also keep it safe. An Archon wallet is backed by a recovery phrase and a leaked key can be rotated, but an author who loses both the key and the phrase loses the identity.
+Readers follow your DID, not an account on a site. If someone follows you as `name@domain`, the address is looked up once and the DID is what is kept. The follow still works if you move to another site, or if the domain later gives that name to someone else.
 
-### 2.2 A verifiable public record
+Something you published through one app can be handed over to your own key, or to another app you have granted. The protocol and the command-line tools do this today. Memepool's pages do not offer it yet (§14.8).
 
-Anyone should be able to check who published what, when it was published, and every revision since, without trusting a server.
+The downsides:
 
-Every version of a publication is named by the content identifier of the operation that made it, so a version cannot be altered without changing its name. Every version is signed. Every version is anchored in a block of a public chain, and the publisher cannot place a version in an earlier block than the one it reached. A response names the exact version it answers. Together these make publishing a permanent, citable record: a citation of a version points to fixed words and a fixed signer, and the history of a work shows each change and when it was made.
+- A revocation takes effect when the blockchain records it, not the moment you click.
+- An app keeps control of what it has already published. Revoking its grant stops it publishing more, but nobody can force it to delete anything.
+- You have to look after your own key. An Archon wallet has a recovery phrase, and a leaked key can be replaced. If you lose both the key and the phrase, you lose the identity.
 
-This conviction has costs. A publication counts only after a chain anchors it. On Solana with default settings that takes a minute or two; on Bitcoin it takes ten minutes or more. Nothing can be erased. Withdrawing a work adds a final version that withdraws it. The earlier versions remain in its history, and copies remain wherever they were copied to. An author who regrets a sentence can withdraw it and cannot unpublish it. The same property is what lets a reader trust a citation. Finally, a content identifier proves that bytes are the right ones and does not keep them available. A work stays readable while some node keeps a copy.
+### 2.2 A public record anyone can check
+
+Anyone should be able to check who published what, when, and every revision since, without having to trust a server.
+
+Every version of a publication is named by a hash of the operation that created it, so it can't be changed without its name changing. Every version is signed, and every version is recorded in a block of a public blockchain. A publisher can't backdate a version, because they can't put it in an earlier block. A reply, review or rating names the exact version it responds to.
+
+Together, these make a permanent record that can be cited. A citation points to fixed words and a known signer, and a work's history shows each change and when it was made.
+
+The downsides:
+
+- A publication only counts once a blockchain has recorded it. With default settings that takes a minute or two on Solana, and ten minutes or more on Bitcoin.
+- Nothing can be erased. Withdrawing a work adds a final version that marks it withdrawn, but the earlier versions stay in its history, and any copies people made still exist. This is the same property that lets a reader trust a citation.
+- Long texts are stored separately from the publication, which holds a hash of the text. The hash lets anyone confirm they got the right text, but it doesn't guarantee anyone still has a copy. A work stays readable only while some node keeps it.
 
 ### 2.3 Every kind of publishing
 
-Posts, articles, papers, books, periodicals, reviews, data and media should form one graph, so that scholarship, journalism and conversation can cite each other and respond to each other.
+Posts, articles, papers, books, periodicals, reviews, data and media should all be part of one graph, so that research, journalism and conversation can cite and respond to each other.
 
-Each kind of work has its own conventions: a paper has coauthors and an abstract, and a review has a verdict. All kinds share one identity scheme, one history of versions, one rule of attribution and one way of citing. A rating of an article and a review of a paper are the same kind of evidence, read the same way by every client.
+Each kind of work has its own conventions. A paper has coauthors and an abstract, and a review has a verdict. But all kinds share the same identifiers, the same version history, the same rule for who published what, and the same way of citing. A rating of an article and a review of a paper are read the same way by every client.
 
-Today Memeplex has six kinds: posts (which include articles, boosts and quote posts), papers, replies (which include reviews), ratings, tags and feeds. Books and periodicals, audio and video, the data and code behind a work, responses to one passage of a text, and stated relations such as a translation or a correction come next (§14.1 to §14.5).
+Today Memeplex has six kinds: posts (which include articles, boosts and quote posts), papers, replies (which include reviews), ratings, tags and feeds. Books and periodicals, audio and video, the data and code behind a work, responses to a single passage, and stated relations such as a translation or a correction come next (§14.1 to §14.5).
 
-Authors come in more than one kind too. A person publishes. A software agent publishes the same way, under its own DID or as an application a person has granted, and a reader can see which. An agent's output then carries the same evidence as anyone else's. A group publishing as one author comes later: an author today is an identity that signs with its own key (§14.1).
+Authors are not only people. A software agent publishes the same way, under its own DID or as an app a person has granted, and a reader can see which. What an agent publishes carries the same evidence as what a person publishes. A group publishing as one author comes later: today an author is a single identity with its own key (§14.1).
 
-This conviction has costs. Every object of every kind is a DID that every node stores, replays and indexes, so the graph grows with everything anyone publishes. A node has held a million objects, and how far that goes is an open question (§15). The rules for a version of the protocol never change once published, so each new kind or field is a new version of the protocol, implemented in every verifier, wallet library, indexer and client. The format grows slowly. In return, a record means the same thing to every reader, and keeps meaning it.
+The downsides:
 
-### 2.4 Moderation is the reader's choice
+- Every publication of every kind is a DID that every node stores and indexes, so the graph grows with everything anyone publishes. One node has held a million objects. How much further that goes is an open question (§15).
+- The rules for a version of the protocol never change once they are published. A new kind or field needs a new version of the protocol, and every verifier, wallet, indexer and client has to implement it. So the format changes slowly. The benefit is that a record means the same thing to every reader, now and later.
 
-No central authority should decide what exists or how it ranks. Each site and each reader chooses their own filters, and nothing is deleted from the network.
+### 2.4 Readers choose their own moderation
 
-The protocol has no moderator and defines no ranking. Every object that passes the publication rule is a publication. A site applies block lists to the views it serves, and can use lists that others maintain. A reader chooses labellers, which are authors whose tags the reader trusts, and chooses which labels hide a work. A reader's way of reading can be published as a feed, which others can read through, subscribe to or copy. Labels are signed publications like any other, so anyone can see who labelled what, and a reader can see whose judgment hid a work.
+No central authority decides what exists or how it is ranked. Each site and each reader chooses their own filters, and nothing is deleted from the network.
 
-This conviction has costs. Nothing is deleted from the network. A site can refuse to show a work, and the work still resolves on any node that holds it. Each site does work that a platform would otherwise do for everyone, and a site's defaults are its own editorial choice, which it answers for. Anchoring does not limit spam, so sites and services set their own limits. A view of everything published, which is where spam arrives first, is still ahead (§14.6).
+The protocol has no moderator and no ranking. Anything that passes the publication rule is a publication. From there:
+
+- A site applies block lists to what it shows, and can use lists that other people maintain.
+- A reader chooses labellers, which are authors whose tags they trust, and chooses which labels should hide a work.
+- A reader can publish their way of reading as a feed, which other people can read through, subscribe to or copy.
+
+Labels are signed publications like any other. Anyone can see who labelled what, and a reader can see whose label hid something.
+
+The downsides:
+
+- Nothing is deleted. A site can refuse to show a work, but the work can still be read from any node that holds it.
+- Each site does moderation work that a platform would otherwise do for everyone, and a site's defaults are its own editorial decisions.
+- Recording something on a blockchain doesn't stop spam, so sites and services set their own limits.
+- A view of everything published, which is where spam shows up first, is still ahead (§14.6).
 
 ## 3. One Graph for Every Kind of Work
 
-"Universal" means two things: every kind of published work, and every kind of author, in one graph.
+"Universal" means two things here: every kind of published work, and every kind of author, in one graph.
 
-In that graph a review cites the exact revision of the paper it reviewed. A paper names the exact version of the dataset its results come from. A post quotes a chapter of a book. A correction names the article it corrects, and a translation names the wording it follows. Each of these is signed by its author, dated by a chain, readable from any Archon node, and attached to a version of its target that cannot change underneath it. The first of these works today. Datasets (§14.4), books (§14.1) and stated relations (§14.5) are the work ahead.
+In that graph, a review cites the exact revision of the paper it reviewed. A paper names the exact version of the dataset behind its results. A post quotes a chapter of a book. A correction names the article it corrects, and a translation names the text it was made from. Each of these is signed by its author, dated by a blockchain, readable from any Archon node, and attached to a version that can't change underneath it. The first of these works today. Datasets (§14.4), books (§14.1) and stated relations (§14.5) are the work ahead.
 
-A graph like this makes several things possible that separate platforms cannot offer.
+This makes several things possible that separate platforms can't offer:
 
-**Citations that hold.** A reference to a version is a reference to fixed bytes and a fixed signer. When a work is revised, the version that was cited remains in its history, and a client can show exactly what changed since.
+- **Citations that last.** A reference to a version points to fixed content and a known signer. When a work is revised, the cited version stays in its history, and a client can show exactly what changed.
+- **Responses across kinds of work.** A reply to a paper that gives a verdict is a review. A rating can assess an article, and a tag can label anything. A paper's reviews, the replies to them, and the posts that quote the paper all name it, so any client can collect them around it.
+- **A body of work that goes with the author.** Your work is the set of your publications and their histories, not a profile on a site. Any client can show it, and it doesn't depend on any one site staying open.
+- **Agents held to the same standard.** An agent that publishes under its own DID, or under a grant from a person, leaves the same signed record a person does. The grant shows publicly what the person allowed.
+- **Moderation you can inspect.** Labels are publications. You can see who labelled a work and why it was hidden, and you can choose different labellers.
 
-**Responses that cross kinds.** A reply to a paper with a verdict is a review. A rating can assess an article, and a tag can label any publication. A paper's reviews, the replies to them and the posts that boost or quote the paper all name it, so every client can gather them around it in the same way.
-
-**A record that follows the author.** An author's body of work is the histories of their publications, not a profile on a site. Any client can show it, and it does not depend on any one site continuing to exist.
-
-**Agents held to the same evidence.** An agent that publishes under its own DID, or under a grant from a person, leaves the same signed record as a person, and the grant says publicly what the person allowed.
-
-**Moderation that can be inspected.** Labels are publications. A reader can see who labelled a work and why it was hidden, and can choose different labellers.
-
-The graph is open. Any client can publish into it, and any indexer can read it. Two indexers over the same evidence agree on what was published and by whom, so clients can differ in how they present the graph, and readers can compare what each one shows. The rule, the formats and the schemas are public, and so is all the software described in Part II.
+The graph is open. Any client can publish to it, and any indexer can read it. Two indexers reading the same data agree on what was published and by whom, so clients can present the graph differently and readers can compare them. The rule, the formats, the schemas and all the software described in Part II are public.
 
 ---
 
