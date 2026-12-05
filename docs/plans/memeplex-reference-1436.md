@@ -2,7 +2,7 @@
 
 Status: implemented, except where a section says otherwise. Read the
 [protocol core](memeplex-1436.md) first, or the
-[white paper](../MEMEPLEX-WHITEPAPER.md) for the vision and an overview.
+[white paper](../MEMEPLEX-WHITEPAPER.md) for an overview.
 This companion holds the field definitions, schemas, examples and operational
 detail. Object formats and rendering requirements apply to
 Memeplex implementations; the Memepool section records choices of one client.

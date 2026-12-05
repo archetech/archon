@@ -1,7 +1,7 @@
 # Memeplex: an open publishing graph (#1436)
 
-Status: implemented; Part II of the [Memeplex white paper](../MEMEPLEX-WHITEPAPER.md)
-gives an account of it for readers outside the project, after the vision in Part I. This core defines grants, attribution and
+Status: implemented; the [Memeplex white paper](../MEMEPLEX-WHITEPAPER.md) gives an
+account of it for readers outside the project. This core defines grants, attribution and
 publication state; the [reference](memeplex-reference-1436.md) defines formats and
 implementation detail.
 
