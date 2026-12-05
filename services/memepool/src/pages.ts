@@ -345,6 +345,10 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
     router.get('/', async (req, res) => {
         await page(res, './', headOf({ title: site, line: LANDING, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
+    // The landing address's articles and papers, which the page shows as tabs of its timeline.
+    router.get(['/articles', '/papers'], async (req, res) => {
+        await page(res, './', headOf({ title: site, line: LANDING, kind: 'website' }, site, root && `${root}${req.path}`, root));
+    });
     router.get('/wallet', async (req, res) => {
         await page(res, './', headOf({ title: 'Get an Archon wallet', line: WALLET, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
@@ -362,6 +366,7 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
     });
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
     router.get('/f/:did', serve('../', (did, known) => feedAt(did, site, known, blocked)));
+    router.get(['/f/:did/articles', '/f/:did/papers'], serve('../../', (did, known) => feedAt(did, site, known, blocked)));
     // The list of a publication's boosts is described as the publication is.
     router.get('/p/:did/boosts', serve('../../', (did, known) => publicationAt(did, site, known)));
     // The thread of a publication opened at one of its replies. The link is about the reply, so the head describes the reply.

@@ -389,6 +389,21 @@ describe('the page at the landing address', () => {
         expect(tag((await request(app({})).get('/')).text, 'og:title')).toBe('Memepool');
     });
 
+    it('says the same at the addresses of its timeline\'s articles and papers', async () => {
+        for (const list of ['articles', 'papers']) {
+            const answer = await request(app({ publicURL: 'https://node.example/memepool', previews })).get(`/${list}`);
+
+            expect(answer.status).toBe(200);
+            expect(tag(answer.text, 'og:title')).toBe('Memepool');
+            expect(tag(answer.text, 'og:type')).toBe('website');
+            expect(tag(answer.text, 'og:url')).toBe(`https://node.example/memepool/${list}`);
+            expect(answer.text).toContain('src="./assets/index-abc.js"');
+            expect((await request(app()).get(`/${list}/`)).status).toBe(404);
+        }
+        expect((await request(app()).get('/posts')).status).toBe(404);
+        expect(asked).toStrictEqual([]);
+    });
+
     it('says it under a mount, with its files found from there', async () => {
         const mounted = express();
 
@@ -566,6 +581,19 @@ describe('the page at the address of a published feed', () => {
         expect(asked).toStrictEqual([FEED]);
         expect((await request(app()).get(`/f/${FEED}/`)).status).toBe(404);
         expect((await request(app()).get(`/f/${FEED}/more`)).status).toBe(404);
+    });
+
+    it('describes its articles and papers as it describes the feed, with its files two levels up', async () => {
+        for (const list of ['articles', 'papers']) {
+            const answer = await request(app()).get(`/f/${FEED}/${list}`);
+
+            expect(answer.status).toBe(200);
+            expect(tag(answer.text, 'og:title')).toBe('Bitcoin researchers on Memepool');
+            expect(tag(answer.text, 'og:url')).toBe(`https://node.example/memepool/f/${FEED}/${list}`);
+            expect(answer.text).toContain('src="../../assets/index-abc.js"');
+            expect((await request(app()).get(`/f/${FEED}/${list}/`)).status).toBe(404);
+        }
+        expect((await request(app()).get(`/f/${FEED}/posts`)).status).toBe(404);
     });
 
     it('says nothing of itself for what is not a published feed, or a feed the site blocks or whose author it blocks', async () => {
