@@ -4,7 +4,7 @@
 
 **Abstract**
 
-Publishing should belong to the people who do it. A published work should carry its own evidence of who wrote it, when, and every revision since, and it should stay readable and citable whatever becomes of the site where it first appeared. Memeplex is an open publishing protocol, built on the [Archon](WHITEPAPER.md) decentralized identity system, that aims to make this true for every kind of published work and every kind of author. Today it publishes posts, articles, papers, replies, reviews, ratings, tags and feeds. Each one is an Archon asset with its own DID and its own signed history, anchored on a public chain. An author publishes under their own key, or through an application that holds a public, scoped and revocable grant and never holds the author's key. One public rule decides what each author has published, so anyone can rebuild the record from evidence that any Archon node holds, while each site and each reader chooses what to show. Memepool is the first application. Part I of this paper states the vision. Part II describes exactly what exists today. Part III describes what we intend to build and have not built.
+Publishing should belong to the people who do it. A published work should carry its own evidence of who wrote it, when, and every revision since, and it should stay readable and citable whatever becomes of the site where it first appeared. Memeplex is an open publishing protocol, built on the [Archon](WHITEPAPER.md) decentralized identity system, that aims to make this true for every kind of published work and every kind of author. Today it publishes posts, articles, papers, replies, reviews, ratings, tags and feeds. Each one is an Archon asset with its own DID and its own signed history, anchored on a public chain. An author publishes under their own key, or through an application that holds a public, scoped and revocable grant and never holds the author's key. One public rule decides what each author has published, so anyone can rebuild the record from evidence that any Archon node holds, while each site and each reader chooses what to show. Memepool is the first application.
 
 ---
 
@@ -38,8 +38,6 @@ Publishing should belong to the people who do it. A published work should carry 
 
 ## Part I: The Vision
 
-This part says what we want publishing to be. The vision is ahead of the software. Part II says exactly what exists today, and Part III lists what we intend to build and have not. Wherever this part names a capability that does not exist, it says so with the words "not built yet" and points to Part III.
-
 ## 1. What Publishing Should Be
 
 To publish is to put a work before the public under your name, so that others can read it and answer it. That act should leave a record that belongs to the author and that anyone can check. Today it usually leaves a row in someone else's database.
@@ -60,7 +58,7 @@ An author's identity, publications and audience belong to the author. Applicatio
 
 The identity is an Archon DID whose key stays in the author's own wallet. No site holds it, so no site can lose it or sign with it. Each publication is a DID that records its author, and it stays attributed to that author whichever site the author uses next. An application publishes for an author only under a grant, which is a public statement signed by the author: this application may publish these kinds of work for me, until this date or until I revoke it. The application signs with its own key. A reader who follows an author follows the author's DID. When a reader follows `name@domain`, the address is looked up once and the DID is what is kept, so the follow survives the author's move to another site, and survives the domain giving the name to someone else.
 
-An object published through one application can be handed to the author's own key, or to another application the author has granted. The protocol and the command-line tools do this today. Memepool's pages do not offer it to their users yet (not built yet, §14.8).
+An object published through one application can be handed to the author's own key, or to another application the author has granted. The protocol and the command-line tools do this today. Memepool's pages do not offer it yet (§14.8).
 
 Holding this conviction has costs. Authority given by a grant is public, and it begins and ends at a block on a chain. A revocation takes effect when it is anchored, not when the author presses a button. An application keeps control of what it published: revoking its grant stops it from publishing more, and no one can make it delete what it published before. An author who holds their own key must also keep it safe. An Archon wallet is backed by a recovery phrase and a leaked key can be rotated, but an author who loses both the key and the phrase loses the identity.
 
@@ -78,9 +76,9 @@ Posts, articles, papers, books, periodicals, reviews, data and media should form
 
 Each kind of work has its own conventions: a paper has coauthors and an abstract, and a review has a verdict. All kinds share one identity scheme, one history of versions, one rule of attribution and one way of citing. A rating of an article and a review of a paper are the same kind of evidence, read the same way by every client.
 
-Today Memeplex has six kinds: posts (which include articles, boosts and quote posts), papers, replies (which include reviews), ratings, tags and feeds. Books and periodicals, audio and video, the data and code behind a work, responses to one passage of a text, and stated relations such as a translation or a correction are not built yet (§14.1 to §14.5).
+Today Memeplex has six kinds: posts (which include articles, boosts and quote posts), papers, replies (which include reviews), ratings, tags and feeds. Books and periodicals, audio and video, the data and code behind a work, responses to one passage of a text, and stated relations such as a translation or a correction come next (§14.1 to §14.5).
 
-Authors come in more than one kind too. A person publishes. A software agent publishes the same way, under its own DID or as an application a person has granted, and a reader can see which. An agent's output then carries the same evidence as anyone else's. A group of people publishing as one author is not built yet: an author today is an identity that signs with its own key (§14.1).
+Authors come in more than one kind too. A person publishes. A software agent publishes the same way, under its own DID or as an application a person has granted, and a reader can see which. An agent's output then carries the same evidence as anyone else's. A group publishing as one author comes later: an author today is an identity that signs with its own key (§14.1).
 
 This conviction has costs. Every object of every kind is a DID that every node stores, replays and indexes, so the graph grows with everything anyone publishes. A node has held a million objects, and how far that goes is an open question (§15). The rules for a version of the protocol never change once published, so each new kind or field is a new version of the protocol, implemented in every verifier, wallet library, indexer and client. The format grows slowly. In return, a record means the same thing to every reader, and keeps meaning it.
 
@@ -90,13 +88,13 @@ No central authority should decide what exists or how it ranks. Each site and ea
 
 The protocol has no moderator and defines no ranking. Every object that passes the publication rule is a publication. A site applies block lists to the views it serves, and can use lists that others maintain. A reader chooses labellers, which are authors whose tags the reader trusts, and chooses which labels hide a work. A reader's way of reading can be published as a feed, which others can read through, subscribe to or copy. Labels are signed publications like any other, so anyone can see who labelled what, and a reader can see whose judgment hid a work.
 
-This conviction has costs. Nothing is deleted from the network. A site can refuse to show a work, and the work still resolves on any node that holds it. Each site does work that a platform would otherwise do for everyone, and a site's defaults are its own editorial choice, which it answers for. Anchoring does not limit spam, so sites and services set their own limits. A view of everything published, which is where spam arrives first, is not built yet (§14.6).
+This conviction has costs. Nothing is deleted from the network. A site can refuse to show a work, and the work still resolves on any node that holds it. Each site does work that a platform would otherwise do for everyone, and a site's defaults are its own editorial choice, which it answers for. Anchoring does not limit spam, so sites and services set their own limits. A view of everything published, which is where spam arrives first, is still ahead (§14.6).
 
 ## 3. One Graph for Every Kind of Work
 
 "Universal" means two things: every kind of published work, and every kind of author, in one graph.
 
-In that graph a review cites the exact revision of the paper it reviewed. A paper names the exact version of the dataset its results come from. A post quotes a chapter of a book. A correction names the article it corrects, and a translation names the wording it follows. Each of these is signed by its author, dated by a chain, readable from any Archon node, and attached to a version of its target that cannot change underneath it. The first of these works today. The others are not built yet: datasets (§14.4), books (§14.1) and stated relations (§14.5).
+In that graph a review cites the exact revision of the paper it reviewed. A paper names the exact version of the dataset its results come from. A post quotes a chapter of a book. A correction names the article it corrects, and a translation names the wording it follows. Each of these is signed by its author, dated by a chain, readable from any Archon node, and attached to a version of its target that cannot change underneath it. The first of these works today. Datasets (§14.4), books (§14.1) and stated relations (§14.5) are the work ahead.
 
 A graph like this makes several things possible that separate platforms cannot offer.
 
@@ -116,7 +114,7 @@ The graph is open. Any client can publish into it, and any indexer can read it. 
 
 ## Part II: How It Works Today
 
-This part describes Memeplex as implemented in the Archon repository: the verifier (`@didcid/memeplex`), the indexer service, the Memepool service and pages, and the Keymaster commands. Everything in it exists. The normative detail is in the [design](plans/memeplex-1436.md), its [reference](plans/memeplex-reference-1436.md) and the JSON Schemas in [`share/schema/memeplex/v1`](../share/schema/memeplex/v1).
+This part describes Memeplex as implemented in the Archon repository: the verifier (`@didcid/memeplex`), the indexer service, the Memepool service and pages, and the Keymaster commands. The normative detail is in the [design](plans/memeplex-1436.md), its [reference](plans/memeplex-reference-1436.md) and the JSON Schemas in [`share/schema/memeplex/v1`](../share/schema/memeplex/v1).
 
 ## 4. The Model
 
@@ -486,7 +484,7 @@ ActivityPub, the AT Protocol and Nostr each address parts of the problem describ
 
 ## Part III: What Comes Next
 
-None of the directions in this part exists yet; where a section mentions something that is built, it points to Part II. Each section says what a direction is for and why, and none of them has a date. Most are open issues in the Archon repository, which state the problem and its constraints in more detail. Any change to what an object may contain is a new version of the protocol, implemented in the reference, the schemas, the verifier, both Keymasters, the indexer and the pages.
+These are the directions we intend to take. None is built, and none has a date. Most are open issues in the Archon repository, which state the problem and its constraints in more detail. Any change to what an object may contain is a new version of the protocol, implemented in the reference, the schemas, the verifier, both Keymasters, the indexer and the pages.
 
 ## 14. Directions
 
