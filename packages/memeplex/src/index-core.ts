@@ -228,12 +228,13 @@ export class MemeplexIndex {
                 // attributed.
                 this.unfile(each);
             }
-            if (took.has(each)) {
+            if (took.has(each) && !firsts.has(this.firstClaimed(each))) {
                 // An object that took part in a chain and no longer does is not
                 // reached from that chain when it is removed or names another
                 // object, but the objects that continue it still name it. Their
                 // publications are worked out again from it, as the first
-                // object they can be part of.
+                // object they can be part of. Where the chain it still names
+                // is already worked out again, that reaches them.
                 firsts.add(each);
             }
         }
