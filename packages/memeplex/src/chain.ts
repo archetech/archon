@@ -185,7 +185,14 @@ export function chains(objects: Attributed[]): Map<string, Publication> {
         const named = continuesOf(object.versions);
 
         if (named) {
-            naming.set(named.did, [...naming.get(named.did) ?? [], object]);
+            const bucket = naming.get(named.did);
+
+            if (bucket) {
+                bucket.push(object);
+            }
+            else {
+                naming.set(named.did, [object]);
+            }
         }
     }
 

@@ -781,6 +781,26 @@ describe('a publication continued from another client', () => {
         expect((await indexer.timeline([userDid])).publications).toStrictEqual([]);
     }, 120_000);
 
+    it('names the head of a continued tag in the tags view, which withdraws it', async () => {
+        const versionId = (await client.publication(post)).versions[0].opid!;
+        const tag = await client.publish(grant, { kind: 'tag', target: post, targetVersion: versionId, tag: 'moved' });
+        await anchor();
+        const continued = await other.continue(tag, theirs);
+        await anchor();
+
+        const [entry] = await indexer.tags(post);
+
+        expect(entry).toMatchObject({ tag: 'moved', authors: [userDid] });
+        expect(entry.applied).toEqual([{ did: tag, head: continued, author: userDid, grant: theirs.did, version: versionId }]);
+        // The first DID is held by the first client, not under the head's grant.
+        await expect(other.withdraw(entry.applied[0].did!, theirs)).rejects.toThrow(`${tag} is not held under this grant`);
+
+        await other.withdraw(entry.applied[0].head!, theirs);
+        await anchor();
+        expect(await indexer.tags(post)).toStrictEqual([]);
+        expect(await indexer.publication(tag)).toMatchObject({ state: 'withdrawn', head: continued });
+    }, 120_000);
+
     it('refuses what would not count: another author\'s grant, one not in force, one that does not allow the kind, another registry', async () => {
         const { keymaster: mallory } = await keymasterFor('mallory');
         const otherClient = await other.did();

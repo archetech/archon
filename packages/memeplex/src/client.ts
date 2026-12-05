@@ -798,7 +798,9 @@ export interface ReadLists {
 export interface AppliedTag {
     tag: string;
     authors: string[];
-    applied: { did?: string; author: string; grant?: string; version: string }[];
+    // `head` is given for a tag continued across objects: the object that
+    // holds the version shown, which is the one to withdraw.
+    applied: { did?: string; head?: string; author: string; grant?: string; version: string }[];
 }
 
 export interface IndexerClientOptions {

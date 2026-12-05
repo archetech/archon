@@ -289,14 +289,20 @@ const tags: Read = (index, params, did) => {
     const hides = params.hides ?? NONE;
     // `grant` is the grant the object is held under at the version shown, which a
     // handover can change, and is absent from one its author holds under their own key.
-    const applied = new Map<string, { did?: string; author: string; grant?: string; version: string }[]>();
+    // A tag continued across objects is identified by its first object (`did`),
+    // and withdrawn through its head (`head`), which holds the version shown
+    // and is held under `grant`; `head` is given only for such a tag.
+    const applied = new Map<string, { did?: string; head?: string; author: string; grant?: string; version: string }[]>();
 
     for (const each of index.applied(did, hides)) {
         const tag: string = each.memeplex!.tag;
         const made = applied.get(tag) ?? [];
 
         // `version` is the version of the object the tag was put on.
-        made.push({ did: each.did, author: each.memeplex!.author, grant: each.memeplex!.grant, version: each.memeplex!.targetVersion });
+        made.push({
+            did: each.did, ...(each.head !== undefined ? { head: each.head } : {}),
+            author: each.memeplex!.author, grant: each.memeplex!.grant, version: each.memeplex!.targetVersion,
+        });
         applied.set(tag, made);
     }
 
