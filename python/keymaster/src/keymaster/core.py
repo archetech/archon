@@ -2918,6 +2918,9 @@ class Keymaster:
     async def memeplex_hand_over(self, identifier: str, grant: str | None = None) -> bool:
         return await self.memeplex.hand_over(identifier, grant)
 
+    async def memeplex_continue(self, identifier: str, options: dict[str, Any] | None = None) -> str:
+        return await self.memeplex.continue_object(identifier, options)
+
     async def memeplex_status(self, identifier: str) -> dict[str, Any] | None:
         return await self.memeplex.status(identifier)
 

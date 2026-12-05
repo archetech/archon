@@ -256,6 +256,7 @@ It then uses `ARCHON_NODE_URL` and `ARCHON_PASSPHRASE` during setup, creates the
 | Memeplex | `memeplex-edit <id> <file> [--body <file>]` | Replace a Memeplex object the current ID holds |
 | Memeplex | `memeplex-withdraw <id>` | Withdraw a Memeplex object the current ID holds |
 | Memeplex | `memeplex-hand-over <id> [grant]` | Hand an object to its author, or to the client of a grant from its author |
+| Memeplex | `memeplex-continue <id> [file] [--grant <id>] [--version-id <versionId>] [--body <file>]` | Continue a publication the current ID does not hold, with a new object |
 | Memeplex | `memeplex-status <id>` | Show what the node's Memeplex indexer reports for an object |
 | Polls | `create-poll-template` | Create poll template |
 | Polls | `create-poll <file>` | Create poll from file |
@@ -408,13 +409,20 @@ keymaster memeplex-edit did:cid:…post post.json
 keymaster memeplex-status did:cid:…post
 keymaster memeplex-hand-over did:cid:…post               # to its author
 keymaster memeplex-withdraw did:cid:…post
+
+# Continue a publication another client holds, from its head
+echo '{ "text": "Continued here." }' > changes.json
+keymaster memeplex-continue did:cid:…head changes.json --grant did:cid:…grant
+keymaster memeplex-continue did:cid:…head                # under the author's own key
 ```
 
 Before anything is created, `memeplex-publish` checks that the object is valid under the Memeplex schemas, that the registry is one Memeplex permits (`BTC:mainnet`, `ZEC:mainnet`, `ETH:mainnet`, `SOL:mainnet-beta`), and, under a grant, that the grant is to the current ID, is not revoked, is anchored on its registry and allows the object's kind. A `--body` is stored only for a post or a paper, and only after those checks; the object's `content` then refers to it. A feed is not published this way, since its document has to be built and stored first.
 
 `memeplex-edit`, `memeplex-withdraw` and `memeplex-hand-over` act on an object the current ID holds at its latest version: under its own key, or as the client of the grant the object names. An edit cannot change the object's `author`, `kind` or `target`. `memeplex-hand-over` with a grant gives the object to that grant's client, and the grant has to be from the object's author and on the object's registry.
 
-These commands do not apply the attribution rules, which decide whether an object counts. An object counts once its registry anchors it, and only if the verifier attributes it. `memeplex-status` asks the node's Memeplex indexer through Drawbridge, so it needs a node with Drawbridge and an indexer (the `memeplex` profile). It prints the indexer's answer, with each version's outcome and the reason a version is not attributed, or `null` when the indexer has no attributed publication of the object, which is so until its creation is anchored.
+`memeplex-continue` lets an author go on changing a publication from a client that does not hold it ("Continuing a publication" in [docs/plans/memeplex-1436.md](../../docs/plans/memeplex-1436.md)). It creates a new object on the registry of the object it continues, with the fields of one version of that object (by default its latest version that is not a deletion, or the one `--version-id` names), `continues` and `continuesVersion` naming that version, and the changes in the JSON file, where a field given as `null` is removed. With `--grant` the new object is published for the author under a grant to the current ID; without it, under the current ID's own key, which must be the author's. It refuses a version that is a deletion or is not a valid object, a change to `author`, `kind` or `target`, a registry Memeplex does not permit, and a grant that is not to the current ID, is not from the object's author, is revoked, is not anchored, is on another registry or does not allow the kind. It continues the object it is given and does not check that it is the head of its publication: a continuation of any other object is created and does not count. Continue the head, which `memeplex-status` reports.
+
+These commands do not apply the attribution rules, which decide whether an object counts. An object counts once its registry anchors it, and only if the verifier attributes it. `memeplex-status` asks the node's Memeplex indexer through Drawbridge, so it needs a node with Drawbridge and an indexer (the `memeplex` profile). It prints the indexer's answer, with each version's outcome and the reason a version is not attributed, or `null` when the indexer has no attributed publication of the object, which is so until its creation is anchored. For an object of a publication continued across objects, `did` is the publication's first object, `chain` lists its objects and `head` is the last of them. For an object that continues another and does not count, it prints `{ "state": "none", "did", "continuation" }`, where `continuation` is the indexer's reason, such as `not-successor`.
 
 ### Client
 

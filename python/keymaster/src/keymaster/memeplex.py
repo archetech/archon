@@ -8,7 +8,8 @@ checks are the client library's: the object is valid, it is on a registry
 Memeplex permits, a grant's scope allows its kind, and only its holder changes
 it. Whether the verifier attributes an object is not consulted here, and
 nothing here depends on the attribution rules; ``status`` asks the node's
-indexer. Each refusal is worded as the TypeScript port words it.
+indexer. So ``continue_object`` continues the object it is given and does not
+look for the head of its publication, which the indexer reports. Each refusal is worded as the TypeScript port words it.
 """
 
 from __future__ import annotations
@@ -347,6 +348,87 @@ class MemeplexClient:
         }):
             raise MemeplexClientError("refused", "the node did not accept the handover")
 
+    async def check_continuation(
+        self, did: str, options: dict[str, Any] | None = None, changes: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """What ``continue_at`` would create, as ``memeplex`` and ``registry``,
+        refusing what it refuses and writing nothing. The version continued
+        (``version``, by default the latest that is not a deletion) must be a
+        valid object and not a deletion. The new object holds that version's
+        fields with ``changes`` applied (a field given as None is removed),
+        keeps its author, kind and target, and is on the object's registry,
+        which must be a permitted one. A ``grant`` must be to this client, from
+        the object's author, on the object's registry, and allow its kind; with
+        no grant the client's identity must be the author. Whether the grant
+        is in force is the caller's to check."""
+        options = options or {}
+        version, grant = options.get("version"), options.get("grant")
+        versions = await self.versions(did)
+        at = len(versions) - 1
+        while at >= 0 and (
+            _deactivated(versions[at])
+            if version is None
+            else ((versions[at].get("didDocumentMetadata") or {}).get("versionId") != version)
+        ):
+            at -= 1
+
+        if version is not None and at < 0:
+            raise MemeplexClientError("invalid", f"{version} is not a version of {did}")
+        if at < 0 or _deactivated(versions[at]):
+            raise MemeplexClientError(
+                "invalid", f"{did} is not a published object" if version is None else f"{version} is the deletion of {did}",
+            )
+
+        shown = _memeplex_of(versions[at])
+        validity = validate_object(shown)
+        version_id = (versions[at].get("didDocumentMetadata") or {}).get("versionId")
+        if validity != "valid" or not isinstance(shown, dict) or not isinstance(version_id, str):
+            at_version = version_id if isinstance(version_id, str) else "that version"
+            raise MemeplexClientError("invalid", f"{did} is not a valid Memeplex object at {at_version}: {validity}")
+
+        rest = {key: value for key, value in shown.items() if key not in ("v", "grant", "continues", "continuesVersion")}
+        fields = {key: value for key, value in {**rest, **(changes or {})}.items() if value is not None}
+
+        for field in ("author", "kind", "target"):
+            if fields.get(field, _ABSENT) != shown.get(field, _ABSENT):
+                raise MemeplexClientError("invalid", f"a continuation cannot change a publication's {field}")
+
+        registry = (versions[0].get("didDocumentRegistration") or {}).get("registry")
+        if not is_permitted(registry):
+            raise MemeplexClientError("invalid", f"{registry} is not a registry an object may be published on")
+
+        me = await self.did()
+        stated = {**fields, "continues": did, "continuesVersion": version_id}
+
+        if grant is None:
+            if shown.get("author") != me:
+                raise MemeplexClientError("invalid", f"{did} is not a publication of this identity's")
+            return {"memeplex": self._own_stated(me, stated), "registry": registry}
+        if grant["client"] != me:
+            raise MemeplexClientError("invalid", f"{grant['did']} is not a grant to this client")
+        if grant["user"] != shown.get("author"):
+            raise MemeplexClientError("invalid", f"{grant['did']} is not a grant from the publication's author")
+        if grant["registry"] != registry:
+            raise MemeplexClientError("invalid", f"{grant['did']} is not on the publication's registry")
+        if not allows(grant, shown.get("kind")):
+            raise MemeplexClientError("invalid", f"the grant does not allow a {shown.get('kind')}")
+        return {"memeplex": self._stated(grant, stated), "registry": registry}
+
+    async def continue_at(
+        self, did: str, options: dict[str, Any] | None = None, changes: dict[str, Any] | None = None,
+    ) -> str:
+        """Creates an object that continues the object ``did`` at a version of
+        it, under ``grant`` or, with none, under the client's own key, and
+        returns its DID. It reads only the versions of ``did``: whether the
+        verifier attributes them, or whether ``did`` is the head of its
+        publication, is not consulted, and a continuation of an object that is
+        not the head, or of a version that is not attributed, is created and
+        does not count."""
+        checked = await self.check_continuation(did, options, changes)
+        return await self.keymaster.create_asset(
+            {"memeplex": checked["memeplex"]}, {"registry": checked["registry"], "controller": self.identity},
+        )
+
 
 class Memeplex:
     """The Memeplex operations of a Keymaster, as its current identity."""
@@ -623,10 +705,71 @@ class Memeplex:
         handed = await self._run(client.hand_over_to(did, to))
         return handed is not False
 
+    async def continue_object(self, identifier: Any, options: Any = None) -> str:
+        """Creates an object that continues the object ``identifier`` at one
+        of its versions, by default its latest that is not a deletion, so that
+        the author can go on changing a publication that another client holds.
+        Under a grant to the current identity, the continuation is published
+        for the grant's user; with none, under the current identity's own key,
+        as the author. It is created on the object's registry, and returns its
+        DID.
+
+        It continues the object it is given. Whether that object is the head
+        of its publication, and whether the version is attributed, are the
+        verifier's to say and are not checked: a continuation of anything else
+        is created and does not count. A caller continues the head, which
+        ``status`` reports."""
+        did = await self._lookup(identifier, "did")
+        options = options if isinstance(options, dict) else {}
+        grant, version_id, changes, body = (
+            options.get("grant"), options.get("versionId"), options.get("changes"), options.get("body"),
+        )
+
+        if version_id is not None and (not isinstance(version_id, str) or version_id == ""):
+            raise _invalid_parameter("options.versionId: a version ID is needed")
+        if changes is not None and not isinstance(changes, dict):
+            raise _invalid_parameter("options.changes: an object of fields is needed")
+
+        # A field given as None (JSON null) is removed.
+        changed = dict(changes or {})
+        client, me = await self._client()
+        mine = await self.keymaster.resolve_did(me, {"confirm": True})
+        if (mine.get("didDocumentRegistration") or {}).get("registry") == "local":
+            raise _invalid_parameter(
+                "the current identity is on the local registry, so what it creates is on local,"
+                " where Memeplex attributes nothing"
+            )
+
+        read = None if grant is None else self._live(await self._grant_to_me(grant, me))
+        at: dict[str, Any] = {}
+        if version_id:
+            at["version"] = version_id
+        if read is not None:
+            at["grant"] = read
+
+        # The version as it is, under the grant or key, before any change:
+        # the registry is the object's, and a body is stored only for a
+        # continuation that would be created.
+        unchanged = await self._run(client.check_continuation(did, at))
+        if not unchanged:
+            raise _keymaster_error("the node did not accept the object")
+        await self._supported(unchanged["registry"])
+
+        stated = await self._with_body(
+            {"kind": unchanged["memeplex"]["kind"], **changed}, body,
+            lambda fields: client.check_continuation(did, at, fields),
+        )
+        continued = await self._run(client.continue_at(did, at, stated))
+        if not continued:
+            raise _keymaster_error("the node did not accept the object")
+        return continued
+
     async def status(self, identifier: Any) -> dict[str, Any] | None:
         """What the node's Memeplex indexer reports for an object, read
         through Drawbridge, or None when the indexer has no attributed
-        publication of it."""
+        publication of it. For an object that continues another and is not
+        part of its publication, it is ``{"state": "none", "did", "continuation"}``,
+        with the indexer's reason."""
         read = getattr(self.gatekeeper, "get_memeplex_publication", None)
         if not callable(read):
             raise MemeplexUnavailableError(
@@ -644,7 +787,10 @@ class Memeplex:
                 raise _keymaster_error("the node's Memeplex indexer answered with something that is not a publication")
             return body
         if status == 404 and reason == "no-publication":
-            return None
+            continuation = body.get("continuation") if isinstance(body, dict) else None
+            if not isinstance(continuation, str):
+                return None
+            return {"state": "none", "did": did, "continuation": continuation}
         if status == 501:
             raise MemeplexUnavailableError("this node runs no Memeplex indexer")
         if status == 404:

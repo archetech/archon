@@ -1412,11 +1412,29 @@ async def cmd_memeplex_hand_over(km: Keymaster, args: argparse.Namespace) -> Non
     _report_write(ok)
 
 
+async def cmd_memeplex_continue(km: Keymaster, args: argparse.Namespace) -> None:
+    opts: dict[str, Any] = {}
+    if args.grant is not None:
+        opts["grant"] = args.grant
+    if args.version_id is not None:
+        opts["versionId"] = args.version_id
+    if args.file is not None:
+        opts["changes"] = json.loads(_read_text(args.file))
+    if args.body is not None:
+        opts["body"] = _read_text(args.body)
+    print(await km.memeplex_continue(args.id, opts))
+
+
 async def cmd_memeplex_status(km: Keymaster, args: argparse.Namespace) -> None:
     publication = await km.memeplex_status(args.id)
     _print_json(publication)
     if publication is None:
         print(f"The node's Memeplex indexer has no attributed publication of {args.id}", file=sys.stderr)
+    elif publication.get("continuation"):
+        print(
+            f"{args.id} continues another object and is not part of its publication: {publication['continuation']}",
+            file=sys.stderr,
+        )
 
 
 # Polls -----------------------------------------------------------------------
@@ -2096,6 +2114,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("memeplex-hand-over", "Hand a Memeplex object the current ID holds to its author, or to the client of a grant from its author", cmd_memeplex_hand_over)
     sp.add_argument("id")
     sp.add_argument("grant", nargs="?")
+    sp = add("memeplex-continue", "Continue a Memeplex publication the current ID does not hold, with a new object; continue its head, which memeplex-status reports", cmd_memeplex_continue)
+    sp.add_argument("id")
+    sp.add_argument("file", nargs="?")
+    sp.add_argument(
+        "--grant",
+        help="publish the continuation under this grant to the current ID from the author"
+        " (default: the current ID's own key, as the author)",
+    )
+    sp.add_argument("--version-id", help="the version to continue (default: the latest that is not a deletion)")
+    sp.add_argument("--body", metavar="FILE", help="a Markdown file to store on the node as the body of a post or paper")
     sp = add("memeplex-status", "Show what the node's Memeplex indexer reports for an object", cmd_memeplex_status)
     sp.add_argument("id")
 

@@ -48,20 +48,20 @@ function listen(app: express.Express): Promise<Server> {
 
 const urlOf = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-async function anchor() {
-    const operations = await gatekeeper.getQueue(REGISTRY);
+async function anchor(registry = REGISTRY) {
+    const operations = await gatekeeper.getQueue(registry);
 
     block += 100;
-    await gatekeeper.addBlock(REGISTRY, { height: block, hash: `block-${block}`, time: Date.parse(blockTime(block)) / 1000 });
+    await gatekeeper.addBlock(registry, { height: block, hash: `block-${block}`, time: Date.parse(blockTime(block)) / 1000 });
     await gatekeeper.importBatch(operations.map((operation, position) => ({
-        registry: REGISTRY,
+        registry,
         time: blockTime(block),
         ordinal: [block, 0, position],
         registration: { height: block, index: 0, txid: `tx-${block}`, batch: `did:cid:batch-${block}`, opidx: position },
         operation,
     })) as never);
     await gatekeeper.processEvents();
-    await gatekeeper.clearQueue(REGISTRY, operations);
+    await gatekeeper.clearQueue(registry, operations);
     await sync.poll();
 }
 
@@ -392,6 +392,171 @@ describe('changing an object', () => {
     });
 });
 
+describe('continuing a publication', () => {
+    const versionOf = async (did: string) => (await alice.resolveDID(did)).didDocumentMetadata!.versionId!;
+
+    it('continues under a grant, for the author, with the fields changed, and the publication goes on in it', async () => {
+        const grant = await grantFor(agent);
+        const post = await alice.memeplexPublish({ kind: 'post', title: 'A title', text: 'First.' }, { registry: REGISTRY });
+        await anchor();
+        const version = await versionOf(post);
+
+        expect(await agent.memeplexStatus(post)).toMatchObject({ state: 'published', did: post, memeplex: { text: 'First.' } });
+
+        const continued = await agent.memeplexContinue(post, { grant, changes: { title: null, text: 'Continued by the agent.' } });
+        const resolved = await alice.resolveDID(continued);
+
+        expect(resolved.didDocument?.controller).toBe(agentDid);
+        expect(resolved.didDocumentRegistration?.registry).toBe(REGISTRY);
+        expect(await memeplexOf(continued)).toStrictEqual({
+            kind: 'post', text: 'Continued by the agent.', continues: post, continuesVersion: version, v: 1, author: aliceDid, grant,
+        });
+
+        await anchor();
+        const chained = { state: 'published', did: post, chain: [post, continued], head: continued, memeplex: { text: 'Continued by the agent.', grant } };
+        expect(await agent.memeplexStatus(post)).toMatchObject(chained);
+        expect(await agent.memeplexStatus(continued)).toMatchObject(chained);
+
+        // The agent holds the continuation, and edits it as it edits anything it holds.
+        expect(await agent.memeplexEdit(continued, { kind: 'post', text: 'Edited by the agent.' })).toBe(true);
+        await anchor();
+        expect(await agent.memeplexStatus(post)).toMatchObject({ head: continued, memeplex: { text: 'Edited by the agent.', continues: post } });
+    });
+
+    it('continues under the author\'s own key, with a body stored on the node', async () => {
+        const grant = await grantFor(agent);
+        await anchor();
+        const post = await agent.memeplexPublish({ kind: 'post', title: 'An article' }, { grant, body: 'Its body.' });
+        await anchor();
+        const version = await versionOf(post);
+
+        const { grant: held, ...unheld } = await memeplexOf(post);
+        const mine = await alice.memeplexContinue(post);
+
+        expect(held).toBe(grant);
+        expect(await memeplexOf(mine)).toStrictEqual({ ...unheld, continues: post, continuesVersion: version });
+        expect((await alice.resolveDID(mine)).didDocument?.controller).toBe(aliceDid);
+
+        await anchor();
+        expect(await agent.memeplexStatus(post)).toMatchObject({ state: 'published', chain: [post, mine], head: mine });
+
+        // The head is continued with a new body.
+        const again = await alice.memeplexContinue(mine, { body: 'Its body, again.' });
+        const stated = await memeplexOf(again);
+
+        expect(stated).toMatchObject({ title: 'An article', continues: mine, continuesVersion: await versionOf(mine), content: { type: 'text/markdown', bytes: 16 } });
+        expect(await gatekeeper.getText(stated.content.cid)).toBe('Its body, again.');
+        await anchor();
+        expect(await agent.memeplexStatus(mine)).toMatchObject({ did: post, chain: [post, mine, again], head: again });
+    });
+
+    it('continues an earlier version, and a withdrawn object from the version before its deletion', async () => {
+        const post = await alice.memeplexPublish({ kind: 'post', text: 'First.' }, { registry: REGISTRY });
+        await anchor();
+        const first = await versionOf(post);
+        expect(await alice.memeplexEdit(post, { kind: 'post', text: 'Second.' })).toBe(true);
+        await anchor();
+        const second = await versionOf(post);
+
+        const earlier = await alice.memeplexContinue(post, { versionId: first });
+        expect(await memeplexOf(earlier)).toMatchObject({ text: 'First.', continues: post, continuesVersion: first });
+        await anchor();
+        expect(await agent.memeplexStatus(post)).toMatchObject({ chain: [post, earlier], head: earlier, memeplex: { text: 'First.' } });
+
+        // The original is not the head any longer. Continuing it is not
+        // refused, and the continuation does not count, which status says.
+        const latest = await alice.memeplexContinue(post);
+        expect(await memeplexOf(latest)).toMatchObject({ text: 'Second.', continues: post, continuesVersion: second });
+        await anchor();
+        expect(await agent.memeplexStatus(latest)).toStrictEqual({ state: 'none', did: latest, continuation: 'not-successor' });
+        expect(await agent.memeplexStatus(post)).toMatchObject({ chain: [post, earlier], head: earlier });
+
+        const withdrawn = await alice.memeplexPublish({ kind: 'post', text: 'Withdrawn.' }, { registry: REGISTRY });
+        await anchor();
+        const before = await versionOf(withdrawn);
+        expect(await alice.memeplexWithdraw(withdrawn)).toBe(true);
+        await anchor();
+
+        const back = await alice.memeplexContinue(withdrawn, { changes: { text: 'Back.' } });
+        expect(await memeplexOf(back)).toMatchObject({ text: 'Back.', continues: withdrawn, continuesVersion: before });
+        await anchor();
+        expect(await agent.memeplexStatus(withdrawn)).toMatchObject({ state: 'published', chain: [withdrawn, back], memeplex: { text: 'Back.' } });
+    });
+});
+
+describe('continuing a publication, refused', () => {
+    it('refuses a version that cannot be continued, a change to what is fixed, and an object that is not the identity\'s', async () => {
+        const addText = jest.spyOn(gatekeeper, 'addText');
+        const post = await alice.memeplexPublish({ kind: 'post', text: 'Hers.' }, { registry: REGISTRY });
+        const reply = await alice.memeplexPublish({ kind: 'reply', target: post, text: 'Her reply.' }, { registry: REGISTRY });
+        const offChain = await alice.createAsset({ memeplex: { v: 1, kind: 'post', author: aliceDid, text: 'Off chain.' } }, { registry: 'hyperswarm' });
+        const gone = await alice.memeplexPublish({ kind: 'post', text: 'Gone.' }, { registry: REGISTRY });
+        await anchor();
+        expect(await alice.memeplexWithdraw(gone)).toBe(true);
+        await anchor();
+        const deletion = (await alice.resolveDID(gone)).didDocumentMetadata!.versionId!;
+        const nothing = 'bagaaieranothing';
+
+        await expect(alice.memeplexContinue(gone, { versionId: deletion })).rejects.toThrow(`${deletion} is the deletion of ${gone}`);
+        await expect(alice.memeplexContinue(post, { versionId: nothing })).rejects.toThrow(`${nothing} is not a version of ${post}`);
+        await expect(alice.memeplexContinue(aliceDid)).rejects.toThrow(`${aliceDid} is not a valid Memeplex object at`);
+        await expect(alice.memeplexContinue(post, { changes: { kind: 'reply', target: post } })).rejects.toThrow('a continuation cannot change a publication\'s kind');
+        await expect(alice.memeplexContinue(post, { changes: { author: agentDid } })).rejects.toThrow('a continuation cannot change a publication\'s author');
+        await expect(alice.memeplexContinue(reply, { changes: { target: reply } })).rejects.toThrow('a continuation cannot change a publication\'s target');
+        await expect(alice.memeplexContinue(post, { changes: { text: null } })).rejects.toThrow('not a valid post: schema');
+        await expect(alice.memeplexContinue(post, { body: 'And a body.' })).rejects.toThrow('not a valid post: schema');
+        await expect(alice.memeplexContinue(offChain)).rejects.toThrow('hyperswarm is not a registry an object may be published on');
+        await expect(agent.memeplexContinue(post)).rejects.toThrow(`${post} is not a publication of this identity's`);
+        await expect(alice.memeplexContinue(post, { versionId: 7 as never })).rejects.toThrow('options.versionId: a version ID is needed');
+        await expect(alice.memeplexContinue(post, { changes: 'Text.' as never })).rejects.toThrow('options.changes: an object of fields is needed');
+        await expect(alice.memeplexContinue('')).rejects.toThrow('did: a DID or an alias is needed');
+
+        expect(addText).not.toHaveBeenCalled();
+        expect(await agent.listAssets()).toHaveLength(0);
+    });
+
+    it('refuses a grant that is not to the identity, not from the author, revoked, not anchored, on another registry or too narrow', async () => {
+        const grant = await grantFor(agent);
+        const scoped = await grantFor(agent, { actions: ['memeplex:reply'] });
+        const revoked = await grantFor(agent);
+        const { keymaster: reader } = await keymasterFor('reader');
+        const theirs = await grantFor(reader);
+        const { keymaster: mallory } = await keymasterFor('mallory');
+        const { link } = await agent.memeplexRequestGrant('Agent');
+        const forged = await mallory.createGrant(link);
+        await anchor();
+        expect(await alice.revokeGrant(revoked)).toBe(true);
+        const post = await alice.memeplexPublish({ kind: 'post', text: 'Hers.' }, { registry: REGISTRY });
+        await anchor();
+        const waiting = await alice.createGrant(link);
+
+        // A grant on another permitted registry.
+        gatekeeper.supportedRegistries.push('ZEC:mainnet');
+        const elsewhere = await alice.createGrant((await agent.memeplexRequestGrant('Agent', { registries: ['ZEC:mainnet'] })).link);
+        await anchor('ZEC:mainnet');
+
+        await expect(agent.memeplexContinue(post, { grant: theirs })).rejects.toThrow(`grant: ${theirs} is a grant to`);
+        await expect(agent.memeplexContinue(post, { grant: forged })).rejects.toThrow(`${forged} is not a grant from the publication's author`);
+        await expect(agent.memeplexContinue(post, { grant: revoked })).rejects.toThrow(`grant: ${revoked} is revoked`);
+        await expect(agent.memeplexContinue(post, { grant: waiting })).rejects.toThrow(`grant: ${waiting} is not anchored on ${REGISTRY} yet`);
+        await expect(agent.memeplexContinue(post, { grant: elsewhere })).rejects.toThrow(`${elsewhere} is not on the publication's registry`);
+        await expect(agent.memeplexContinue(post, { grant: scoped })).rejects.toThrow('the grant does not allow a post');
+        await expect(agent.memeplexContinue(post, { grant: aliceDid })).rejects.toThrow(`grant: ${aliceDid} is not a Memeplex grant`);
+
+        expect(await agent.memeplexContinue(post, { grant })).toMatch(/^did:cid:/);
+    });
+
+    it('refuses an object on a registry the node does not support, and stores no body for it', async () => {
+        const post = await alice.memeplexPublish({ kind: 'post', title: 'An article' }, { registry: REGISTRY, body: 'Its body.' });
+        await anchor();
+        const addText = jest.spyOn(gatekeeper, 'addText');
+        jest.spyOn(gatekeeper, 'listRegistries').mockResolvedValue(['local', 'hyperswarm']);
+
+        await expect(alice.memeplexContinue(post, { body: 'A new body.' })).rejects.toThrow(`this node does not support ${REGISTRY}`);
+        expect(addText).not.toHaveBeenCalled();
+    });
+});
+
 describe('status', () => {
     it('is null for what the indexer has no attributed publication of, and says why a later version is not attributed yet', async () => {
         const post = await agent.memeplexPublish({ kind: 'post', text: 'Waiting.' }, { registry: REGISTRY });
@@ -460,6 +625,9 @@ describe('the Keymaster service and its client', () => {
         expect(await remote.memeplexHandOver(post)).toBe(true);
         await anchor();
         expect((await alice.resolveDID(post)).didDocument?.controller).toBe(aliceDid);
+
+        const continued = await remote.memeplexContinue(post, { grant, changes: { title: 'Remote, continued' } });
+        expect(await memeplexOf(continued)).toMatchObject({ title: 'Remote, continued', continues: post, grant });
 
         const own = await remote.memeplexPublish({ kind: 'post', text: 'Own.' }, { registry: REGISTRY });
         expect(await remote.memeplexWithdraw(own)).toBe(true);

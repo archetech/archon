@@ -22,7 +22,9 @@ import { validateObject } from './validate.js';
 // ("Continuing a publication" in docs/plans/memeplex-1436.md). Edits,
 // withdrawals and handovers act on the object they are given and read only its
 // versions; what a chain shows is changed through its last object, its head,
-// which `head` finds. `continue` and `continueOwn` continue the head.
+// which `head` finds. `continue` and `continueOwn` continue the head;
+// `continueAt` continues the object and version it is given, reading only that
+// object's versions.
 //
 // Nothing here reaches a network itself. The Keymaster and Gatekeeper are handed
 // in, so the same code serves a client that holds them in-process and one that
@@ -583,7 +585,7 @@ export class MemeplexClient {
     // keeps the publication's author, kind and target. Nothing is stored or
     // pinned: content the publication refers to is the caller's to keep.
     async continue(did: string, grant: UsableGrant, changes: Partial<ObjectFields> = {}): Promise<string> {
-        const continued = await this.continuing(did, changes);
+        const continued = await this.continuedVersion(did);
         const [versions = []] = await this.gatekeeper.resolveVersions([grant.did]);
         const read = readGrant(versions);
         const [live] = liveGrants([{ did: grant.did, grant: read }]);
@@ -591,46 +593,24 @@ export class MemeplexClient {
         if (!live || read.status !== 'valid') {
             throw new MemeplexClientError('invalid', `${grant.did} is not a grant in force`);
         }
-        if (read.client !== await this.did()) {
-            throw new MemeplexClientError('invalid', `${grant.did} is not a grant to this client`);
-        }
-        if (read.user !== continued.author) {
-            throw new MemeplexClientError('invalid', `${grant.did} is not a grant from the publication's author`);
-        }
-        if (read.registry !== continued.registry) {
-            throw new MemeplexClientError('invalid', `${grant.did} is not on the publication's registry`);
-        }
-        if (!allows(live, continued.kind)) {
-            throw new MemeplexClientError('invalid', `the grant does not allow a ${continued.kind}`);
-        }
 
-        const memeplex = this.stated({ ...live, did: grant.did }, continued.fields);
-
-        return this.keymaster.createAsset({ memeplex }, { registry: read.registry, controller: this.identity });
+        return this.continueAt(continued.did, { version: continued.version, grant: { ...live, did: grant.did, client: read.client } }, changes);
     }
 
     // Continues the publication `did` is part of under the client's own key,
     // as `continue` does under a grant. The client's identity must be the
     // publication's author.
     async continueOwn(did: string, changes: Partial<ObjectFields> = {}): Promise<string> {
-        const continued = await this.continuing(did, changes);
-        const author = await this.did();
+        const continued = await this.continuedVersion(did);
 
-        if (continued.author !== author) {
-            throw new MemeplexClientError('invalid', `${did} is not a publication of this identity's`);
-        }
-
-        const memeplex = this.ownStated(author, continued.fields);
-
-        return this.keymaster.createAsset({ memeplex }, { registry: continued.registry, controller: this.identity });
+        return this.continueAt(continued.did, { version: continued.version }, changes);
     }
 
-    // What a continuation of the publication `did` is part of holds, before
-    // the author and grant are stated: the version continued with `changes`
-    // applied, and what it continues.
-    private async continuing(did: string, changes: Partial<ObjectFields>): Promise<{
-        author: string; kind: string; registry: string; fields: ObjectFields;
-    }> {
+    // The head of the publication `did` is part of, and its last version that
+    // is attributed and is not its deletion: what `continue` and
+    // `continueOwn` continue. A withdrawn publication is continued from what
+    // it last said.
+    private async continuedVersion(did: string): Promise<{ did: string; version: string }> {
         const { found, objects } = await this.chainOf(did);
         const publication = found.get(did);
 
@@ -642,15 +622,74 @@ export class MemeplexClient {
         const own = head.publication.versions;
         let at = head.publication.current!;
 
-        // The head's last attributed version that is not its deletion: a
-        // withdrawn publication is continued from what it last said.
         while (at > 0 && (own[at].outcome !== 'attributed' || own[at].type === 'delete')) {
             at -= 1;
         }
 
-        const shown = memeplexOf(head.versions[at]) as Record<string, unknown>;
-        const { v, grant, continues, continuesVersion, ...rest } = shown;
-        void v; void grant; void continues; void continuesVersion;
+        return { did: head.publication.did!, version: own[at].opid! };
+    }
+
+    // Creates an object that continues the object `did` at its version
+    // `version` (by default its latest version that is not a deletion), under
+    // `grant` or, with none, under the client's own key, and returns its DID.
+    // It is `continue` and `continueOwn` without finding the head: it reads
+    // only the versions of `did`, and whether the verifier attributes them, or
+    // whether `did` is the head of its publication, is not consulted. A
+    // continuation of an object that is not the head, or of a version that is
+    // not attributed, is created and does not count. A caller that reads a
+    // grant some other way, without the attribution rules, continues through
+    // this, as it hands over through `handOverTo`.
+    async continueAt(
+        did: string,
+        options: { version?: string; grant?: UsableGrant & { client: string } } = {},
+        changes: Partial<ObjectFields> = {},
+    ): Promise<string> {
+        const { memeplex, registry } = await this.checkContinuation(did, options, changes);
+
+        return this.keymaster.createAsset({ memeplex }, { registry, controller: this.identity });
+    }
+
+    // What `continueAt` would create, and on which registry, refusing what it
+    // refuses and writing nothing. The version continued must be a valid
+    // object and not a deletion. The new object holds that version's fields
+    // with `changes` applied (a field given as undefined is removed), keeps
+    // its author, kind and target, and is on the object's registry, which must
+    // be a permitted one. A grant must be to this client, from the object's
+    // author, on the object's registry, and allow its kind; with no grant the
+    // client's identity must be the author. Whether the grant is in force is
+    // the caller's to check, as for `handOverTo`.
+    async checkContinuation(
+        did: string,
+        options: { version?: string; grant?: UsableGrant & { client: string } } = {},
+        changes: Partial<ObjectFields> = {},
+    ): Promise<{ memeplex: Record<string, unknown>; registry: string }> {
+        const versions = await this.versions(did);
+        const { version, grant } = options;
+        let at = versions.length - 1;
+
+        while (at >= 0 && (version === undefined
+            ? versions[at].didDocumentMetadata?.deactivated
+            : versions[at].didDocumentMetadata?.versionId !== version)) {
+            at -= 1;
+        }
+
+        if (version !== undefined && at < 0) {
+            throw new MemeplexClientError('invalid', `${version} is not a version of ${did}`);
+        }
+        if (at < 0 || versions[at].didDocumentMetadata?.deactivated) {
+            throw new MemeplexClientError('invalid', version === undefined ? `${did} is not a published object` : `${version} is the deletion of ${did}`);
+        }
+
+        const shown = memeplexOf(versions[at]);
+        const validity = validateObject(shown);
+        const versionId = versions[at].didDocumentMetadata?.versionId;
+
+        if (validity !== 'valid' || !isRecord(shown) || typeof versionId !== 'string') {
+            throw new MemeplexClientError('invalid', `${did} is not a valid Memeplex object at ${versionId ?? 'that version'}: ${validity}`);
+        }
+
+        const { v, grant: held, continues, continuesVersion, ...rest } = shown;
+        void v; void held; void continues; void continuesVersion;
         const fields = Object.fromEntries(Object.entries({ ...rest, ...changes }).filter(([, value]) => value !== undefined)) as ObjectFields;
 
         for (const field of ['author', 'kind', 'target']) {
@@ -659,12 +698,36 @@ export class MemeplexClient {
             }
         }
 
-        return {
-            author: shown.author as string,
-            kind: shown.kind as string,
-            registry: head.versions[0].didDocumentRegistration!.registry!,
-            fields: { ...fields, continues: head.publication.did, continuesVersion: own[at].opid },
-        };
+        const registry = versions[0].didDocumentRegistration?.registry;
+
+        if (!PERMITTED_REGISTRIES.some(permitted => permitted === registry)) {
+            throw new MemeplexClientError('invalid', `${registry} is not a registry an object may be published on`);
+        }
+
+        const me = await this.did();
+        const stated = { ...fields, continues: did, continuesVersion: versionId };
+
+        if (grant === undefined) {
+            if (shown.author !== me) {
+                throw new MemeplexClientError('invalid', `${did} is not a publication of this identity's`);
+            }
+
+            return { memeplex: this.ownStated(me, stated), registry: registry! };
+        }
+        if (grant.client !== me) {
+            throw new MemeplexClientError('invalid', `${grant.did} is not a grant to this client`);
+        }
+        if (grant.user !== shown.author) {
+            throw new MemeplexClientError('invalid', `${grant.did} is not a grant from the publication's author`);
+        }
+        if (grant.registry !== registry) {
+            throw new MemeplexClientError('invalid', `${grant.did} is not on the publication's registry`);
+        }
+        if (!allows(grant, shown.kind as string)) {
+            throw new MemeplexClientError('invalid', `the grant does not allow a ${shown.kind}`);
+        }
+
+        return { memeplex: this.stated(grant, stated), registry: registry! };
     }
 
     private stated(grant: UsableGrant, object: ObjectFields): Record<string, unknown> {

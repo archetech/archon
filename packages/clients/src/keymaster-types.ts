@@ -766,15 +766,39 @@ export interface MemeplexEditOptions {
     body?: string;
 }
 
+export interface MemeplexContinueOptions {
+    // The DID or alias of a grant to the current identity, from the object's
+    // author: the continuation is published for the author under it. Without
+    // one, the continuation is published under the current identity's own
+    // key, and the current identity must be the object's author.
+    grant?: string;
+    // The `versionId` of the version continued. Defaults to the object's
+    // latest version that is not a deletion.
+    versionId?: string;
+    // Fields that differ from the version continued. A field given as null
+    // is removed. `author`, `kind` and `target` cannot change.
+    changes?: Record<string, unknown>;
+    // As for publishing: replaces `content`.
+    body?: string;
+}
+
 // What a Memeplex indexer reports for an object (`GET /publications/:did`):
 // its state, each version with whether it is attributed and why not, the
-// index of the current version and the object as published.
+// index of the current version and the object as published. For an object
+// that is part of a chain, `did` is the publication's first object, `chain`
+// its objects in order and `head` the last of them, which a continuation
+// continues. For an object that continues another and is not part of its
+// publication, the state is `none` and `continuation` says why, with no
+// versions.
 export interface MemeplexPublication {
     state: string;
     did?: string;
-    versions: Record<string, unknown>[];
+    versions?: Record<string, unknown>[];
     current?: number;
     memeplex?: Record<string, unknown>;
+    chain?: string[];
+    head?: string;
+    continuation?: string;
     [other: string]: unknown;
 }
 
@@ -939,6 +963,7 @@ export interface KeymasterInterface {
     memeplexEdit(did: string, object: MemeplexObjectFields, options?: MemeplexEditOptions): Promise<boolean>;
     memeplexWithdraw(did: string): Promise<boolean>;
     memeplexHandOver(did: string, grant?: string): Promise<boolean>;
+    memeplexContinue(did: string, options?: MemeplexContinueOptions): Promise<string>;
     memeplexStatus(did: string): Promise<MemeplexPublication | null>;
 
     // Encryption

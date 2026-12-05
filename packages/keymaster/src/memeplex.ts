@@ -1,6 +1,7 @@
 import { ArchonError, InvalidParameterError, KeymasterError, MemeplexUnavailableError } from '@didcid/common/errors';
 import type { DrawbridgeInterface, GatekeeperInterface } from '@didcid/clients/gatekeeper-types';
 import type {
+    MemeplexContinueOptions,
     MemeplexEditOptions,
     MemeplexGrantRequest,
     MemeplexGrantRequestOptions,
@@ -23,7 +24,9 @@ import type Keymaster from './keymaster.js';
 // here; `status` asks the node's indexer.
 //
 // The Python Keymaster has to do the same with no verifier, so nothing here
-// may depend on the attribution rules (`attribute`, `readGrant`).
+// may depend on the attribution rules (`attribute`, `readGrant`, `chains`, and
+// the client library's `head`, `continue` and `continueOwn`, which find a
+// publication's head by them).
 
 // The kinds that have a body, and what stands for the reference to a body
 // while the object is checked, before the body is stored.
@@ -365,8 +368,67 @@ export class Memeplex {
         return handed !== false;
     }
 
+    // Creates an object that continues the object `id` at one of its
+    // versions, by default its latest that is not a deletion, so that the
+    // author can go on changing a publication that another client holds.
+    // Under a grant to the current identity, the continuation is published
+    // for the grant's user; with none, under the current identity's own key,
+    // as the author. It is created on the object's registry, and returns its
+    // DID.
+    //
+    // It continues the object it is given. Whether that object is the head of
+    // its publication, and whether the version is attributed, are the
+    // verifier's to say and are not checked: a continuation of anything else
+    // is created and does not count. A caller continues the head, which
+    // `status` reports.
+    async continue(id: string, options: MemeplexContinueOptions = {}): Promise<string> {
+        const did = await this.lookup(id, 'did');
+        const { grant, versionId, changes, body } = options;
+
+        if (versionId !== undefined && versionId !== null && (typeof versionId !== 'string' || versionId === '')) {
+            throw new InvalidParameterError('options.versionId: a version ID is needed');
+        }
+        if (changes !== undefined && changes !== null && !isRecord(changes)) {
+            throw new InvalidParameterError('options.changes: an object of fields is needed');
+        }
+
+        // A field given as null is removed, which JSON cannot say otherwise.
+        const changed = Object.fromEntries(Object.entries(changes ?? {}).map(([key, value]) => [key, value === null ? undefined : value]));
+        const { client, me } = await this.client();
+
+        if ((await this.keymaster.resolveDID(me, { confirm: true })).didDocumentRegistration?.registry === 'local') {
+            throw new InvalidParameterError('the current identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing');
+        }
+
+        const read = grant === undefined || grant === null ? undefined : this.live(await this.grantToMe(grant, me));
+        const at = { ...(versionId ? { version: versionId } : {}), ...(read ? { grant: read } : {}) };
+        // The version as it is, under the grant or key, before any change:
+        // the registry is the object's, and a body is stored only for a
+        // continuation that would be created.
+        const unchanged = await this.run(() => client.checkContinuation(did, at));
+
+        if (!unchanged) {
+            throw new KeymasterError('the node did not accept the object');
+        }
+
+        await this.supported(unchanged.registry);
+
+        const stated = await this.withBody({ kind: unchanged.memeplex.kind as string, ...changed }, body,
+            fields => client.checkContinuation(did, at, fields));
+        const continued = await this.run(() => client.continueAt(did, at, stated));
+
+        if (!continued) {
+            throw new KeymasterError('the node did not accept the object');
+        }
+
+        return continued;
+    }
+
     // What the node's Memeplex indexer reports for an object, read through
     // Drawbridge, or null when the indexer has no attributed publication of it.
+    // For an object that continues another and is not part of its
+    // publication, it is `{ state: 'none', did, continuation }`, with the
+    // indexer's reason.
     async status(id: string): Promise<MemeplexPublication | null> {
         const drawbridge = this.internals.gatekeeper as DrawbridgeInterface;
 
@@ -386,7 +448,9 @@ export class Memeplex {
             return body as MemeplexPublication;
         }
         if (status === 404 && reason === 'no-publication') {
-            return null;
+            const continuation = isRecord(body) && typeof body.continuation === 'string' ? body.continuation : undefined;
+
+            return continuation === undefined ? null : { state: 'none', did, continuation };
         }
         if (status === 501) {
             throw new MemeplexUnavailableError('this node runs no Memeplex indexer');

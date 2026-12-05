@@ -134,6 +134,35 @@ def test_hand_over_passes_the_grant_named(monkeypatch, tmp_path, capsys, grant, 
     assert stub.calls == [("memeplex_hand_over", (OBJECT, passed))]
 
 
+def test_continue_passes_the_changes_the_grant_the_version_and_the_body_and_prints_the_did(monkeypatch, tmp_path, capsys):
+    stub = _keymaster(memeplex_continue="did:cid:continued")
+
+    argv = ["memeplex-continue", OBJECT, "post.json", "--grant", "did:cid:grant", "--version-id", "bagaaieraversion", "--body", "body.md"]
+    assert _run(monkeypatch, tmp_path, argv, stub) == 0
+    assert capsys.readouterr().out == "did:cid:continued\n"
+    assert stub.calls == [("memeplex_continue", (OBJECT, {
+        "grant": "did:cid:grant", "versionId": "bagaaieraversion", "changes": {"kind": "post", "title": "An article"}, "body": BODY,
+    }))]
+
+
+def test_continue_passes_no_options_when_none_are_given(monkeypatch, tmp_path, capsys):
+    stub = _keymaster(memeplex_continue="did:cid:continued")
+
+    assert _run(monkeypatch, tmp_path, ["memeplex-continue", OBJECT], stub) == 0
+    assert capsys.readouterr().out == "did:cid:continued\n"
+    assert stub.calls == [("memeplex_continue", (OBJECT, {}))]
+
+
+def test_status_says_why_a_continuation_does_not_count(monkeypatch, tmp_path, capsys):
+    unchained = {"state": "none", "did": OBJECT, "continuation": "not-successor"}
+    stub = _keymaster(memeplex_status=unchained)
+
+    assert _run(monkeypatch, tmp_path, ["memeplex-status", OBJECT], stub) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == unchained
+    assert captured.err == f"{OBJECT} continues another object and is not part of its publication: not-successor\n"
+
+
 def test_status_prints_what_the_indexer_reports(monkeypatch, tmp_path, capsys):
     stub = _keymaster(memeplex_status=PUBLICATION)
 

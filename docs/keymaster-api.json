@@ -4930,10 +4930,80 @@
         }
       }
     },
+    "/memeplex/objects/{id}/continue": {
+      "post": {
+        "summary": "Continue a Memeplex publication from a client that does not hold it.",
+        "description": "Creates an object that continues the object at one of its versions, by default its latest that is not a deletion, with that version's fields, `continues` and `continuesVersion`, and the changes given. With a grant, it is published for the grant's user under the grant; without one, under the current identity's own key, as the author. It is created on the object's registry. Refuses a version that is a deletion or not a valid object, a change to the object's `author`, `kind` or `target`, an object whose author is not the current identity (without a grant) or not the grant's user, and a grant that is not to the current identity, is revoked, is not anchored, is on another registry or does not allow the kind. It continues the object it is given and does not check that it is the head of its publication; a continuation of another object does not count. The status of any object of a publication reports its `head`.\n",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The DID or alias of the object to continue."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "options": {
+                    "type": "object",
+                    "properties": {
+                      "grant": {
+                        "type": "string",
+                        "description": "The DID or alias of a grant to the current identity from the object's author."
+                      },
+                      "versionId": {
+                        "type": "string",
+                        "description": "The version to continue. Defaults to the latest that is not a deletion."
+                      },
+                      "changes": {
+                        "type": "object",
+                        "description": "Fields that differ from the version continued; a field given as null is removed."
+                      },
+                      "body": {
+                        "type": "string",
+                        "description": "The text of a post or a paper, in Markdown, stored on the node as its `content`."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DID of the continuation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "did": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The object, the version, the changes or the grant is refused."
+          }
+        }
+      }
+    },
     "/memeplex/objects/{id}/status": {
       "get": {
         "summary": "What the node's Memeplex indexer reports for an object.",
-        "description": "Asks the indexer, through the node's Drawbridge, whether the object is pending, published or withdrawn, and why a version of it is not attributed. `publication` is null when the indexer has no attributed publication of the object.\n",
+        "description": "Asks the indexer, through the node's Drawbridge, whether the object is pending, published or withdrawn, and why a version of it is not attributed. For an object that is part of a chain, `did` is the publication's first object, `chain` its objects and `head` the last of them, the one to continue. `publication` is null when the indexer has no attributed publication of the object. For an object that continues another and is not part of its publication, it is `{ state: \"none\", did, continuation }`, with the indexer's reason.\n",
         "parameters": [
           {
             "in": "path",

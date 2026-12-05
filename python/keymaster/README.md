@@ -58,6 +58,7 @@ TypeScript CLI ([packages/keymaster/README.md](../../packages/keymaster/README.m
 | `memeplex-edit <id> <file> [--body <file>]` | Replace a Memeplex object the current ID holds |
 | `memeplex-withdraw <id>` | Withdraw a Memeplex object the current ID holds |
 | `memeplex-hand-over <id> [grant]` | Hand an object to its author, or to the client of a grant from its author |
+| `memeplex-continue <id> [file] [--grant <id>] [--version-id <versionId>] [--body <file>]` | Continue a publication the current ID does not hold, with a new object |
 | `memeplex-status <id>` | Show what the node's Memeplex indexer reports for an object |
 
 The library validates objects against the Memeplex schemas, which the package

@@ -638,6 +638,11 @@ async def memeplex_hand_over(identifier: str, body: MemeplexBody) -> dict[str, b
     return {"ok": await service.memeplex_hand_over(identifier, body.get("grant"))}
 
 
+@protected_api.post("/memeplex/objects/{identifier:path}/continue")
+async def memeplex_continue(identifier: str, body: MemeplexBody) -> dict[str, str]:
+    return {"did": await service.memeplex_continue(identifier, body.get("options"))}
+
+
 @protected_api.get("/memeplex/objects/{identifier:path}/status")
 async def memeplex_status(identifier: str) -> dict[str, Any]:
     return {"publication": await service.memeplex_status(identifier)}
