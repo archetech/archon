@@ -5874,7 +5874,8 @@ function FoundAuthors({ api, query }: { api: Api; query: string }) {
 
 // The search page, which lists the publications and the authors a search
 // finds, or with nothing searched for, what was published recently; and the
-// page of the publications whose authors gave them one tag. Each is read as
+// page of the publications whose authors gave them one tag, or to which the
+// labellers read with applied it as a label. Each is read as
 // the timeline is: through the user's feed, or for a visitor through the
 // site's feed or with the site's labellers.
 function FindPage({ api, me, route, onOpen }: { api: Api; me: Me; route: FindRoute; onOpen: (publication: Publication) => void }) {

@@ -6,13 +6,16 @@ import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
 import { MemeplexIndex } from '@didcid/memeplex';
+import type { Publication } from '@didcid/memeplex';
 import { IndexerClient } from '@didcid/memeplex/client';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
+import { Bodies } from '../../services/memeplex-indexer/src/bodies.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
 
 // The indexer's views that find publications and authors over HTTP:
 // `/search`, `/tagged`, `/recent` and `/authors`. Users and a client publish
-// through Keymasters to an in-memory Gatekeeper, as in indexer.test.ts.
+// through Keymasters to an in-memory Gatekeeper, as in indexer.test.ts. The
+// bodies of articles and papers are read from the Gatekeeper's IPFS.
 
 const REGISTRY = 'BTC:mainnet';
 const blockTime = (block: number) => new Date(Date.UTC(2026, 10, 2, 0, block)).toISOString();
@@ -21,6 +24,9 @@ let gatekeeper: Gatekeeper;
 let client: Keymaster;
 let index: MemeplexIndex;
 let sync: Sync;
+let bodies: Bodies;
+// How many times the body under each CID was read.
+const reads = new Map<string, number>();
 let app: ReturnType<typeof createIndexerApp>;
 const users: Record<string, { keymaster: Keymaster; did: string; grant: string }> = {};
 
@@ -38,6 +44,7 @@ async function anchor(block: number) {
     await gatekeeper.processEvents();
     await gatekeeper.clearQueue(REGISTRY, operations);
     await sync.poll();
+    await bodies.idle();
 }
 
 const publish = (name: string, object: Record<string, unknown>) =>
@@ -51,6 +58,7 @@ const anchoredAt = (did: string) => {
 };
 
 const dids = (body: { publications: { did?: string }[] }) => body.publications.map(each => each.did);
+const didsOf = (list: Publication[]) => list.map(each => each.did);
 
 // The same read as a GET with the lists in the query and as a POST with them
 // in a JSON body, which answer alike.
@@ -72,8 +80,18 @@ beforeAll(async () => {
         console: { log: () => undefined, error: () => undefined, time: () => undefined, timeEnd: () => undefined } as never,
     });
     index = new MemeplexIndex();
+    bodies = new Bodies({
+        index,
+        source: {
+            getText: (cid, limit) => {
+                reads.set(cid, (reads.get(cid) ?? 0) + 1);
+                return gatekeeper.getText(cid, limit);
+            },
+        },
+    });
     sync = new Sync({
         index,
+        bodies,
         gatekeeper: {
             getDIDs: () => gatekeeper.getDIDs() as Promise<string[]>,
             listChanges: options => gatekeeper.listChanges(options),
@@ -107,7 +125,7 @@ beforeAll(async () => {
         await anchor(block += 10);
     };
 
-    const body = { cid: await gatekeeper.addText('# Body'), type: 'text/markdown', bytes: 6 };
+    const body = { cid: await gatekeeper.addText('# Body\n\nA treatise on okapis.'), type: 'text/markdown', bytes: 29 };
 
     await next('article', 'alice', { kind: 'post', title: 'Anchoring identities', content: body, tags: ['archon'] });
     await next('note', 'bob', { kind: 'post', text: 'A note on anchoring.', tags: ['archon', 'notes'] });
@@ -132,8 +150,9 @@ describe('search', () => {
         expect(dids((await both('/search', { q: 'stripes' }, { q: 'stripes' })).body)).toStrictEqual([dated.paper]);
         expect((await both('/search', { q: 'anchor' }, { q: 'anchor' })).body.total).toBe(4);
         expect((await both('/search', { q: 'choring' }, { q: 'choring' })).body.total).toBe(0);
-        // The body of an article is not read.
-        expect((await both('/search', { q: 'body' }, { q: 'body' })).body.total).toBe(0);
+        // The body of an article and of a paper.
+        expect(dids((await both('/search', { q: 'okapis' }, { q: 'okapis' })).body)).toStrictEqual([dated.paper, dated.article]);
+        expect(dids((await both('/search', { q: 'okapi zebras' }, { q: 'okapi zebras' })).body)).toStrictEqual([dated.paper]);
     }, 60_000);
 
     it('pages, and limits the kinds and the posts with a title', async () => {
@@ -313,4 +332,143 @@ describe('the indexer client', () => {
             await new Promise(resolve => server.close(resolve));
         }
     }, 60_000);
+});
+
+describe('the bodies of articles and papers', () => {
+    const search = async (q: string) => dids((await both('/search', { q }, { q })).body);
+    const markdown = async (text: string) => ({ cid: await gatekeeper.addText(text), type: 'text/markdown', bytes: Buffer.byteLength(text) });
+
+    it('are read once for each CID, and a body over the limit or one the node does not have is not searched', async () => {
+        const large = await markdown(`# Large\n\nGiraffes ${'filler '.repeat(40_000)}`);
+        const missing = { cid: 'bagaaieratwq3pxpn3ijuqqrhxgkhwhpvp4ndhl6hnbqgfdyv4ttgdbkp5hoq', type: 'text/markdown', bytes: 10 };
+        const big = await publish('bob', { kind: 'post', title: 'Big article', content: large });
+        const absent = await publish('carol', { kind: 'paper', title: 'Absent paper', summary: 'Its body is nowhere.', authors: [users.carol.did], content: missing });
+
+        await anchor(block += 10);
+        try {
+            expect(Buffer.byteLength(await gatekeeper.getText(large.cid) as string)).toBeGreaterThan(256 * 1024);
+            expect(await search('giraffes')).toStrictEqual([]);
+            expect(await search('big article')).toStrictEqual([big]);
+            expect(await search('absent paper')).toStrictEqual([absent]);
+            expect(reads.get(large.cid)).toBe(1);
+            expect(reads.get(missing.cid)).toBe(1);
+            // Neither is read again until the publication changes.
+            await sync.poll();
+            await bodies.idle();
+            expect(reads.get(large.cid)).toBe(1);
+            await client.mergeData(big, { memeplex: { v: 1, kind: 'post', author: users.bob.did, grant: users.bob.grant, title: 'Big article, retitled', content: large } });
+            await anchor(block += 10);
+            expect(reads.get(large.cid)).toBe(2);
+            expect(reads.get(missing.cid)).toBe(1);
+        }
+        finally {
+            await client.revokeDID(big);
+            await client.revokeDID(absent);
+            await anchor(block += 10);
+        }
+    }, 120_000);
+
+    it('are read again when an edit changes the body, and not when it keeps it', async () => {
+        const [first, second] = [await markdown('Wombats burrow.'), await markdown('Numbats forage.')];
+        const edited = await publish('alice', { kind: 'post', title: 'Marsupials', content: first });
+        const object = (title: string, content: Record<string, unknown>) => ({ memeplex: { v: 1, kind: 'post', author: users.alice.did, grant: users.alice.grant, title, content } });
+
+        await anchor(block += 10);
+        try {
+            expect(await search('wombats')).toStrictEqual([edited]);
+            await client.mergeData(edited, object('Marsupials, retitled', first));
+            await anchor(block += 10);
+            expect(await search('wombats retitled')).toStrictEqual([edited]);
+            expect(reads.get(first.cid)).toBe(1);
+            await client.mergeData(edited, object('Marsupials, retitled', second));
+            await anchor(block += 10);
+            expect(await search('wombats')).toStrictEqual([]);
+            expect(await search('numbats')).toStrictEqual([edited]);
+            expect([reads.get(first.cid), reads.get(second.cid)]).toStrictEqual([1, 1]);
+            expect(index.bodies.read).toBeGreaterThanOrEqual(2);
+        }
+        finally {
+            await client.revokeDID(edited);
+            await anchor(block += 10);
+        }
+    }, 120_000);
+
+    it('are not waited for: the index is complete and answers before any body is read', async () => {
+        const fresh = new MemeplexIndex();
+        let release: () => void = () => undefined;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const reader = new Bodies({
+            index: fresh,
+            source: { getText: async (cid, limit) => { await held; return gatekeeper.getText(cid, limit); } },
+        });
+        const rebuilding = new Sync({
+            index: fresh,
+            bodies: reader,
+            gatekeeper: {
+                getDIDs: () => gatekeeper.getDIDs() as Promise<string[]>,
+                listChanges: options => gatekeeper.listChanges(options),
+                resolveVersions: async list => JSON.parse(JSON.stringify(await gatekeeper.resolveVersions(list))),
+            },
+        });
+
+        await rebuilding.rebuild();
+        expect(rebuilding.complete).toBe(true);
+        expect(didsOf(fresh.search(['okapis']))).toStrictEqual([]);
+        expect(didsOf(fresh.search(['zebras']))).toStrictEqual([dated.paper]);
+        expect(fresh.bodies.read).toBe(0);
+        release();
+        await reader.idle();
+        expect(didsOf(fresh.search(['okapis']))).toStrictEqual([dated.paper, dated.article]);
+    }, 60_000);
+});
+
+describe('publications labelled with a tag', () => {
+    it('lists those to which a labeller the request names applied it, at the version shown, and answers a POST as a GET', async () => {
+        const tagged = async (tag: string, labellers: string[] = [], hides: string[] = []) => {
+            const query: Record<string, string> = { tag, ...(labellers.length ? { labellers: labellers.join(',') } : {}), ...(hides.length ? { hides: hides.join(',') } : {}) };
+            const body = { tag, ...(labellers.length ? { labellers } : {}), ...(hides.length ? { hides } : {}) };
+
+            return dids((await both('/tagged', query, body)).body);
+        };
+        const note = index.publication(dated.note)!;
+        const label = (target: string, targetVersion: string, tag: string) => publish('alice', { kind: 'tag', target, targetVersion, tag });
+
+        // The note was edited, so its first version is an earlier one.
+        expect(note.current).toBeGreaterThan(0);
+        const earlier = await label(dated.note, note.versions[0].opid!, 'earlier');
+        const withdrawn = await label(dated.note, note.versions[note.current!].opid!, 'withdrawn');
+        const archon = await label(dated.note, note.versions[note.current!].opid!, 'archon');
+
+        await anchor(block += 10);
+        await client.revokeDID(withdrawn);
+        await anchor(block += 10);
+
+        try {
+            // Alice's label on the spam post.
+            expect(await tagged('spam')).toStrictEqual([]);
+            expect(await tagged('spam', [users.alice.did])).toStrictEqual([dated.spam]);
+            expect(await tagged('spam', [users.bob.did])).toStrictEqual([]);
+            expect(await tagged('spam', [users.alice.did], [users.alice.did])).toStrictEqual([]);
+            expect(await tagged('earlier', [users.alice.did])).toStrictEqual([]);
+            expect(await tagged('withdrawn', [users.alice.did])).toStrictEqual([]);
+            // Listed once, by its own tag and by a label.
+            expect(await tagged('archon', [users.alice.did])).toStrictEqual([dated.note, dated.article]);
+            index.setBlocked([users.alice.did]);
+            try {
+                expect(await tagged('spam', [users.alice.did])).toStrictEqual([]);
+            }
+            finally {
+                index.setBlocked([]);
+            }
+
+            const found = await both('/tagged', { tag: 'spam', labellers: users.alice.did, hideLabels: 'spam' }, { tag: 'spam', labellers: [users.alice.did], hideLabels: ['spam'] });
+
+            expect(found.body.publications[0].labels).toStrictEqual([{ tag: 'spam', author: users.alice.did, hides: true }]);
+        }
+        finally {
+            await client.revokeDID(earlier);
+            await client.revokeDID(archon);
+            await anchor(block += 10);
+        }
+    }, 120_000);
 });

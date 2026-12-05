@@ -6,7 +6,7 @@ import type { Publication } from './attribution.js';
 import { readGrant } from './grant.js';
 import type { Grant, ResolvedVersion } from './grant.js';
 import type { Coauthor } from './views.js';
-import { FIND_KINDS, claimedName, isBoost, matcher, nameText, searchTextOf } from './find.js';
+import { FIND_KINDS, bodyOf, bodyText, claimedName, isBoost, matcher, nameText, searchTextOf } from './find.js';
 
 // An index of publications, derived from the versions of the DIDs it is handed:
 // docs/plans/memeplex-1436.md, "A graph anyone can reconstruct".
@@ -20,6 +20,11 @@ import { FIND_KINDS, claimedName, isBoost, matcher, nameText, searchTextOf } fro
 // versions held, so an index filled in any order, or refilled from nothing,
 // answers the same as one kept up to date. It fetches nothing: whoever runs it
 // asks a Gatekeeper which DIDs changed and hands over the versions of each.
+//
+// The bodies of articles and papers, which a search also reads, are the one
+// exception: they are on IPFS, and whoever runs the index reads the ones it
+// names (`wantedBodies`) and hands each over (`setBody`) when it has it. A
+// search covers the bodies handed over so far.
 
 // A reply in a thread, with how far below the thread's target it sits: 1 for a
 // reply to the target, 2 for a reply to that, and so on.
@@ -91,11 +96,12 @@ function createdTime(publication: Publication): number {
 }
 
 // One publication a view that finds publications lists, with when its
-// creation was anchored and its search text.
+// creation was anchored, its search text, and the CID of its body.
 interface Findable {
     publication: Publication;
     time: number;
     text: string;
+    body?: string;
 }
 
 // Newest first by creation, as a timeline is; two anchored at one time, by DID.
@@ -121,6 +127,16 @@ export const TIMELINE_KINDS = ['post', 'paper', 'reply'] as const;
 // The kinds of object an author's activity holds.
 export const ACTIVITY_KINDS = ['post', 'paper', 'reply', 'rating', 'tag'] as const;
 
+// Where a publication is filed, by the DID of its first object.
+interface Filed {
+    author?: string;
+    target?: string;
+    coauthors?: string[];
+    // The CID of the body a search reads, for a published article or paper.
+    body?: string;
+    chain: string[];
+}
+
 export class MemeplexIndex {
     private histories = new Map<string, ResolvedVersion[]>();
     // What `attribute` makes of each object on its own.
@@ -135,7 +151,7 @@ export class MemeplexIndex {
     // publications handed out so that nothing a caller does to one can leave
     // the index filed wrongly.
     private filedObjects = new Map<string, { grants?: string[]; continues?: string }>();
-    private filed = new Map<string, { author?: string; target?: string; coauthors?: string[]; chain: string[] }>();
+    private filed = new Map<string, Filed>();
     // The objects whose versions name each grant, and whose creations name each
     // object they continue.
     private byGrant = new Map<string, Set<string>>();
@@ -241,6 +257,7 @@ export class MemeplexIndex {
         for (const first of firsts) {
             this.chain(first);
         }
+        this.dropUnreferencedBodies();
     }
 
     // Whether an object's creation is attributed on its own, which an object
@@ -397,6 +414,7 @@ export class MemeplexIndex {
             for (const coauthor of before.coauthors ?? []) {
                 this.unlink(this.byCoauthor, coauthor, did);
             }
+            this.unlinkBody(before.body, did);
             for (const member of before.chain) {
                 if (this.firstOf.get(member) === did) {
                     this.firstOf.delete(member);
@@ -417,7 +435,7 @@ export class MemeplexIndex {
         const { author, target } = publication.memeplex!;
         // A copy of the chain, so that a caller changing the publication's
         // `chain` cannot leave `firstOf` naming members unfile does not remove.
-        const filed: { author?: string; target?: string; coauthors?: string[]; chain: string[] } = { chain: [...MemeplexIndex.didsOf(publication)] };
+        const filed: Filed = { chain: [...MemeplexIndex.didsOf(publication)] };
 
         this.publications.set(did, publication);
         this.searchTexts.set(did, searchTextOf(publication.memeplex!));
@@ -438,6 +456,13 @@ export class MemeplexIndex {
             for (const coauthor of filed.coauthors) {
                 this.link(this.byCoauthor, coauthor, did);
             }
+        }
+        // The body of a published article or paper, which a search reads.
+        const body = publication.state === 'published' ? bodyOf(publication.memeplex!) : undefined;
+
+        if (body !== undefined) {
+            filed.body = body;
+            this.linkBody(body, did);
         }
 
         this.filed.set(did, filed);
@@ -734,7 +759,12 @@ export class MemeplexIndex {
             const kinds: readonly string[] = FIND_KINDS;
             const list = [...this.publications.values()]
                 .filter(each => each.state === 'published' && kinds.includes(kindOf(each)!) && !isBoost(each.memeplex!))
-                .map(publication => ({ publication, time: createdTime(publication), text: this.searchTexts.get(publication.did!) ?? '' }));
+                .map(publication => ({
+                    publication,
+                    time: createdTime(publication),
+                    text: this.searchTexts.get(publication.did!) ?? '',
+                    body: this.filed.get(publication.did!)?.body,
+                }));
 
             this.findable = { at: this.changes, list: list.sort(newestCreatedFirst) };
         }
@@ -763,19 +793,55 @@ export class MemeplexIndex {
     }
 
     // The posts and papers whose version shown matches every one of `words`
-    // (from `queryWords`) in its title, subtitle, summary, inline text or own
-    // tags, newest first by when their creation was anchored.
+    // (from `queryWords`) in its title, subtitle, summary, inline text, own
+    // tags or, for an article or a paper, the body handed over for it, newest
+    // first by when their creation was anchored.
     search(words: readonly string[], kinds: readonly string[] = FIND_KINDS, titled?: boolean, hides: Hidden = NONE): Publication[] {
         const matches = matcher(words);
 
-        return this.finding(each => matches(each.text), kinds, titled, hides);
+        return this.finding(each => matches(each.text, (each.body !== undefined ? this.bodyTexts.get(each.body) : undefined) ?? ''), kinds, titled, hides);
     }
 
     // The posts and papers whose version shown lists `tag` among its own
-    // `tags`, compared exactly as published. Tags others applied with `tag`
-    // objects do not count: anyone can apply any tag to anything.
-    tagged(tag: string, kinds: readonly string[] = FIND_KINDS, titled?: boolean, hides: Hidden = NONE): Publication[] {
-        return this.finding(({ publication }) => Array.isArray(publication.memeplex!.tags) && publication.memeplex!.tags.includes(tag), kinds, titled, hides);
+    // `tags`, compared exactly as published, and those to which one of
+    // `labellers` applied `tag` as a label: the labels `labels` gives, from
+    // labellers that are not blocked or in `hides`, on the version shown.
+    // Tags applied by anyone else do not count: anyone can apply any tag to
+    // anything.
+    tagged(tag: string, kinds: readonly string[] = FIND_KINDS, titled?: boolean, hides: Hidden = NONE, labellers: ReadonlySet<string> = NONE): Publication[] {
+        const labelled = this.labelledWith(tag, labellers, hides);
+
+        return this.finding(({ publication }) => (Array.isArray(publication.memeplex!.tags) && publication.memeplex!.tags.includes(tag))
+            || labelled.has(publication.did!), kinds, titled, hides);
+    }
+
+    // The first DIDs of the publications to which one of `labellers` applied
+    // `tag` as a label. The labellers' own tag objects are where to look, and
+    // each publication one of them targets is checked with `labels`, so that
+    // this list and the labels a read reports cannot disagree.
+    private labelledWith(tag: string, labellers: ReadonlySet<string>, hides: Hidden): Set<string> {
+        const found = new Set<string>();
+        const checked = new Set<string>();
+
+        for (const labeller of labellers) {
+            for (const object of this.under(this.byAuthor, labeller, hides)) {
+                const { target } = object.memeplex!;
+                const first = typeof target === 'string' ? this.firstOf.get(target) : undefined;
+
+                if (object.state !== 'published' || kindOf(object) !== 'tag' || object.memeplex!.tag !== tag || first === undefined || checked.has(first)) {
+                    continue;
+                }
+                checked.add(first);
+
+                const publication = this.publications.get(first);
+
+                if (publication && this.labels(publication, labellers, hides).some(label => label.tag === tag)) {
+                    found.add(first);
+                }
+            }
+        }
+
+        return found;
     }
 
     // Every post and paper published and not withdrawn, newest first by when
@@ -820,6 +886,78 @@ export class MemeplexIndex {
         }
 
         return found.sort((a, b) => (a.latest !== b.latest ? (a.latest < b.latest ? 1 : -1) : a.did < b.did ? -1 : 1));
+    }
+
+    // The bodies a search reads, by CID. A body is read once for every
+    // publication whose version shown refers to it, so an edit that keeps the
+    // body reads nothing, and it is dropped when no publication refers to it.
+    // Each is kept as its distinct words (`bodyText`). A body that could not
+    // be read is not asked for again until a publication that refers to it is
+    // filed again, which happens when it changes.
+    private bodyRefs = new Map<string, Set<string>>();
+    private bodyTexts = new Map<string, string>();
+    private bodiesWanted = new Set<string>();
+    private bodiesFailed = new Set<string>();
+    // Bodies whose last reference was removed while the index changed. They
+    // are dropped once the change is complete, since working a chain out again
+    // removes and files its publications and would otherwise read them again.
+    private bodiesUnreferenced = new Set<string>();
+
+    private linkBody(cid: string, did: string): void {
+        this.link(this.bodyRefs, cid, did);
+        this.bodiesUnreferenced.delete(cid);
+        this.bodiesFailed.delete(cid);
+        if (!this.bodyTexts.has(cid)) {
+            this.bodiesWanted.add(cid);
+        }
+    }
+
+    private unlinkBody(cid: string | undefined, did: string): void {
+        if (cid !== undefined) {
+            this.unlink(this.bodyRefs, cid, did);
+            if (!this.bodyRefs.has(cid)) {
+                this.bodiesUnreferenced.add(cid);
+            }
+        }
+    }
+
+    private dropUnreferencedBodies(): void {
+        for (const cid of this.bodiesUnreferenced) {
+            if (!this.bodyRefs.has(cid)) {
+                this.bodyTexts.delete(cid);
+                this.bodiesWanted.delete(cid);
+                this.bodiesFailed.delete(cid);
+            }
+        }
+        this.bodiesUnreferenced.clear();
+    }
+
+    // The CIDs of the bodies a search would read and has not been handed,
+    // leaving out those that could not be read.
+    wantedBodies(): IterableIterator<string> {
+        return this.bodiesWanted.values();
+    }
+
+    // Hands over the text of a body, or undefined when it could not be read
+    // (it was too large, or the node does not have it). A body no publication
+    // refers to any more is not kept.
+    setBody(cid: string, text: string | undefined): void {
+        if (!this.bodyRefs.has(cid)) {
+            return;
+        }
+        this.bodiesWanted.delete(cid);
+        if (text === undefined) {
+            this.bodiesFailed.add(cid);
+        }
+        else {
+            this.bodyTexts.set(cid, bodyText(text));
+        }
+    }
+
+    // How many bodies publications refer to, how many have been read, and how
+    // many could not be.
+    get bodies(): { referenced: number; read: number; failed: number } {
+        return { referenced: this.bodyRefs.size, read: this.bodyTexts.size, failed: this.bodiesFailed.size };
     }
 
     // Every publication held, by DID: what two indexes are compared by. It is

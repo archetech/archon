@@ -1041,13 +1041,16 @@ export class IndexerClient {
     }
 
     // The posts and papers whose version shown matches every word of `q` in
-    // its title, subtitle, summary, inline text or own tags, newest first by
-    // creation. `kinds` and `titled` are as a timeline's.
+    // its title, subtitle, summary, inline text, own tags or, for an article
+    // or a paper, its body, newest first by creation. `kinds` and `titled`
+    // are as a timeline's.
     async search(q: string, page: FindPage = {}): Promise<{ total: number; publications: Labelled[] }> {
         return await this.read('/search', { ...page, q }) as { total: number; publications: Labelled[] };
     }
 
-    // The posts and papers whose own `tags` include `tag`, newest first.
+    // The posts and papers whose own `tags` include `tag`, and with
+    // `labellers`, those to which one of them applied `tag` as a label,
+    // newest first.
     async tagged(tag: string, page: FindPage = {}): Promise<{ total: number; publications: Labelled[] }> {
         return await this.read('/tagged', { ...page, tag }) as { total: number; publications: Labelled[] };
     }

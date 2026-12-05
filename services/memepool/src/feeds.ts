@@ -1590,7 +1590,8 @@ export function feedRoutes(
     router.get('/tags/:did', through((feed, req) => indexer!.tags(String(req.params.did), { hides: feed.hides })));
 
     // Finding publications and authors through a feed: by text, by a
-    // publication's own tag, everything recent, and authors by name. The
+    // publication's own tag or a label from the feed's labellers, everything
+    // recent, and authors by name. The
     // indexer checks the query and the tag, and its refusal is passed on.
     type Page = { limit?: number; offset?: number; kinds?: string[]; titled?: boolean };
     const finding = (read: (feed: FeedLists, req: Request, page: Page) => Promise<unknown> | undefined) =>

@@ -743,6 +743,8 @@ describe('finding publications and authors through a feed', () => {
         await compare('/search', [['q', 'anchoring'], ['kind', 'post'], ['titled', 'false'], ['limit', '1'], ['offset', '0']],
             [['q', 'anchoring'], ['kind', 'post'], ['titled', 'false'], ['limit', '1'], ['offset', '0'], ...withLists]);
         expect((await compare('/tagged', [['tag', 'archon']], [['tag', 'archon'], ...withLists])).body.total).toBe(1);
+        // A label from the feed's labeller lists the publication it is on.
+        expect((await compare('/tagged', [['tag', 'spam']], [['tag', 'spam'], ...withLists])).body.publications.map((each: { did: string }) => each.did)).toStrictEqual([bobPost]);
         expect((await compare('/recent', [], withLists)).body.publications.map((each: { did: string }) => each.did)).toStrictEqual([bobPost]);
         // Authors take only the hidden authors.
         const authors = await compare('/authors', [['q', 'anchor']], [['q', 'anchor'], ['hides', carolDid]]);

@@ -11,10 +11,13 @@ import type { Signer } from './grant-vectors.ts';
 let alice: Signer, bob: Signer, carol: Signer, web: Signer;
 let requests = 0;
 const histories = new Map<string, ResolvedVersion[]>();
+// Histories that only some tests hand to an index.
+const extra = new Map<string, ResolvedVersion[]>();
 const dids: Record<string, string> = {};
+const bodies: Record<string, string> = {};
 
-async function record(history: History): Promise<string> {
-    histories.set(history.did, (await exported([alice, bob, carol, web], history.steps)).history);
+async function record(history: History, into = histories): Promise<string> {
+    into.set(history.did, (await exported([alice, bob, carol, web], history.steps)).history);
     return history.did;
 }
 
@@ -69,6 +72,34 @@ beforeAll(async () => {
     dids.quote = await record(await publish(carol, grants.carol, { kind: 'post', target: dids.note, targetVersion: version, text: 'Quoting the anchoring note.' }, 290));
     dids.tagObject = await record(await publish(carol, grants.carol, { kind: 'tag', target: dids.paper, targetVersion: version, tag: 'archon' }, 300));
     dids.feed = await record(await publish(alice, grants.alice, { kind: 'feed', title: 'Anchoring feed', content: { ...content, type: 'application/json' } }, 310));
+    bodies.shared = content.cid;
+
+    // Labels: word tags on the version each publication shows, and on an
+    // earlier one, and one withdrawn.
+    const shown = (did: string) => {
+        const publication = filled().publication(did)!;
+
+        return publication.versions[publication.current!].opid!;
+    };
+    const label = (user: Signer, grant: History, target: string, targetVersion: string, tag: string, block: number) =>
+        publish(user, grant, { kind: 'tag', target, targetVersion, tag }, block);
+
+    dids.aliceCurates = await record(await label(alice, grants.alice, dids.note, shown(dids.note), 'curated', 320));
+    dids.bobCurates = await record(await label(bob, grants.bob, dids.paper, shown(dids.paper), 'curated', 321));
+    dids.carolEarlier = await record(await label(carol, grants.carol, dids.edited, filled().publication(dids.edited)!.versions[0].opid!, 'curated', 322));
+    dids.aliceWithdrew = await record(await (await label(alice, grants.alice, dids.article, shown(dids.article), 'curated', 323)).delete(web, 324));
+    dids.aliceArchon = await record(await label(alice, grants.alice, dids.article, shown(dids.article), 'archon', 325));
+    dids.bobReacts = await record(await label(bob, grants.bob, dids.quote, shown(dids.quote), '🦓', 326));
+
+    // Articles whose body an edit keeps, and changes.
+    const body = async (n: number) => ({ cid: bodies[`b${n}`] = await cid({ body: n }), type: 'text/markdown', bytes: 100 });
+    const [first, second, third] = [await body(1), await body(2), await body(3)];
+    const article = (title: string, content: Record<string, unknown>) => ({ ...by(bob, grants.bob), kind: 'post', title, content });
+
+    dids.kept = await record(await (await publish(bob, grants.bob, { kind: 'post', title: 'Kept', content: first }, 330))
+        .update(web, { didDocumentData: { memeplex: article('Kept, retitled', first) } }, 410), extra);
+    dids.changed = await record(await (await publish(bob, grants.bob, { kind: 'post', title: 'Changed', content: second }, 331))
+        .update(web, { didDocumentData: { memeplex: article('Changed', third) } }, 411), extra);
 }, 120_000);
 
 describe('the words of a query', () => {
@@ -175,6 +206,81 @@ describe('search', () => {
     });
 });
 
+describe('the bodies of articles and papers', () => {
+    const search = (index: MemeplexIndex, query: string) => didsOf(index.search(queryWords(query)!));
+    const wanted = (index: MemeplexIndex) => [...index.wantedBodies()];
+
+    it('are asked for by CID, once for every publication that refers to one, and only for an article or a paper', () => {
+        const index = filled();
+
+        // The article and the paper refer to one body; the feed refers to it too, and is not searched.
+        expect(wanted(index)).toStrictEqual([bodies.shared]);
+        expect(index.bodies).toStrictEqual({ referenced: 1, read: 0, failed: 0 });
+        expect(search(index, 'merkle')).toStrictEqual([]);
+    });
+
+    it('are matched as the rest of a publication is, once handed over', () => {
+        const index = filled();
+
+        index.setBody(bodies.shared, '# Merkle trees\n\nOn *zebrafish* and Merkle TREES, again: 記事の本文.');
+        expect(wanted(index)).toStrictEqual([]);
+        expect(index.bodies).toStrictEqual({ referenced: 1, read: 1, failed: 0 });
+        expect(search(index, 'merkle')).toStrictEqual([dids.paper, dids.article]);
+        expect(search(index, 'MERK tree')).toStrictEqual([dids.paper, dids.article]);
+        // A word of the body and a word of the abstract together.
+        expect(search(index, 'zebrafish stripes')).toStrictEqual([]);
+        expect(search(index, 'zebrafish abstract')).toStrictEqual([dids.paper]);
+        expect(search(index, '本文')).toStrictEqual([dids.paper, dids.article]);
+        expect(search(index, 'erkle')).toStrictEqual([]);
+        // The kinds and moderation still apply.
+        expect(didsOf(index.search(queryWords('merkle')!, ['paper']))).toStrictEqual([dids.paper]);
+        expect(didsOf(index.search(queryWords('merkle')!, undefined, undefined, new Set([carol.did])))).toStrictEqual([dids.article]);
+    });
+
+    it('are not searched when they could not be read, and are asked for again when a publication that refers to one changes', () => {
+        const index = filled();
+
+        index.setBody(bodies.shared, undefined);
+        expect(wanted(index)).toStrictEqual([]);
+        expect(index.bodies).toStrictEqual({ referenced: 1, read: 0, failed: 1 });
+        expect(search(index, 'merkle')).toStrictEqual([]);
+        // The rest of the publication is still searched.
+        expect(search(index, 'identities')).toStrictEqual([dids.article]);
+        index.put(dids.paper, histories.get(dids.paper)!);
+        expect(wanted(index)).toStrictEqual([bodies.shared]);
+    });
+
+    it('are kept through an edit that keeps the body, and replaced by one that changes it', () => {
+        const index = filled();
+        const [kept, changed] = [extra.get(dids.kept)!, extra.get(dids.changed)!];
+
+        index.put(dids.kept, kept.slice(0, 1));
+        index.put(dids.changed, changed.slice(0, 1));
+        expect(wanted(index).sort()).toStrictEqual([bodies.shared, bodies.b1, bodies.b2].sort());
+        index.setBody(bodies.b1, 'Kept body words');
+        index.setBody(bodies.b2, 'Original body words');
+        expect(search(index, 'body words')).toStrictEqual([dids.changed, dids.kept]);
+
+        index.put(dids.kept, kept);
+        index.put(dids.changed, changed);
+        // The body the edit kept is not asked for again; the new one is, and the old one is dropped.
+        expect(wanted(index).sort()).toStrictEqual([bodies.shared, bodies.b3].sort());
+        expect(search(index, 'kept body')).toStrictEqual([dids.kept]);
+        expect(search(index, 'original')).toStrictEqual([]);
+        // A body handed over after nothing refers to it is not kept.
+        index.setBody(bodies.b2, 'Original body words');
+        expect(search(index, 'original')).toStrictEqual([]);
+        index.setBody(bodies.b3, 'Rewritten body words');
+        expect(search(index, 'rewritten')).toStrictEqual([dids.changed]);
+        expect(index.bodies).toStrictEqual({ referenced: 3, read: 2, failed: 0 });
+
+        // A withdrawal, and a publication taken away, drop what only they referred to.
+        index.put(dids.changed, []);
+        expect(search(index, 'rewritten')).toStrictEqual([]);
+        expect(index.bodies).toStrictEqual({ referenced: 2, read: 1, failed: 0 });
+    });
+});
+
 describe('publications with a tag', () => {
     it('lists the posts and papers whose own tags include it, compared as published', () => {
         const index = filled();
@@ -190,6 +296,35 @@ describe('publications with a tag', () => {
         expect(didsOf(index.tagged('archon', undefined, undefined, new Set([alice.did])))).toStrictEqual([dids.note]);
         index.setBlocked([dids.note]);
         expect(didsOf(index.tagged('archon'))).toStrictEqual([dids.article]);
+    });
+
+    it('lists those to which a labeller the reader names applied it to the version shown, each once', () => {
+        const index = filled();
+        const tagged = (tag: string, labellers: string[], hides: string[] = []) =>
+            didsOf(index.tagged(tag, undefined, undefined, new Set(hides), new Set(labellers)));
+
+        // Without labellers, only a publication's own tags count.
+        expect(tagged('curated', [])).toStrictEqual([]);
+        expect(tagged('curated', [alice.did])).toStrictEqual([dids.note]);
+        expect(tagged('curated', [bob.did])).toStrictEqual([dids.paper]);
+        // Carol's tag is on an earlier version of the edited post.
+        expect(tagged('curated', [carol.did])).toStrictEqual([]);
+        // Alice withdrew her tag on the article.
+        expect(tagged('curated', [alice.did, bob.did, carol.did])).toStrictEqual([dids.paper, dids.note]);
+        // A labeller the reader hides counts for nothing: Carol's paper is left
+        // out with Bob's tag on it, as Bob's note is with him.
+        expect(tagged('curated', [alice.did, bob.did], [bob.did])).toStrictEqual([]);
+        expect(tagged('curated', [alice.did, bob.did], [carol.did])).toStrictEqual([dids.note]);
+        // Listed once, by its own tag and by a label.
+        expect(tagged('archon', [alice.did])).toStrictEqual([dids.note, dids.article]);
+        // A reaction is not a label.
+        expect(tagged('🦓', [bob.did])).toStrictEqual([]);
+        // The same labels a read reports.
+        expect(index.labels(index.publication(dids.note)!, new Set([alice.did]))).toStrictEqual([{ tag: 'curated', author: alice.did }]);
+        index.setBlocked([bob.did]);
+        expect(tagged('curated', [alice.did, bob.did])).toStrictEqual([]);
+        index.setBlocked([dids.bobCurates]);
+        expect(tagged('curated', [alice.did, bob.did])).toStrictEqual([dids.note]);
     });
 });
 
