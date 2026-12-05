@@ -1496,6 +1496,19 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     );
 }
 
+// Whether a string can be put in an address: one with an unpaired surrogate
+// cannot.
+const encodable = (text: string) => {
+    try {
+        encodeURIComponent(text);
+
+        return true;
+    }
+    catch {
+        return false;
+    }
+};
+
 // The tags a publication's author gave it, each a link to the page of the
 // publications with that tag. Tags others applied are badges, not these.
 function OwnTags({ object }: { object: NonNullable<Publication['memeplex']> }) {
@@ -1507,7 +1520,10 @@ function OwnTags({ object }: { object: NonNullable<Publication['memeplex']> }) {
 
     return (
         <p className="own-tags" aria-label="Tags">
-            {tags.map(tag => <a key={tag} className="own tag-link" href={pathOf({ tag })}>#{tag}</a>)}
+            {tags.map(tag => (encodable(tag)
+                ? <a key={tag} className="own tag-link" href={pathOf({ tag })}>#{tag}</a>
+                // A tag with an unpaired surrogate cannot be put in an address.
+                : <span key={tag} className="tag-link">#{tag}</span>))}
         </p>
     );
 }
