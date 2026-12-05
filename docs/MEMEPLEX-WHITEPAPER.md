@@ -252,7 +252,7 @@ A reply to a paper might look like this:
     "author": "did:cid:example-carol",
     "grant": "did:cid:example-carol-grant",
     "target": "did:cid:example-paper",
-    "targetVersion": "bagaaieraexamplepaperversionaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "targetVersion": "bagaaierafqax4buhcduf5oqzscbmhneomb2ewnf3z5j6rdxiomxidboz7vea",
     "verdict": "minor revisions",
     "text": "The convergence argument holds, but section 4 assumes a single chain."
   }
