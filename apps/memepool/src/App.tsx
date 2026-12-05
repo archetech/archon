@@ -5654,6 +5654,11 @@ function FoundList({ api, me, read, label, onOpen }: {
         catch (failure) {
             if (mine === reads.current) {
                 setList(older?.shown ?? []);
+                // A first page that failed leaves nothing to read on from.
+                if (!older) {
+                    setFetched(0);
+                    setTotal(0);
+                }
                 setError(message(failure));
             }
         }
@@ -5693,27 +5698,35 @@ function FoundList({ api, me, read, label, onOpen }: {
 // The authors whose claimed name matches a search, a page at a time.
 function FoundAuthors({ api, query }: { api: Api; query: string }) {
     const [found, setFound] = useState<FoundAuthor[] | null>(null);
+    // How many authors have been read, which is more than are shown when a
+    // later page repeats one.
+    const [fetched, setFetched] = useState(0);
     const [total, setTotal] = useState(0);
     const [error, setError] = useState('');
     const reads = useRef(0);
 
-    const load = useCallback(async (shown?: FoundAuthor[]) => {
+    const load = useCallback(async (more?: { shown: FoundAuthor[]; from: number }) => {
         const mine = reads.current += 1;
 
         try {
-            const page = await api.authors(query, shown?.length ?? 0);
+            const page = await api.authors(query, more?.from ?? 0);
 
             if (mine === reads.current) {
-                const known = new Set(shown?.map(each => each.did));
+                const known = new Set(more?.shown.map(each => each.did));
 
-                setFound([...shown ?? [], ...page.authors.filter(each => !known.has(each.did))]);
+                setFound([...more?.shown ?? [], ...page.authors.filter(each => !known.has(each.did))]);
+                setFetched((more?.from ?? 0) + page.authors.length);
                 setTotal(page.total);
                 setError('');
             }
         }
         catch (failure) {
             if (mine === reads.current) {
-                setFound(shown ?? []);
+                setFound(more?.shown ?? []);
+                if (!more) {
+                    setFetched(0);
+                    setTotal(0);
+                }
                 setError(message(failure));
             }
         }
@@ -5734,7 +5747,7 @@ function FoundAuthors({ api, query }: { api: Api; query: string }) {
             {found === null && <p className="muted">Loading…</p>}
             {found?.length === 0 && !error && <p className="muted">No author found.</p>}
             {found && found.length > 0 && <ul className="found-authors">{found.map(each => <FoundAuthorItem key={each.did} author={each} />)}</ul>}
-            {found && found.length < total && <button className="quiet" onClick={() => load(found)}>More authors</button>}
+            {found && fetched < total && <button className="quiet" onClick={() => load({ shown: found, from: fetched })}>More authors</button>}
         </section>
     );
 }
