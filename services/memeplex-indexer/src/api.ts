@@ -204,7 +204,9 @@ type Read = (index: MemeplexIndex, params: Params, did: string) => Answer;
 
 // With `versionId`, the object as it was at that version, which is what a
 // response to it cites. A publication whose author is in `hides` answers 404,
-// as a blocked one does.
+// as a blocked one does. Any DID of a chain gives the chain's publication, which
+// names its objects (`chain`) and the one that holds the version shown (`head`),
+// and a `versionId` of any object in the chain.
 const publication: Read = (index, params, did) => {
     const error = listsError(params);
 
@@ -219,7 +221,11 @@ const publication: Read = (index, params, did) => {
     const found = params.versionId === undefined ? index.publication(did, hides) : index.revision(did, params.versionId, hides);
 
     if (!found) {
-        return { status: 404, body: { error: 'no attributed publication', reason: 'no-publication' } };
+        // An object that continues another and is not part of its
+        // publication says why, so that it is not taken for one still to come.
+        const continuation = index.unchained(did);
+
+        return { status: 404, body: { error: 'no attributed publication', reason: 'no-publication', ...(continuation ? { continuation } : {}) } };
     }
     if (found === 'no-revision') {
         return { status: 404, body: { error: 'no such attributed version in the history', reason: 'no-revision' } };

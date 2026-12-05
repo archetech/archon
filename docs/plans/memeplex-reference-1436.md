@@ -29,6 +29,7 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `text` | string, at most 10,000 code points | post, reply |
 | `content` | `{ cid, type, bytes }` | post, paper, reply; feed, required |
 | `target`, `targetVersion` | DID, `versionId` | post, optional; reply, rating, tag, required |
+| `continues`, `continuesVersion` | DID, `versionId`: the object this one continues and the version of it continued (see [Continuing a publication](memeplex-1436.md#continuing-a-publication)) | all, optional |
 | `tags` | 1–20 strings, each 1–64 code points (see Tags and reactions) | post, paper, reply |
 | `title` | string, at most 300 code points | post, optional; paper, feed, required |
 | `subtitle` | string, at most 300 code points: one line shown under the title | post with a `title`; paper |
@@ -52,6 +53,11 @@ defined in the core. Examples below show asset data with abbreviated identifiers
   its grant's registry. It has no scope, expiry or revocation. An edit cannot add,
   remove or change `grant`; only a handover does, alone or with the controller (see
   [Publishing under the author's own key](memeplex-1436.md#publishing-under-the-authors-own-key)).
+- **Continuation.** `continues` and `continuesVersion` name the object this one
+  continues and the version of it continued, so that the two are one publication
+  ([Continuing a publication](memeplex-1436.md#continuing-a-publication)). A
+  continuation keeps its original's `author`, `kind` and `target`, and no version
+  of it may change either field.
 - **Body.** `text` and `content` are mutually exclusive. A reply has one of them; a
   paper has `content`; a post has `text` or `content`, or neither when it has a
   `target` (a plain boost). A feed has `content` and no `text`.
@@ -209,6 +215,8 @@ ignored, as the strictness rule requires.
     "v": {"const": 1},
     "author": {"$ref": "#/$defs/did"},
     "grant": {"$ref": "#/$defs/did"},
+    "continues": {"$ref": "#/$defs/did"},
+    "continuesVersion": {"$ref": "#/$defs/versionId"},
     "kind": {"const": "post"},
     "text": {"$ref": "#/$defs/text"},
     "content": {"$ref": "#/$defs/markdown"},
@@ -225,6 +233,8 @@ ignored, as the strictness rule requires.
   },
   "required": ["v", "kind", "author"],
   "dependentRequired": {
+    "continues": ["continuesVersion"],
+    "continuesVersion": ["continues"],
     "target": ["targetVersion"],
     "targetVersion": ["target"],
     "subtitle": ["title"],
@@ -253,6 +263,8 @@ ignored, as the strictness rule requires.
     "v": {"const": 1},
     "author": {"$ref": "#/$defs/did"},
     "grant": {"$ref": "#/$defs/did"},
+    "continues": {"$ref": "#/$defs/did"},
+    "continuesVersion": {"$ref": "#/$defs/versionId"},
     "kind": {"const": "paper"},
     "content": {"$ref": "#/$defs/markdown"},
     "tags": {"$ref": "#/$defs/tags"},
@@ -273,7 +285,11 @@ ignored, as the strictness rule requires.
     "text": false, "target": false, "targetVersion": false, "verdict": false,
     "rating": false, "min": false, "max": false, "tag": false, "image": false
   },
-  "required": ["v", "kind", "author", "title", "summary", "authors", "content"]
+  "required": ["v", "kind", "author", "title", "summary", "authors", "content"],
+  "dependentRequired": {
+    "continues": ["continuesVersion"],
+    "continuesVersion": ["continues"]
+  }
 }
 ```
 
@@ -287,6 +303,8 @@ ignored, as the strictness rule requires.
     "v": {"const": 1},
     "author": {"$ref": "#/$defs/did"},
     "grant": {"$ref": "#/$defs/did"},
+    "continues": {"$ref": "#/$defs/did"},
+    "continuesVersion": {"$ref": "#/$defs/versionId"},
     "kind": {"const": "reply"},
     "text": {"$ref": "#/$defs/text"},
     "content": {"$ref": "#/$defs/markdown"},
@@ -300,6 +318,10 @@ ignored, as the strictness rule requires.
     "tag": false, "image": false
   },
   "required": ["v", "kind", "author", "target", "targetVersion"],
+  "dependentRequired": {
+    "continues": ["continuesVersion"],
+    "continuesVersion": ["continues"]
+  },
   "allOf": [
     {"not": {"required": ["text", "content"]}},
     {
@@ -322,6 +344,8 @@ ignored, as the strictness rule requires.
     "v": {"const": 1},
     "author": {"$ref": "#/$defs/did"},
     "grant": {"$ref": "#/$defs/did"},
+    "continues": {"$ref": "#/$defs/did"},
+    "continuesVersion": {"$ref": "#/$defs/versionId"},
     "kind": {"const": "rating"},
     "target": {"$ref": "#/$defs/did"},
     "targetVersion": {"$ref": "#/$defs/versionId"},
@@ -333,7 +357,11 @@ ignored, as the strictness rule requires.
     "firstPublished": false, "original": false,
     "pdf": false, "verdict": false, "tag": false, "image": false
   },
-  "required": ["v", "kind", "author", "target", "targetVersion", "rating", "min", "max"]
+  "required": ["v", "kind", "author", "target", "targetVersion", "rating", "min", "max"],
+  "dependentRequired": {
+    "continues": ["continuesVersion"],
+    "continuesVersion": ["continues"]
+  }
 }
 ```
 
@@ -347,6 +375,8 @@ ignored, as the strictness rule requires.
     "v": {"const": 1},
     "author": {"$ref": "#/$defs/did"},
     "grant": {"$ref": "#/$defs/did"},
+    "continues": {"$ref": "#/$defs/did"},
+    "continuesVersion": {"$ref": "#/$defs/versionId"},
     "kind": {"const": "tag"},
     "target": {"$ref": "#/$defs/did"},
     "targetVersion": {"$ref": "#/$defs/versionId"},
@@ -357,7 +387,11 @@ ignored, as the strictness rule requires.
     "firstPublished": false, "original": false,
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false
   },
-  "required": ["v", "kind", "author", "target", "targetVersion", "tag"]
+  "required": ["v", "kind", "author", "target", "targetVersion", "tag"],
+  "dependentRequired": {
+    "continues": ["continuesVersion"],
+    "continuesVersion": ["continues"]
+  }
 }
 ```
 
@@ -371,6 +405,8 @@ ignored, as the strictness rule requires.
     "v": {"const": 1},
     "author": {"$ref": "#/$defs/did"},
     "grant": {"$ref": "#/$defs/did"},
+    "continues": {"$ref": "#/$defs/did"},
+    "continuesVersion": {"$ref": "#/$defs/versionId"},
     "kind": {"const": "feed"},
     "title": {"type": "string", "maxLength": 300},
     "content": {"$ref": "#/$defs/json"},
@@ -380,7 +416,11 @@ ignored, as the strictness rule requires.
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
     "tag": false, "image": false
   },
-  "required": ["v", "kind", "author", "title", "content"]
+  "required": ["v", "kind", "author", "title", "content"],
+  "dependentRequired": {
+    "continues": ["continuesVersion"],
+    "continuesVersion": ["continues"]
+  }
 }
 ```
 
@@ -832,6 +872,7 @@ Gatekeeper API. The Memeplex verifier and client library (`@didcid/memeplex`,
 |---|---|
 | Create a grant or publication | `createAsset(data, { registry, controller })`; create on the grant's chain registry. An author publishing under their own key creates the object as its controller, on a permitted registry. |
 | Edit | `updateDID` / `mergeData`; each operation produces another version. |
+| Continue | `createAsset` on the original's registry, with `continues` and `continuesVersion` naming the head of the chain and its last attributed version; under a grant to the creating client, or as the author with no grant. Nothing from the head's holder. `queryDocs` on `memeplex.continues` finds the continuations of an object whose current data still names it. |
 | Hand over | `updateDID` with `didDocument`, naming the new controller, and `didDocumentData`, with `grant` changed to match, in one operation signed by the current controller; to another grant to the same client, `mergeData` changing `grant` alone. |
 | Withdraw or revoke | `revokeDID`; Memeplex interprets the deletion through its attribution rule. |
 | Read history | `POST /api/v1/dids/versions` for every version of a DID as resolved; `resolveDID` with `versionId` for one. Earlier versions remain resolvable while accepted. |
@@ -999,6 +1040,10 @@ Memepool follows the core's
 [history-based discovery and publication rule](memeplex-1436.md#a-graph-anyone-can-reconstruct).
 It builds timelines, activity, thread trees, boosts, ratings, tags, published feeds
 and coauthor status, and serves those views over HTTP behind Drawbridge. Other indexers may rank them differently.
+A [chain](memeplex-1436.md#continuing-a-publication) is one publication in every
+view, identified by its first object's DID, listed once at that object's creation,
+and found by the DID of any object in it; the responses to any object of a chain are
+the publication's.
 
 ### Moderation
 
@@ -1079,11 +1124,22 @@ An object can be handed from its holder to the author, to another client of the
 author's, or to another grant to the same client, because otherwise the end of a
 grant, or a client that shuts down, would leave the object with no one who can edit
 or withdraw it. Only the holder can sign
-a handover, so an author cannot take an object from a client, and the destination is
+a handover, and the destination is
 the author or a client the author has granted, so a handover attributes nothing to
 the author that they did not authorize. It needs no authority from the outgoing
 holder's grant, for the same reason: it changes who can edit the object from then on,
 not what the object says.
+
+An author can continue a publication without its holder, because a holder can be
+gone, refuse, or be a thief with the author's stolen key, and a handover needs the
+holder's signature. A continuation is a new object, so it is attributed exactly as
+any creation of the author's is, and asks nothing new of the rule. It must be on the
+original's registry because the successor is chosen by comparing positions, and
+only positions on one chain can be compared. Only the earliest continuation counts,
+and the choice is final, so a publication is a chain and never a tree, and two
+clients that each continue a publication cannot both publish it. Its first object's
+DID identifies the publication because that is what responses, embeds and links
+made before any continuation name.
 
 V1 uses public grant assets because third parties can read the user's signed
 scope directly. Archon credentials are encrypted to their subjects and would

@@ -91,6 +91,32 @@ A version that fails a check ends attribution for it and every version after it,
 
 The result is a reading of the versions handed over. When either DID changes, attribute again.
 
+## Chains
+
+An object can continue another: its creation names the original in `continues` and one of its versions in `continuesVersion`, and the two are then one publication (the plan's [Continuing a publication](../../docs/plans/memeplex-1436.md#continuing-a-publication)). A publication is a chain of objects, each the successor of the one before.
+
+```js
+import { attribute, chains, successor, continuesOf } from '@didcid/memeplex';
+
+const objects = dids.map(did => ({ versions: versionsOf(did), publication: attribute(versionsOf(did), grantVersionsOf(did)) }));
+const found = chains(objects);            // the publication of each object given, by its DID
+
+found.get(did).did;                       // the chain's first object, which identifies the publication
+found.get(did).chain;                     // every object of the chain, first to head; absent for one object
+found.get(did).head;                      // the object that holds the version shown
+found.get(did).continuation;              // for one that publishes nothing: why it is not part of its original's publication
+successor(original, continuations);       // the DID of the continuation that counts, or undefined
+continuesOf(versions);                    // { did, version } an object's creation names, or undefined
+```
+
+`chains` takes each object's versions and the publication `attribute` gives it. Give it every object of a chain and every object that names one of them: a continuation left out cannot be found to be the earliest. Its answer does not depend on the order of the objects.
+
+- An object of a chain of more than one gets the chain's publication: the versions of each object before its successor's creation, each with the `did` of its object, then the head's. A version of an object anchored at or after its successor's creation, or unordered with it, is not attributed, with reason `continued`, and neither is any attributed version after it.
+- A continuation whose creation is attributed but that is not part of its original's publication is `none`, with `continuation` saying why: `original` (the original is not given, or is part of no publication), `version` (the version named is not an attributed creation or update of it), `identity` (another `author`, `kind` or `target`), `registry`, `position` (not created after the version named), or `not-successor` (it counts, but an earlier continuation is the successor).
+- An object whose creation is not attributed gets the publication `attribute` gave it, and one that is part of no chain gets exactly that publication.
+
+A continuation's `continues` and `continuesVersion` are part of its identity, so `attribute` alone ends its attribution at a version that changes them.
+
 ## Ratings and coauthors
 
 Two readings over publications that independent indexers have to agree on:
@@ -134,11 +160,14 @@ index.ratings(target);              // the ratings that count, and their mean
 index.tags(target);                 // each value with the authors who applied it
 index.applied(target);              // the tag objects themselves, which their authors withdraw
 index.coauthors(paper);
+index.unchained(did);               // why a continuation is not part of its original's publication
 ```
 
 `MemeplexIndex` holds the versions of each object and grant it is handed, and derives every answer from those. It fetches nothing: whoever runs it asks a Gatekeeper which DIDs changed and hands over the versions of each. An object is attributed again when the history of any grant its versions name arrives or changes.
 
 Because every view is a function of the versions held, an index filled in any order, or filled again from nothing, answers the same as one kept up to date. `snapshot()` returns every publication by DID, for comparing two indexes.
+
+A chain is one publication in every view, filed under its first object's DID and listed once, at that object's creation. `publication(did)` gives it for the DID of any object in it, and the views of responses (`thread`, `boosts`, `ratings`, `tags`, `applied`, labels and coauthors) take the responses to every object in it as its own. A block list or a reader's hidden list that names any object of a chain covers the publication. A continuation that arrives before its original is part of no publication until the original arrives.
 
 ## A client
 
@@ -165,6 +194,10 @@ A client whose identity is the author publishes with no grant: `publishOwn(regis
 What a client may change is decided by who holds an object now, read from its latest version: `edit` and `withdraw` change an object the client controls under the grant given, and `editOwn` and `withdrawOwn` one the identity controls with no grant. Whether the verifier attributes the object is not consulted, so the holder of an object that is never attributed can still change it, and the change counts for nothing; `publication` says so. `check` and `checkOwn` refuse what publishing or editing would refuse and write nothing, for a client that has work to do first, such as storing a body. `handOver(did)` gives an object the client holds to its author, and `handOver(did, grant)` gives it to the client of `grant`, a grant in force from the same author on the object's registry, which can be another grant to the same client; either is one update that changes the controller, the grant or both. `handOverTo(did, grant)` writes the same update for a grant the caller has read itself, and checks only that it is from the object's author and on its registry. `holderOf(versions)` says who holds an object, from its versions.
 
 The client that publishes an object [pins the content](../../docs/plans/memeplex-reference-1436.md#content-availability) the object references. `publish` and `edit` take a reference as given and do not pin it.
+
+`continue(did, grant, changes)` continues the publication `did` is part of under a grant in force to this client from the publication's author, on the publication's registry, whose scope allows its kind; `continueOwn(did, changes)` does the same under the client's own identity, which must be the author. Either creates an object that names the head of the chain and its last attributed version that is not a deletion, holding that version's fields with `changes` applied (a field given as `undefined` is removed). It needs nothing from the head's holder, and pins nothing.
+
+`head(did)` finds the head of the chain `did` is part of, and `edit`, `editOwn`, `withdraw`, `withdrawOwn`, `handOver` and `check` act on that head, whichever DID of the chain they are given. The client reads the chain from the node: back from `did` through what each creation says it continues, then on from each object of the chain to the objects the node's search (`queryDocs` on `memeplex.continues`) finds naming it. The search matches current data, so it does not find a continuation that is withdrawn; the walk back finds it only when `did` is that continuation or one after it, so a caller that has an indexer passes the head it reports. `publication(did)` reads the publication the same way.
 
 `IndexerClient` reads an indexer over HTTP: whether it is `ready`, a `publication` (at a `versionId` when given), a `timeline`, `activity`, a `thread`, an object's `boosts` and `tags`, and an author's `feeds`. With `{ post: true }` it sends each read's lists in a POST body, which has no limit from the length of a URL. An answer that is not a success throws an `IndexerError` carrying the indexer's `status` and `body`; a `publication` with no attributed version is `undefined`.
 

@@ -8,7 +8,7 @@ import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
 import { MemeplexIndex, grantLink, parseGrantLink, readGrantRequest, validateGrantRequest } from '@didcid/memeplex';
 import { IndexerClient, IndexerError, MemeplexClient, allows, liveGrants, usable } from '@didcid/memeplex/client';
-import type { ClientGatekeeper } from '@didcid/memeplex/client';
+import type { ClientGatekeeper, UsableGrant } from '@didcid/memeplex/client';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
 
@@ -33,20 +33,20 @@ let server: Server;
 let indexer: IndexerClient;
 let block: number;
 
-async function anchor() {
-    const operations = await gatekeeper.getQueue(REGISTRY);
+async function anchor(registry = REGISTRY) {
+    const operations = await gatekeeper.getQueue(registry);
 
     block += 100;
-    await gatekeeper.addBlock(REGISTRY, { height: block, hash: `block-${block}`, time: Date.parse(blockTime(block)) / 1000 });
+    await gatekeeper.addBlock(registry, { height: block, hash: `block-${block}`, time: Date.parse(blockTime(block)) / 1000 });
     await gatekeeper.importBatch(operations.map((operation, position) => ({
-        registry: REGISTRY,
+        registry,
         time: blockTime(block),
         ordinal: [block, 0, position],
         registration: { height: block, index: 0, txid: `tx-${block}`, batch: `did:cid:batch-${block}`, opidx: position },
         operation,
     })) as never);
     await gatekeeper.processEvents();
-    await gatekeeper.clearQueue(REGISTRY, operations);
+    await gatekeeper.clearQueue(registry, operations);
     await sync.poll();
 }
 
@@ -77,7 +77,7 @@ async function keymasterFor(name: string) {
 beforeEach(async () => {
     block = 0;
     gatekeeper = new Gatekeeper({
-        db: new DbJsonMemory('client'), ipfs: new MemoryClient(), registries: ['hyperswarm', REGISTRY],
+        db: new DbJsonMemory('client'), ipfs: new MemoryClient(), registries: ['hyperswarm', REGISTRY, 'ZEC:mainnet'],
         console: { log: () => undefined, error: () => undefined, time: () => undefined, timeEnd: () => undefined } as never,
     });
     ({ keymaster: wallet, did: userDid } = await keymasterFor('alice'));
@@ -705,3 +705,124 @@ it('moves an object to another grant to the same client once the first has ended
     await anchor();
     expect(await indexer.publication(post)).toMatchObject({ state: 'published', current: 2, memeplex: { grant: second, text: 'Under the second grant.' } });
 }, 120_000);
+
+// Continuing a publication: docs/plans/memeplex-1436.md, "Continuing a
+// publication". A second client of the author's continues what the first
+// holds, with nothing from the first.
+describe('a publication continued from another client', () => {
+    let grant: UsableGrant;
+    let other: MemeplexClient;
+    let theirs: UsableGrant;
+    let theirGrant: string;
+    let post: string;
+
+    beforeEach(async () => {
+        const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
+        await grantFrom(link);
+        const { keymaster: otherKeymaster } = await keymasterFor('elsewhere');
+        other = new MemeplexClient({ keymaster: otherKeymaster, gatekeeper, identity: 'elsewhere' });
+        const { did: otherRequest, link: otherLink } = await other.requestGrant({ name: 'Elsewhere', registries: [REGISTRY] });
+        theirGrant = await grantFrom(otherLink);
+        await anchor();
+        grant = usable(await client.findGrants(request))!;
+        theirs = usable(await other.findGrants(otherRequest))!;
+        post = await client.publish(grant, { kind: 'post', text: 'Published on the first site.', tags: ['archon'] });
+        await anchor();
+    });
+
+    it('goes on in the continuation, which any DID of it edits and withdraws', async () => {
+        const continued = await other.continue(post, theirs, { text: 'Continued on the second site.' });
+
+        // Not anchored yet: the original is still the head, and the
+        // continuation its own, which its client edits by its own DID.
+        expect(await other.head(post)).toBe(post);
+        expect(await other.head(continued)).toBe(continued);
+        await other.edit(continued, theirs, { kind: 'post', text: 'Continued on the second site, edited.', tags: ['archon'] });
+        await anchor();
+
+        const versionId = (await client.publication(post)).versions[0].opid;
+        const expected = { state: 'published', did: post, head: continued, chain: [post, continued], memeplex: {
+            kind: 'post', author: userDid, grant: theirs.did, continues: post, continuesVersion: versionId,
+            text: 'Continued on the second site, edited.', tags: ['archon'],
+        } };
+
+        expect(await indexer.publication(post)).toMatchObject(expected);
+        expect(await indexer.publication(continued)).toMatchObject(expected);
+        expect(await client.publication(post)).toMatchObject(expected);
+        expect(await other.head(post)).toBe(continued);
+        expect(await other.grantOf(post)).toBe(theirs.did);
+
+        // The first client no longer holds the publication's head.
+        await expect(client.edit(post, grant, { kind: 'post', text: 'From the first site.' })).rejects.toThrow('cannot change an object\'s grant');
+        await expect(client.withdraw(post, grant)).rejects.toThrow(`${continued} is not held under this grant`);
+        await expect(other.edit(post, theirs, { kind: 'post', text: 'Edited.', continues: post, continuesVersion: (await client.publication(continued)).versions[2].opid! }))
+            .rejects.toThrow('cannot change an object\'s continuesVersion');
+
+        await other.edit(post, theirs, { kind: 'post', text: 'Edited through the first DID.' });
+        await anchor();
+        expect(await indexer.publication(post)).toMatchObject({ head: continued, memeplex: { text: 'Edited through the first DID.' } });
+        expect((await indexer.timeline([userDid])).publications.map(each => each.did)).toStrictEqual([post]);
+
+        await other.withdraw(post, theirs);
+        await anchor();
+        expect(await indexer.publication(continued)).toMatchObject({ state: 'withdrawn', did: post });
+        expect((await indexer.timeline([userDid])).publications).toStrictEqual([]);
+    }, 120_000);
+
+    it('refuses what would not count: another author\'s grant, one not in force, one that does not allow the kind, another registry', async () => {
+        const { keymaster: mallory } = await keymasterFor('mallory');
+        const otherClient = await other.did();
+        const grantOf = async (keymaster: Keymaster, more: Record<string, unknown> = {}, registry = REGISTRY) =>
+            keymaster.createAsset({ memeplexGrant: { v: 1, client: otherClient, ...more } }, { registry });
+        const forged = await grantOf(mallory);
+        const narrow = await grantOf(wallet, { actions: ['memeplex:tag'] });
+        const elsewhere = await grantOf(wallet, {}, 'ZEC:mainnet');
+        const waiting = await grantOf(wallet);
+        await anchor();
+        await anchor('ZEC:mainnet');
+        const pending = await grantOf(wallet);
+        const as = (did: string, registry = REGISTRY): UsableGrant => ({ did, user: userDid, registry });
+
+        await expect(other.continue(post, as(forged), {})).rejects.toThrow(`${forged} is not a grant from the publication's author`);
+        await expect(other.continue(post, as(narrow), {})).rejects.toThrow('the grant does not allow a post');
+        await expect(other.continue(post, as(elsewhere, 'ZEC:mainnet'), {})).rejects.toThrow(`${elsewhere} is not on the publication's registry`);
+        await expect(other.continue(post, as(pending), {})).rejects.toThrow(`${pending} is not a grant in force`);
+        expect(await wallet.revokeDID(waiting)).toBe(true);
+        await anchor();
+        await expect(other.continue(post, as(waiting), {})).rejects.toThrow(`${waiting} is not a grant in force`);
+        // A grant to the first client is not one the second publishes under.
+        await expect(other.continue(post, grant, {})).rejects.toThrow(`${grant.did} is not a grant to this client`);
+        await expect(other.continue(post, theirs, { kind: 'reply' })).rejects.toThrow('a continuation cannot change a publication\'s kind');
+        await expect(other.continue('did:cid:nothing', theirs, {})).rejects.toThrow('did:cid:nothing is not part of a publication');
+
+        // Under its own key, only the author continues a publication.
+        await expect(other.continueOwn(post)).rejects.toThrow(`${post} is not a publication of this identity's`);
+    }, 120_000);
+
+    it('lets the author take it back by revoking the grant of the client that continued it and continuing its head', async () => {
+        const continued = await other.continue(post, theirs, { text: 'Taken by the second site.' });
+        await anchor();
+        expect(await wallet.revokeDID(theirGrant)).toBe(true);
+        await anchor();
+        await other.edit(post, theirs, { kind: 'post', text: 'After the revocation.' });
+        await anchor();
+        expect(await indexer.publication(post)).toMatchObject({ head: continued, memeplex: { text: 'Taken by the second site.' } });
+
+        const own = new MemeplexClient({ keymaster: wallet, gatekeeper, identity: 'alice' });
+        const mine = await own.continueOwn(post, { text: 'Mine again.' });
+        await anchor();
+
+        expect(await indexer.publication(continued)).toMatchObject({
+            state: 'published', did: post, head: mine, chain: [post, continued, mine],
+            memeplex: { author: userDid, text: 'Mine again.', continues: continued },
+        });
+        expect((await indexer.publication(mine))!.memeplex).not.toHaveProperty('grant');
+
+        await own.editOwn(post, { kind: 'post', text: 'Mine, edited.' });
+        await anchor();
+        expect(await indexer.publication(post)).toMatchObject({ head: mine, memeplex: { text: 'Mine, edited.', continues: continued } });
+        await own.withdrawOwn(continued);
+        await anchor();
+        expect(await indexer.publication(post)).toMatchObject({ state: 'withdrawn', head: mine });
+    }, 120_000);
+});

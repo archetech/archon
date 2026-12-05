@@ -1,4 +1,6 @@
 import { attribute, namedGrants } from './attribution.js';
+import { chains, continuesOf } from './chain.js';
+import type { Unchained } from './chain.js';
 import { coauthors, currentRatings, ratingValue } from './views.js';
 import type { Publication } from './attribution.js';
 import { readGrant } from './grant.js';
@@ -8,6 +10,10 @@ import { FIND_KINDS, claimedName, isBoost, matcher, nameText, searchTextOf } fro
 
 // An index of publications, derived from the versions of the DIDs it is handed:
 // docs/plans/memeplex-1436.md, "A graph anyone can reconstruct".
+//
+// A publication is one object or a chain of objects that continue one another
+// ("Continuing a publication"). It is held and listed once, by the DID of its
+// first object, and found by the DID of any object in it.
 //
 // The index holds the versions of each DID, as a Gatekeeper resolves them, and
 // nothing it could not derive again from those. Every view is a function of the
@@ -117,13 +123,25 @@ export const ACTIVITY_KINDS = ['post', 'paper', 'reply', 'rating', 'tag'] as con
 
 export class MemeplexIndex {
     private histories = new Map<string, ResolvedVersion[]>();
+    // What `attribute` makes of each object on its own.
+    private own = new Map<string, Publication>();
+    // Each publication, by the DID of its first object, and the first object
+    // of the publication each object is part of.
     private publications = new Map<string, Publication>();
-    // Where each object is filed, kept apart from the publications handed out so
-    // that nothing a caller does to one can leave the index filed wrongly.
-    private filed = new Map<string, { grants?: string[]; author?: string; target?: string; coauthors?: string[] }>();
-    // The objects whose versions name each grant, each author and each target, and the
-    // papers listing each coauthor.
+    private firstOf = new Map<string, string>();
+    // Why an object that continues another is not part of its publication.
+    private unchainedOf = new Map<string, Unchained>();
+    // Where each object and each publication is filed, kept apart from the
+    // publications handed out so that nothing a caller does to one can leave
+    // the index filed wrongly.
+    private filedObjects = new Map<string, { grants?: string[]; continues?: string }>();
+    private filed = new Map<string, { author?: string; target?: string; coauthors?: string[]; chain: string[] }>();
+    // The objects whose versions name each grant, and whose creations name each
+    // object they continue.
     private byGrant = new Map<string, Set<string>>();
+    private byContinues = new Map<string, Set<string>>();
+    // The publications, by their first DID, of each author and each target,
+    // and the papers listing each coauthor.
     private byAuthor = new Map<string, Set<string>>();
     private byTarget = new Map<string, Set<string>>();
     private byCoauthor = new Map<string, Set<string>>();
@@ -142,13 +160,23 @@ export class MemeplexIndex {
         this.blockedDids = new Set(dids);
     }
 
-    private blocked(publication: Publication): boolean {
-        return this.blockedDids.has(publication.did!) || this.blockedDids.has(publication.memeplex?.author);
+    // The DIDs of the objects a publication is made of.
+    private static didsOf(publication: Publication): string[] {
+        return publication.chain ?? [publication.did!];
     }
 
-    // Whether a publication is blocked by the site or by an author the reader hides.
+    // Whether a set names a publication: the DID of any object in it, or its author.
+    private static names(set: ReadonlySet<string>, publication: Publication): boolean {
+        return set.has(publication.memeplex?.author) || MemeplexIndex.didsOf(publication).some(did => set.has(did));
+    }
+
+    private blocked(publication: Publication): boolean {
+        return MemeplexIndex.names(this.blockedDids, publication);
+    }
+
+    // Whether a publication is blocked by the site or hidden by the reader.
     private excluded(publication: Publication, hides: Hidden): boolean {
-        return this.blocked(publication) || hides.has(publication.memeplex?.author);
+        return this.blocked(publication) || MemeplexIndex.names(hides, publication);
     }
 
     // Records the versions of a DID, replacing any held for it. With no versions
@@ -169,13 +197,42 @@ export class MemeplexIndex {
         }
 
         this.fileGrant(did, relevant ? history : undefined);
-        this.derive(did);
 
         // A grant's history decides what is attributed under it. Deriving an object
         // files it under its grant again, so the set is copied before the walk.
-        for (const object of [...this.byGrant.get(did) ?? []]) {
-            this.derive(object);
+        const derived = [did, ...this.byGrant.get(did) ?? []];
+        const firsts = new Set(derived.map(each => this.firstClaimed(each)));
+
+        for (const each of derived) {
+            this.derive(each);
         }
+        for (const each of derived) {
+            firsts.add(this.firstClaimed(each));
+        }
+        for (const first of firsts) {
+            this.chain(first);
+        }
+    }
+
+    // The DID of the object a chain an object could be part of begins with: the
+    // object itself, or the first of those it continues, by what their
+    // creations claim, as far as the index holds them.
+    private firstClaimed(did: string): string {
+        const seen = new Set<string>();
+        let first = did;
+
+        while (!seen.has(first)) {
+            seen.add(first);
+
+            const named = this.filedObjects.get(first)?.continues;
+
+            if (named === undefined) {
+                break;
+            }
+            first = named;
+        }
+
+        return first;
     }
 
     private unlink(index: Map<string, Set<string>>, key: unknown, did: string) {
@@ -209,9 +266,10 @@ export class MemeplexIndex {
         }
     }
 
-    // Attributes one object again from the histories held, and files the result.
+    // Attributes one object again from the histories held, on its own, and files
+    // it by the grants its versions name and the object it continues.
     private derive(did: string): void {
-        const before = this.filed.get(did);
+        const before = this.filedObjects.get(did);
         const history = this.histories.get(did);
         const claimed = (history?.[0]?.didDocumentData as Record<string, any> | undefined)?.memeplex;
 
@@ -221,22 +279,15 @@ export class MemeplexIndex {
         for (const grant of before?.grants ?? []) {
             this.unlink(this.byGrant, grant, did);
         }
-        this.unlink(this.byAuthor, before?.author, did);
-        this.unlink(this.byTarget, before?.target, did);
-        for (const coauthor of before?.coauthors ?? []) {
-            this.unlink(this.byCoauthor, coauthor, did);
-        }
-        this.filed.delete(did);
-        this.publications.delete(did);
-        if (this.searchTexts.delete(did) || before) {
-            this.changes += 1;
-        }
+        this.unlink(this.byContinues, before?.continues, did);
+        this.filedObjects.delete(did);
+        this.own.delete(did);
 
         if (!history || claimed === undefined) {
             return;
         }
 
-        const filed: { grants?: string[]; author?: string; target?: string; coauthors?: string[] } = {};
+        const filed: { grants?: string[]; continues?: string } = {};
         const grants = namedGrants(history);
 
         if (grants.length > 0) {
@@ -246,32 +297,109 @@ export class MemeplexIndex {
             }
         }
 
-        const publication = attribute(history, grants.flatMap(grant => {
+        // An object is linked from the one it continues whatever becomes of it,
+        // so that the chain is worked out again when either changes, and in
+        // whichever order the two arrive.
+        const continues = continuesOf(history)?.did;
+
+        if (continues !== undefined) {
+            filed.continues = continues;
+            this.link(this.byContinues, continues, did);
+        }
+
+        this.own.set(did, attribute(history, grants.flatMap(grant => {
             const versions = this.histories.get(grant);
 
             return versions ? [versions] : [];
-        }));
+        })));
+        this.filedObjects.set(did, filed);
+    }
 
-        // Only an attributed object appears anywhere: a claim is not a publication.
-        if (publication.current !== undefined) {
-            const { author, target } = publication.memeplex!;
+    // Works out again the publications of the objects that `first` begins a
+    // chain of, and of every object that continues one of them, and files them.
+    private chain(first: string): void {
+        const objects: string[] = [];
+        const waiting = [first];
+        const seen = new Set<string>();
 
-            this.publications.set(did, publication);
-            this.searchTexts.set(did, searchTextOf(publication.memeplex!));
-            this.changes += 1;
-            filed.author = author;
-            this.link(this.byAuthor, author, did);
-            if (typeof target === 'string') {
-                filed.target = target;
-                this.link(this.byTarget, target, did);
+        while (waiting.length > 0) {
+            const did = waiting.pop()!;
+
+            if (seen.has(did)) {
+                continue;
             }
-            // A paper's listed coauthors, without its own author, as `coauthors()` in views.ts reads them.
-            const authors = publication.memeplex!.authors;
-            if (kindOf(publication) === 'paper' && Array.isArray(authors)) {
-                filed.coauthors = [...new Set(authors.filter((each: unknown) => typeof each === 'string' && each !== author))] as string[];
-                for (const coauthor of filed.coauthors) {
-                    this.link(this.byCoauthor, coauthor, did);
+            seen.add(did);
+            if (this.own.has(did)) {
+                objects.push(did);
+            }
+            waiting.push(...this.byContinues.get(did) ?? []);
+        }
+
+        for (const did of seen) {
+            this.unfile(did);
+        }
+
+        const found = chains(objects.map(did => ({ versions: this.histories.get(did)!, publication: this.own.get(did)! })));
+
+        for (const [did, publication] of found) {
+            if (publication.continuation !== undefined) {
+                this.unchainedOf.set(did, publication.continuation);
+            }
+            if (publication.current !== undefined && publication.did === did) {
+                this.file(publication);
+            }
+        }
+    }
+
+    // Removes what is filed for an object: the publication it begins, and that
+    // it is part of one or of none.
+    private unfile(did: string): void {
+        const before = this.filed.get(did);
+
+        if (before) {
+            this.unlink(this.byAuthor, before.author, did);
+            this.unlink(this.byTarget, before.target, did);
+            for (const coauthor of before.coauthors ?? []) {
+                this.unlink(this.byCoauthor, coauthor, did);
+            }
+            for (const member of before.chain) {
+                if (this.firstOf.get(member) === did) {
+                    this.firstOf.delete(member);
                 }
+            }
+            this.filed.delete(did);
+            this.changes += 1;
+        }
+        this.publications.delete(did);
+        this.searchTexts.delete(did);
+        this.unchainedOf.delete(did);
+    }
+
+    // Files a publication under its first DID. Only an attributed publication
+    // appears anywhere: a claim is not a publication.
+    private file(publication: Publication): void {
+        const did = publication.did!;
+        const { author, target } = publication.memeplex!;
+        const filed: { author?: string; target?: string; coauthors?: string[]; chain: string[] } = { chain: MemeplexIndex.didsOf(publication) };
+
+        this.publications.set(did, publication);
+        this.searchTexts.set(did, searchTextOf(publication.memeplex!));
+        this.changes += 1;
+        for (const member of filed.chain) {
+            this.firstOf.set(member, did);
+        }
+        filed.author = author;
+        this.link(this.byAuthor, author, did);
+        if (typeof target === 'string') {
+            filed.target = target;
+            this.link(this.byTarget, target, did);
+        }
+        // A paper's listed coauthors, without its own author, as `coauthors()` in views.ts reads them.
+        const authors = publication.memeplex!.authors;
+        if (kindOf(publication) === 'paper' && Array.isArray(authors)) {
+            filed.coauthors = [...new Set(authors.filter((each: unknown) => typeof each === 'string' && each !== author))] as string[];
+            for (const coauthor of filed.coauthors) {
+                this.link(this.byCoauthor, coauthor, did);
             }
         }
 
@@ -279,10 +407,24 @@ export class MemeplexIndex {
     }
 
     // The publications filed under a key, without the blocked ones and those
-    // of hidden authors, unless asked for every one.
+    // the reader hides, unless asked for every one.
     private under(index: Map<string, Set<string>>, key: string, hides: Hidden = NONE, everything = false): Publication[] {
         return [...index.get(key) ?? []].flatMap(did => this.publications.get(did) ?? [])
             .filter(each => everything || !this.excluded(each, hides));
+    }
+
+    // The objects a DID's publication is made of, or the DID alone when it has
+    // none: what a response to it can name as its target.
+    private targetsOf(did: string): string[] {
+        const publication = this.publications.get(this.firstOf.get(did) ?? '');
+
+        return publication ? MemeplexIndex.didsOf(publication) : [did];
+    }
+
+    // The publications that respond to an object or to any object of its
+    // publication, without the blocked ones and those the reader hides.
+    private responses(target: string, hides: Hidden = NONE): Publication[] {
+        return [...new Set(this.targetsOf(target).flatMap(did => this.under(this.byTarget, did, hides)))];
     }
 
     // Whether the index holds a history for a DID, and every DID it holds one
@@ -300,13 +442,21 @@ export class MemeplexIndex {
         return { dids: this.histories.size, publications: this.publications.size };
     }
 
-    // The publication of an object, published or withdrawn. An object with no
-    // attributed version has none, and neither has a blocked one or one whose
-    // author is in `hides`.
+    // The publication of an object, published or withdrawn: its own, or that of
+    // the chain it is part of, which is the same for every object in the chain.
+    // An object with no attributed version has none, and neither has a blocked
+    // one, one the reader hides, or one that continues an object and is not part
+    // of its publication.
     publication(did: string, hides: Hidden = NONE): Publication | undefined {
-        const publication = this.publications.get(did);
+        const publication = this.publications.get(this.firstOf.get(did) ?? '');
 
         return publication && !this.excluded(publication, hides) ? publication : undefined;
+    }
+
+    // Why an object that continues another is not part of its publication, or
+    // nothing when it is, or names none.
+    unchained(did: string): Unchained | undefined {
+        return this.unchainedOf.get(did);
     }
 
     // An object as it was at one of its versions, which is what a response to
@@ -328,7 +478,9 @@ export class MemeplexIndex {
 
         const at = publication.versions.findIndex(each => each.opid === versionId);
         const version = publication.versions[at];
-        const data = this.histories.get(did)?.[at]?.didDocumentData;
+        // The version is of the object it names, which in a chain may be
+        // another object than `did`.
+        const data = this.histories.get(version?.did ?? did)?.find(each => each.didDocumentMetadata?.versionId === versionId)?.didDocumentData;
         const memeplex = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, any>).memeplex : undefined;
 
         if (!version || version.outcome !== 'attributed' || version.type === 'delete' || memeplex === undefined) {
@@ -364,7 +516,7 @@ export class MemeplexIndex {
     // as a coauthor. `kinds` limits the result to those kinds.
     activity(author: string, kinds: readonly string[] = ACTIVITY_KINDS, hides: Hidden = NONE): Publication[] {
         // Responses to a blocked object of the author's are not blocked themselves.
-        const responses = this.under(this.byAuthor, author, NONE, true).flatMap(object => this.under(this.byTarget, object.did!, hides));
+        const responses = this.under(this.byAuthor, author, NONE, true).flatMap(object => this.responses(object.did!, hides));
         const papers = this.under(this.byCoauthor, author, hides);
 
         return [...new Set([...responses, ...papers])]
@@ -381,21 +533,28 @@ export class MemeplexIndex {
     // The list is flat and built without recursion: anyone can publish a chain of
     // replies as long as they like, and a thread must not fail for its depth. A
     // reply names its target in its creation, which its own DID is the hash of, so
-    // no reply can be above itself.
+    // no reply can be above itself. A reply to any object of a chain is a reply
+    // to its publication, and a publication is listed once, so the walk also
+    // keeps note of what it has listed.
     thread(target: string, hides: Hidden = NONE): Reply[] {
-        const repliesTo = (did: string, depth: number): Reply[] => this.under(this.byTarget, did, hides)
+        const repliesTo = (did: string, depth: number): Reply[] => this.responses(did, hides)
             .filter(each => kindOf(each) === 'reply')
             .sort(newestFirst)
             .map(publication => ({ publication, depth }));
 
         const thread: Reply[] = [];
-        const root = this.publications.get(target);
+        const listed = new Set<Publication>();
+        const root = this.publications.get(this.firstOf.get(target) ?? '');
         // Newest first on the stack, so that the oldest is taken first.
         const waiting = this.blockedDids.has(target) || (root && this.excluded(root, hides)) ? [] : repliesTo(target, 1);
 
         while (waiting.length > 0) {
             const reply = waiting.pop()!;
 
+            if (listed.has(reply.publication)) {
+                continue;
+            }
+            listed.add(reply.publication);
             thread.push(reply);
             for (const below of repliesTo(reply.publication.did!, reply.depth + 1)) {
                 waiting.push(below);
@@ -426,14 +585,15 @@ export class MemeplexIndex {
 
     // The boosts and quote posts of an object: posts that name it as their target.
     boosts(target: string, hides: Hidden = NONE): Publication[] {
-        return this.under(this.byTarget, target, hides)
+        return this.responses(target, hides)
             .filter(each => each.state === 'published' && kindOf(each) === 'post')
             .sort(newestFirst);
     }
 
-    // The ratings of an object that count, and their mean.
+    // The ratings of an object that count, and their mean. Ratings of any
+    // object of a chain are of its publication, so one author's count once.
     ratings(target: string, hides: Hidden = NONE): RatingSummary {
-        const ratings = currentRatings(this.under(this.byTarget, target, hides)).sort(newestFirst);
+        const ratings = currentRatings(this.responses(target, hides), () => target).sort(newestFirst);
         const values = ratings.map(each => ratingValue(each.memeplex as { rating: number; min: number; max: number }));
 
         return values.length ? { ratings, mean: values.reduce((sum, value) => sum + value, 0) / values.length } : { ratings };
@@ -445,7 +605,7 @@ export class MemeplexIndex {
     tags(target: string, hides: Hidden = NONE): Map<string, string[]> {
         const applied = new Map<string, Set<string>>();
 
-        for (const each of this.under(this.byTarget, target, hides)) {
+        for (const each of this.responses(target, hides)) {
             if (each.state === 'published' && kindOf(each) === 'tag') {
                 const value: string = each.memeplex!.tag;
 
@@ -459,7 +619,7 @@ export class MemeplexIndex {
     // The tags on an object, each the object that applies it: what one who
     // applied a tag withdraws to take it away.
     applied(target: string, hides: Hidden = NONE): Publication[] {
-        return this.under(this.byTarget, target, hides)
+        return this.responses(target, hides)
             .filter(each => each.state === 'published' && kindOf(each) === 'tag')
             .sort(newestFirst);
     }
@@ -476,7 +636,7 @@ export class MemeplexIndex {
         if (!publication.did || !version || labellers.size === 0) {
             return [];
         }
-        for (const each of this.under(this.byTarget, publication.did, hides)) {
+        for (const each of this.responses(publication.did, hides)) {
             const object = each.memeplex!;
 
             if (each.state === 'published' && kindOf(each) === 'tag' && labellers.has(object.author)
@@ -500,7 +660,7 @@ export class MemeplexIndex {
     coauthors(paper: string): Coauthor[] {
         const publication = this.publication(paper);
 
-        return publication ? coauthors(publication, this.under(this.byTarget, paper)) : [];
+        return publication ? coauthors(publication, this.responses(paper)) : [];
     }
 
     // What the views that find publications and authors read (find.ts). Each
@@ -606,7 +766,7 @@ export class MemeplexIndex {
             for (const did of objects) {
                 const each = this.publications.get(did);
 
-                if (each && each.state === 'published' && !this.blockedDids.has(did)
+                if (each && each.state === 'published' && !this.blocked(each)
                     && (TIMELINE_KINDS as readonly string[]).includes(kindOf(each)!) && !isBoost(each.memeplex!)) {
                     publications += 1;
                     latest = Math.max(latest, createdTime(each));

@@ -616,6 +616,40 @@ describe('the HTTP views', () => {
         expect((await request(app).get('/api/v1/publications/did:cid:nothing')).status).toBe(404);
     }, 60_000);
 
+    it('serves a continued publication by any of its DIDs, with its objects, and any of their versions', async () => {
+        const { app, first, reply } = await serving();
+        const index = new MemeplexIndex();
+        const firstVersion = (await gatekeeper.resolveVersions([first]))[0][0].didDocumentMetadata!.versionId!;
+        const continues = { continues: first, continuesVersion: firstVersion };
+        // Continued under the author's own key, and again, later, which does not count.
+        const continued = await user.createAsset({ memeplex: { v: 1, kind: 'post', author: userDid, text: 'First, continued.', ...continues } }, { registry: REGISTRY });
+        await anchor(400);
+        const later = await user.createAsset({ memeplex: { v: 1, kind: 'post', author: userDid, text: 'Too late.', ...continues } }, { registry: REGISTRY });
+        await anchor(500);
+        await syncing(index).poll();
+
+        const served = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+
+        for (const did of [first, continued]) {
+            const found = await request(served).get(`/api/v1/publications/${did}`);
+
+            expect(found.status).toBe(200);
+            expect(found.body).toMatchObject({ state: 'published', did: first, head: continued, chain: [first, continued], memeplex: { text: 'First, continued.' } });
+            expect((await request(served).get(`/api/v1/publications/${did}`).query({ versionId: firstVersion })).body)
+                .toMatchObject({ did: first, current: 0, memeplex: { text: 'First.' } });
+            expect((await request(served).get(`/api/v1/threads/${did}`)).body.map((each: { publication: { did: string } }) => each.publication.did)).toStrictEqual([reply]);
+        }
+
+        const missing = await request(served).get(`/api/v1/publications/${later}`);
+
+        expect(missing.status).toBe(404);
+        expect(missing.body).toStrictEqual({ error: 'no attributed publication', reason: 'no-publication', continuation: 'not-successor' });
+        expect((await request(served).get('/api/v1/timeline').query({ author: userDid })).body.publications.map((each: { did: string }) => each.did))
+            .toStrictEqual([reply, first]);
+        // The app served before the continuation knows nothing of it.
+        expect((await request(app).get(`/api/v1/publications/${continued}`)).status).toBe(404);
+    }, 60_000);
+
     it('serves a timeline in pages', async () => {
         const { app, first, reply } = await serving();
         const all = await request(app).get('/api/v1/timeline').query({ author: userDid });

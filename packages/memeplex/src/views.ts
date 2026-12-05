@@ -27,11 +27,17 @@ function shown(publication: Publication) {
 // shown version was anchored latest by block time counts, and of two anchored at
 // the same time the one with the smaller version identity. A withdrawn rating
 // does not count, which leaves the next by the same rule.
-export function currentRatings(publications: Publication[]): Publication[] {
+//
+// `targetOf` gives the publication a rating is of. By default it is the rating's
+// `target`; ratings of different objects of one chain are of one publication.
+export function currentRatings(
+    publications: Publication[],
+    targetOf: (rating: Publication) => string = rating => rating.memeplex!.target,
+): Publication[] {
     const current = new Map<string, Publication>();
 
     for (const publication of publications.filter(each => published(each, 'rating'))) {
-        const key = JSON.stringify([publication.memeplex!.author, publication.memeplex!.target]);
+        const key = JSON.stringify([publication.memeplex!.author, targetOf(publication)]);
         const best = current.get(key);
         const [a, b] = [shown(publication), best && shown(best)];
 
@@ -53,19 +59,21 @@ export type Coauthor =
     | { did: string; status: 'listed' };
 
 // How each coauthor a paper lists stands towards the revision it shows. `tags` are
-// publications that may be coauthor tags on it; any that are not are ignored.
+// publications that may be coauthor tags on it; any that are not are ignored. A
+// tag on any object of the paper's chain is a tag on the paper.
 export function coauthors(paper: Publication, tags: Publication[]): Coauthor[] {
     if (!published(paper, 'paper') || paper.did === undefined) {
         return [];
     }
 
     const revision = paper.versions[paper.current!].opid;
+    const objects = paper.chain ?? [paper.did];
     const listed: string[] = paper.memeplex!.authors.filter((did: string) => did !== paper.memeplex!.author);
 
     return listed.map(did => {
         const revisions = tags
             .filter(tag => published(tag, 'tag') && tag.memeplex!.tag === 'coauthor'
-                && tag.memeplex!.author === did && tag.memeplex!.target === paper.did)
+                && tag.memeplex!.author === did && objects.includes(tag.memeplex!.target))
             .map(tag => tag.memeplex!.targetVersion as string);
 
         if (revision !== undefined && revisions.includes(revision)) {
