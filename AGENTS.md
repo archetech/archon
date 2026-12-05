@@ -639,6 +639,16 @@ These rules apply to coding agents working in this repository.
 - "Use their labels" / "Stop using their labels" is on another author's page and changes the current feed. The feed's page lists its labellers with Remove; the user's own author page does not. Neither is offered to a visitor.
 - See `docs/plans/memepool-moderation.md`, step 3.
 
+### Finding publications
+
+- The indexer has four views that find things: `/search?q=` (words), `/tagged?tag=` (a publication's own tags), `/recent` and `/authors?q=` (authors by name). They are in `READS`, so each has a POST twin that must answer as the GET does. The Memepool service offers them through a feed (`feed=`), like `/timeline`, and the pages show them at `search?q=` and `t/<tag>`.
+- They list posts and papers that are `published`, not boosts, replies, ratings, tags or feeds, newest first by when the creation was anchored, with ties broken by DID, as the timeline is, so an edit does not move a publication up. Nothing is ranked, and nothing is ordered by `firstPublished`, which is the author's claim.
+- Text matching is in `packages/memeplex/src/find.ts`: NFKC, lower case, split at every character that is not a letter, mark or number, and each query word must begin a word of the publication's text (title, subtitle, summary, text, own tags): `anchor` matches `anchoring`, `art` does not match `party`. A query word with a character of a script written without spaces (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar) matches anywhere in the text, since such text is not split into words. The stored text puts a space before each word, so a prefix test is a substring test for a space and the word. A query has at most 8 words and 200 characters. The body of an article or paper is not read.
+- A tag is compared exactly as published. Readers do not normalize tags; the publisher does.
+- An author's name comes from their agent DID's latest `didDocumentData.name`, which the indexer already reads at each rebuild and change, and is a claim: the pages show it as text with the DID beside it, and never offer Follow on a result.
+- Block lists and `hides` apply to all four views, and `labellers` and `hideLabels` to the three that list publications. The search page and a tag page are served with fixed descriptions; nothing from the query or the tag goes into the head.
+- The index keeps each publication's search text and a sorted list of what can be found, rebuilt only after the index changes; a search scans that list. On 100,000 posts of about 150 words each, a search takes about 0.1 to 0.25 s.
+
 ### The schema files
 
 - The schemas in `share/schema/memeplex/v1` are mirrored in `archetech/schemas`; make every change in both. The Python Keymaster carries a copy in `python/keymaster/src/keymaster/schemas/memeplex/v1`, which a schema change also updates.

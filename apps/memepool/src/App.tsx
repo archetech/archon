@@ -7,6 +7,8 @@ import { FeedChanged, FeedConflict, MOVE_LIMIT, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
+import type { FindRoute } from './route';
+import type { FoundAuthor } from './api';
 
 // Memepool's pages. A reader signs in with a wallet, grants the service once,
 // and then reads the authors they follow and publishes posts and replies.
@@ -1493,9 +1495,42 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, undo, full, ans
                     <Authors key={`${publication.did} ${shownVersion(publication)}`} publication={publication} api={full} reader={waiting ? undefined : reader} past={past} />
                 )}
                 <Body object={object} full={full} source={source && Boolean(more)} />
+                <OwnTags object={object} />
                 {object.kind === 'paper' && full && <Downloads object={object} api={full} />}
             </article>
         </Collapsed>
+    );
+}
+
+// Whether a string can be put in an address: one with an unpaired surrogate
+// cannot.
+const encodable = (text: string) => {
+    try {
+        encodeURIComponent(text);
+
+        return true;
+    }
+    catch {
+        return false;
+    }
+};
+
+// The tags a publication's author gave it, each a link to the page of the
+// publications with that tag. Tags others applied are badges, not these.
+function OwnTags({ object }: { object: NonNullable<Publication['memeplex']> }) {
+    const tags = Array.isArray(object.tags) ? [...new Set(object.tags.filter((tag): tag is string => typeof tag === 'string' && tag !== ''))] : [];
+
+    if (tags.length === 0) {
+        return null;
+    }
+
+    return (
+        <p className="own-tags" aria-label="Tags">
+            {tags.map(tag => (encodable(tag)
+                ? <a key={tag} className="own tag-link" href={pathOf({ tag })}>#{tag}</a>
+                // A tag with an unpaired surrogate cannot be put in an address.
+                : <span key={tag} className="tag-link">#{tag}</span>))}
+        </p>
     );
 }
 
@@ -5662,6 +5697,213 @@ function PublishedFeedPage({ base, api, me, did, list, onList, feeds, listed: fe
     );
 }
 
+// The search box in the header. What is searched for is shown on the search
+// page at its own address; an empty search shows what was published recently.
+function SearchBox({ initial, onSearch }: { initial: string; onSearch: (query: string) => void }) {
+    const [text, setText] = useState(initial);
+
+    return (
+        <form role="search" className="search" onSubmit={event => { event.preventDefault(); onSearch(text.trim()); }}>
+            <input type="search" aria-label="Search" placeholder="Search" maxLength={200} value={text} onChange={event => setText(event.target.value)} />
+        </form>
+    );
+}
+
+// An author found by name. The name is the author's claim, so it is shown as
+// text with the DID beside it, and links to the author's page, where they
+// can be followed.
+function FoundAuthorItem({ author }: { author: FoundAuthor }) {
+    const count = `${author.publications} ${author.publications === 1 ? 'publication' : 'publications'}`;
+
+    return (
+        <li className="card found-author">
+            <a className="own identity" href={pathOf({ author: author.did })} title="Posts by this author">
+                <Picture key={author.did} did={author.did} />
+                <span className="who">
+                    <span className="called"><strong>{author.name}</strong></span>
+                    <span className="mono" title={author.did}>{short(author.did)}</span>
+                </span>
+            </a>
+            <span className="muted">{count}, the latest {new Date(author.latest).toLocaleDateString()}</span>
+        </li>
+    );
+}
+
+// One list of publications that a find page shows, read a page at a time:
+// results of a search, the publications with a tag, or what was published
+// recently. It is listed as the timeline is: the same cards, collapsed where
+// a label hides them, without what the user withdrew, and with the user's
+// own posts as their pending edits left them.
+function FoundList({ api, me, read, label, onOpen }: {
+    api: Api; me: Me; label: string;
+    read: (offset: number) => Promise<{ total: number; publications: Publication[] }>;
+    onOpen: (publication: Publication) => void;
+}) {
+    const [list, setList] = useState<Publication[] | null>(null);
+    const [fetched, setFetched] = useState(0);
+    const [total, setTotal] = useState(0);
+    const [error, setError] = useState('');
+    // How many times the list has been read from its start.
+    const [loads, setLoads] = useState(0);
+    const reads = useRef(0);
+    const withdrawn = useContext(Withdrawn).dids;
+    const edits = useOwnEdits(api, me.did, list, loads);
+    const embeds = useContext(Embeds);
+    const embedding = useMemo(() => (embeds ? { ...embeds, read: loads } : undefined), [embeds, loads]);
+
+    const load = useCallback(async (older?: { shown: Publication[]; from: number }) => {
+        const mine = reads.current += 1;
+
+        try {
+            const page = await read(older?.from ?? 0);
+
+            if (mine !== reads.current) {
+                return;
+            }
+
+            const known = new Set(older?.shown.map(each => each.did));
+
+            setList([...older?.shown ?? [], ...page.publications.filter(each => !known.has(each.did))]);
+            setFetched((older?.from ?? 0) + page.publications.length);
+            setTotal(page.total);
+            setError('');
+            if (!older) {
+                setLoads(count => count + 1);
+            }
+        }
+        catch (failure) {
+            if (mine === reads.current) {
+                setList(older?.shown ?? []);
+                // A first page that failed leaves nothing to read on from.
+                if (!older) {
+                    setFetched(0);
+                    setTotal(0);
+                }
+                setError(message(failure));
+            }
+        }
+    }, [read]);
+
+    useEffect(() => {
+        setList(null);
+        load();
+
+        return () => { reads.current += 1; };
+    }, [load]);
+
+    const listed = list?.filter(each => !withdrawn.has(each.did ?? ''));
+
+    return (
+        <section aria-label={label}>
+            <h2>{label} <button className="quiet" onClick={() => load()}>Refresh</button></h2>
+            {error && <p role="alert" className="error">{error}</p>}
+            {list === null && <p className="muted">Loading…</p>}
+            {listed?.length === 0 && !error && <p className="muted">Nothing found.</p>}
+            <Embeds.Provider value={embedding}><Reads.Provider value={loads}>{listed?.map(each => (
+                <Post
+                    key={each.did}
+                    publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                    waiting={Boolean(each.did && edits[each.did])}
+                    answers
+                    onOpen={onOpen}
+                />
+            ))}</Reads.Provider></Embeds.Provider>
+            {list && fetched < total && (
+                <button className="quiet" onClick={() => load({ shown: list, from: fetched })}>Older</button>
+            )}
+        </section>
+    );
+}
+
+// The authors whose claimed name matches a search, a page at a time.
+function FoundAuthors({ api, query }: { api: Api; query: string }) {
+    const [found, setFound] = useState<FoundAuthor[] | null>(null);
+    // How many authors have been read, which is more than are shown when a
+    // later page repeats one.
+    const [fetched, setFetched] = useState(0);
+    const [total, setTotal] = useState(0);
+    const [error, setError] = useState('');
+    const reads = useRef(0);
+
+    const load = useCallback(async (more?: { shown: FoundAuthor[]; from: number }) => {
+        const mine = reads.current += 1;
+
+        try {
+            const page = await api.authors(query, more?.from ?? 0);
+
+            if (mine === reads.current) {
+                const known = new Set(more?.shown.map(each => each.did));
+
+                setFound([...more?.shown ?? [], ...page.authors.filter(each => !known.has(each.did))]);
+                setFetched((more?.from ?? 0) + page.authors.length);
+                setTotal(page.total);
+                setError('');
+            }
+        }
+        catch (failure) {
+            if (mine === reads.current) {
+                setFound(more?.shown ?? []);
+                if (!more) {
+                    setFetched(0);
+                    setTotal(0);
+                }
+                setError(message(failure));
+            }
+        }
+    }, [api, query]);
+
+    useEffect(() => {
+        setFound(null);
+        load();
+
+        return () => { reads.current += 1; };
+    }, [load]);
+
+    return (
+        <section aria-label="Authors">
+            <h2>Authors</h2>
+            <p className="muted">A name is what an author calls themselves, and anyone can use any name. The DID beside it is who they are.</p>
+            {error && <p role="alert" className="error">{error}</p>}
+            {found === null && <p className="muted">Loading…</p>}
+            {found?.length === 0 && !error && <p className="muted">No author found.</p>}
+            {found && found.length > 0 && <ul className="found-authors">{found.map(each => <FoundAuthorItem key={each.did} author={each} />)}</ul>}
+            {found && fetched < total && <button className="quiet" onClick={() => load({ shown: found, from: fetched })}>More authors</button>}
+        </section>
+    );
+}
+
+// The search page, which lists the publications and the authors a search
+// finds, or with nothing searched for, what was published recently; and the
+// page of the publications whose authors gave them one tag. Each is read as
+// the timeline is: through the user's feed, or for a visitor through the
+// site's feed or with the site's labellers.
+function FindPage({ api, me, route, onOpen }: { api: Api; me: Me; route: FindRoute; onOpen: (publication: Publication) => void }) {
+    const query = 'search' in route ? route.search.trim() : '';
+    const tag = 'tag' in route ? route.tag : undefined;
+    const read = useCallback((offset: number) => (tag !== undefined
+        ? api.tagged(tag, offset)
+        : query ? api.search(query, offset) : api.recent(offset)), [api, tag, query]);
+
+    if (tag !== undefined) {
+        return (
+            <section className="find">
+                <section className="card"><h2>Tagged <span className="tag">{tag}</span></h2></section>
+                <FoundList api={api} me={me} read={read} label="Publications" onOpen={onOpen} />
+            </section>
+        );
+    }
+
+    return (
+        <section className="find">
+            {query
+                ? <section className="card"><h2>Search for <span className="query">{query}</span></h2></section>
+                : <section className="card"><h2>Search</h2><p className="muted">Nothing searched for yet, so here is what was published recently, newest first.</p></section>}
+            <FoundList api={api} me={me} read={read} label={query ? 'Publications' : 'Recent'} onOpen={onOpen} />
+            {query && <FoundAuthors api={api} query={query} />}
+        </section>
+    );
+}
+
 // The site's block lists as an admin sees them, read when the admin's pages
 // open and again after each change. `lists` is undefined until read, and null
 // for anyone who is not an admin.
@@ -6837,6 +7079,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
         return route !== null && 'settings' in route;
     });
+    // The search page or a tag's page, where one is shown in place of the timeline.
+    const [finding, setFinding] = useState<FindRoute | null>(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && ('search' in route || 'tag' in route) ? route : null;
+    });
     // The feed whose page is shown, in place of the timeline.
     const [feedPage, setFeedPage] = useState(() => {
         const route = routeOf(window.location);
@@ -7039,7 +7287,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // it, which may be after it was read under another view. The "New"
     // markers last until the user leaves the timeline. A layout effect, so
     // that the page is never painted without its markers.
-    const onTimeline = !visitor && !author && !guide && !open && !notifying && !settingsShown && !adminPage && !arriving && !feedPage && !publishedPage;
+    const onTimeline = !visitor && !author && !guide && !open && !notifying && !settingsShown && !adminPage && !arriving && !feedPage && !publishedPage
+        && !finding;
 
     useLayoutEffect(() => {
         if (!onTimeline) {
@@ -7056,7 +7305,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -7253,7 +7502,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         arrivals.current += 1;
         setLost('');
         setArriving(false);
-        if (address !== window.location.pathname) {
+        if (address !== window.location.pathname + (address.includes('?') ? window.location.search : '')) {
             window.history.pushState(null, '', address);
         }
     }, [address]);
@@ -7298,6 +7547,23 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         // that feed; anything else is read as the user reads.
         if (!route || !('publication' in route)) {
             setReadingFeed(route && 'published' in route ? route.published : null);
+        }
+        // The search page and a tag's page. Anything else but a publication,
+        // which is shown over them until it is closed, puts them away.
+        if (route && ('search' in route || 'tag' in route)) {
+            setArriving(false);
+            setGuide(false);
+            setNotifying(false);
+            setSettingsShown(false);
+            setAdminPage(false);
+            setOpen(null);
+            setFeedPage(null);
+            setPublishedPage(null);
+            setFinding(route);
+            return;
+        }
+        if (!route || !('publication' in route)) {
+            setFinding(null);
         }
         if (route && 'wallet' in route) {
             setArriving(false);
@@ -7483,6 +7749,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Goes to one author's posts, or back to the reader's timeline. What was
     // shown is another's list, so it is put away until the new one is read.
     const visit = (did: string | null) => {
+        setFinding(null);
         setGuide(false);
         setNotifying(false);
         setSettingsShown(false);
@@ -7942,7 +8209,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // A visitor whose address names nothing has nothing to read, and signs in.
     // The sign-in is at one place in the page wherever the visitor goes, so
     // that one under way is not put away by going somewhere else.
-    const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage;
+    const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage && !finding;
 
     return (
         <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
@@ -7978,6 +8245,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             {feeds.current && <a className="own" href={pathOf({ feed: feeds.current })}>Edit feed</a>}
                         </span>
                     )}
+                    <SearchBox
+                        key={finding && 'search' in finding ? finding.search : ''}
+                        initial={finding && 'search' in finding ? finding.search : ''}
+                        onSearch={query => { window.history.pushState(null, '', pathOf({ search: query })); arrive(); }}
+                    />
                     {me.admin && <a className="own" href={pathOf({ admin: true })}>Admin</a>}
                     {!visitor && <Identity did={me.did} />}
                     {!visitor && <a className="own" href={pathOf({ settings: true })}>Settings</a>}
@@ -8046,6 +8318,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             />
                         </div>
                     </>
+                ) : finding ? (
+                    <FindPage api={api} me={me} route={finding} onOpen={setOpen} />
                 ) : feedPage ? (
                     <FeedPage
                         key={feedPage}

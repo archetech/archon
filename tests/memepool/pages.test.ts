@@ -538,6 +538,34 @@ describe('the page of a user\'s feed', () => {
     });
 });
 
+describe('the search page and the page of a tag', () => {
+    it('are served with a plain description that says nothing of what was searched for or of the tag', async () => {
+        const search = await request(app()).get('/search').query({ q: '<script>"alert"</script>' });
+
+        expect(search.status).toBe(200);
+        expect(search.text).toContain('<title>Search Memepool</title>');
+        expect(tag(search.text, 'description')).toBe('Search the posts, articles and papers published here, and the authors who wrote them.');
+        expect(tag(search.text, 'og:url')).toBe('https://node.example/memepool/search');
+        expect(search.text).not.toContain('alert');
+        expect(search.text).toContain('src="./assets/index-abc.js"');
+
+        const tagged = await request(app()).get('/t/%3Cb%3E%22archon%22');
+
+        expect(tagged.status).toBe(200);
+        expect(tagged.text).toContain('<title>Tagged on Memepool</title>');
+        expect(tag(tagged.text, 'description')).toBe('Posts, articles and papers whose authors gave them a tag.');
+        expect(tag(tagged.text, 'og:title')).toBe('Tagged on Memepool');
+        expect(tagged.text).not.toMatch(/<b>|"archon"/);
+        expect(tagged.text).toContain('src="../assets/index-abc.js"');
+        expect(tagged.text).toContain('href="../assets/index-abc.css"');
+        // Nothing is read to describe them.
+        expect(asked).toStrictEqual([]);
+        expect((await request(app()).get('/search/')).status).toBe(404);
+        expect((await request(app()).get('/t/archon/more')).status).toBe(404);
+        expect((await request(app()).get('/t')).status).toBe(404);
+    });
+});
+
 describe('the page at the address of a published feed', () => {
     it('names the feed\'s title and its author, with its files found from there', async () => {
         const answer = await request(app()).get(`/f/${FEED}`);
