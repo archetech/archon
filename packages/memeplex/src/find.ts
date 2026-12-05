@@ -53,22 +53,50 @@ function searchable(parts: string[]): string {
     return parts.map(part => folded(part).split(SEPARATOR).filter(word => word !== '').map(word => ` ${word}`).join('')).join('');
 }
 
-// A test of whether a text (from `searchTextOf` or `nameText`) matches every
-// one of `words` (from `queryWords`), made once for a query and applied to each text.
-export function matcher(words: readonly string[]): (text: string) => boolean {
+// A test of whether texts (from `searchTextOf`, `bodyText` or `nameText`)
+// match every one of `words` (from `queryWords`), made once for a query and
+// applied to the texts of each publication or name. Each word may be matched
+// in any of the texts. A needle never contains a space after its first
+// character and every text begins with a space, so matching the texts one by
+// one is the same as matching them joined.
+export function matcher(words: readonly string[]): (...texts: string[]) => boolean {
     const needles = words.map(word => (UNSPACED.test(word) ? word : ` ${word}`));
 
-    return text => needles.every(needle => text.includes(needle));
+    return (...texts) => needles.every(needle => texts.some(text => text.includes(needle)));
 }
 
-// The text of an object that a search reads: its title, subtitle and summary
-// (a paper's abstract), its inline text, and its own tags. An article's or a
-// paper's body is on IPFS and is not read.
+// The text of an object that a search reads with the object itself: its
+// title, subtitle and summary (a paper's abstract), its inline text, and its
+// own tags. The body of an article or a paper is read from IPFS separately
+// (`bodyOf`, `bodyText`).
 export function searchTextOf(object: Record<string, unknown>): string {
     const strings = ['title', 'subtitle', 'summary', 'text'].map(field => object[field]).filter((value): value is string => typeof value === 'string');
     const tags = Array.isArray(object.tags) ? object.tags.filter((tag): tag is string => typeof tag === 'string') : [];
 
     return searchable([...strings, ...tags]);
+}
+
+// The most a body read for a search may be, in bytes. A larger body is not
+// searched; the rest of its publication still is.
+export const BODY_LIMIT = 256 * 1024;
+
+// The CID of the body a search reads for an object: the `content` of an
+// article (a post with a title) or of a paper. Nothing for any other object.
+// A paper's `pdf` and `source` files are not read.
+export function bodyOf(object: Record<string, unknown>): string | undefined {
+    const content = object.content as { cid?: unknown } | undefined;
+    const titled = typeof object.title === 'string' && object.title.trim() !== '';
+
+    return (object.kind === 'paper' || (object.kind === 'post' && titled)) && content && typeof content === 'object' && typeof content.cid === 'string'
+        ? content.cid
+        : undefined;
+}
+
+// What a search keeps of a body: each distinct word once, in the form of
+// `searchTextOf`, so that a query matches it by the same rules. Repeated
+// words are kept once, which keeps a long body small.
+export function bodyText(body: string): string {
+    return [...new Set(folded(body).split(SEPARATOR).filter(word => word !== ''))].map(word => ` ${word}`).join('');
 }
 
 // Whether an object is a boost: a post that names a target and has no text of its own.

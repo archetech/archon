@@ -38,6 +38,12 @@ export interface SyncOptions {
      * every poll. The index is given the DIDs they block.
      */
     blocklists?: Blocklists;
+    /**
+     * Reads the bodies of articles and papers for search. Told to start after
+     * a rebuild and after each page of changes is in the index, and runs in
+     * the background, so that neither waits for it.
+     */
+    bodies?: { read(): void };
 }
 
 export interface SyncResult {
@@ -98,6 +104,7 @@ export class Sync {
 
         await this.readBlocklists(this.options.blocklists?.lists ?? []);
         this.position = { epoch, sequence };
+        this.options.bodies?.read();
         return { rebuilt: true, histories };
     }
 
@@ -133,6 +140,7 @@ export class Sync {
             const dids = page.changes.map(change => change.did);
 
             histories += await this.refresh(dids);
+            this.options.bodies?.read();
             // A list that fails to read stays unread and is retried, so the
             // page can be left behind either way.
             await this.readBlocklists(dids);
