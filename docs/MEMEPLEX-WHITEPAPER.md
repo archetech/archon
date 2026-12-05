@@ -309,7 +309,7 @@ Revocation and expiry end a client's future authority and keep its past. When a 
 - New objects that the client creates under it are not attributed.
 - Edits and deletions that the client makes to objects it holds under the grant are not attributed. The objects are frozen at their last attributed versions. This includes a deletion: an object the client deletes after its grant ended stays published at its last attributed version, although its DID resolves as deactivated.
 - Everything the client published while the grant was in force stays attributed. Revocation does not remove or hide earlier publications, and needs no list of what the client published.
-- The client can still hand each object to the author, to another of the author's clients, or to a new grant the author gives the same client (§3.7). The new holder can then edit or withdraw it.
+- The client can still hand each object to the author, to another of the author's clients, or to a new grant the author gives the same client (§3.7). The new holder can then edit or withdraw it. This works only while the object's last version is attributed. Once the client has made an edit or a deletion that is not attributed, attribution has ended for every later version, a handover included, and the publication stays at its last attributed version for good.
 
 Some consequences follow directly and should be understood before relying on the system:
 
@@ -456,7 +456,7 @@ Archon's Keymaster, the wallet library and service, has generic grant support an
 | `memeplex-hand-over <id> [grant]` | Hands an object to its author, or to the client of a grant from its author |
 | `memeplex-status <id>` | Shows what the node's indexer reports for an object |
 
-The same commands are in the TypeScript and Python Keymaster command lines, and as MCP tools (`archon_memeplex_publish` and the rest) for AI agents. An agent can therefore publish under its own DID, or act as a client that a person has granted. The commands refuse what would never be attributed, such as an invalid object or a kind the grant does not allow. They do not publish feeds, whose document has to be built and stored first.
+The same commands are in the TypeScript and Python Keymaster command lines, and as MCP tools (`archon_memeplex_publish` and the rest) for AI agents. An agent can therefore publish under its own DID, or act as a client that a person has granted. The commands refuse what would never be attributed, such as an invalid object or a kind the grant does not allow. These checks are not the publication rule: a command can succeed for an object that is never attributed, for example under a grant that has expired. `memeplex-status` reports what the indexer attributes. They do not publish feeds, whose document has to be built and stored first.
 
 ### 10.2 Writing a client
 
