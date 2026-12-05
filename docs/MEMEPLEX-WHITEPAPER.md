@@ -48,6 +48,8 @@ Every publication is an Archon asset with a DID of its own. Its data is a small 
 
 Each change to a publication is a new version of its DID, signed by whoever controls it. A version is named by a hash of the operation that created it, so a version cannot be altered without changing its name. Deleting the DID adds a final version that withdraws the publication. Earlier versions remain in the history.
 
+A publication can also go on in a new object that continues it (Section 8). Its first DID still identifies it.
+
 Short text is held in the object. A long text or a file is stored on IPFS, and the object holds a hash of its content, so a reader can confirm that the content received is the content that was published.
 
 The `author` field is only a claim. Anyone can write any DID there. The rule in Section 6 decides whether the claim holds.
@@ -98,7 +100,7 @@ A verifier reads the history of an object from its creation onward and accepts v
 1. **Shape.** The object is valid for its kind.
 2. **Author.** The grant it names was created and signed by the DID it names as author, and the version was signed by the application that grant names.
 3. **Scope.** When the object was created, the grant allowed its kind.
-4. **Identity.** The object's author, kind, target and chain never change.
+4. **Identity.** The object's author, kind, target and chain never change, nor does the object it continues, if any.
 5. **Position.** The version is recorded on the grant's chain, at a position the grant permits.
 
 A version that is not yet recorded on the chain is pending, and so is every version after it. A version that fails a check ends the sequence. Neither affects the versions already accepted.
@@ -106,6 +108,8 @@ A version that is not yet recorded on the chain is pending, and so is every vers
 **The publication is the last accepted version.**
 
 If that version is a deletion, the publication is withdrawn. If no version is accepted, there is no publication.
+
+When an object has a successor (Section 8), its versions are accepted only up to the successor's creation, and the publication is the last accepted version of the latest object in the sequence.
 
 The rule uses only public data: the object's history, the grant's history, and the blocks that recorded them. It is deterministic. Any two parties who apply it to the same data reach the same answer.
 
@@ -117,17 +121,25 @@ An author needs no application to publish. An object that names no grant, and wh
 
 An identity and a node are all that is required to publish.
 
-## 8. Handover
+## 8. Continuation and Handover
 
-Only the key that controls an asset can change it, so an application is the only party that can edit or withdraw what it published. If that were permanent, an author's work would be tied to the application.
+Only the key that controls an asset can change it, so only the application that holds an object can add versions to it. If that were the only way to change a publication, an author's work would depend on the application, and would be out of the author's reach if the application stopped running or refused.
 
-A **handover** is a version that changes who holds an object and nothing else. The new holder is either the author, or another application that holds a grant from the author in force at that position. The outgoing holder signs it.
+A **continuation** removes that dependence. It is a new object that names the object it continues and the version it continues from, with the same author, kind and target. Like any publication, it is created under a grant from the author or under the author's own key, and it is recorded on the same chain, after the version it names. It needs nothing from the application that holds the original.
+
+The first continuation recorded becomes the original's **successor**, and the two are one publication. Its history is the original's versions up to the successor's creation, then the successor's. Later versions of the original are not accepted. Of two continuations recorded at the same position, the one with the lower identifier is the successor. The choice depends only on the order of creations, so it is final and every verifier makes the same one. A successor can be continued in turn.
+
+The publication keeps its identity across the sequence. The first object's DID names it, a link to any of its objects leads to it, and a response to any of its objects is a response to it.
+
+An author can always recover their work this way. If an application they granted continues a publication against their wishes, they revoke its grant and continue the publication from their own key.
+
+A **handover** is the cooperative case. It is a version that changes who holds an object and nothing else. The new holder is either the author, or another application that holds a grant from the author in force at that position. The outgoing holder signs it.
 
 ![Handovers between holders](images/memeplex-handover.svg)
 
 A handover needs no authority from the outgoing holder's grant, so an application whose grant has expired or been revoked can still hand over what it published. It attributes nothing new to the author: the content does not change, and the new holder is the author or an application the author chose.
 
-With handover, an author can move their work from one application to another, or take it under their own key, and its identifier, history and responses move with it.
+A handover keeps the object's identifier and needs the holder's signature. A continuation needs no one's cooperation and adds an identifier. With either, an author can move their work from one application to another, or take it under their own key, and its history and responses move with it.
 
 ## 9. Responses
 
@@ -168,7 +180,7 @@ Applications read from an indexer and publish through a node. Since the rule and
 
 The protocol has no moderator and defines no ranking. Every object that passes the publication rule is a publication. What a reader sees is decided afterwards, by the site and by the reader.
 
-A site applies **block lists**, which are ordinary Archon groups of author and object identifiers. A site can maintain its own or apply lists that others maintain.
+A site applies **block lists**, which are ordinary Archon groups of author and object identifiers. An entry for any object of a publication applies to the whole publication. A site can maintain its own or apply lists that others maintain.
 
 A reader chooses **labellers**: authors whose tags the reader trusts. A label is just a tag from a labeller, and the reader chooses which labels hide a work. Labels are publications, so anyone can see who labelled a work and why it was hidden.
 
