@@ -851,7 +851,7 @@ cutoff, even though Archon supports historical resolution by time.
 
 A chain mediator imports each batch it finds with a receipt that holds the
 block's height and an `index`, and the Gatekeeper adds the operation's place in
-the batch's list of operations (`opidx`). Every anchored operation so has the
+the batch's list of operations (`opidx`). So every anchored operation has the
 chain ordinal `[height, index, opidx]`, and both Gatekeepers order chain receipts
 by it. Resolution reports it in `didDocumentMetadata.timestamp.upperBound` as
 `height`, `txidx` and `opidx`, and Memeplex compares positions by the same order.
