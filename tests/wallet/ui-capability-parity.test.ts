@@ -74,6 +74,8 @@ const ABSENT_FROM_BOTH: Record<string, string> = {
     memeplexWithdraw: 'Withdrawing a Memeplex object belongs with publishing it, which the wallets and the client demos do not offer.',
     memeplexHandOver: 'Handing a Memeplex object over belongs with publishing it, which the wallets and the client demos do not offer.',
     memeplexStatus: 'Whether a Memeplex object counts is read by whoever published it, through the CLIs, the MCP server or a Memeplex client.',
+    publishSite: 'A site address is stated by a client that has one, such as a Memepool service at startup, through the CLIs, the MCP server or its own Keymaster. A wallet is not a site. The wallets read the address with siteOf to show where a grant leads.',
+    unpublishSite: 'Removing a site address belongs with stating it, which the wallets and the client demos do not offer.',
 };
 
 function sourceFiles(dir: string, found: string[] = []): string[] {

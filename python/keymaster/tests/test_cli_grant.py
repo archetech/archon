@@ -168,6 +168,8 @@ def test_options_that_contradict_each_other_are_refused_before_calling_keymaster
     [
         (["update-grant", "did:cid:grant", "--no-expiry"], "update_grant"),
         (["revoke-grant", "did:cid:grant"], "revoke_grant"),
+        (["publish-site", "https://example.org/memepool"], "publish_site"),
+        (["unpublish-site"], "unpublish_site"),
     ],
 )
 def test_a_write_the_node_did_not_accept_fails_the_command(monkeypatch, tmp_path, capsys, argv, method) -> None:
@@ -185,3 +187,19 @@ def test_revoke_grant_revokes_and_prints_ok(monkeypatch, tmp_path, capsys) -> No
     assert _run(monkeypatch, tmp_path, ["revoke-grant", "example-grant"], stub) == 0
     assert capsys.readouterr().out.strip() == "OK"
     assert stub.calls == [("revoke_grant", ("example-grant",))]
+
+
+def test_publish_site_states_the_site_and_prints_ok(monkeypatch, tmp_path, capsys) -> None:
+    stub = _keymaster(publish_site=True)
+
+    assert _run(monkeypatch, tmp_path, ["publish-site", "https://example.org/memepool"], stub) == 0
+    assert capsys.readouterr().out.strip() == "OK"
+    assert stub.calls == [("publish_site", ("https://example.org/memepool",))]
+
+
+def test_unpublish_site_removes_the_site_and_prints_ok(monkeypatch, tmp_path, capsys) -> None:
+    stub = _keymaster(unpublish_site=True)
+
+    assert _run(monkeypatch, tmp_path, ["unpublish-site"], stub) == 0
+    assert capsys.readouterr().out.strip() == "OK"
+    assert stub.calls == [("unpublish_site", ())]

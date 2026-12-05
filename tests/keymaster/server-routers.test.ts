@@ -124,6 +124,8 @@ const ROUTES: Array<[Method, string, number]> = [
     ['GET', '/grants', 400],
     ['PUT', '/grants/test-id', 400],
     ['DELETE', '/grants/test-id', 400],
+    ['POST', '/site', 400],
+    ['DELETE', '/site', 400],
     ['GET', '/assets/test-id', 404],
     ['PUT', '/assets/test-id', 400],
     ['POST', '/assets/test-id/transfer', 400],
@@ -837,6 +839,15 @@ test.each(['clients/example', 'Alice / grant', 'did:cid:grant'])(
         expect(keymaster.revokeGrant).toHaveBeenCalledWith(identifier);
     },
 );
+
+test('site routes state and remove the current ID\'s site', async () => {
+    const { app, keymaster } = mount();
+
+    expect((await request(app).post('/site').send({ url: 'https://example.org/memepool' })).status).toBe(200);
+    expect((await request(app).delete('/site')).status).toBe(200);
+    expect(keymaster.publishSite).toHaveBeenCalledWith('https://example.org/memepool');
+    expect(keymaster.unpublishSite).toHaveBeenCalledWith();
+});
 
 // The rules of the service's metric labels, as its source states them.
 function metricLabel(path: string): string {

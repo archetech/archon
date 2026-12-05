@@ -92,6 +92,24 @@ def test_grant_helpers_call_the_grant_routes(monkeypatch):
     ]
 
 
+def test_site_helpers_call_the_site_routes(monkeypatch):
+    calls: list[tuple[str, str, dict]] = []
+
+    def fake_proxy_request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        return {"ok": True}
+
+    monkeypatch.setattr(sdk, "proxy_request", fake_proxy_request)
+    monkeypatch.setattr(sdk, "_keymaster_api", "http://unit.test/api/v1")
+
+    assert sdk.publish_site("https://example.org/memepool") is True
+    assert sdk.unpublish_site() is True
+    assert calls == [
+        ("POST", "http://unit.test/api/v1/site", {"json": {"url": "https://example.org/memepool"}}),
+        ("DELETE", "http://unit.test/api/v1/site", {}),
+    ]
+
+
 def test_memeplex_helpers_call_the_memeplex_routes(monkeypatch):
     calls: list[tuple[str, str, dict]] = []
     made = {"did": "did:test:request", "link": "archon://auth?grant=did:test:request", "request": {"v": 1}}

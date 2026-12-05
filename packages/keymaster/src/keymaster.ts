@@ -2127,6 +2127,8 @@ export default class Keymaster implements KeymasterInterface {
     listGrants(owner?: string): Promise<GrantInfo[]> { return this.grants.listGrants(owner); }
     updateGrant(id: string, changes: GrantChanges): Promise<boolean> { return this.grants.updateGrant(id, changes); }
     revokeGrant(id: string): Promise<boolean> { return this.grants.revokeGrant(id); }
+    publishSite(url: string): Promise<boolean> { return this.grants.publishSite(url); }
+    unpublishSite(): Promise<boolean> { return this.grants.unpublishSite(); }
 
     // Memeplex methods (see memeplex.ts)
     memeplexRequestGrant(name: string, options: MemeplexGrantRequestOptions = {}): Promise<MemeplexGrantRequest> { return this.memeplex.requestGrant(name, options); }

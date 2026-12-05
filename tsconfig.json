@@ -91,6 +91,9 @@
       "@didcid/keymaster/search": [
         "packages/keymaster/src/search-client.ts"
       ],
+      "@didcid/keymaster/grant": [
+        "packages/keymaster/src/grant.ts"
+      ],
       "@didcid/keymaster/wallet/*": [
         "packages/keymaster/src/db/*"
       ],

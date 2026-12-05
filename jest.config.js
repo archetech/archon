@@ -43,6 +43,7 @@ const config = {
         '^@didcid/ipfs/memory$': '<rootDir>/packages/ipfs/src/memory-client.ts',
         '^@didcid/ipfs/utils$': '<rootDir>/packages/ipfs/src/utils.ts',
         '^@didcid/keymaster/search$': '<rootDir>/packages/keymaster/src/search-client.ts',
+        '^@didcid/keymaster/grant$': '<rootDir>/packages/keymaster/src/grant.ts',
         '^@didcid/keymaster$': '<rootDir>/packages/keymaster/src/keymaster.ts',
         '^@didcid/keymaster/client$': '<rootDir>/packages/keymaster/src/keymaster-client.ts',
         '^@didcid/keymaster/wallet-location$': '<rootDir>/packages/keymaster/src/wallet-location.ts',

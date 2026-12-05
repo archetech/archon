@@ -913,3 +913,68 @@ describe('Grants view: revoking', () => {
         expect(keymaster.revokeDID).not.toHaveBeenCalled();
     });
 });
+
+describe('Grants view: where a client says it is', () => {
+    // The client's own DID document, stating a site among its services.
+    const clientDoc = (service: unknown[]) => ({ didDocument: { id: CLIENT, service }, didDocumentMetadata: {}, didDocumentRegistration: { type: 'agent' } });
+    const SITE = { id: `${CLIENT}#site`, type: 'Site', serviceEndpoint: 'https://example.org/memepool' };
+
+    // Resolves the client as `client` says, and everything else as before.
+    function clientResolves(client: () => Promise<unknown>) {
+        const resolve = keymaster.resolveDID.getMockImplementation()!;
+
+        keymaster.resolveDID.mockImplementation(async (did: string, ...rest: unknown[]) => (did === CLIENT ? client() : resolve(did, ...rest)));
+    }
+
+    function siteLink() {
+        return screen.findByRole('link', { name: 'example.org/memepool' });
+    }
+
+    it('shows the site the client\'s DID document states in the review of a request, as the client\'s claim', async () => {
+        clientResolves(async () => clientDoc([SITE]));
+        view();
+        await review(linkFor());
+
+        const link = await siteLink();
+
+        expect(link.getAttribute('href')).toBe('https://example.org/memepool');
+        expect(link.getAttribute('target')).toBe('_blank');
+        expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+        expect(link.parentElement?.textContent).toBe('Says it is at example.org/memepool');
+    });
+
+    it('shows the site on each grant to the client', async () => {
+        holding({ [GRANT]: doc({ memeplexGrant: { v: 1, client: CLIENT } }) });
+        clientResolves(async () => clientDoc([SITE]));
+        view();
+
+        expect(within(await screen.findByTestId('grant')).getByRole('link', { name: 'example.org/memepool' })).toBeTruthy();
+    });
+
+    it.each([
+        ['an http address', [{ ...SITE, serviceEndpoint: 'http://example.org/memepool' }]],
+        ['an address with a user name', [{ ...SITE, serviceEndpoint: 'https://user@example.org/memepool' }]],
+        ['an entry of another type', [{ ...SITE, type: 'LinkedDomains' }]],
+        ['no site', []],
+    ])('shows nothing for %s', async (_name, service) => {
+        holding({ [GRANT]: doc({ memeplexGrant: { v: 1, client: CLIENT } }) });
+        clientResolves(async () => clientDoc(service));
+        view();
+        await review(linkFor());
+
+        await screen.findByTestId('grant');
+        await waitFor(() => expect(keymaster.resolveDID).toHaveBeenCalledWith(CLIENT));
+        expect(screen.queryByRole('link')).toBeNull();
+        expect(screen.queryByText(/Says it is at/)).toBeNull();
+    });
+
+    it('shows nothing when the client\'s document cannot be resolved', async () => {
+        holding({ [GRANT]: doc({ memeplexGrant: { v: 1, client: CLIENT } }) });
+        clientResolves(async () => { throw new Error('node unreachable'); });
+        view();
+
+        await screen.findByTestId('grant');
+        await waitFor(() => expect(keymaster.resolveDID).toHaveBeenCalledWith(CLIENT));
+        expect(screen.queryByText(/Says it is at/)).toBeNull();
+    });
+});

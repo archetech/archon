@@ -1,0 +1,564 @@
+{
+    "description": "Resolved DID documents, and the site each states for its subject: the address, or null when it states none. Both Keymasters run it: tests/keymaster/site.test.ts and python/keymaster/tests/test_site.py.",
+    "cases": [
+        {
+            "name": "an entry with the DID's own id",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": "https://example.org/memepool"
+        },
+        {
+            "name": "an entry with a relative id",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": "https://example.org/memepool"
+        },
+        {
+            "name": "an entry among others",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#email",
+                            "type": "Email",
+                            "serviceEndpoint": "mailto:a@example.org"
+                        },
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://pool.example.org"
+                        },
+                        {
+                            "id": "did:cid:bagaaieraclient#lightning",
+                            "type": "Lightning",
+                            "serviceEndpoint": "https://example.org/invoice/x"
+                        }
+                    ]
+                }
+            },
+            "expect": "https://pool.example.org"
+        },
+        {
+            "name": "an address with a port, a query and a fragment",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org:8443/a/b?c=d#e"
+                        }
+                    ]
+                }
+            },
+            "expect": "https://example.org:8443/a/b?c=d#e"
+        },
+        {
+            "name": "an address that is an origin",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org"
+                        }
+                    ]
+                }
+            },
+            "expect": "https://example.org"
+        },
+        {
+            "name": "an address in upper case",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://Example.ORG/Memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": "https://Example.ORG/Memepool"
+        },
+        {
+            "name": "an http address",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "http://example.org/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an address with a user name",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://user@example.org/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an address with a user name and password",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://user:secret@example.org/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an address in upper-case scheme",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "HTTPS://example.org/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an address with no host",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https:///memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an address with no slashes",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https:example.org"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an IP address",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://203.0.113.5/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an IPv6 address",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://[2001:db8::1]/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "a single-label host",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://localhost/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an empty port",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org:/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "a port above 65535",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org:65536/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "a host label that ends with a hyphen",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example-.org"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "a space in the address",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org/a b"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "a backslash in the address",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org\\@evil.org/"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "a host that is not ASCII",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://exämple.org/"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "a relative address",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an address that is too long",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an address of the longest length",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                        }
+                    ]
+                }
+            },
+            "expect": "https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+            "name": "an endpoint that is an object",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": {
+                                "uri": "https://example.org/memepool"
+                            }
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an endpoint that is a list",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": [
+                                "https://example.org/memepool"
+                            ]
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an entry with no endpoint",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an entry of another type",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "LinkedDomains",
+                            "serviceEndpoint": "https://example.org"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an entry with another id",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#website",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "an entry with another DID's id",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraother#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "two site entries",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org/a"
+                        },
+                        {
+                            "id": "#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org/b"
+                        }
+                    ]
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "a service that is not a list",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": {
+                        "id": "did:cid:bagaaieraclient#site",
+                        "type": "Site",
+                        "serviceEndpoint": "https://example.org"
+                    }
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "a service list with an entry that is not an object",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient",
+                    "service": [
+                        "https://example.org",
+                        {
+                            "id": "did:cid:bagaaieraclient#site",
+                            "type": "Site",
+                            "serviceEndpoint": "https://example.org/memepool"
+                        }
+                    ]
+                }
+            },
+            "expect": "https://example.org/memepool"
+        },
+        {
+            "name": "no services",
+            "doc": {
+                "didDocument": {
+                    "id": "did:cid:bagaaieraclient"
+                }
+            },
+            "expect": null
+        },
+        {
+            "name": "no DID document",
+            "doc": {},
+            "expect": null
+        }
+    ]
+}

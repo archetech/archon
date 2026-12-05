@@ -14,6 +14,7 @@ import {
     FormControlLabel,
     IconButton,
     InputAdornment,
+    Link,
     MenuItem,
     Paper,
     TextField,
@@ -22,7 +23,7 @@ import {
 } from "@mui/material";
 import { CameraAlt, VerifiedUser } from "@mui/icons-material";
 import type { KeymasterInterface } from "@didcid/clients/keymaster-types";
-import { anchoredOn, grantIn, grantMember, grantRequestId, grantRequestOf, isDateTime } from "@didcid/keymaster/grant";
+import { anchoredOn, grantIn, grantMember, grantRequestId, grantRequestOf, isDateTime, siteOf } from "@didcid/keymaster/grant";
 import type { GrantRequestRefusal } from "@didcid/keymaster/grant";
 import PageHeader from "./layout/PageHeader";
 import EmptyState from "./layout/EmptyState";
@@ -159,6 +160,39 @@ function expiryOf(scope: Scope): string | undefined {
 }
 
 type Resolved = Awaited<ReturnType<GrantsKeymaster["resolveDID"]>>;
+
+// Where a client says it can be found: the site its own DID document states,
+// read with siteOf, which returns only an https address with a host name. It is
+// the client's claim, worded as one, and nothing is fetched from the address.
+// Nothing is shown when the document states no site or cannot be resolved.
+function ClientSite({ keymaster, did }: { keymaster: GrantsKeymaster; did: string }) {
+    const [site, setSite] = useState<string | undefined>(undefined);
+
+    useEffect(() => {
+        let current = true;
+
+        setSite(undefined);
+        keymaster.resolveDID(did).then(
+            doc => { if (current) { setSite(siteOf(doc)); } },
+            () => undefined,
+        );
+
+        return () => { current = false; };
+    }, [keymaster, did]);
+
+    if (!site) {
+        return null;
+    }
+
+    return (
+        <Typography variant="body2" sx={{ wordBreak: "break-all", mb: 1 }}>
+            Says it is at{" "}
+            <Link href={site} target="_blank" rel="noopener noreferrer">
+                {site.slice("https://".length).replace(/\/$/, "")}
+            </Link>
+        </Typography>
+    );
+}
 
 // The registries that are no chain. What is made on one is never anchored, and
 // has nothing to wait for.
@@ -765,6 +799,7 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
                         <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all", mb: 1 }}>
                             {request.client}
                         </Typography>
+                        <ClientSite keymaster={keymaster} did={request.client} />
                         <Typography variant="body2" color="text.secondary">App</Typography>
                         <Typography variant="body1" sx={{ mb: 1 }}>{request.app}</Typography>
                         {request.name !== undefined && (
@@ -891,6 +926,7 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
                     <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all", mb: 1 }}>
                         {held.grant.client}
                     </Typography>
+                    <ClientSite keymaster={keymaster} did={held.grant.client} />
                     <Typography variant="body2" color="text.secondary">May</Typography>
                     <Typography variant="body2" sx={{ wordBreak: "break-all", mb: 1 }}>{describeScope(held)}</Typography>
                     <Typography variant="body2" color="text.secondary">Expires</Typography>

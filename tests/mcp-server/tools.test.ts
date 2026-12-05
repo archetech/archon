@@ -263,6 +263,8 @@ function mockRuntime(overrides: Record<string, unknown> = {}) {
         listGrants: jest.fn<any>().mockResolvedValue([{ did: 'did:cid:grant', status: 'pending' }]),
         updateGrant: jest.fn<any>().mockResolvedValue(true),
         revokeGrant: jest.fn<any>().mockResolvedValue(true),
+        publishSite: jest.fn<any>().mockResolvedValue(true),
+        unpublishSite: jest.fn<any>().mockResolvedValue(true),
         memeplexRequestGrant: jest.fn<any>().mockResolvedValue({ did: 'did:cid:request', link: 'archon://auth?grant=did:cid:request', request: { v: 1, name: 'Agent', registries: ['BTC:mainnet'] } }),
         memeplexPublish: jest.fn<any>().mockResolvedValue('did:cid:object'),
         memeplexEdit: jest.fn<any>().mockResolvedValue(true),
@@ -571,6 +573,22 @@ describe('mcp server tools', () => {
 
         expect(['archon_create_grant', 'archon_list_grants', 'archon_update_grant', 'archon_revoke_grant'].filter(name => server.tools.has(name)))
             .toStrictEqual(['archon_list_grants']);
+    });
+
+    it('passes a site address to Keymaster, and offers neither site tool in read-only mode', async () => {
+        const server = new FakeServer();
+        const runtime = mockRuntime();
+        registerArchonTools(server, runtime as any, baseConfig);
+
+        expectOk(await server.tools.get('archon_publish_site')!.handler({ url: 'https://example.org/memepool' }));
+        expect(runtime.keymaster.publishSite).toHaveBeenCalledWith('https://example.org/memepool');
+        expectOk(await server.tools.get('archon_unpublish_site')!.handler({}));
+        expect(runtime.keymaster.unpublishSite).toHaveBeenCalledWith();
+
+        const readOnly = new FakeServer();
+        registerArchonTools(readOnly, mockRuntime() as any, { ...baseConfig, readOnly: true });
+
+        expect(['archon_publish_site', 'archon_unpublish_site'].filter(name => readOnly.tools.has(name))).toStrictEqual([]);
     });
 
     it('offers only the Memeplex status in read-only mode', () => {

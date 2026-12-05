@@ -154,7 +154,7 @@ describe('CLI parity across entry points', () => {
         }
     });
 
-    const grantCommands = ['create-grant', 'list-grants', 'update-grant', 'revoke-grant'];
+    const grantCommands = ['create-grant', 'list-grants', 'update-grant', 'revoke-grant', 'publish-site', 'unpublish-site'];
 
     it('gives the grant commands the same options in the Python CLI', () => {
         for (const command of grantCommands) {

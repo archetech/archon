@@ -1456,6 +1456,32 @@ program
         }
     });
 
+program
+    .command('publish-site <url>')
+    .description("State the current ID's site, the https address where it can be found, on its DID document")
+    .action(async (url) => {
+        try {
+            const ok = await keymaster.publishSite(url);
+            reportWrite(ok);
+        }
+        catch (error) {
+            fail(error.error || error.message || error);
+        }
+    });
+
+program
+    .command('unpublish-site')
+    .description("Remove the current ID's site from its DID document")
+    .action(async () => {
+        try {
+            const ok = await keymaster.unpublishSite();
+            reportWrite(ok);
+        }
+        catch (error) {
+            fail(error.error || error.message || error);
+        }
+    });
+
 // Memeplex commands
 program
     .command('memeplex-request-grant <name>')

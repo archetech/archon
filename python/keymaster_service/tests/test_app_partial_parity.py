@@ -733,6 +733,14 @@ class StubService:
         self.calls.append(("revoke_grant", identifier))
         return True
 
+    async def publish_site(self, url):
+        self.calls.append(("publish_site", url))
+        return True
+
+    async def unpublish_site(self):
+        self.calls.append(("unpublish_site",))
+        return True
+
     async def test_agent(self, identifier: str) -> bool:
         self.calls.append(("test_agent", identifier))
         return True
@@ -1559,6 +1567,17 @@ def test_grant_handlers(stub_service: StubService):
         ("update_grant", "did:test:grant", changes),
         ("update_grant", "did:test:grant", None),
         ("revoke_grant", "did:test:grant"),
+    ]
+
+
+def test_site_handlers(stub_service: StubService):
+    assert run(app_module.publish_site({"url": "https://example.org/memepool"})) == {"ok": True}
+    assert run(app_module.publish_site()) == {"ok": True}
+    assert run(app_module.unpublish_site()) == {"ok": True}
+    assert stub_service.calls == [
+        ("publish_site", "https://example.org/memepool"),
+        ("publish_site", None),
+        ("unpublish_site",),
     ]
 
 

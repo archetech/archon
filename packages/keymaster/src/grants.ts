@@ -6,7 +6,10 @@ import type {
     GrantChanges,
     GrantInfo,
 } from '@didcid/keymaster/types';
-import { anchoredOn, grantIn, grantMember, grantRequestId, grantRequestOf, isDateTime, isNameList } from './grant.js';
+import {
+    anchoredOn, grantIn, grantMember, grantRequestId, grantRequestOf, isDateTime, isNameList,
+    isSiteServiceId, siteAddress, SITE_FRAGMENT, SITE_SERVICE_TYPE,
+} from './grant.js';
 import type { GrantRequestRefusal } from './grant.js';
 import type Keymaster from './keymaster.js';
 
@@ -295,4 +298,79 @@ export class Grants {
 
         return this.keymaster.revokeDID(did);
     }
+
+    // The service entries of a document with its site entries replaced by one
+    // entry stating `url`, or removed when `url` is undefined. The new entry
+    // takes the place of the first site entry, so that the order of the others
+    // is kept.
+    private withSite(did: string, services: unknown[], url?: string): unknown[] {
+        const entry = url === undefined
+            ? []
+            : [{ id: `${did}${SITE_FRAGMENT}`, type: SITE_SERVICE_TYPE, serviceEndpoint: url }];
+        const first = services.findIndex(service => isSiteEntry(service, did));
+        const others = services.filter(service => !isSiteEntry(service, did));
+
+        if (first === -1) {
+            return [...others, ...entry];
+        }
+
+        return [...others.slice(0, first), ...entry, ...others.slice(first)];
+    }
+
+    // Writes the current ID's service entries with its site set to `url`, or
+    // removed. Nothing is written when the document already says that.
+    private async writeSite(url?: string): Promise<boolean> {
+        const id = await this.keymaster.fetchIdInfo();
+        const doc = await this.keymaster.resolveDID(id.did);
+        const didDocument = { ...doc.didDocument! };
+        const did = didDocument.id ?? id.did;
+        const services: unknown[] = Array.isArray(didDocument.service) ? didDocument.service : [];
+        const updated = this.withSite(did, services, url);
+
+        if (canonical(updated) === canonical(services)) {
+            return true;
+        }
+
+        if (updated.length > 0) {
+            didDocument.service = updated as typeof didDocument.service;
+        }
+        else {
+            delete didDocument.service;
+        }
+
+        return this.internals.updateFromDocument(id.did, { didDocument }, doc);
+    }
+
+    // States the current ID's site: the public address at which it says it can
+    // be found, as the entry `<did>#site` of type `Site` among the services of
+    // its DID document. Every other service entry and every other part of the
+    // document is kept. Refuses an address that siteOf would not return.
+    async publishSite(url: string): Promise<boolean> {
+        const site = siteAddress(url);
+
+        if (site === undefined) {
+            throw new InvalidParameterError('url: an https address with a host name and no user name or password is needed');
+        }
+
+        return this.writeSite(site);
+    }
+
+    // Removes the current ID's site entry from its DID document, and keeps
+    // everything else.
+    async unpublishSite(): Promise<boolean> {
+        return this.writeSite();
+    }
+}
+
+function isSiteEntry(service: unknown, did: string): boolean {
+    return Boolean(service) && typeof service === 'object' && isSiteServiceId((service as { id?: unknown }).id, did);
+}
+
+// JSON with the members of every object in order of their names, so that two
+// lists of service entries compare by what they hold whatever order a store
+// gives the members of each.
+function canonical(value: unknown): string {
+    return JSON.stringify(value, (_key, held) => held && typeof held === 'object' && !Array.isArray(held)
+        ? Object.fromEntries(Object.keys(held).sort().map(key => [key, held[key]]))
+        : held);
 }
