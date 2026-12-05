@@ -2,7 +2,7 @@ import { jest } from '@jest/globals';
 import { MemeplexIndex } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { History } from './attribution-vectors.ts';
-import { agent, cid, exported } from './grant-vectors.ts';
+import { agent, blockTime, cid, exported } from './grant-vectors.ts';
 import type { Signer } from './grant-vectors.ts';
 
 // The index of publications that continue across objects:
@@ -159,6 +159,40 @@ describe('a chain', () => {
             expect(index.publication(continuation)).toBeUndefined();
             expect(index.thread(original)).toStrictEqual([]);
             expect(index.recent().map(each => each.did)).not.toContain(original);
+        }
+    });
+
+    it('is left out of every list and of its author\'s count when a block list or a reader\'s hides names any of its DIDs', () => {
+        const name: ResolvedVersion[] = [{
+            didDocument: { id: alice.did }, didDocumentData: { name: 'Alice' }, didDocumentRegistration: { type: 'agent', registry: 'hyperswarm' }, didDocumentMetadata: {},
+        }];
+        const ids = (list: { did?: string }[]) => list.map(each => each.did);
+
+        for (const named of [original, continuation]) {
+            for (const blocked of [true, false]) {
+                const index = filled();
+                const hides = new Set(blocked ? [] : [named]);
+
+                index.put(alice.did, name);
+                if (blocked) index.setBlocked([named]);
+
+                // `between` alone: the chain is left out, and `stray`, which
+                // publishes nothing, is not counted.
+                expect(index.authors(['alice'], hides)).toStrictEqual([{ did: alice.did, name: 'Alice', publications: 1, latest: blockTime(250) }]);
+                expect(ids(index.timeline([alice.did], undefined, undefined, hides))).toStrictEqual([between]);
+                expect(index.search(['memeplex'], undefined, undefined, hides)).toStrictEqual([]);
+                expect(index.tagged('continued', undefined, undefined, hides)).toStrictEqual([]);
+                expect(ids(index.recent(undefined, undefined, hides))).not.toContain(original);
+                expect(ids(index.recent(undefined, undefined, hides))).not.toContain(stray);
+            }
+        }
+
+        // A feed has no `hides`; a block list that names either of its DIDs leaves it out.
+        for (const named of [dids.feed, dids.feedContinued]) {
+            const index = filled();
+
+            index.setBlocked([named]);
+            expect(index.feeds(alice.did)).toStrictEqual([]);
         }
     });
 });

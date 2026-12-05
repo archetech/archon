@@ -202,6 +202,7 @@ export class MemeplexIndex {
         // files it under its grant again, so the set is copied before the walk.
         const derived = [did, ...this.byGrant.get(did) ?? []];
         const firsts = new Set<string>();
+        const took = new Set<string>();
         // Whether an object held takes part in a chain: as its first object, or
         // as a continuation whose creation is attributed.
         const taking = (each: string) => this.own.has(each)
@@ -209,6 +210,7 @@ export class MemeplexIndex {
 
         for (const each of derived) {
             if (taking(each)) {
+                took.add(each);
                 firsts.add(this.firstClaimed(each));
             }
             this.derive(each);
@@ -216,14 +218,23 @@ export class MemeplexIndex {
         for (const each of derived) {
             if (taking(each)) {
                 firsts.add(this.firstClaimed(each));
+                continue;
             }
-            else if (!firsts.has(each)) {
+            if (!firsts.has(each)) {
                 // A continuation whose creation is not attributed takes part in
                 // no chain, so its original's is not worked out again: anyone can
                 // create such a claim, and each would cost the whole chain. It
                 // stays linked from the original, so it joins once it is
                 // attributed.
                 this.unfile(each);
+            }
+            if (took.has(each)) {
+                // An object that took part in a chain and no longer does is not
+                // reached from that chain when it is removed or names another
+                // object, but the objects that continue it still name it. Their
+                // publications are worked out again from it, as the first
+                // object they can be part of.
+                firsts.add(each);
             }
         }
         for (const first of firsts) {
@@ -777,7 +788,8 @@ export class MemeplexIndex {
     // is given with the name it claims, how many of those it has, and when the
     // creation of the latest was anchored; newest first by that time. A
     // blocked author, an author in `hides`, and an agent that gives no name are
-    // left out, and blocked publications are not counted.
+    // left out, and publications that a block list or `hides` names by the DID
+    // of any of their objects are not counted, as no list shows them.
     authors(words: readonly string[], hides: Hidden = NONE): AuthorResult[] {
         const found: AuthorResult[] = [];
         const matches = matcher(words);
@@ -795,7 +807,7 @@ export class MemeplexIndex {
             for (const did of objects) {
                 const each = this.publications.get(did);
 
-                if (each && each.state === 'published' && !this.blocked(each)
+                if (each && each.state === 'published' && !this.excluded(each, hides)
                     && (TIMELINE_KINDS as readonly string[]).includes(kindOf(each)!) && !isBoost(each.memeplex!)) {
                     publications += 1;
                     latest = Math.max(latest, createdTime(each));
