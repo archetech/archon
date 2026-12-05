@@ -96,10 +96,6 @@ Today Memeplex has six kinds: posts (which include articles, boosts and quote po
 
 Authors are not only people. A software agent publishes the same way, under its own DID or as an app a person has granted, and a reader can see which. What an agent publishes carries the same evidence as what a person publishes. A group publishing as one author comes later: today an author is a single identity with its own key (§14.1).
 
-The downside:
-
-- Every publication of every kind is a DID that every node stores and indexes, so the graph grows with everything anyone publishes. One node has held a million objects. How much further that goes is an open question (§15).
-
 ### 2.4 Readers choose their own moderation
 
 No central authority decides what exists or how it is ranked. Each site and each reader chooses their own filters, and nothing is deleted from the network.
