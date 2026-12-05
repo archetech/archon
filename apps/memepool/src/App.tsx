@@ -1076,7 +1076,7 @@ function Ways({ visit, open, gone, withdrawals, responding, moving, embedding, u
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
-    moving: { where: ReadonlyMap<string, string>; add: (moved: Moved[]) => void };
+    moving: { where: ReadonlyMap<string, string>; add: (moved: Moved[], ended?: boolean) => void };
     upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; blocking: Blocking; reading: Reading; children: ReactNode;
     // How an admin blocks a DID on the site, where they can.
     siteBlocking?: SiteBlocking;
@@ -2573,6 +2573,13 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
     const [unpublished, setUnpublished] = useState<string[]>([]);
     const reads = useRef(0);
     const [loads, setLoads] = useState(0);
+    // The reader's responses whose move arrived after the responses were last
+    // read: what was read names the holder before the move, so they are not
+    // offered to take back until they are read again.
+    const [stale, setStale] = useState<ReadonlySet<string>>(new Set());
+    const staleNow = useRef(stale);
+
+    staleNow.current = stale;
     // What waits, as it is at each render, for an answer to a request made before it.
     const waiting = useRef(here);
     const revision = target.versions[target.current ?? 0]?.opid;
@@ -2584,12 +2591,16 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
 
     const load = useCallback(async () => {
         const mine = reads.current += 1;
+        const reading = staleNow.current;
 
         try {
             const answer = await api.responses(target.did!);
 
             if (mine === reads.current) {
                 setResponses(answer);
+                if (reading.size > 0) {
+                    setStale(kept => new Set([...kept].filter(did => !reading.has(did))));
+                }
                 setError('');
                 setLoads(count => count + 1);
                 // What the indexer shows has been anchored, and waits no more. A
@@ -2671,6 +2682,22 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
     const withdrawn = useContext(Withdrawn);
     // A response of the reader's being moved to another holder is not this site's to take back.
     const moving = useContext(Moving);
+    const wasMoving = useRef(moving.where);
+
+    // When the move of one of the reader's responses here arrives, the
+    // responses are read again.
+    useEffect(() => {
+        const before = wasMoving.current;
+        const listed = new Set([...read?.boosts.map(each => each.did) ?? [], ...read?.tags.flatMap(each => each.applied?.map(made => made.did) ?? []) ?? []]);
+        const arrived = [...before.keys()].filter(did => !moving.where.has(did) && listed.has(did));
+
+        wasMoving.current = moving.where;
+        if (arrived.length > 0) {
+            staleNow.current = new Set([...staleNow.current, ...arrived]);
+            setStale(staleNow.current);
+            load();
+        }
+    }, [moving.where, read, load]);
 
     // Has a request made, while what it makes is shown as done. Whether it was
     // made: where it was not, what was shown is as it was.
@@ -2721,9 +2748,9 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
     // it is their writing.
     const boosts = all?.boosts
         .filter(each => byMe(each) && each.did && each.memeplex && boosted(each.memeplex)
-            && grants.has(String(each.memeplex.grant)) && !withdrawn.dids.has(each.did) && !moving.where.has(each.did)) ?? [];
+            && grants.has(String(each.memeplex.grant)) && !withdrawn.dids.has(each.did) && !moving.where.has(each.did) && !stale.has(each.did)) ?? [];
     const own = (each: Responses['tags'][number]) => each.applied
-        ?.filter(made => made.author === me.did && made.grant !== undefined && grants.has(made.grant) && !withdrawn.dids.has(made.did) && !moving.where.has(made.did))
+        ?.filter(made => made.author === me.did && made.grant !== undefined && grants.has(made.grant) && !withdrawn.dids.has(made.did) && !moving.where.has(made.did) && !stale.has(made.did))
         .map(made => made.did) ?? [];
     // Each tag the reader has put on this, with the objects that apply it, read once.
     const mineByTag = new Map(all?.tags.map(each => [each.tag, own(each)] as const).filter(([, dids]) => dids.length > 0));
@@ -3340,7 +3367,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 {movingTo && <p className="muted note" title={WAITS}>Moving to {movingTo}.</p>}
                 {moveShown && !movingTo && !gone && (
                     <section className="card" aria-label="Move this publication">
-                        <Mover api={api} did={root.did} onMoved={made => { moving.add(made); if (made.length > 0) setMoveShown(false); }} onClose={() => setMoveShown(false)} />
+                        <Mover api={api} did={root.did} onMoved={(made, ended) => { moving.add(made, ended); if (made.length > 0) setMoveShown(false); }} onClose={() => setMoveShown(false)} />
                     </section>
                 )}
                 {/* An edit is made of the post's last version, pending or not, so Edit is offered only
@@ -6086,7 +6113,12 @@ function readMoved(reader: string): Moved[] {
 // The reader's objects being moved, each with where to, and how a move just
 // made is kept. Nothing here offers to edit or withdraw one of them: the
 // service is handing it to another holder.
-const Moving = createContext<{ where: ReadonlyMap<string, string>; add: (moved: Moved[]) => void }>({ where: new Map(), add: () => undefined });
+// `ended` says a move has finished, which is when to ask whether what is
+// pending has arrived.
+const Moving = createContext<{ where: ReadonlyMap<string, string>; add: (moved: Moved[], ended?: boolean) => void }>({ where: new Map(), add: () => undefined });
+
+// How many pending moves are read from the indexer at once.
+const SETTLE_READS = 4;
 
 // Whether the indexer shows an object held where a move sent it: under the
 // grant moved to, or under no grant for the reader's own key.
@@ -6160,7 +6192,7 @@ const howMany = (count: number) => `${count} publication${count === 1 ? '' : 's'
 // would, asks them to confirm, then moves it in steps of as many as the
 // service moves at once, and says what moved and what did not, and why. It
 // can be run again, which moves what is left.
-function Mover({ api, did, onMoved, onClose }: { api: Api; did?: string; onMoved: (moved: Moved[]) => void; onClose?: () => void }) {
+function Mover({ api, did, onMoved, onClose }: { api: Api; did?: string; onMoved: (moved: Moved[], ended?: boolean) => void; onClose?: () => void }) {
     // Undefined while it is read, null where it could not be.
     const [moves, setMoves] = useState<Moves | null | undefined>(undefined);
     const [readError, setReadError] = useState('');
@@ -6227,6 +6259,7 @@ function Mover({ api, did, onMoved, onClose }: { api: Api; did?: string; onMoved
             }
         }
 
+        onMoved([], true);
         setProgress(null);
         setOutcome({ moved, where, not, ...(stopped ? { stopped } : {}) });
         setChosen('');
@@ -6269,6 +6302,18 @@ function Mover({ api, did, onMoved, onClose }: { api: Api; did?: string; onMoved
             {moves && !progress && moves.held > 0 && (
                 <>
                     {!did && <p>This site holds {howMany(moves.held)} of yours: posts, articles, papers, replies, boosts and tags.</p>}
+                    {/* What no move can take is the same for every destination, so it is said once. Every list has the user's own key. */}
+                    {(['unpublished', 'unattributed'] as const).map(reason => {
+                        const count = moves.destinations[0]?.left.filter(left => left.reason === reason).length ?? 0;
+
+                        return count > 0 && (
+                            <p key={reason} className="muted note">
+                                {reason === 'unpublished'
+                                    ? `${howMany(count)} will never be published, so ${count === 1 ? 'it cannot' : 'they cannot'} move.`
+                                    : `${howMany(count)} ${count === 1 ? 'has a latest version' : 'have latest versions'} that will never count, so a move would not count either.`}
+                            </p>
+                        );
+                    })}
                     <fieldset>
                         <legend>Move to</legend>
                         {moves.destinations.map(each => (
@@ -6358,7 +6403,7 @@ function Settings({ api, me, now, feeds, site, unstored, preferences, onPreferen
     // Shows a feed just made.
     onMade: (did: string) => void;
     // Keeps the moves just made, which are shown as done.
-    onMoved: (moved: Moved[]) => void;
+    onMoved: (moved: Moved[], ended?: boolean) => void;
 }) {
     const { load } = feeds;
     const [making, make] = useMaking(feeds, onMade);
@@ -6989,10 +7034,45 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setMoved(current => changing(current));
         }
     }, [me.did]);
+    // Each ask is a check of whether the pending moves have arrived.
+    const [settleAsks, setSettleAsks] = useState(0);
+    const movedNow = useRef(moved);
+
+    movedNow.current = moved;
     const moving = useMemo(() => ({
         where: new Map(moved.map(each => [each.did, each.where])) as ReadonlyMap<string, string>,
-        add: (made: Moved[]) => keepMoved(all => [...all.filter(each => !made.some(one => one.did === each.did)), ...made]),
+        add: (made: Moved[], ended?: boolean) => {
+            if (made.length > 0) {
+                keepMoved(all => [...all.filter(each => !made.some(one => one.did === each.did)), ...made]);
+            }
+            if (ended) {
+                setSettleAsks(count => count + 1);
+            }
+        },
     }), [moved, keepMoved]);
+    // The moved objects that the indexer shows held where they were moved,
+    // read a few at a time.
+    const arrivedOf = useCallback(async (asked: Moved[]): Promise<Publication[]> => {
+        const found: Publication[] = [];
+
+        for (let start = 0; start < asked.length; start += SETTLE_READS) {
+            const part = asked.slice(start, start + SETTLE_READS);
+            const read = await Promise.all(part.map(each => base.publication(each.did).catch(() => undefined)));
+
+            part.forEach((each, at) => {
+                if (heldWhereMoved(read[at], each.to)) {
+                    found.push(read[at]!);
+                }
+            });
+        }
+
+        return found;
+    }, [base]);
+    // The open publication is shown as the indexer has it after its move, so
+    // that who may change it follows the holder it was moved to.
+    const showArrived = useCallback((found: Publication[]) => {
+        setOpened(shown => found.find(each => each.did !== undefined && each.did === shown?.did) ?? shown);
+    }, []);
 
     // Which notifications the user has seen, and the first page of activity
     // the header's unread count is computed from.
@@ -7033,6 +7113,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 fetchFirstPage();
                 refreshSeen().catch(() => undefined);
                 refreshFeeds?.();
+                setSettleAsks(count => count + 1);
             }
         };
         const timer = setInterval(back, ACTIVITY_POLL_MS);
@@ -7495,14 +7576,22 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 setTaken(stored);
             }
             if (event.key === MOVED + me.did) {
-                setMoved(readMoved(me.did));
+                const stored = readMoved(me.did);
+                const ended = movedNow.current.filter(each => !stored.some(one => one.did === each.did));
+
+                // A move another page saw arrive is read here too, so that the
+                // open publication shows its new holder before it is changeable.
+                arrivedOf(ended).then(found => {
+                    showArrived(found);
+                    setMoved(readMoved(me.did));
+                });
             }
         };
 
         window.addEventListener('storage', taken);
 
         return () => window.removeEventListener('storage', taken);
-    }, [me.did, settle]);
+    }, [me.did, settle, arrivedOf, showArrived]);
 
     // Asks the service where each thing that waits stands, when the list or a
     // thread is read and when there is something new to ask about. The indexer
@@ -7552,32 +7641,27 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     }, [api, held, refreshes]);
 
     // A move waits no more once the indexer shows the object held where it was
-    // moved to. The indexer is asked when the list or a thread is read, and
-    // when there is a new move to ask about.
-    const movesHeld = moved.map(each => `${each.did} ${each.to}`).join(' ');
-
+    // moved to. The indexer is asked when the page starts, when the list or a
+    // thread is read, on the activity poll and when a move ends, a few objects
+    // at a time; not after each part of a move that is under way.
     useEffect(() => {
-        if (!movesHeld) {
+        const asked = movedNow.current;
+
+        if (asked.length === 0) {
             return undefined;
         }
 
         let current = true;
-        const asked = movesHeld.split(' ');
-        const pairs = asked.flatMap((did, at) => (at % 2 === 0 ? [[did, asked[at + 1]] as const] : []));
 
-        Promise.all(pairs.map(([did]) => base.publication(did).catch(() => undefined))).then(found => {
-            const done = pairs.flatMap(([, to], at) => (heldWhereMoved(found[at], to) ? [found[at]!] : []));
-
-            if (current && done.length > 0) {
-                // The open publication is shown as the indexer has it after the move, so that
-                // who may change it follows the holder it was moved to.
-                setOpened(shown => done.find(each => each.did !== undefined && each.did === shown?.did) ?? shown);
-                keepMoved(all => all.filter(each => !done.some(one => one.did === each.did)));
+        arrivedOf(asked).then(found => {
+            if (current && found.length > 0) {
+                showArrived(found);
+                keepMoved(all => all.filter(each => !found.some(one => one.did === each.did)));
             }
         });
 
         return () => { current = false; };
-    }, [base, movesHeld, refreshes, keepMoved]);
+    }, [arrivedOf, showArrived, refreshes, settleAsks, keepMoved]);
 
     // A boost of the reader's that the list shows is anchored, and waits no more.
     useEffect(() => {

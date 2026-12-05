@@ -12208,4 +12208,109 @@ describe('moving publications', () => {
         await shown();
         expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull();
     });
+
+    it('asks whether the moves have arrived once a move of several parts ends, a few at a time', async () => {
+        const { api, state } = services({ me: granted });
+        const all = dids(45);
+        const asked = new Set(all);
+        let reads = 0;
+        let reading = 0;
+        let most = 0;
+
+        state.moves = { held: 45, destinations: [{ to: 'own', objects: all, left: [] }] };
+        vi.mocked(api.publication).mockImplementation(async did => {
+            if (asked.has(did)) {
+                reads += 1;
+                reading += 1;
+                most = Math.max(most, reading);
+                await new Promise(resolve => setTimeout(resolve, 5));
+                reading -= 1;
+            }
+
+            return state.known[did];
+        });
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const move = await section();
+
+        await user.click(await within(move).findByRole('radio', { name: /Your own key/ }));
+        await user.click(within(move).getByRole('button', { name: 'Move…' }));
+        await user.click(within(move).getByRole('button', { name: 'Move' }));
+        expect(await within(move).findByText('Moved 45 publications to your own key. Each move waits to be anchored.')).toBeTruthy();
+        expect(state.moved).toHaveLength(3);
+
+        await waitFor(() => expect(reads).toBe(45));
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(reads).toBe(45);
+        expect(most).toBeLessThanOrEqual(4);
+    });
+
+    it('says why what no move can take is not offered', async () => {
+        const { api, state } = services({ me: granted });
+
+        state.moves = {
+            held: 3,
+            destinations: [{
+                to: 'own', objects: [],
+                left: [{ did: 'did:cid:bagaaieraone', reason: 'unpublished' }, { did: 'did:cid:bagaaieratwo', reason: 'unattributed' }, { did: 'did:cid:bagaaierathree', reason: 'unattributed' }],
+            }],
+        };
+        atSettings();
+        render(<App api={api} />);
+        const move = await section();
+
+        expect(await within(move).findByText('1 publication will never be published, so it cannot move.')).toBeTruthy();
+        expect(within(move).getByText('2 publications have latest versions that will never count, so a move would not count either.')).toBeTruthy();
+    });
+
+    it('reads the open post again before offering to change it, when another tab sees its move arrive', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        const key = `memepool.moved.${ALICE}`;
+
+        state.known[mine.did!] = mine;
+        localStorage.setItem(key, JSON.stringify([{ did: mine.did, to: OTHER_GRANT, where: 'another site you have granted' }]));
+        window.history.replaceState(null, '', `/p/${mine.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Moving to another site you have granted.')).toBeTruthy();
+        state.known[mine.did!] = under(mine, OTHER_GRANT);
+        localStorage.setItem(key, '[]');
+        fireEvent(window, new StorageEvent('storage', { key, newValue: '[]' }));
+
+        await waitFor(() => expect(screen.queryByText('Moving to another site you have granted.')).toBeNull());
+        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+        expect(await offered(user)).not.toContain('Withdraw');
+    });
+
+    it('reads the responses again before offering to take back a tag of the user\'s whose move arrives', async () => {
+        const target = post('did:cid:bagaaieratarget', BOB, 'Liked.');
+        const like = 'did:cid:bagaaieralike';
+        const tagged = (grant: string) => ({ boosts: [], tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: like, author: ALICE, grant }] }] }) as Responses;
+        const { api, state } = services({ me: granted });
+
+        state.known[target.did!] = target;
+        state.responses = tagged('did:cid:grant');
+        localStorage.setItem(`memepool.moved.${ALICE}`, JSON.stringify([{ did: like, to: OTHER_GRANT, where: 'another site you have granted' }]));
+        window.history.replaceState(null, '', `/p/${target.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('Liked.');
+        await screen.findByRole('button', { name: /Like, 1/ });
+        expect(screen.queryByRole('button', { name: /^Unlike/ })).toBeNull();
+
+        // The indexer shows the tag under the grant it was moved to.
+        state.known[like] = under(post(like, ALICE, ''), OTHER_GRANT);
+        state.responses = tagged(OTHER_GRANT);
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(movedKept()).toStrictEqual([]));
+        expect(screen.queryByRole('button', { name: /^Unlike/ })).toBeNull();
+        // Read again, the tag is held elsewhere and is not this site's to take back.
+        await waitFor(() => expect(vi.mocked(api.responses).mock.calls.length).toBeGreaterThan(1));
+        expect(await screen.findByRole('button', { name: /Like, 1/ })).toBeTruthy();
+        expect(screen.queryByRole('button', { name: /^Unlike/ })).toBeNull();
+    });
 });

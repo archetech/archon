@@ -2310,6 +2310,26 @@ describe('moving what the service holds for a user', () => {
         expect((await move(agent, 'own', [post])).status).toBe(403);
     }, 120_000);
 
+    it('fails, rather than reporting nothing held, where the grant an object is held under cannot be read', async () => {
+        const { agent, grantDid } = await granted(alice);
+        const [post] = await postsBy(agent, 1);
+        await anchor();
+        const versions = client.versions.bind(client);
+        const read = jest.spyOn(client, 'versions').mockImplementation(did => (did === grantDid ? Promise.reject(new Error('the node is unreachable')) : versions(did)));
+
+        try {
+            const listed = await moves(agent);
+
+            expect([listed.status, listed.body]).toStrictEqual([502, { error: 'the node could not be read' }]);
+            expect((await move(agent, 'own', [post])).body).toStrictEqual({ results: [{ did: post, moved: false, reason: 'failed' }] });
+        }
+        finally {
+            read.mockRestore();
+        }
+
+        expect((await move(agent, 'own', [post])).body).toStrictEqual({ results: [{ did: post, moved: true }] });
+    }, 120_000);
+
     it('lists no other client, and says so, where the indexer cannot be read', async () => {
         const { agent } = await granted(alice);
         await grantReader();

@@ -1141,9 +1141,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             return grants.get(grant)!;
         };
         // Whether a grant is one from the user to this service: the only grant
-        // an object the service holds for them can be attributed under.
+        // an object the service holds for them can be attributed under. A grant
+        // that cannot be read fails the read of what is held, rather than
+        // leaving the object out as held for nobody.
         const fromUser = async (grant: string) => {
-            const read = readGrant(await grantVersions(grant).catch(() => []));
+            const read = readGrant(await grantVersions(grant));
 
             return (read.status === 'valid' || read.status === 'pending') && read.user === user && read.client === own;
         };
