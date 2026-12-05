@@ -179,7 +179,7 @@ describe('CLI parity across entry points', () => {
         }
     });
 
-    const memeplexCommands = ['memeplex-request-grant', 'memeplex-publish', 'memeplex-edit', 'memeplex-withdraw', 'memeplex-hand-over', 'memeplex-status'];
+    const memeplexCommands = ['memeplex-request-grant', 'memeplex-publish', 'memeplex-edit', 'memeplex-withdraw', 'memeplex-hand-over', 'memeplex-continue', 'memeplex-status'];
 
     it('runs the same Memeplex handlers in both JS CLIs', () => {
         const handler = (source: string, command: string) => {

@@ -2353,6 +2353,28 @@ program
     });
 
 program
+    .command('memeplex-continue <id> [file]')
+    .description('Continue a Memeplex publication the current ID does not hold, with a new object; continue its head, which memeplex-status reports')
+    .option('--grant <grant>', 'publish the continuation under this grant to the current ID from the author (default: the current ID\'s own key, as the author)')
+    .option('--version-id <versionId>', 'the version to continue (default: the latest that is not a deletion)')
+    .option('--body <file>', 'a Markdown file to store on the node as the body of a post or paper')
+    .action(async (id, file, options) => {
+        try {
+            const { grant, versionId, body } = options;
+            const did = await keymaster.memeplexContinue(id, {
+                grant,
+                versionId,
+                changes: file === undefined ? undefined : JSON.parse(fs.readFileSync(file).toString()),
+                body: body === undefined ? undefined : fs.readFileSync(body).toString(),
+            });
+            console.log(did);
+        }
+        catch (error: any) {
+            fail(error.error || error.message || error);
+        }
+    });
+
+program
     .command('memeplex-status <id>')
     .description('Show what the node\'s Memeplex indexer reports for an object')
     .action(async (id) => {
@@ -2361,6 +2383,9 @@ program
             console.log(JSON.stringify(publication, null, 4));
             if (!publication) {
                 note(`The node's Memeplex indexer has no attributed publication of ${id}`);
+            }
+            else if (publication.continuation) {
+                note(`${id} continues another object and is not part of its publication: ${publication.continuation}`);
             }
         }
         catch (error: any) {

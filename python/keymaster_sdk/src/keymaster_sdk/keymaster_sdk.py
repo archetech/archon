@@ -1251,6 +1251,15 @@ def memeplex_hand_over(identifier, grant=None):
     return response["ok"]
 
 
+def memeplex_continue(identifier, options=None):
+    response = proxy_request(
+        "POST",
+        f"{_keymaster_api}/memeplex/objects/{quote(identifier, safe='')}/continue",
+        json=_given(options=options),
+    )
+    return response["did"]
+
+
 def memeplex_status(identifier):
     response = proxy_request("GET", f"{_keymaster_api}/memeplex/objects/{quote(identifier, safe='')}/status")
     return response["publication"]

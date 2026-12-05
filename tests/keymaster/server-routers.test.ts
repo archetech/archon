@@ -272,6 +272,7 @@ const ROUTES: Array<[Method, string, number]> = [
     ['PUT', '/memeplex/objects/did:cid:object', 400],
     ['DELETE', '/memeplex/objects/did:cid:object', 400],
     ['POST', '/memeplex/objects/did:cid:object/hand-over', 400],
+    ['POST', '/memeplex/objects/did:cid:object/continue', 400],
     ['GET', '/memeplex/objects/did:cid:object/status', 400],
     // nostr
     ['POST', '/nostr', 400],
@@ -514,6 +515,8 @@ describe('keymaster memeplex routes', () => {
         ['DELETE', '/memeplex/objects/did:cid:object', {}, 'memeplexWithdraw', ['did:cid:object']],
         ['POST', '/memeplex/objects/did:cid:object/hand-over', { grant: 'did:cid:grant' }, 'memeplexHandOver', ['did:cid:object', 'did:cid:grant']],
         ['POST', '/memeplex/objects/did:cid:object/hand-over', {}, 'memeplexHandOver', ['did:cid:object', undefined]],
+        ['POST', '/memeplex/objects/did:cid:object/continue', { options: { grant: 'did:cid:grant', versionId: 'bagaaieraversion', changes: { text: 'Continued.' } } }, 'memeplexContinue', ['did:cid:object', { grant: 'did:cid:grant', versionId: 'bagaaieraversion', changes: { text: 'Continued.' } }]],
+        ['POST', '/memeplex/objects/did:cid:object/continue', {}, 'memeplexContinue', ['did:cid:object', undefined]],
         ['GET', '/memeplex/objects/did:cid:object/status', undefined, 'memeplexStatus', ['did:cid:object']],
     ])('%s %s passes its path and body in the method\'s argument order', async (method, path, body, name, args) => {
         const { app, keymaster } = mount();
@@ -872,6 +875,7 @@ test('metric labels give every Memeplex object one label', () => {
     expect(metricLabel('/api/v1/memeplex/objects/did:cid:abcdef')).toBe('/api/v1/memeplex/objects/:id');
     expect(metricLabel('/api/v1/memeplex/objects/did:cid:abcdef/status')).toBe('/api/v1/memeplex/objects/:id/status');
     expect(metricLabel('/api/v1/memeplex/objects/did:cid:abcdef/hand-over')).toBe('/api/v1/memeplex/objects/:id/hand-over');
+    expect(metricLabel('/api/v1/memeplex/objects/did:cid:abcdef/continue')).toBe('/api/v1/memeplex/objects/:id/continue');
 });
 
 test('the assets route lists the assets of the owner asked for, and of the current ID when none is', async () => {

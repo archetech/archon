@@ -91,6 +91,7 @@ from .keymaster_sdk import (
     list_revocations,
     list_schemas,
     load_wallet,
+    memeplex_continue,
     memeplex_edit,
     memeplex_hand_over,
     memeplex_publish,

@@ -35,6 +35,7 @@ import {
     CreateGrantOptions,
     GrantChanges,
     GrantInfo,
+    MemeplexContinueOptions,
     MemeplexEditOptions,
     MemeplexGrantRequest,
     MemeplexGrantRequestOptions,
@@ -1346,6 +1347,16 @@ export default class KeymasterClient implements KeymasterInterface {
         try {
             const response = await this.axios.post(`${this.API}/memeplex/objects/${segment(id)}/hand-over`, { grant });
             return response.data.ok;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async memeplexContinue(id: string, options?: MemeplexContinueOptions): Promise<string> {
+        try {
+            const response = await this.axios.post(`${this.API}/memeplex/objects/${segment(id)}/continue`, { options });
+            return response.data.did;
         }
         catch (error) {
             throwError(error);

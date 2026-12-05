@@ -270,6 +270,7 @@ function mockRuntime(overrides: Record<string, unknown> = {}) {
         memeplexEdit: jest.fn<any>().mockResolvedValue(true),
         memeplexWithdraw: jest.fn<any>().mockResolvedValue(true),
         memeplexHandOver: jest.fn<any>().mockResolvedValue(true),
+        memeplexContinue: jest.fn<any>().mockResolvedValue('did:cid:continued'),
         memeplexStatus: jest.fn<any>().mockResolvedValue(null),
         createAsset: jest.fn<any>().mockResolvedValue('did:cid:asset'),
         createImage: jest.fn<any>().mockResolvedValue('did:cid:image'),
@@ -537,6 +538,11 @@ describe('mcp server tools', () => {
         expectOk(await call('archon_memeplex_hand_over', { id: 'did:cid:object', grant: 'did:cid:grant' }));
         expect(runtime.keymaster.memeplexHandOver).toHaveBeenLastCalledWith('did:cid:object', 'did:cid:grant');
 
+        expect(expectOk(await call('archon_memeplex_continue', { id: 'did:cid:object' }))).toBe('did:cid:continued');
+        expect(runtime.keymaster.memeplexContinue).toHaveBeenLastCalledWith('did:cid:object', undefined);
+        expectOk(await call('archon_memeplex_continue', { id: 'did:cid:object', grant: 'did:cid:grant', versionId: 'bagaaieraversion', changes: { text: 'Continued.', title: null }, body: '# Text' }));
+        expect(runtime.keymaster.memeplexContinue).toHaveBeenLastCalledWith('did:cid:object', { grant: 'did:cid:grant', versionId: 'bagaaieraversion', changes: { text: 'Continued.', title: null }, body: '# Text' });
+
         expect(expectOk(await call('archon_memeplex_status', { id: 'did:cid:object' }))).toBeNull();
         expect(runtime.keymaster.memeplexStatus).toHaveBeenLastCalledWith('did:cid:object');
 
@@ -546,7 +552,7 @@ describe('mcp server tools', () => {
         expect(runtime.keymaster.memeplexWithdraw).toHaveBeenCalledWith('did:cid:object');
 
         const writes = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => definition.name.startsWith('archon_memeplex_') && definition.mutates).map(definition => definition.name);
-        expect(writes.sort()).toStrictEqual(['archon_memeplex_edit', 'archon_memeplex_hand_over', 'archon_memeplex_publish', 'archon_memeplex_request_grant', 'archon_memeplex_withdraw']);
+        expect(writes.sort()).toStrictEqual(['archon_memeplex_continue', 'archon_memeplex_edit', 'archon_memeplex_hand_over', 'archon_memeplex_publish', 'archon_memeplex_request_grant', 'archon_memeplex_withdraw']);
     });
 
     it('adds an alias that is given to an accepted credential, an empty one included', async () => {

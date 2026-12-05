@@ -1,6 +1,6 @@
 """The Memeplex operations of a Keymaster: asking for a grant, and publishing,
-editing, withdrawing and handing over objects as the current identity, under
-a grant or under its own key.
+editing, withdrawing, handing over and continuing objects as the current
+identity, under a grant or under its own key.
 
 tests/keymaster/memeplex.test.ts is this file for the TypeScript port, and
 both state every refusal in the same words. There the Gatekeeper is a real one
@@ -52,18 +52,18 @@ class Node(FakeGatekeeper):
         self.texts_added.append(text)
         return "b" + base64.b32encode(hashlib.sha256(text.encode()).digest()).decode().lower().rstrip("=")
 
-    def anchor(self) -> None:
-        """Anchors in one block every version on the chain registry that is
-        not anchored yet, as a mediator does."""
+    def anchor(self, registry: str = REGISTRY) -> None:
+        """Anchors in one block every version on a chain registry that is not
+        anchored yet, as a mediator does."""
         self.block += 100
         upper_bound = {"height": self.block, "timeISO": f"2026-11-02T00:{self.block // 100:02d}:00.000Z"}
         for did, versions in self.history.items():
-            if (self.docs[did].get("didDocumentRegistration") or {}).get("registry") != REGISTRY:
+            if (self.docs[did].get("didDocumentRegistration") or {}).get("registry") != registry:
                 continue
             for version in [*versions, self.docs[did]]:
                 metadata = version["didDocumentMetadata"]
                 if "upperBound" not in (metadata.get("timestamp") or {}):
-                    metadata["timestamp"] = {"chain": REGISTRY, "upperBound": dict(upper_bound)}
+                    metadata["timestamp"] = {"chain": registry, "upperBound": dict(upper_bound)}
 
     async def get_memeplex_publication(self, did: str) -> dict[str, Any]:
         self.asked.append(did)
@@ -423,6 +423,202 @@ def test_refuses_a_handover_of_what_is_held_under_the_authors_own_key_to_the_aut
         run(bed.agent.memeplex_hand_over(own))
 
 
+# Continuing a publication ------------------------------------------------------------
+
+
+def version_of(bed: Bed, did: str) -> str:
+    return bed.resolved(did)["didDocumentMetadata"]["versionId"]
+
+
+def test_continues_under_a_grant_for_the_author_with_the_fields_changed(bed):
+    grant = bed.grant_for(bed.agent)
+    post = run(bed.alice.memeplex_publish({"kind": "post", "title": "A title", "text": "First."}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    version = version_of(bed, post)
+
+    continued = run(bed.agent.memeplex_continue(post, {"grant": grant, "changes": {"title": None, "text": "Continued by the agent."}}))
+    resolved = bed.resolved(continued)
+
+    assert resolved["didDocument"]["controller"] == bed.agent_did
+    assert resolved["didDocumentRegistration"]["registry"] == REGISTRY
+    assert bed.memeplex_of(continued) == {
+        "kind": "post", "text": "Continued by the agent.", "continues": post, "continuesVersion": version,
+        "v": 1, "author": bed.alice_did, "grant": grant,
+    }
+    assert list(bed.memeplex_of(continued)) == ["kind", "text", "author", "continues", "continuesVersion", "v", "grant"]
+
+    # The agent holds the continuation, and edits it as it edits anything it holds.
+    assert run(bed.agent.memeplex_edit(continued, {"kind": "post", "text": "Edited by the agent."})) is True
+    assert bed.memeplex_of(continued)["continues"] == post
+
+
+def test_continues_under_the_authors_own_key_with_a_body_stored_on_the_node(bed):
+    grant = bed.grant_for(bed.agent)
+    bed.node.anchor()
+    post = run(bed.agent.memeplex_publish({"kind": "post", "title": "An article"}, {"grant": grant, "body": "Its body."}))
+    bed.node.anchor()
+    version = version_of(bed, post)
+    unheld = {key: value for key, value in bed.memeplex_of(post).items() if key != "grant"}
+
+    mine = run(bed.alice.memeplex_continue(post))
+    assert bed.memeplex_of(mine) == {**unheld, "continues": post, "continuesVersion": version}
+    assert bed.resolved(mine)["didDocument"]["controller"] == bed.alice_did
+    bed.node.anchor()
+
+    again = run(bed.alice.memeplex_continue(mine, {"body": "Its body, again."}))
+    stated = bed.memeplex_of(again)
+    assert stated["title"] == "An article"
+    assert (stated["continues"], stated["continuesVersion"]) == (mine, version_of(bed, mine))
+    assert stated["content"]["type"] == "text/markdown"
+    assert stated["content"]["bytes"] == 16
+    assert bed.node.texts_added == ["Its body.", "Its body, again."]
+
+
+def test_continuing_keeps_a_null_field_of_the_version_and_removes_a_field_the_changes_set_to_null(bed):
+    post = run(bed.alice.memeplex_publish({"kind": "post", "title": "A title", "text": "First.", "x": None}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    assert bed.memeplex_of(post)["x"] is None
+    version = version_of(bed, post)
+
+    kept = run(bed.alice.memeplex_continue(post, {"changes": {"text": "Kept."}}))
+    assert bed.memeplex_of(kept) == {
+        "kind": "post", "title": "A title", "text": "Kept.", "x": None, "v": 1, "author": bed.alice_did,
+        "continues": post, "continuesVersion": version,
+    }
+
+    removed = run(bed.alice.memeplex_continue(post, {"changes": {"x": None, "title": None}}))
+    assert bed.memeplex_of(removed) == {
+        "kind": "post", "text": "First.", "v": 1, "author": bed.alice_did, "continues": post, "continuesVersion": version,
+    }
+
+
+def test_continues_an_earlier_version_and_a_withdrawn_object_from_the_version_before_its_deletion(bed):
+    post = run(bed.alice.memeplex_publish({"kind": "post", "text": "First."}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    first = version_of(bed, post)
+    assert run(bed.alice.memeplex_edit(post, {"kind": "post", "text": "Second."})) is True
+    bed.node.anchor()
+    second = version_of(bed, post)
+
+    earlier = run(bed.alice.memeplex_continue(post, {"versionId": first}))
+    assert bed.memeplex_of(earlier)["text"] == "First."
+    assert bed.memeplex_of(earlier)["continuesVersion"] == first
+
+    # Whether the object is the head of its publication is not checked.
+    latest = run(bed.alice.memeplex_continue(post))
+    assert (bed.memeplex_of(latest)["text"], bed.memeplex_of(latest)["continuesVersion"]) == ("Second.", second)
+
+    withdrawn = run(bed.alice.memeplex_publish({"kind": "post", "text": "Withdrawn."}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    before = version_of(bed, withdrawn)
+    assert run(bed.alice.memeplex_withdraw(withdrawn)) is True
+    bed.node.anchor()
+
+    back = run(bed.alice.memeplex_continue(withdrawn, {"changes": {"text": "Back."}}))
+    assert (bed.memeplex_of(back)["text"], bed.memeplex_of(back)["continues"], bed.memeplex_of(back)["continuesVersion"]) == ("Back.", withdrawn, before)
+
+
+def test_continuing_refuses_a_version_that_cannot_be_continued_a_change_to_what_is_fixed_and_an_object_that_is_not_the_identitys(bed):
+    post = run(bed.alice.memeplex_publish({"kind": "post", "text": "Hers."}, {"registry": REGISTRY}))
+    reply = run(bed.alice.memeplex_publish({"kind": "reply", "target": post, "text": "Her reply."}, {"registry": REGISTRY}))
+    off_chain = run(bed.alice.create_asset(
+        {"memeplex": {"v": 1, "kind": "post", "author": bed.alice_did, "text": "Off chain."}}, {"registry": "hyperswarm"},
+    ))
+    feed = run(bed.alice.create_asset({"memeplex": {
+        "v": 1, "kind": "feed", "author": bed.alice_did, "title": "A feed",
+        "content": {"cid": "bagaaierafeeddocumentaaaaaaaaaa", "type": "application/json", "bytes": 2},
+    }}, {"registry": REGISTRY}))
+    gone = run(bed.alice.memeplex_publish({"kind": "post", "text": "Gone."}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    assert run(bed.alice.memeplex_withdraw(gone)) is True
+    bed.node.anchor()
+    deletion = version_of(bed, gone)
+    nothing = "bagaaieranothing"
+    alice = bed.alice
+
+    with refuses(f"{deletion} is the deletion of {gone}$"):
+        run(alice.memeplex_continue(gone, {"versionId": deletion}))
+    with refuses(f"{nothing} is not a version of {post}$"):
+        run(alice.memeplex_continue(post, {"versionId": nothing}))
+    with refuses(f"{bed.alice_did} is not a valid Memeplex object at "):
+        run(alice.memeplex_continue(bed.alice_did))
+    with refuses("a continuation cannot change a publication's kind$"):
+        run(alice.memeplex_continue(post, {"changes": {"kind": "reply", "target": post}}))
+    with refuses("a continuation cannot change a publication's author$"):
+        run(alice.memeplex_continue(post, {"changes": {"author": bed.agent_did}}))
+    with refuses("a continuation cannot change a publication's target$"):
+        run(alice.memeplex_continue(reply, {"changes": {"target": reply}}))
+    with refuses("not a valid post: schema$"):
+        run(alice.memeplex_continue(post, {"changes": {"text": None}}))
+    with refuses("not a valid post: schema$"):
+        run(alice.memeplex_continue(post, {"body": "And a body."}))
+    with refuses("hyperswarm is not a registry an object may be published on$"):
+        run(alice.memeplex_continue(off_chain))
+    with refuses("object: a feed is not published this way, since its document has to be built and stored first$"):
+        run(alice.memeplex_continue(feed))
+    with refuses(f"{post} is not a publication of this identity's$"):
+        run(bed.agent.memeplex_continue(post))
+    with refuses("options.versionId: a version ID is needed$"):
+        run(alice.memeplex_continue(post, {"versionId": 7}))
+    with refuses("options.changes: an object of fields is needed$"):
+        run(alice.memeplex_continue(post, {"changes": "Text."}))
+    with refuses("did: a DID or an alias is needed$"):
+        run(alice.memeplex_continue(""))
+
+    assert bed.node.texts_added == []
+    assert run(bed.agent.list_assets()) == []
+    assert len(run(bed.alice.list_assets())) == 4
+
+
+def test_continuing_refuses_a_grant_not_to_the_identity_not_from_the_author_revoked_not_anchored_elsewhere_or_too_narrow(bed):
+    grant = bed.grant_for(bed.agent)
+    scoped = bed.grant_for(bed.agent, actions=["memeplex:reply"])
+    revoked = bed.grant_for(bed.agent)
+    reader, _ = bed.keymaster("reader")
+    theirs = bed.grant_for(reader)
+    mallory, _ = bed.keymaster("mallory")
+    link = run(bed.agent.memeplex_request_grant("Agent"))["link"]
+    forged = run(mallory.create_grant(link))
+    bed.node.anchor()
+    assert run(bed.alice.revoke_grant(revoked)) is True
+    post = run(bed.alice.memeplex_publish({"kind": "post", "text": "Hers."}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    waiting = run(bed.alice.create_grant(link))
+
+    # A grant on another permitted registry.
+    bed.node.registries.append("ZEC:mainnet")
+    elsewhere = run(bed.alice.create_grant(run(bed.agent.memeplex_request_grant("Agent", {"registries": ["ZEC:mainnet"]}))["link"]))
+    bed.node.anchor("ZEC:mainnet")
+    agent = bed.agent
+
+    with refuses(f"grant: {theirs} is a grant to .+, not to the current identity$"):
+        run(agent.memeplex_continue(post, {"grant": theirs}))
+    with refuses(f"{forged} is not a grant from the publication's author$"):
+        run(agent.memeplex_continue(post, {"grant": forged}))
+    with refuses(f"grant: {revoked} is revoked$"):
+        run(agent.memeplex_continue(post, {"grant": revoked}))
+    with refuses(f"grant: {waiting} is not anchored on {REGISTRY} yet$"):
+        run(agent.memeplex_continue(post, {"grant": waiting}))
+    with refuses(f"{elsewhere} is not on the publication's registry$"):
+        run(agent.memeplex_continue(post, {"grant": elsewhere}))
+    with refuses("the grant does not allow a post$"):
+        run(agent.memeplex_continue(post, {"grant": scoped}))
+    with refuses(f"grant: {bed.alice_did} is not a Memeplex grant$"):
+        run(agent.memeplex_continue(post, {"grant": bed.alice_did}))
+
+    assert run(agent.memeplex_continue(post, {"grant": grant})).startswith("did:")
+
+
+def test_continuing_refuses_an_object_on_a_registry_the_node_does_not_support_and_stores_no_body_for_it(bed):
+    post = run(bed.alice.memeplex_publish({"kind": "post", "title": "An article"}, {"registry": REGISTRY, "body": "Its body."}))
+    bed.node.anchor()
+    bed.node.registries = ["local", "hyperswarm"]
+
+    with refuses(f"this node does not support {REGISTRY}$"):
+        run(bed.alice.memeplex_continue(post, {"body": "A new body."}))
+    assert bed.node.texts_added == ["Its body."]
+
+
 # Status --------------------------------------------------------------------------------
 
 
@@ -440,6 +636,22 @@ def test_status_is_what_the_indexer_reports_and_none_for_what_it_has_no_attribut
 
     with pytest.raises(UnknownIDError):
         run(bed.agent.memeplex_status("no-such-name"))
+
+
+def test_status_reports_the_chain_of_a_continued_publication_and_why_a_continuation_does_not_count(bed):
+    post = run(bed.alice.memeplex_publish({"kind": "post", "text": "First."}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    continued = run(bed.alice.memeplex_continue(post))
+    other = run(bed.alice.memeplex_continue(post))
+    chained = {**PUBLICATION, "did": post, "chain": [post, continued], "head": continued}
+    bed.node.indexer[post] = bed.node.indexer[continued] = {"status": 200, "body": chained}
+    bed.node.indexer[other] = {
+        "status": 404, "body": {"error": "no attributed publication", "reason": "no-publication", "continuation": "not-successor"},
+    }
+
+    assert run(bed.agent.memeplex_status(post)) == chained
+    assert run(bed.agent.memeplex_status(continued)) == chained
+    assert run(bed.agent.memeplex_status(other)) == {"state": "none", "did": other, "continuation": "not-successor"}
 
 
 @pytest.mark.parametrize("answer, error", [

@@ -66,6 +66,7 @@ def test_normalize_path_gives_every_memeplex_object_one_label() -> None:
     assert normalize_path("/api/v1/memeplex/objects/did:cid:abcdef") == "/api/v1/memeplex/objects/:id"
     assert normalize_path("/api/v1/memeplex/objects/posts/first") == "/api/v1/memeplex/objects/:id"
     assert normalize_path("/api/v1/memeplex/objects/did:cid:abcdef/hand-over") == "/api/v1/memeplex/objects/:id/hand-over"
+    assert normalize_path("/api/v1/memeplex/objects/posts/first/continue") == "/api/v1/memeplex/objects/:id/continue"
     assert normalize_path("/api/v1/memeplex/objects/posts/first/status") == "/api/v1/memeplex/objects/:id/status"
 
 

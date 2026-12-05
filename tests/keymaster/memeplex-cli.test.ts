@@ -63,6 +63,7 @@ beforeEach(() => {
         [`PUT /memeplex/objects/${OBJECT}`]: () => ({ body: { ok: true } }),
         [`DELETE /memeplex/objects/${OBJECT}`]: () => ({ body: { ok: true } }),
         [`POST /memeplex/objects/${OBJECT}/hand-over`]: () => ({ body: { ok: true } }),
+        [`POST /memeplex/objects/${OBJECT}/continue`]: () => ({ body: { did: 'did:cid:continued' } }),
         [`GET /memeplex/objects/${OBJECT}/status`]: () => ({ body: { publication: PUBLICATION } }),
     };
 });
@@ -180,6 +181,37 @@ describe('memeplex-hand-over', () => {
     });
 });
 
+describe('memeplex-continue', () => {
+    it('sends the changes of the file, the grant, the version and the text of the body, and prints the DID alone', async () => {
+        const { status, stdout } = await run('memeplex-continue', OBJECT, 'post.json', '--grant', 'did:cid:grant', '--version-id', 'bagaaieraversion', '--body', 'body.txt');
+
+        expect(status).toBe(0);
+        expect(stdout).toBe('did:cid:continued');
+        expect(requests).toEqual([{
+            route: `POST /memeplex/objects/${OBJECT}/continue`,
+            body: { options: { grant: 'did:cid:grant', versionId: 'bagaaieraversion', changes: { kind: 'post', title: 'An article' }, body: '# An article\n\nIts text.\n' } },
+        }]);
+    });
+
+    it('sends no changes, grant or version when none are given', async () => {
+        const { status, stdout } = await run('memeplex-continue', OBJECT);
+
+        expect(status).toBe(0);
+        expect(stdout).toBe('did:cid:continued');
+        expect(requests).toEqual([{ route: `POST /memeplex/objects/${OBJECT}/continue`, body: { options: {} } }]);
+    });
+
+    it('fails with the refusal Keymaster gives', async () => {
+        routes[`POST /memeplex/objects/${OBJECT}/continue`] = () => ({ status: 400, body: { error: 'Error: Invalid parameter: a continuation cannot change a publication\'s kind' } });
+
+        const { status, stdout, stderr } = await run('memeplex-continue', OBJECT);
+
+        expect(status).toBe(1);
+        expect(stdout).toBe('');
+        expect(stderr).toContain('a continuation cannot change a publication\'s kind');
+    });
+});
+
 describe('memeplex-status', () => {
     it('prints what the indexer reports', async () => {
         const { status, stdout } = await run('memeplex-status', OBJECT);
@@ -197,6 +229,17 @@ describe('memeplex-status', () => {
         expect(status).toBe(0);
         expect(stdout).toBe('null');
         expect(stderr).toBe(`The node's Memeplex indexer has no attributed publication of ${OBJECT}`);
+    });
+
+    it('prints the reason a continuation does not count, and says so', async () => {
+        const unchained = { state: 'none', did: OBJECT, continuation: 'not-successor' };
+        routes[`GET /memeplex/objects/${OBJECT}/status`] = () => ({ body: { publication: unchained } });
+
+        const { status, stdout, stderr } = await run('memeplex-status', OBJECT);
+
+        expect(status).toBe(0);
+        expect(JSON.parse(stdout)).toEqual(unchained);
+        expect(stderr).toBe(`${OBJECT} continues another object and is not part of its publication: not-successor`);
     });
 
     it('fails when the node cannot say', async () => {
