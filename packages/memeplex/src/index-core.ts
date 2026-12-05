@@ -1,7 +1,8 @@
 import { attribute, namedGrants } from './attribution.js';
 import { coauthors, currentRatings, ratingValue } from './views.js';
 import type { Publication } from './attribution.js';
-import type { ResolvedVersion } from './grant.js';
+import { readGrant } from './grant.js';
+import type { Grant, ResolvedVersion } from './grant.js';
 import type { Coauthor } from './views.js';
 import { FIND_KINDS, claimedName, isBoost, matcher, nameText, searchTextOf } from './find.js';
 
@@ -126,6 +127,10 @@ export class MemeplexIndex {
     private byAuthor = new Map<string, Set<string>>();
     private byTarget = new Map<string, Set<string>>();
     private byCoauthor = new Map<string, Set<string>>();
+    // The grants each user created, by the controller of the grant's creation,
+    // and the user each grant is filed under.
+    private byUser = new Map<string, Set<string>>();
+    private grantUsers = new Map<string, string>();
     // The DIDs a site's block lists name: authors and objects. Views leave out
     // what is blocked; the histories and publications held are unaffected.
     private blockedDids = new Set<string>();
@@ -163,6 +168,7 @@ export class MemeplexIndex {
             this.histories.delete(did);
         }
 
+        this.fileGrant(did, relevant ? history : undefined);
         this.derive(did);
 
         // A grant's history decides what is attributed under it. Deriving an object
@@ -186,6 +192,20 @@ export class MemeplexIndex {
     private link(index: Map<string, Set<string>>, key: unknown, did: string) {
         if (typeof key === 'string') {
             index.set(key, (index.get(key) ?? new Set()).add(did));
+        }
+    }
+
+    // Files a grant under the user who created it: the controller of its
+    // creation, which no later version changes.
+    private fileGrant(did: string, history: ResolvedVersion[] | undefined): void {
+        const data = history?.[0]?.didDocumentData as Record<string, unknown> | undefined;
+        const user = data?.memeplexGrant !== undefined ? history![0].didDocument?.controller : undefined;
+
+        this.unlink(this.byUser, this.grantUsers.get(did), did);
+        this.grantUsers.delete(did);
+        if (typeof user === 'string') {
+            this.grantUsers.set(did, user);
+            this.link(this.byUser, user, did);
         }
     }
 
@@ -392,6 +412,16 @@ export class MemeplexIndex {
         return this.under(this.byAuthor, author)
             .filter(each => each.state === 'published' && kindOf(each) === 'feed')
             .sort(newestFirst);
+    }
+
+    // The grants a user has created, to any client, each as the verifier reads
+    // it, by DID. A client that moves a user's objects to another client of
+    // theirs finds that client's grant here: a grant's data does not name its
+    // user, so a search of the node's documents cannot find a user's grants.
+    grantsBy(user: string): { did: string; grant: Grant }[] {
+        return [...this.byUser.get(user) ?? []]
+            .sort()
+            .map(did => ({ did, grant: readGrant(this.histories.get(did)!) }));
     }
 
     // The boosts and quote posts of an object: posts that name it as their target.

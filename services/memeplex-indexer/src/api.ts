@@ -439,6 +439,20 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
         res.json({ total: feeds.length, publications: feeds.slice(offset, offset + limit) });
     });
 
+    // The grants one user has created, to any client, each as the verifier
+    // reads it. A grant is listed whatever its status, so the reader decides
+    // which are in force.
+    router.get('/grants', (req, res) => {
+        const users = strings(req.query.user);
+
+        if (!users || users.length !== 1 || !isDid(users[0])) {
+            res.status(400).json({ error: 'expected one user parameter, a DID' });
+            return;
+        }
+
+        res.json(index.grantsBy(users[0]));
+    });
+
     router.get('/coauthors/:did', (req, res) => {
         res.json(index.coauthors(req.params.did));
     });

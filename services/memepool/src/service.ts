@@ -269,6 +269,9 @@ export async function startMemepool(
             },
         },
         blocked: did => blocklists.has(did),
+        // The user's grants to other clients, which the pages offer to move
+        // what the service holds for them to.
+        grants: indexer,
         // A user's feeds and settings are vaults on hyperswarm, as embedded
         // images are assets there, whatever registry the service's identity is
         // on. A read through a feed is a POST, so that the lists are not bound

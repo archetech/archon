@@ -77,7 +77,7 @@ An author who wants an application to publish for them signs a **grant**: an ass
 
 The application signs what it publishes with its own key. It never holds the author's key, and the author's wallet is not involved in each publication.
 
-A grant is public. Anyone can see which applications an author has authorized and for what. The author can narrow a grant, and revokes it by deleting it.
+A grant is public. Anyone can see which applications an author has authorized and for what. The author can narrow a grant, and revokes it by deleting it. A grant's scope limits what an application may create: an application can still edit or withdraw what it already published for as long as the grant is in force.
 
 A grant permits an operation at position `P` when:
 
@@ -89,14 +89,7 @@ and the block time of P is before the grant's expiry, if it has one
 
 Authority is therefore an interval on the chain. It begins when the grant is recorded and ends when its revocation is recorded or its expiry passes. The design gives the rule in full [2].
 
-```mermaid
-flowchart LR
-    U["Author"] -->|"signs"| G["Grant"]
-    G -->|"names"| C["Application"]
-    C -->|"signs"| O["Publication"]
-    O -->|"names"| G
-    O -->|"claims"| U
-```
+![How a grant ties a publication to its author](images/memeplex-grant.svg)
 
 ## 6. The Publication Rule
 
@@ -130,12 +123,7 @@ Only the key that controls an asset can change it, so an application is the only
 
 A **handover** is a version that changes who holds an object and nothing else. The new holder is either the author, or another application that holds a grant from the author in force at that position. The outgoing holder signs it.
 
-```mermaid
-flowchart LR
-    A["Held by application A"] -->|"handover"| U["Held by the author"]
-    A -->|"handover"| B["Held by application B"]
-    U -->|"handover"| B
-```
+![Handovers between holders](images/memeplex-handover.svg)
 
 A handover needs no authority from the outgoing holder's grant, so an application whose grant has expired or been revoked can still hand over what it published. It attributes nothing new to the author: the content does not change, and the new holder is the author or an application the author chose.
 
@@ -174,14 +162,7 @@ An **indexer** reads histories from a node, applies the publication rule, and se
 
 Applications read from an indexer and publish through a node. Since the rule and the data are public, applications can differ in what they present while agreeing on what was published and by whom.
 
-```mermaid
-flowchart LR
-    W["Wallet"] -->|"grant"| N["Archon nodes"]
-    A["Application"] -->|"publications"| N
-    N -->|"batches"| B["Blockchain"]
-    N -->|"histories"| I["Indexer"]
-    I -->|"graph"| R["Readers"]
-```
+![The Memeplex network](images/memeplex-network.svg)
 
 ## 12. Moderation
 
@@ -203,7 +184,25 @@ Reading is private by default. The protocol publishes no list of who follows who
 
 An identity need not be tied to a legal name. An author can publish under a DID that says nothing else about them, and can use different DIDs for different purposes.
 
-## 14. Conclusion
+## 14. Related Work
+
+Publishing under a key that the author holds is not new, and Memeplex builds on what earlier systems have shown.
+
+In Nostr [9], an identity is a key pair, a post is an event signed with it, and relays pass events along. This takes the platform out of identity with very little machinery. The key is the identity, so a leaked key cannot be replaced. An application publishes by holding the key or by asking a signer that holds it, and an event carries the time its author wrote into it.
+
+The AT Protocol [10] gives each account a DID and a signed repository of records, kept on a server that the account can change. Indexers build views from the repositories, and moderation is separate from hosting: labellers, block lists and feed generators are services that a reader chooses. Section 12 divides the work the same way. Applications write through the account's server, which signs for the account, so a record carries no proof of which application wrote it, and it carries the time its author states.
+
+Farcaster [11] comes closest in how it treats applications. An account registers on a blockchain the keys of the applications it permits, and each message is signed with one of those keys. The chain orders the changes of keys and not the messages, and removing an application's key removes the messages that key signed.
+
+In ActivityPub [12], an identity is an account at a server, and a post lives at that server's address. An author who changes servers gets a new identity. Some implementations carry followers across, and the posts stay behind.
+
+Scholarly publishing already has persistent identifiers and versions. A DOI [13] names a work through a registry, and resolves to wherever the registrant currently keeps it. A preprint server keeps each version of a paper. In both, the registry or the server is what says who published a work and when.
+
+Timestamping a document by linking it into a public chain of hashes goes back to Haber and Stornetta [14], and Bitcoin [7] made such a chain that no one operates.
+
+Memeplex combines these. Its difference is where the order of events comes from. Every operation, whether a publication, an edit, a grant or a revocation, takes effect at the position where a public chain records it. So whether an application was authorized when it published is a fact anyone can check later, and it does not rest on a time that the author, the application or a server states. Revoking a grant ends an application's authority from that position on and leaves what it published before in place. And because every publication is an identifier with its own versions, a response names the exact version it is about, in one graph that holds a post and a paper alike.
+
+## 15. Conclusion
 
 We have proposed a system for publishing that does not depend on trusting a platform. Identity comes from keys the author holds. Each publication is an identifier with a signed history, and a blockchain fixes the order of events so that authority can be judged without relying on anyone's clock. Applications publish under public grants that limit and can end their authority, and they can hand work back to its author or on to another application. One deterministic rule turns this public data into a graph of who published what, which anyone can recompute. Responses name exact versions, so the links between works are as durable as the works. Moderation is a choice of view, made by sites and readers, and removes nothing.
 
@@ -221,6 +220,12 @@ The design is general. It treats a post, a paper, a review and a dataset alike, 
 6. Memeplex indexer. [docs/services/memeplex-indexer/README.md](services/memeplex-indexer/README.md)
 7. S. Nakamoto, "Bitcoin: A Peer-to-Peer Electronic Cash System", 2008. https://bitcoin.org/bitcoin.pdf
 8. W3C, "Decentralized Identifiers (DIDs) v1.0", 2022. https://www.w3.org/TR/did-core/
+9. Nostr, "NIP-01: Basic protocol flow description". https://github.com/nostr-protocol/nips/blob/master/01.md
+10. M. Kleppmann et al., "Bluesky and the AT Protocol: Usable Decentralized Social Media", 2024. https://arxiv.org/abs/2402.03239
+11. Farcaster protocol specification. https://github.com/farcasterxyz/protocol
+12. W3C, "ActivityPub", 2018. https://www.w3.org/TR/activitypub/
+13. International DOI Foundation, "DOI Handbook". https://www.doi.org/the-identifier/resources/handbook
+14. S. Haber and W. S. Stornetta, "How to Time-Stamp a Digital Document", Journal of Cryptology, 1991.
 
 ---
 

@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
-import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, FeedDocument, Label, Me, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
+import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 
 const ALICE = 'did:cid:bagaaieraalicealicealicealicealicealicealicealicealicealice';
@@ -179,6 +179,12 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         adminUse: { vaults: 0, uploads: { stored: 0, users: 0, atLimit: 0, perUser: 30 }, wallet: { bytes: 2048, aliases: 0 } } as AdminUse,
         sessions: [] as AdminSession[],
         blocklists: { site: null, others: [] } as AdminBlocklists,
+        // What the service holds for the user and where it can move it.
+        moves: { held: 0, destinations: [{ to: 'own', objects: [], left: [] }] } as Moves,
+        // Each request to move, in order.
+        moved: [] as { to: string; dids: string[] }[],
+        // What the service answers for an object it is asked to move, where it does not move it.
+        notMoved: {} as Record<string, MoveResult['reason']>,
     };
     const api: Api = {
         admin: {
@@ -212,6 +218,32 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             }),
         },
         me: vi.fn(async () => state.me),
+        // With a DID, of that object alone. An object moved is held no more.
+        moves: vi.fn(async (did?: string) => {
+            if (!did) {
+                return state.moves;
+            }
+
+            const destinations = state.moves.destinations.map(each => ({
+                ...each, objects: each.objects.filter(one => one === did), left: each.left.filter(one => one.did === did),
+            }));
+
+            return { ...state.moves, held: destinations.some(each => each.objects.length + each.left.length > 0) ? 1 : 0, destinations };
+        }),
+        move: vi.fn(async (to: string, dids: string[]) => {
+            state.moved.push({ to, dids });
+
+            const results = dids.map(did => (state.notMoved[did] ? { did, moved: false, reason: state.notMoved[did] } : { did, moved: true }));
+            const gone = new Set(results.filter(each => each.moved).map(each => each.did));
+
+            state.moves = {
+                ...state.moves,
+                held: state.moves.held - gone.size,
+                destinations: state.moves.destinations.map(each => ({ ...each, objects: each.objects.filter(one => !gone.has(one)) })),
+            };
+
+            return results;
+        }),
         challenge: vi.fn(async () => ({ challenge: 'did:cid:challenge', link: 'archon://auth?challenge=did%3Acid%3Achallenge' })),
         login: vi.fn(async () => ({ waiting: true as const })),
         logout: vi.fn(async () => { state.me = undefined; }),
@@ -3079,13 +3111,13 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click(more);
         expect(more.getAttribute('aria-expanded')).toBe('true');
-        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Copy link', 'Copy embed', 'Copy DID', 'View source']);
+        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Copy link', 'Copy embed', 'Copy DID', 'View source']);
         // The first is where the keyboard is, and the arrows go round.
         expect(document.activeElement?.textContent).toBe('Withdraw');
         await user.keyboard('{ArrowUp}');
         expect(document.activeElement?.textContent).toBe('View source');
         await user.keyboard('{ArrowDown}{ArrowDown}');
-        expect(document.activeElement?.textContent).toBe('Copy link');
+        expect(document.activeElement?.textContent).toBe('Move…');
 
         // Escape puts it away and leaves the keyboard on the button.
         await user.keyboard('{Escape}');
@@ -3142,7 +3174,7 @@ describe('a post that is listed, and what an open one offers', () => {
         await user.click((await screen.findByText('As I left it.')).closest('article')!);
         await waitFor(() => expect(editWaits()).not.toBeNull());
         // An embed is of a version, and the one waiting is not one yet.
-        expect(await offered(user)).toStrictEqual(['Withdraw', 'Copy link', 'Copy DID', 'View source']);
+        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Copy link', 'Copy DID', 'View source']);
 
         // An earlier version is there to copy, and is not withdrawn by itself.
         await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
@@ -8630,6 +8662,21 @@ describe('the services\' client', () => {
         expect(await answering({ 'GET /memepool/api/v1/me': { status: 401, body: { error: 'not signed in' } } }).api.me()).toBeUndefined();
     });
 
+    it('reads where the user can move what the service holds, of everything or one object, and sends a move as JSON', async () => {
+        const moves = { held: 1, destinations: [{ to: 'own', objects: ['did:cid:1'], left: [] }] };
+        const { api, asked } = answering({
+            'GET /memepool/api/v1/moves': { status: 200, body: moves },
+            'GET /memepool/api/v1/moves?did=did%3Acid%3A1': { status: 200, body: moves },
+            'POST /memepool/api/v1/moves': { status: 200, body: { results: [{ did: 'did:cid:1', moved: true }] } },
+        });
+
+        expect(await api.moves()).toStrictEqual(moves);
+        expect(await api.moves('did:cid:1')).toStrictEqual(moves);
+        expect(await api.move('own', ['did:cid:1'])).toStrictEqual([{ did: 'did:cid:1', moved: true }]);
+        expect(asked[2].init).toMatchObject({ method: 'POST', credentials: 'same-origin', body: '{"to":"own","dids":["did:cid:1"]}' });
+        await expect(answering({}).api.move('own', ['did:cid:1'])).rejects.toThrow('no such route');
+    });
+
     it('sends what it publishes as JSON, with the browser\'s cookies and to its own host', async () => {
         const { api, asked } = answering({ 'POST /memepool/api/v1/objects': { status: 200, body: { did: 'did:cid:new' } } });
 
@@ -11566,7 +11613,7 @@ describe('the settings page', () => {
         expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
         expect(window.location.pathname).toBe('/settings');
         expect([...document.querySelectorAll('.settings h3')].map(each => each.textContent)).toStrictEqual([
-            'You', 'Your grant', 'Your feeds', 'Reading', 'Notifications', 'Pending actions', 'Remove what this site keeps about you',
+            'You', 'Your grant', 'Your feeds', 'Move my publications', 'Reading', 'Notifications', 'Pending actions', 'Remove what this site keeps about you',
         ]);
 
         const you = await section('You');
@@ -12134,5 +12181,394 @@ describe('the admin page', () => {
 
         await screen.findByText('From Bob.');
         expect(await offered(userEvent.setup())).not.toContain('Block on this site');
+    });
+});
+
+describe('moving publications', () => {
+    const OTHER = 'did:cid:bagaaieraotherclientotherclientotherclientotherclientother';
+    const OTHER_GRANT = 'did:cid:bagaaieraothergrant';
+    const section = () => screen.findByRole('region', { name: 'Move my publications' });
+    const atSettings = () => window.history.replaceState(null, '', '/settings');
+    const dids = (count: number) => Array.from({ length: count }, (_, at) => `did:cid:bagaaieraobject${at}`);
+    const movedKept = () => JSON.parse(localStorage.getItem(`memepool.moved.${ALICE}`) ?? '[]') as { did: string; to: string; where: string }[];
+
+    it('lists where the user can move what the site holds, with another site\'s stated address as its claim, and moves everything in steps after a confirmation', async () => {
+        const { api, state } = services({ me: granted });
+        const all = dids(25);
+
+        state.moves = {
+            held: 26,
+            destinations: [
+                { to: 'own', objects: all, left: [{ did: 'did:cid:bagaaierafeed', reason: 'feed' }] },
+                { to: OTHER_GRANT, client: OTHER, site: 'https://other.example/pool', registry: 'BTC:mainnet', objects: all, left: [{ did: 'did:cid:bagaaierafeed', reason: 'feed' }] },
+            ],
+        };
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const move = await section();
+
+        expect(await within(move).findByText(/This site holds 26 publications of yours/)).toBeTruthy();
+        const other = within(move).getByRole('radio', { name: /Another site you have granted/ });
+        const label = other.closest('label')!;
+
+        expect(label.textContent).toContain(short(OTHER));
+        expect(label.textContent).toContain('Says it is at https://other.example/pool');
+        expect(label.textContent).toContain('25 publications to move');
+        const link = within(label).getByRole('link', { name: 'https://other.example/pool' });
+
+        expect(link.getAttribute('href')).toBe('https://other.example/pool');
+        expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+        expect(within(move).getAllByText(/Published feeds stay at this site/)).toHaveLength(2);
+
+        // Nothing moves until a destination is chosen and the move confirmed.
+        expect(within(move).getByRole('button', { name: 'Move…' })).toBeDisabled();
+        await user.click(other);
+        await user.click(within(move).getByRole('button', { name: 'Move…' }));
+        const confirm = within(move).getByRole('group', { name: 'Confirm the move' });
+
+        expect(confirm.textContent).toContain(`Move 25 publications to another site you have granted, ${short(OTHER)}?`);
+        expect(confirm.textContent).toContain('That site can then edit and withdraw them. This site cannot.');
+        expect(api.move).not.toHaveBeenCalled();
+        await user.click(within(confirm).getByRole('button', { name: 'Move' }));
+
+        expect(await within(move).findByText(`Moved 25 publications to another site you have granted, ${short(OTHER)}. Each move waits to be anchored.`)).toBeTruthy();
+        expect(state.moved).toStrictEqual([{ to: OTHER_GRANT, dids: all.slice(0, 20) }, { to: OTHER_GRANT, dids: all.slice(20) }]);
+        expect(within(move).getByText(/it is a published feed, which stays at this site/)).toBeTruthy();
+
+        // Each is a pending action of the user's, kept in this browser.
+        expect(movedKept().map(each => each.did)).toStrictEqual(all);
+        const kept = await screen.findByRole('region', { name: 'Pending actions' });
+
+        expect(within(kept).getByText(`Move of ${short(all[0])} to another site you have granted, ${short(OTHER)}`, { exact: false })).toBeTruthy();
+        // And the section, read again, has nothing more to move there.
+        await waitFor(() => expect(within(move).getByRole('radio', { name: /Another site you have granted/ }).closest('label')!.textContent).toContain('nothing to move'));
+    });
+
+    it('says what was not moved and why, and moves what is left when run again', async () => {
+        const { api, state } = services({ me: granted });
+        const all = dids(3);
+
+        state.moves = { held: 3, destinations: [{ to: 'own', objects: all, left: [] }] };
+        state.notMoved = { [all[1]]: 'failed', [all[2]]: 'not-held' };
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const move = await section();
+
+        await user.click(await within(move).findByRole('radio', { name: /Your own key/ }));
+        await user.click(within(move).getByRole('button', { name: 'Move…' }));
+        expect(within(move).getByRole('group', { name: 'Confirm the move' }).textContent).toContain('Only your wallet can then edit or withdraw them. This site cannot.');
+        await user.click(within(move).getByRole('button', { name: 'Move' }));
+
+        expect(await within(move).findByText('Moved 1 publication to your own key. Each move waits to be anchored.')).toBeTruthy();
+        expect(within(move).getByText(/the node did not take the move; move again to try once more/)).toBeTruthy();
+        expect(within(move).getByText(/this site does not hold it for you/)).toBeTruthy();
+
+        // Asked again, the service moves what failed the first time.
+        state.notMoved = {};
+        await user.click(await within(move).findByRole('radio', { name: /Your own key/ }));
+        await user.click(within(move).getByRole('button', { name: 'Move…' }));
+        await user.click(within(move).getByRole('button', { name: 'Move' }));
+        expect(await within(move).findByText('Moved 2 publications to your own key. Each move waits to be anchored.')).toBeTruthy();
+        expect(state.moved[state.moved.length - 1]).toStrictEqual({ to: 'own', dids: all.slice(1) });
+    });
+
+    it('stops where a request fails, says so, and keeps what moved before it', async () => {
+        const { api, state } = services({ me: granted });
+        const all = dids(25);
+
+        state.moves = { held: 25, destinations: [{ to: 'own', objects: all, left: [] }] };
+        vi.mocked(api.move).mockResolvedValueOnce(all.slice(0, 20).map(did => ({ did, moved: true }))).mockRejectedValueOnce(new ApiError(502, 'the node could not be read'));
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const move = await section();
+
+        await user.click(await within(move).findByRole('radio', { name: /Your own key/ }));
+        await user.click(within(move).getByRole('button', { name: 'Move…' }));
+        await user.click(within(move).getByRole('button', { name: 'Move' }));
+
+        expect(await within(move).findByText(/Moving stopped: the node could not be read. Move again to continue with what is left./)).toBeTruthy();
+        expect(within(move).getByText('Moved 20 publications to your own key. Each move waits to be anchored.')).toBeTruthy();
+        expect(movedKept()).toHaveLength(20);
+    });
+
+    it('offers to move the user\'s own post from its menu, shows it as moving from then on, and stops offering to edit or withdraw it', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+
+        state.known[mine.did!] = mine;
+        state.moves = {
+            held: 2,
+            destinations: [
+                { to: 'own', objects: [mine.did!, 'did:cid:bagaaieraanother'], left: [] },
+                { to: OTHER_GRANT, client: OTHER, registry: 'BTC:mainnet', objects: [mine.did!, 'did:cid:bagaaieraanother'], left: [] },
+            ],
+        };
+        window.history.replaceState(null, '', `/p/${mine.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('Mine.');
+        await screen.findByRole('button', { name: 'Edit' });
+        expect(await offered(user)).toStrictEqual(expect.arrayContaining(['Withdraw', 'Move…']));
+        await choose(user, 'Move…');
+
+        const move = await screen.findByRole('region', { name: 'Move this publication' });
+
+        expect(api.moves).toHaveBeenLastCalledWith(mine.did);
+        // Of this one post: one to move to each destination, with no address stated by the other site.
+        expect(within(move).getByRole('radio', { name: /Another site you have granted/ }).closest('label')!.textContent).toContain('1 publication to move');
+        expect(within(move).queryByText(/Says it is at/)).toBeNull();
+        await user.click(within(move).getByRole('radio', { name: /Your own key/ }));
+        await user.click(within(move).getByRole('button', { name: 'Move…' }));
+        await user.click(within(move).getByRole('button', { name: 'Move' }));
+
+        expect(state.moved).toStrictEqual([{ to: 'own', dids: [mine.did] }]);
+        const note = await screen.findByText('Moving to your own key.');
+
+        expect(note.getAttribute('title')).toBe('Waiting to be anchored');
+        expect(screen.queryByRole('region', { name: 'Move this publication' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+        expect(await offered(user)).not.toContain('Withdraw');
+        expect(await offered(user)).not.toContain('Move…');
+        expect(movedKept()).toStrictEqual([{ did: mine.did, to: 'own', where: 'your own key' }]);
+    });
+
+    it('says so where the site does not hold the post, and offers no move of another author\'s post', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine, elsewhere.'), 'did:cid:elsewhere');
+        const { api, state } = services({ me: granted });
+
+        state.known[mine.did!] = mine;
+        state.known['did:cid:bagaaierabobs'] = post('did:cid:bagaaierabobs', BOB, 'Bob\'s.');
+        window.history.replaceState(null, '', `/p/${mine.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('Mine, elsewhere.');
+        await choose(user, 'Move…');
+        expect(await screen.findByText('This site does not hold this publication for you, so it cannot move it.')).toBeTruthy();
+        expect(api.move).not.toHaveBeenCalled();
+        cleanup();
+
+        window.history.replaceState(null, '', '/p/did:cid:bagaaierabobs');
+        render(<App api={api} />);
+        await screen.findByText('Bob\'s.');
+        expect(await offered(userEvent.setup())).not.toContain('Move…');
+    });
+
+    it('keeps a move as pending until the indexer shows the object where it was moved, offering no withdrawal of it until then', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+
+        state.known[mine.did!] = mine;
+        localStorage.setItem(`memepool.moved.${ALICE}`, JSON.stringify([{ did: mine.did, to: OTHER_GRANT, where: 'another site you have granted' }]));
+        window.history.replaceState(null, '', `/p/${mine.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Moving to another site you have granted.')).toBeTruthy();
+        expect(await offered(user)).not.toContain('Withdraw');
+        expect(movedKept()).toHaveLength(1);
+
+        // The indexer shows it under the grant it was moved to: the move is done.
+        state.known[mine.did!] = under(mine, OTHER_GRANT);
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(movedKept()).toStrictEqual([]));
+        expect(screen.queryByText('Moving to another site you have granted.')).toBeNull();
+        // The open post is the other site's: nothing here offers to change it.
+        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+        expect(await offered(user)).not.toContain('Withdraw');
+    });
+
+    it('offers to change a post again once the indexer shows it moved from a grant that ended to the user\'s grant in force', async () => {
+        const ended = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:ended');
+        const { api, state } = services({ me: granted, timeline: [ended] });
+
+        state.known[ended.did!] = ended;
+        localStorage.setItem(`memepool.moved.${ALICE}`, JSON.stringify([{ did: ended.did, to: 'did:cid:grant', where: 'your grant to this site in force' }]));
+        window.history.replaceState(null, '', `/p/${ended.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Moving to your grant to this site in force.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+
+        state.known[ended.did!] = under(ended, 'did:cid:grant');
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(movedKept()).toStrictEqual([]));
+        expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
+        expect(await offered(user)).toContain('Withdraw');
+    });
+
+    it('closes an editor that is open when the post is moved from its menu', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+
+        state.known[mine.did!] = mine;
+        state.moves = { held: 1, destinations: [{ to: 'own', objects: [mine.did!], left: [] }] };
+        window.history.replaceState(null, '', `/p/${mine.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        expect(screen.getByLabelText('Edit')).toBeTruthy();
+        await choose(user, 'Move…');
+        const move = await screen.findByRole('region', { name: 'Move this publication' });
+
+        await user.click(await within(move).findByRole('radio', { name: /Your own key/ }));
+        await user.click(within(move).getByRole('button', { name: 'Move…' }));
+        await user.click(within(move).getByRole('button', { name: 'Move' }));
+
+        expect(await screen.findByText('Moving to your own key.')).toBeTruthy();
+        expect(screen.queryByLabelText('Edit')).toBeNull();
+        expect(api.edit).not.toHaveBeenCalled();
+    });
+
+    it('closes an editor that is open when another tab moves the post', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        const key = `memepool.moved.${ALICE}`;
+        const entries = JSON.stringify([{ did: mine.did, to: 'own', where: 'your own key' }]);
+
+        state.known[mine.did!] = mine;
+        window.history.replaceState(null, '', `/p/${mine.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        expect(screen.getByLabelText('Edit')).toBeTruthy();
+        localStorage.setItem(key, entries);
+        fireEvent(window, new StorageEvent('storage', { key, newValue: entries }));
+
+        expect(await screen.findByText('Moving to your own key.')).toBeTruthy();
+        expect(screen.queryByLabelText('Edit')).toBeNull();
+    });
+
+    it('offers no undoing of a pending boost in the timeline while it is being moved', async () => {
+        const target = post('did:cid:bagaaieratarget', BOB, 'Boosted.');
+        const boost = { target: target.did, did: 'did:cid:bagaaieraboost', boost: true };
+        const shown = async () => {
+            const { api, state } = services({ me: granted });
+
+            state.known[target.did!] = target;
+            render(<App api={api} />);
+            await waitFor(() => expect(document.querySelector('article.boost')).not.toBeNull());
+        };
+
+        localStorage.setItem(`memepool.responding.${ALICE}`, JSON.stringify([boost]));
+        await shown();
+        expect(await screen.findByRole('button', { name: 'Undo boost' })).toBeTruthy();
+        cleanup();
+
+        localStorage.setItem(`memepool.moved.${ALICE}`, JSON.stringify([{ did: boost.did, to: 'own', where: 'your own key' }]));
+        await shown();
+        expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull();
+    });
+
+    it('asks whether the moves have arrived once a move of several parts ends, a few at a time', async () => {
+        const { api, state } = services({ me: granted });
+        const all = dids(45);
+        const asked = new Set(all);
+        let reads = 0;
+        let reading = 0;
+        let most = 0;
+
+        state.moves = { held: 45, destinations: [{ to: 'own', objects: all, left: [] }] };
+        vi.mocked(api.publication).mockImplementation(async did => {
+            if (asked.has(did)) {
+                reads += 1;
+                reading += 1;
+                most = Math.max(most, reading);
+                await new Promise(resolve => setTimeout(resolve, 5));
+                reading -= 1;
+            }
+
+            return state.known[did];
+        });
+        atSettings();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const move = await section();
+
+        await user.click(await within(move).findByRole('radio', { name: /Your own key/ }));
+        await user.click(within(move).getByRole('button', { name: 'Move…' }));
+        await user.click(within(move).getByRole('button', { name: 'Move' }));
+        expect(await within(move).findByText('Moved 45 publications to your own key. Each move waits to be anchored.')).toBeTruthy();
+        expect(state.moved).toHaveLength(3);
+
+        await waitFor(() => expect(reads).toBe(45));
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(reads).toBe(45);
+        expect(most).toBeLessThanOrEqual(4);
+    });
+
+    it('says why what no move can take is not offered', async () => {
+        const { api, state } = services({ me: granted });
+
+        state.moves = {
+            held: 3,
+            destinations: [{
+                to: 'own', objects: [],
+                left: [{ did: 'did:cid:bagaaieraone', reason: 'unpublished' }, { did: 'did:cid:bagaaieratwo', reason: 'unattributed' }, { did: 'did:cid:bagaaierathree', reason: 'unattributed' }],
+            }],
+        };
+        atSettings();
+        render(<App api={api} />);
+        const move = await section();
+
+        expect(await within(move).findByText('1 publication will never be published, so it cannot move.')).toBeTruthy();
+        expect(within(move).getByText('2 publications have latest versions that will never count, so a move would not count either.')).toBeTruthy();
+    });
+
+    it('reads the open post again before offering to change it, when another tab sees its move arrive', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        const key = `memepool.moved.${ALICE}`;
+
+        state.known[mine.did!] = mine;
+        localStorage.setItem(key, JSON.stringify([{ did: mine.did, to: OTHER_GRANT, where: 'another site you have granted' }]));
+        window.history.replaceState(null, '', `/p/${mine.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Moving to another site you have granted.')).toBeTruthy();
+        state.known[mine.did!] = under(mine, OTHER_GRANT);
+        localStorage.setItem(key, '[]');
+        fireEvent(window, new StorageEvent('storage', { key, newValue: '[]' }));
+
+        await waitFor(() => expect(screen.queryByText('Moving to another site you have granted.')).toBeNull());
+        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+        expect(await offered(user)).not.toContain('Withdraw');
+    });
+
+    it('reads the responses again before offering to take back a tag of the user\'s whose move arrives', async () => {
+        const target = post('did:cid:bagaaieratarget', BOB, 'Liked.');
+        const like = 'did:cid:bagaaieralike';
+        const tagged = (grant: string) => ({ boosts: [], tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: like, author: ALICE, grant }] }] }) as Responses;
+        const { api, state } = services({ me: granted });
+
+        state.known[target.did!] = target;
+        state.responses = tagged('did:cid:grant');
+        localStorage.setItem(`memepool.moved.${ALICE}`, JSON.stringify([{ did: like, to: OTHER_GRANT, where: 'another site you have granted' }]));
+        window.history.replaceState(null, '', `/p/${target.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('Liked.');
+        await screen.findByRole('button', { name: /Like, 1/ });
+        expect(screen.queryByRole('button', { name: /^Unlike/ })).toBeNull();
+
+        // The indexer shows the tag under the grant it was moved to.
+        state.known[like] = under(post(like, ALICE, ''), OTHER_GRANT);
+        state.responses = tagged(OTHER_GRANT);
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(movedKept()).toStrictEqual([]));
+        expect(screen.queryByRole('button', { name: /^Unlike/ })).toBeNull();
+        // Read again, the tag is held elsewhere and is not this site's to take back.
+        await waitFor(() => expect(vi.mocked(api.responses).mock.calls.length).toBeGreaterThan(1));
+        expect(await screen.findByRole('button', { name: /Like, 1/ })).toBeTruthy();
+        expect(screen.queryByRole('button', { name: /^Unlike/ })).toBeNull();
     });
 });
