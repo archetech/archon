@@ -21,6 +21,8 @@ const AGENT_TIME = '2026-11-01T00:00:00.000Z';
 export interface Probe {
     block: number;
     time: string;
+    // Where in the block, for a probe that shares a block with a version.
+    receipt?: { txidx?: number; opidx?: number };
     kind?: Kind;
     expect: Authority;
 }
@@ -68,12 +70,23 @@ export async function agent(key: number): Promise<Signer> {
 // The time of a block: one a minute from a fixed start.
 export const blockTime = (block: number) => new Date(Date.UTC(2026, 10, 2, 0, block)).toISOString();
 
+// Where in its block a receipt places an operation, as a mediator records it.
+// Without one, the operation is in the block's one transaction and one batch, at
+// its place in the history.
+export interface Receipt {
+    txid?: string;
+    index?: number;
+    batch?: string;
+    opidx?: number;
+}
+
 // One step of a history: an operation and the block that anchors it, or no block
 // when it has not been anchored.
 export interface Step {
     operation: Record<string, unknown>;
     block?: number;
     registry?: string;
+    receipt?: Receipt;
 }
 
 export async function exported(agents: Signer[], steps: Step[]): Promise<{ did: string; history: ResolvedVersion[] }> {
@@ -86,15 +99,16 @@ export async function exported(agents: Signer[], steps: Step[]): Promise<{ did: 
         registry: 'hyperswarm', time: AGENT_TIME, operation: signer.operation,
     }));
 
-    for (const [index, { operation, block, registry = REGISTRY }] of steps.entries()) {
+    for (const [place, { operation, block, registry = REGISTRY, receipt = {} }] of steps.entries()) {
         const created = (operation.proof as { created: string }).created;
+        const { txid = `tx-${block}`, index = 0, batch = `did:cid:batch-${block}`, opidx = place } = receipt;
         events.push(block === undefined
             ? { registry: 'hyperswarm', time: created, operation }
             : {
                 registry,
                 time: blockTime(block),
-                ordinal: [block, 0, index],
-                registration: { height: block, index: 0, txid: `tx-${block}`, batch: `did:cid:batch-${block}`, opidx: index },
+                ordinal: [block, index, opidx],
+                registration: { height: block, index, txid, batch, opidx },
                 operation,
             });
     }
@@ -165,15 +179,31 @@ export async function build(): Promise<{ description: string; registry: string; 
         cases.push({ name, did, history, expect, probes });
     };
     const at = (block: number, expect: Authority, kind?: Kind): Probe => ({ block, time: blockTime(block), ...(kind ? { kind } : {}), expect });
-    const valid = (versions: { block: number; actions?: string[]; expiresAt?: string }[], rest: { ended?: number; pending?: number } = {}): Grant => ({
-        status: 'valid',
-        user: user.did,
-        client: client.did,
-        registry: REGISTRY,
-        versions: versions.map(({ block, ...scope }) => ({ position: { block, time: blockTime(block) }, ...scope })),
-        ...(rest.ended === undefined ? {} : { ended: { block: rest.ended, time: blockTime(rest.ended) } }),
-        pending: rest.pending ?? 0,
-    });
+    // A probe at the index of a block's versions and a place in their batch, or
+    // at another index and the first place in its batch.
+    const inBatch = (block: number, opidx: number, expect: Authority, kind?: Kind): Probe =>
+        ({ ...at(block, expect, kind), receipt: { txidx: 0, opidx } });
+    const inTransaction = (block: number, txidx: number, expect: Authority, kind?: Kind): Probe =>
+        ({ ...at(block, expect, kind), receipt: { txidx, opidx: 0 } });
+    // The position of the operation at a place in a history, anchored as
+    // `exported` anchors it when a step names no receipt.
+    const position = (block: number, place: number) =>
+        ({ block, time: blockTime(block), txidx: 0, opidx: place });
+    // `versions` are the first steps of the history, and `ended` the blocks of
+    // the anchored steps after them.
+    const valid = (versions: { block: number; actions?: string[]; expiresAt?: string }[], rest: { ended?: number[]; pending?: number } = {}): Grant => {
+        const ends = (rest.ended ?? []).map((block, index) => position(block, versions.length + index));
+
+        return {
+            status: 'valid',
+            user: user.did,
+            client: client.did,
+            registry: REGISTRY,
+            versions: versions.map(({ block, ...scope }, place) => ({ position: position(block, place), ...scope })),
+            ...(ends.length === 0 ? {} : { ended: ends[0], ends }),
+            pending: rest.pending ?? 0,
+        };
+    };
 
     // A grant, live.
     {
@@ -181,6 +211,10 @@ export async function build(): Promise<{ description: string; registry: string; 
         await add('every core kind, live', [{ operation: made, block: 100 }], valid([{ block: 100 }]), [
             at(99, 'before-grant'), at(100, 'before-grant'), at(101, 'permitted'), at(101, 'permitted', 'post'),
             at(5000, 'permitted', 'rating'),
+            // In the grant's block: after it in its batch or in a later
+            // transaction, and unordered with it at the same place.
+            inBatch(100, 0, 'before-grant'), inBatch(100, 1, 'permitted', 'post'),
+            inTransaction(100, 0, 'before-grant'), inTransaction(100, 1, 'permitted', 'post'),
         ]);
     }
     // Not anchored yet.
@@ -194,8 +228,12 @@ export async function build(): Promise<{ description: string; registry: string; 
         const [made, gone] = await chain(create({ memeplexGrant: { ...grant, request: `${request}b` } }, user, {}, 100),
             previous => revoke(previous, 200));
         await add('revoked', [{ operation: made, block: 100 }, { operation: gone, block: 200 }],
-            valid([{ block: 100 }], { ended: 200 }),
-            [at(150, 'permitted'), at(199, 'permitted'), at(200, 'after-end'), at(201, 'after-end')]);
+            valid([{ block: 100 }], { ended: [200] }),
+            [
+                at(150, 'permitted'), at(199, 'permitted'), at(200, 'after-end'), at(201, 'after-end'),
+                inBatch(200, 0, 'permitted'), inBatch(200, 1, 'after-end'), inBatch(200, 2, 'after-end'),
+                inTransaction(200, 1, 'after-end'),
+            ]);
     }
     // A revocation that is not anchored has no effect yet.
     {
@@ -218,6 +256,10 @@ export async function build(): Promise<{ description: string; registry: string; 
                 at(250, 'scope', 'reply'), at(250, 'scope', 'rating'), at(250, 'permitted', 'tag'),
                 // An edit or deletion needs the interval alone.
                 at(250, 'permitted'), at(300, 'unordered'), at(350, 'permitted', 'post'),
+                // In the block of the narrowing: the scope before it, then its own.
+                inBatch(200, 0, 'permitted', 'post'), inBatch(200, 1, 'unordered', 'tag'),
+                inBatch(200, 2, 'scope', 'post'), inBatch(200, 2, 'permitted', 'tag'),
+                inTransaction(200, 1, 'scope', 'post'),
             ]);
     }
     // Expiry, set at creation and then extended.
@@ -242,28 +284,28 @@ export async function build(): Promise<{ description: string; registry: string; 
         const [made, changed] = await chain(create({ memeplexGrant: base }, user, {}, 100),
             previous => update(previous, { didDocumentData: { memeplexGrant: { ...base, client: other.did } } }, 200));
         await add('client changed', [{ operation: made, block: 100 }, { operation: changed, block: 200 }],
-            valid([{ block: 100 }], { ended: 200 }), [at(199, 'permitted'), at(200, 'after-end')]);
+            valid([{ block: 100 }], { ended: [200] }), [at(199, 'permitted'), at(200, 'after-end')]);
     }
     {
         const base = { ...grant, request: `${request}h` };
         const [made, changed] = await chain(create({ memeplexGrant: base }, user, {}, 100),
             previous => update(previous, { didDocumentData: { memeplexGrant: base, note: 'added' } }, 200));
         await add('other data added', [{ operation: made, block: 100 }, { operation: changed, block: 200 }],
-            valid([{ block: 100 }], { ended: 200 }));
+            valid([{ block: 100 }], { ended: [200] }));
     }
     {
         const base = { ...grant, request: `${request}i` };
         const [made, changed] = await chain(create({ memeplexGrant: base }, user, {}, 100),
             previous => update(previous, { didDocumentData: { memeplexGrant: { ...base, actions: [] } } }, 200));
         await add('scope update that is not a valid grant', [{ operation: made, block: 100 }, { operation: changed, block: 200 }],
-            valid([{ block: 100 }], { ended: 200 }));
+            valid([{ block: 100 }], { ended: [200] }));
     }
     {
         const base = { ...grant, request: `${request}j` };
         const [made, changed] = await chain(create({ memeplexGrant: base }, user, {}, 100),
             previous => update(previous, { didDocumentData: {} }, 200));
         await add('grant removed from its data', [{ operation: made, block: 100 }, { operation: changed, block: 200 }],
-            valid([{ block: 100 }], { ended: 200 }));
+            valid([{ block: 100 }], { ended: [200] }));
     }
     // A scope update ends nothing, and one after the end is not read.
     {
@@ -273,7 +315,7 @@ export async function build(): Promise<{ description: string; registry: string; 
             previous => update(previous, { didDocumentData: { memeplexGrant: base } }, 300));
         await add('restored after it ended',
             [{ operation: made, block: 100 }, { operation: gone, block: 200 }, { operation: late, block: 300 }],
-            valid([{ block: 100 }], { ended: 200 }), [at(350, 'after-end')]);
+            valid([{ block: 100 }], { ended: [200, 300] }), [at(350, 'after-end')]);
     }
     // An update as a Keymaster writes it, with every component, is a scope update
     // when only the scope differs.
@@ -291,7 +333,7 @@ export async function build(): Promise<{ description: string; registry: string; 
             previous => update(previous, whole({ memeplexGrant: { ...base, actions: ['memeplex:rate'] } }, { service: [] }), 300));
         await add('whole-document scope update, then a document change',
             [{ operation: made, block: 100 }, { operation: rescoped, block: 200 }, { operation: again, block: 300 }],
-            valid([{ block: 100 }, { block: 200, actions: ['memeplex:rate'] }], { ended: 300 }),
+            valid([{ block: 100 }, { block: 200, actions: ['memeplex:rate'] }], { ended: [300] }),
             [at(250, 'permitted', 'rating'), at(250, 'scope', 'tag'), at(300, 'after-end')]);
     }
     // A transfer ends the grant, to the client included.
@@ -303,7 +345,7 @@ export async function build(): Promise<{ description: string; registry: string; 
             didDocument: { '@context': ['https://www.w3.org/ns/did/v1'], id: did, controller: other.did },
         }, 200));
         await add('transferred', [{ operation: made, block: 100 }, { operation: moved, block: 200 }],
-            valid([{ block: 100 }], { ended: 200 }), [at(199, 'permitted'), at(201, 'after-end')]);
+            valid([{ block: 100 }], { ended: [200] }), [at(199, 'permitted'), at(201, 'after-end')]);
     }
     // So does a change of registry.
     {
@@ -311,7 +353,36 @@ export async function build(): Promise<{ description: string; registry: string; 
         const [made, moved] = await chain(create({ memeplexGrant: base }, user, {}, 100),
             previous => update(previous, { didDocumentRegistration: { version: 1, type: 'asset', registry: 'ZEC:mainnet' } }, 200));
         await add('registry changed', [{ operation: made, block: 100 }, { operation: moved, block: 200 }],
-            valid([{ block: 100 }], { ended: 200 }), [at(199, 'permitted'), at(200, 'after-end')]);
+            valid([{ block: 100 }], { ended: [200] }), [at(199, 'permitted'), at(200, 'after-end')]);
+    }
+    // Two versions after the active history that tie, in two transactions of
+    // one Solana block at the same index and place in their batches. A position
+    // has authority only if it comes before both.
+    {
+        const solana = 'SOL:mainnet-beta';
+        const base = { ...grant, request: `${request}s` };
+        const [made, changed, restored] = await chain(create({ memeplexGrant: base }, user, { registry: solana }, 100),
+            previous => update(previous, { didDocumentData: { memeplexGrant: { ...base, client: other.did } } }, 200),
+            previous => update(previous, { didDocumentData: { memeplexGrant: base } }, 200));
+        const first = { txid: 'sol-a', index: 1, batch: 'did:cid:batch-a', opidx: 0 };
+        const second = { txid: 'sol-b', index: 1, batch: 'did:cid:batch-b', opidx: 0 };
+        const position = (block: number, { index, opidx }: Receipt) => ({ block, time: blockTime(block), txidx: index, opidx });
+        const ends = [position(200, first), position(200, second)];
+
+        await add('ended twice at one ordinal in two transactions of a Solana block', [
+            { operation: made, block: 100, registry: solana },
+            { operation: changed, block: 200, registry: solana, receipt: first },
+            { operation: restored, block: 200, registry: solana, receipt: second },
+        ], {
+            status: 'valid', user: user.did, client: client.did, registry: solana,
+            versions: [{ position: position(100, { index: 0, opidx: 0 }) }],
+            ended: ends[0], ends, pending: 0,
+        }, [
+            at(199, 'permitted'),
+            { ...at(200, 'permitted'), receipt: { txidx: 0, opidx: 5 } },
+            { ...at(200, 'after-end'), receipt: { txidx: 1, opidx: 0 } },
+            { ...at(200, 'after-end'), receipt: { txidx: 2, opidx: 0 } },
+        ]);
     }
     // A scope update that is not anchored changes nothing yet.
     {
@@ -329,7 +400,7 @@ export async function build(): Promise<{ description: string; registry: string; 
             didDocument: { '@context': ['https://www.w3.org/ns/did/v1'], id: did, controller: user.did },
         }, 200, other));
         await add('created by another and transferred to the user', [{ operation: made, block: 100 }, { operation: moved, block: 200 }],
-            { ...valid([{ block: 100 }], { ended: 200 }), user: other.did } as Grant, [at(250, 'after-end')]);
+            { ...valid([{ block: 100 }], { ended: [200] }), user: other.did } as Grant, [at(250, 'after-end')]);
     }
     // Void from creation.
     {

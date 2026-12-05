@@ -34,7 +34,7 @@ it('finds the authority each position should have', () => {
             return each.probes.map(probe => ({ name: each.name, probe, got: `a grant that is ${grant.status}` }));
         }
         return each.probes
-            .map(probe => ({ name: each.name, probe, got: authorityAt(grant, { block: probe.block, time: probe.time }, probe.kind) as string }))
+            .map(probe => ({ name: each.name, probe, got: authorityAt(grant, { block: probe.block, time: probe.time, ...probe.receipt }, probe.kind) as string }))
             .filter(({ probe, got }) => got !== probe.expect);
     });
 

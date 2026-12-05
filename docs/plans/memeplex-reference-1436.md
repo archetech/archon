@@ -847,6 +847,21 @@ changes the controller and leaves `grant` as it was, so it is not a handover. Th
 are not Memeplex migration mechanisms. Attribution never uses `versionTime` as a grant
 cutoff, even though Archon supports historical resolution by time.
 
+### Positions on each chain
+
+A chain mediator imports each batch it finds with a receipt that holds the
+block's height and an `index`, and the Gatekeeper adds the operation's place in
+the batch's list of operations (`opidx`). So every anchored operation has the
+chain ordinal `[height, index, opidx]`, and both Gatekeepers order chain receipts
+by it. Resolution reports it in `didDocumentMetadata.timestamp.upperBound` as
+`height`, `txidx` and `opidx`, and Memeplex compares positions by the same order.
+
+`index` is the transaction's place in the block on Bitcoin and Zcash, and the
+`ArchonBatch` log's place in the block on Ethereum. On Solana it is the memo
+instruction's place in its transaction, so two operations in different
+transactions of one Solana block are ordered by that index, which is not their
+order in the block, and they can tie.
+
 ## Grant request flow
 
 1. The client creates its agent DID and a **grant request**: an asset, as a
