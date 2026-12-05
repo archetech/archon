@@ -58,7 +58,7 @@ To decide whether an application was authorized when it published, we need to kn
 
 Archon nodes collect operations into batches and record each batch in a transaction on a public blockchain. Every node that follows the chain learns which block recorded each operation. That block is the operation's **position**. A publisher cannot place an operation in an earlier block than the one that recorded it.
 
-Memeplex accepts four chains: the main networks of Bitcoin, Zcash, Ethereum and Solana. A grant and everything published under it are recorded on the same chain, so their positions can be compared. Positions are compared by block only. Two operations in the same block are unordered.
+Memeplex accepts four chains: the main networks of Bitcoin, Zcash, Ethereum and Solana. A grant and everything published under it are recorded on the same chain, so their positions can be compared. Memeplex compares positions by block only: one operation comes before another when it is in an earlier block.
 
 ## 5. Grants
 
