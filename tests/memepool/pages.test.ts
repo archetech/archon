@@ -553,7 +553,7 @@ describe('the search page and the page of a tag', () => {
 
         expect(tagged.status).toBe(200);
         expect(tagged.text).toContain('<title>Tagged on Memepool</title>');
-        expect(tag(tagged.text, 'description')).toBe('Posts, articles and papers whose authors gave them a tag.');
+        expect(tag(tagged.text, 'description')).toBe('Posts, articles and papers with a tag, from their authors or from labellers the reader trusts.');
         expect(tag(tagged.text, 'og:title')).toBe('Tagged on Memepool');
         expect(tagged.text).not.toMatch(/<b>|"archon"/);
         expect(tagged.text).toContain('src="../assets/index-abc.js"');
