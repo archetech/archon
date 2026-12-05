@@ -20,8 +20,9 @@ import { validateObject } from './validate.js';
 //
 // A publication can be a chain of objects, each continuing the one before
 // ("Continuing a publication" in docs/plans/memeplex-1436.md). Edits,
-// withdrawals and handovers act on the last object of the chain, its head,
-// whichever DID of the chain they are given.
+// withdrawals and handovers act on the object they are given and read only its
+// versions; what a chain shows is changed through its last object, its head,
+// which `head` finds. `continue` and `continueOwn` continue the head.
 //
 // Nothing here reaches a network itself. The Keymaster and Gatekeeper are handed
 // in, so the same code serves a client that holds them in-process and one that
@@ -206,12 +207,6 @@ export class MemeplexClient {
     // body, checks first, so that it does none of it for an object that would
     // be refused.
     async check(grant: UsableGrant, object: ObjectFields, did?: string): Promise<Record<string, unknown>> {
-        return (await this.checked(grant, object, did)).memeplex;
-    }
-
-    // What `check` gives, with the DID an edit is written to: the head of the
-    // chain `did` is part of.
-    private async checked(grant: UsableGrant, object: ObjectFields, did?: string): Promise<{ memeplex: Record<string, unknown>; did?: string }> {
         if (did === undefined) {
             const memeplex = this.stated(grant, object);
 
@@ -219,7 +214,7 @@ export class MemeplexClient {
                 throw new MemeplexClientError('invalid', `the grant does not allow a ${object.kind}`);
             }
 
-            return { memeplex };
+            return memeplex;
         }
 
         const held = await this.holding(did);
@@ -230,10 +225,10 @@ export class MemeplexClient {
             throw new MemeplexClientError('invalid', 'an edit cannot change an object\'s grant');
         }
         if (held.controller !== await this.did()) {
-            throw new MemeplexClientError('invalid', `${held.did} is not held by this client`);
+            throw new MemeplexClientError('invalid', `${did} is not held by this client`);
         }
 
-        return { memeplex, did: held.did };
+        return memeplex;
     }
 
     // Publishes an object for the grant's user, on the grant's registry. Returns
@@ -251,25 +246,30 @@ export class MemeplexClient {
     // author, kind, target and what it continues are fixed at its creation, and
     // an edit keeps the grant the object is held under: a version that changes
     // one is not attributed, and neither is anything after it, so such an edit
-    // is refused. The edit is written to the head of the chain `did` is part of.
+    // is refused. An edit that does not state what the object continues keeps
+    // what its creation says.
+    //
+    // It changes the object `did`, not the head of a chain `did` is part of: a
+    // caller that changes a publication through any DID of its chain finds the
+    // head first (`head`, or the indexer's `head`).
     async edit(did: string, grant: UsableGrant, object: ObjectFields): Promise<void> {
-        const checked = await this.checked(grant, object, did);
+        const memeplex = await this.check(grant, object, did);
 
-        if (!await this.keymaster.mergeData(checked.did!, { memeplex: checked.memeplex })) {
+        if (!await this.keymaster.mergeData(did, { memeplex })) {
             throw new MemeplexClientError('refused', 'the node did not accept the edit');
         }
     }
 
-    // Withdraws an object this client holds under the grant: the head of the
-    // chain `did` is part of, which withdraws the publication. A deletion under
+    // Withdraws an object this client holds under the grant. A deletion under
     // another grant is not attributed, and would leave the publication standing.
+    // Withdrawing the head of a chain withdraws the publication.
     async withdraw(did: string, grant: UsableGrant): Promise<void> {
         const held = await this.holding(did);
 
         if (held.created.author !== grant.user || held.grant !== grant.did || held.controller !== await this.did()) {
-            throw new MemeplexClientError('invalid', `${held.did} is not held under this grant`);
+            throw new MemeplexClientError('invalid', `${did} is not held under this grant`);
         }
-        if (!await this.keymaster.revokeDID(held.did)) {
+        if (!await this.keymaster.revokeDID(did)) {
             throw new MemeplexClientError('refused', 'the node did not accept the withdrawal');
         }
     }
@@ -293,10 +293,6 @@ export class MemeplexClient {
     // writing nothing. It is to `publishOwn` and `editOwn` what `check` is to
     // `publish` and `edit`.
     async checkOwn(object: ObjectFields, did?: string): Promise<Record<string, unknown>> {
-        return (await this.checkedOwn(object, did)).memeplex;
-    }
-
-    private async checkedOwn(object: ObjectFields, did?: string): Promise<{ memeplex: Record<string, unknown>; did?: string }> {
         const author = await this.did();
         const held = did === undefined ? undefined : await this.ownHeld(did, author);
         const memeplex = this.ownStated(author, held ? carried(held.created, object) : object);
@@ -305,26 +301,24 @@ export class MemeplexClient {
             fixed(held.created, memeplex);
         }
 
-        return { memeplex, ...(held ? { did: held.did } : {}) };
+        return memeplex;
     }
 
     // Replaces an object held under the client's own key with another version
     // of it. Its kind and target are fixed at its creation, as under a grant.
-    // The edit is written to the head of the chain `did` is part of.
     async editOwn(did: string, object: ObjectFields): Promise<void> {
-        const checked = await this.checkedOwn(object, did);
+        const memeplex = await this.checkOwn(object, did);
 
-        if (!await this.keymaster.mergeData(checked.did!, { memeplex: checked.memeplex })) {
+        if (!await this.keymaster.mergeData(did, { memeplex })) {
             throw new MemeplexClientError('refused', 'the node did not accept the edit');
         }
     }
 
-    // Withdraws an object held under the client's own key: the head of the
-    // chain `did` is part of.
+    // Withdraws an object held under the client's own key.
     async withdrawOwn(did: string): Promise<void> {
-        const held = await this.ownHeld(did, await this.did());
+        await this.ownHeld(did, await this.did());
 
-        if (!await this.keymaster.revokeDID(held.did)) {
+        if (!await this.keymaster.revokeDID(did)) {
             throw new MemeplexClientError('refused', 'the node did not accept the withdrawal');
         }
     }
@@ -337,7 +331,7 @@ export class MemeplexClient {
         const held = await this.holding(did);
 
         if (held.created.author !== author || held.grant !== undefined || held.controller !== author) {
-            throw new MemeplexClientError('invalid', `${held.did} is not held under this identity's own key`);
+            throw new MemeplexClientError('invalid', `${did} is not held under this identity's own key`);
         }
 
         return held;
@@ -384,7 +378,7 @@ export class MemeplexClient {
         let controller = author;
 
         if (held.controller !== me) {
-            throw new MemeplexClientError('invalid', `${held.did} is not held by this client`);
+            throw new MemeplexClientError('invalid', `${did} is not held by this client`);
         }
         if (grant !== undefined) {
             if (grant.user !== author) {
@@ -398,7 +392,7 @@ export class MemeplexClient {
         }
         // A handover changes the holder: the controller, the grant or both.
         if (controller === me && grant?.did === held.grant) {
-            throw new MemeplexClientError('invalid', `${held.did} is held by ${controller} under ${grant?.did ?? 'no grant'} already`);
+            throw new MemeplexClientError('invalid', `${did} is held by ${controller} under ${grant?.did ?? 'no grant'} already`);
         }
 
         const { grant: before, ...rest } = held.latest;
@@ -406,7 +400,7 @@ export class MemeplexClient {
         const memeplex = grant === undefined ? rest : { ...rest, grant: grant.did };
         const data = held.version.didDocumentData as Record<string, unknown>;
 
-        if (!await this.keymaster.updateDID(held.did, {
+        if (!await this.keymaster.updateDID(did, {
             didDocument: { ...held.version.didDocument, controller },
             didDocumentData: { ...data, memeplex },
         })) {
@@ -433,31 +427,33 @@ export class MemeplexClient {
         return (await this.holding(did)).grant;
     }
 
-    // The head of the chain `did` is part of, as `head` finds it, as it was
-    // created and as its latest version holds it. Its latest version says who
-    // can change it now: only an asset's controller can. Whether the verifier
-    // attributes those versions is not consulted, so the holder of an object
+    // An object as it was created and as its latest version holds it. Its
+    // latest version says who can change it now: only an asset's controller
+    // can. This reads the object's versions and nothing else: whether the
+    // verifier attributes them is not consulted, so the holder of an object
     // the verifier never attributes can still change it, and the change counts
     // for nothing (`publication` says so).
     private async holding(did: string): Promise<Holding> {
-        const head = await this.head(did);
-        const versions = await this.versions(head);
+        const versions = await this.versions(did);
         const version = versions.at(-1);
         const held = holderOf(versions);
         const latest = memeplexOf(version);
 
         if (!held || !isRecord(latest) || version?.didDocumentMetadata?.deactivated) {
-            throw new MemeplexClientError('invalid', `${head} is not a published object`);
+            throw new MemeplexClientError('invalid', `${did} is not a published object`);
         }
 
-        return { ...held, did: head, created: memeplexOf(versions[0]) as Record<string, unknown>, latest, version: version! };
+        return { ...held, created: memeplexOf(versions[0]) as Record<string, unknown>, latest, version: version! };
     }
 
     // The DID of the head of the chain the object `did` is part of: the last
     // object of its publication. An object that is part of no chain is its own
     // head, and so is one that is part of no publication: one whose creation is
     // not attributed yet, such as a continuation not yet anchored, or one that
-    // continues an object and does not count.
+    // continues an object and does not count. Edits, withdrawals and handovers
+    // act on the DID they are given, so a caller that changes a publication
+    // through any DID of its chain finds the head here first, or from an
+    // indexer where it has one.
     async head(did: string): Promise<string> {
         return (await this.chainOf(did)).found.get(did)?.head ?? did;
     }
@@ -696,7 +692,6 @@ export interface Holder {
 
 // An object as it was created and as its latest version holds it.
 interface Holding extends Holder {
-    did: string;
     created: Record<string, unknown>;
     latest: Record<string, unknown>;
     version: ResolvedVersion;

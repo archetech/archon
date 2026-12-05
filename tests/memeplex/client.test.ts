@@ -730,7 +730,7 @@ describe('a publication continued from another client', () => {
         await anchor();
     });
 
-    it('goes on in the continuation, which any DID of it edits and withdraws', async () => {
+    it('goes on in the continuation, whose head is found and then edited and withdrawn by its own DID', async () => {
         const continued = await other.continue(post, theirs, { text: 'Continued on the second site.' });
 
         // Not anchored yet: the original is still the head, and the
@@ -750,20 +750,32 @@ describe('a publication continued from another client', () => {
         expect(await indexer.publication(continued)).toMatchObject(expected);
         expect(await client.publication(post)).toMatchObject(expected);
         expect(await other.head(post)).toBe(continued);
-        expect(await other.grantOf(post)).toBe(theirs.did);
 
-        // The first client no longer holds the publication's head.
-        await expect(client.edit(post, grant, { kind: 'post', text: 'From the first site.' })).rejects.toThrow('cannot change an object\'s grant');
-        await expect(client.withdraw(post, grant)).rejects.toThrow(`${continued} is not held under this grant`);
-        await expect(other.edit(post, theirs, { kind: 'post', text: 'Edited.', continues: post, continuesVersion: (await client.publication(continued)).versions[2].opid! }))
+        // Each write acts on the object it names and reads only its versions:
+        // the original is still the first client's, and the second client
+        // changes nothing through it.
+        expect(await other.grantOf(post)).toBe(grant.did);
+        expect(await other.grantOf(continued)).toBe(theirs.did);
+        await expect(other.edit(post, theirs, { kind: 'post', text: 'Through the first DID.' })).rejects.toThrow('cannot change an object\'s grant');
+        await expect(other.withdraw(post, theirs)).rejects.toThrow(`${post} is not held under this grant`);
+        await expect(other.edit(continued, theirs, { kind: 'post', text: 'Edited.', continues: post, continuesVersion: (await client.publication(continued)).versions[2].opid! }))
             .rejects.toThrow('cannot change an object\'s continuesVersion');
 
-        await other.edit(post, theirs, { kind: 'post', text: 'Edited through the first DID.' });
+        // The first client's edit of the original is written to the original,
+        // after the continuation's creation, so it does not count.
+        await client.edit(post, grant, { kind: 'post', text: 'From the first site.', tags: ['archon'] });
         await anchor();
-        expect(await indexer.publication(post)).toMatchObject({ head: continued, memeplex: { text: 'Edited through the first DID.' } });
+        expect((await gatekeeper.resolveDID(post)).didDocumentData).toMatchObject({ memeplex: { text: 'From the first site.' } });
+        expect((await gatekeeper.resolveDID(continued)).didDocumentData).toMatchObject({ memeplex: { text: 'Continued on the second site, edited.' } });
+        expect(await indexer.publication(post)).toMatchObject({ head: continued, memeplex: { text: 'Continued on the second site, edited.' } });
+
+        // Through the head, found first, an edit keeps what its creation continues.
+        await other.edit(await other.head(post), theirs, { kind: 'post', text: 'Edited through the head.' });
+        await anchor();
+        expect(await indexer.publication(post)).toMatchObject({ head: continued, memeplex: { text: 'Edited through the head.', continues: post, continuesVersion: versionId } });
         expect((await indexer.timeline([userDid])).publications.map(each => each.did)).toStrictEqual([post]);
 
-        await other.withdraw(post, theirs);
+        await other.withdraw(await other.head(post), theirs);
         await anchor();
         expect(await indexer.publication(continued)).toMatchObject({ state: 'withdrawn', did: post });
         expect((await indexer.timeline([userDid])).publications).toStrictEqual([]);
@@ -804,7 +816,7 @@ describe('a publication continued from another client', () => {
         await anchor();
         expect(await wallet.revokeDID(theirGrant)).toBe(true);
         await anchor();
-        await other.edit(post, theirs, { kind: 'post', text: 'After the revocation.' });
+        await other.edit(continued, theirs, { kind: 'post', text: 'After the revocation.' });
         await anchor();
         expect(await indexer.publication(post)).toMatchObject({ head: continued, memeplex: { text: 'Taken by the second site.' } });
 
@@ -818,10 +830,10 @@ describe('a publication continued from another client', () => {
         });
         expect((await indexer.publication(mine))!.memeplex).not.toHaveProperty('grant');
 
-        await own.editOwn(post, { kind: 'post', text: 'Mine, edited.' });
+        await own.editOwn(await own.head(post), { kind: 'post', text: 'Mine, edited.' });
         await anchor();
         expect(await indexer.publication(post)).toMatchObject({ head: mine, memeplex: { text: 'Mine, edited.', continues: continued } });
-        await own.withdrawOwn(continued);
+        await own.withdrawOwn(await own.head(continued));
         await anchor();
         expect(await indexer.publication(post)).toMatchObject({ state: 'withdrawn', head: mine });
     }, 120_000);

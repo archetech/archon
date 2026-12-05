@@ -201,17 +201,40 @@ export class MemeplexIndex {
         // A grant's history decides what is attributed under it. Deriving an object
         // files it under its grant again, so the set is copied before the walk.
         const derived = [did, ...this.byGrant.get(did) ?? []];
-        const firsts = new Set(derived.map(each => this.firstClaimed(each)));
+        const firsts = new Set<string>();
+        // Whether an object held takes part in a chain: as its first object, or
+        // as a continuation whose creation is attributed.
+        const taking = (each: string) => this.own.has(each)
+            && (this.creationAttributed(each) || this.filedObjects.get(each)?.continues === undefined);
 
         for (const each of derived) {
+            if (taking(each)) {
+                firsts.add(this.firstClaimed(each));
+            }
             this.derive(each);
         }
         for (const each of derived) {
-            firsts.add(this.firstClaimed(each));
+            if (taking(each)) {
+                firsts.add(this.firstClaimed(each));
+            }
+            else if (!firsts.has(each)) {
+                // A continuation whose creation is not attributed takes part in
+                // no chain, so its original's is not worked out again: anyone can
+                // create such a claim, and each would cost the whole chain. It
+                // stays linked from the original, so it joins once it is
+                // attributed.
+                this.unfile(each);
+            }
         }
         for (const first of firsts) {
             this.chain(first);
         }
+    }
+
+    // Whether an object's creation is attributed on its own, which an object
+    // must be to take part in a chain.
+    private creationAttributed(did: string): boolean {
+        return this.own.get(did)?.versions[0]?.outcome === 'attributed';
     }
 
     // The DID of the object a chain an object could be part of begins with: the
@@ -380,7 +403,9 @@ export class MemeplexIndex {
     private file(publication: Publication): void {
         const did = publication.did!;
         const { author, target } = publication.memeplex!;
-        const filed: { author?: string; target?: string; coauthors?: string[]; chain: string[] } = { chain: MemeplexIndex.didsOf(publication) };
+        // A copy of the chain, so that a caller changing the publication's
+        // `chain` cannot leave `firstOf` naming members unfile does not remove.
+        const filed: { author?: string; target?: string; coauthors?: string[]; chain: string[] } = { chain: [...MemeplexIndex.didsOf(publication)] };
 
         this.publications.set(did, publication);
         this.searchTexts.set(did, searchTextOf(publication.memeplex!));
@@ -462,7 +487,9 @@ export class MemeplexIndex {
     // An object as it was at one of its versions, which is what a response to
     // it cites: the publication with `current` at that version and `memeplex`
     // as the version had it. Its `state` is the object's own, so one since
-    // withdrawn says so.
+    // withdrawn says so. In a chain, that is the state of the object whose
+    // version is cited, as it is attributed on its own, while `did`, `chain`
+    // and `head` still name the publication it is part of.
     //
     // A version that is not in the object's history is 'no-revision': a
     // response continues to mean the version it cited, and no other stands in
@@ -487,7 +514,9 @@ export class MemeplexIndex {
             return 'no-revision';
         }
 
-        return { ...publication, current: at, memeplex };
+        const state = version.did === undefined ? publication.state : this.own.get(version.did)?.state ?? publication.state;
+
+        return { ...publication, state, current: at, memeplex };
     }
 
     // What the authors have published and not withdrawn, newest first: posts,

@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import { MemeplexIndex } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { History } from './attribution-vectors.ts';
@@ -190,4 +191,113 @@ describe('the order evidence arrives in', () => {
         expect(index.timeline([alice.did]).map(each => each.did)).toStrictEqual([between]);
         expect(index.snapshot()).toStrictEqual(filled([...evidence.keys()].filter(did => did !== original)).snapshot());
     });
+});
+
+describe('what a chain is worked out from', () => {
+    const local = new Map<string, ResolvedVersion[]>();
+    const keep = async (history: History) => {
+        local.set(history.did, (await exported(agents, history.steps)).history);
+        return history.did;
+    };
+    const indexOf = (dids: string[]) => {
+        const index = new MemeplexIndex();
+
+        for (const did of dids) index.put(did, evidence.get(did) ?? local.get(did)!);
+        return index;
+    };
+    const chainOf = (index: MemeplexIndex) => jest.spyOn(index as unknown as { chain: (first: string) => void }, 'chain');
+    const by = (user: Signer, grant?: History) => ({ v: 1, author: user.did, ...(grant ? { grant: grant.did } : {}) });
+
+    it('is not worked out again for continuations whose creations are not attributed', async () => {
+        const claims: string[] = [];
+        const continues = { continues: original, continuesVersion: firstVersion };
+
+        // Claims anyone can make: created by someone other than the author, or
+        // by the author and not anchored.
+        for (let at = 0; at < 20; at++) {
+            claims.push(await keep(await History.create(at % 2 ? other : alice,
+                { memeplex: { ...by(alice), kind: 'post', text: `Claim ${at}.`, ...continues } }, at % 2 ? 320 + at : undefined)));
+        }
+
+        const index = filled();
+        const before = index.snapshot();
+        const chain = chainOf(index);
+
+        for (const claim of claims) index.put(claim, local.get(claim)!);
+        expect(chain).not.toHaveBeenCalled();
+        expect(index.snapshot()).toStrictEqual(before);
+        expect(claims.map(claim => index.publication(claim))).toStrictEqual(claims.map(() => undefined));
+
+        // Taken away again, the same.
+        for (const claim of claims) index.put(claim, []);
+        expect(chain).not.toHaveBeenCalled();
+        expect(index.snapshot()).toStrictEqual(before);
+    }, 120_000);
+
+    it('takes in a continuation whose creation is attributed only once its grant arrives', async () => {
+        const grant = await grantTo(alice, bot);
+        const post = await History.create(web, { memeplex: { ...by(alice, aliceGrant), kind: 'post', text: 'To be continued.' } }, 200);
+        const next = await History.create(bot, { memeplex: {
+            ...by(alice, grant), kind: 'post', text: 'Continued once the grant is known.', continues: post.did, continuesVersion: await cid(post.steps[0].operation),
+        } }, 300);
+        const [grantDid, postDid, nextDid] = [await keep(grant), await keep(post), await keep(next)];
+        const index = indexOf([aliceGrant.did, postDid, nextDid]);
+
+        expect(index.publication(postDid)).toMatchObject({ did: postDid, memeplex: { text: 'To be continued.' } });
+        expect(index.publication(postDid)!.chain).toBeUndefined();
+        expect(index.publication(nextDid)).toBeUndefined();
+
+        index.put(grantDid, local.get(grantDid)!);
+        expect(index.publication(nextDid)).toMatchObject({ did: postDid, head: nextDid, chain: [postDid, nextDid], memeplex: { text: 'Continued once the grant is known.' } });
+        expect(index.snapshot()).toStrictEqual(indexOf([grantDid, aliceGrant.did, postDid, nextDid]).snapshot());
+    }, 120_000);
+
+    it('is not changed by a caller that changes the chain it was given', () => {
+        const index = filled();
+
+        index.publication(original)!.chain!.splice(1);
+        index.put(continuation, []);
+        expect(index.publication(continuation)).toBeUndefined();
+        // The later continuation is the successor once the first is taken away.
+        expect(index.publication(original)).toMatchObject({ did: original, head: stray, chain: [original, stray] });
+    });
+});
+
+describe('a revision of an object in a chain', () => {
+    it('has the state of the object cited, and names the chain it is part of', async () => {
+        const local = new Map<string, ResolvedVersion[]>();
+        const keep = async (history: History) => {
+            local.set(history.did, (await exported(agents, history.steps)).history);
+            return history.did;
+        };
+        const by = { v: 1, author: alice.did };
+        const continues = async (of: History) => ({ continues: of.did, continuesVersion: await cid(of.steps[0].operation) });
+
+        // Withdrawn by the client, then continued by the author.
+        const withdrawn = await History.create(web, { memeplex: { ...by, grant: aliceGrant.did, kind: 'post', text: 'Withdrawn.' } }, 200);
+        await withdrawn.delete(web, 250);
+        const revived = await History.create(alice, { memeplex: { ...by, kind: 'post', text: 'Revived.', ...await continues(withdrawn) } }, 300);
+        // Continued by the author, who then withdraws the continuation.
+        const kept = await History.create(web, { memeplex: { ...by, grant: aliceGrant.did, kind: 'post', text: 'Kept.' } }, 200);
+        const ended = await History.create(alice, { memeplex: { ...by, kind: 'post', text: 'Ended.', ...await continues(kept) } }, 300);
+        await ended.delete(alice, 400);
+        const dids = [await keep(withdrawn), await keep(revived), await keep(kept), await keep(ended)];
+        const index = new MemeplexIndex();
+
+        index.put(aliceGrant.did, evidence.get(aliceGrant.did)!);
+        for (const did of dids) index.put(did, local.get(did)!);
+
+        const [withdrawnVersion, keptVersion] = [local.get(withdrawn.did)![0], local.get(kept.did)![0]].map(each => each.didDocumentMetadata!.versionId!);
+        const [revivedVersion, endedVersion] = [local.get(revived.did)![0], local.get(ended.did)![0]].map(each => each.didDocumentMetadata!.versionId!);
+
+        expect(index.publication(revived.did)).toMatchObject({ state: 'published', head: revived.did });
+        expect(index.revision(revived.did, withdrawnVersion)).toMatchObject({
+            state: 'withdrawn', did: withdrawn.did, head: revived.did, chain: [withdrawn.did, revived.did], memeplex: { text: 'Withdrawn.' },
+        });
+        expect(index.revision(withdrawn.did, revivedVersion)).toMatchObject({ state: 'published', memeplex: { text: 'Revived.' } });
+
+        expect(index.publication(kept.did)).toMatchObject({ state: 'withdrawn', head: ended.did });
+        expect(index.revision(kept.did, keptVersion)).toMatchObject({ state: 'published', did: kept.did, head: ended.did, memeplex: { text: 'Kept.' } });
+        expect(index.revision(kept.did, endedVersion)).toMatchObject({ state: 'withdrawn', memeplex: { text: 'Ended.' } });
+    }, 120_000);
 });
