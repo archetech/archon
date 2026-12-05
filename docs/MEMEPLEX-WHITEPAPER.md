@@ -70,7 +70,6 @@ Something you published through one app can be handed over to your own key, or t
 
 The downsides:
 
-- A revocation takes effect when the blockchain records it, not the moment you click.
 - An app keeps control of what it has already published. Revoking its grant stops it publishing more, but nobody can force it to delete anything.
 - You have to look after your own key. An Archon wallet has a recovery phrase, and a leaked key can be replaced. If you lose both the key and the phrase, you lose the identity.
 
