@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 200" width="880" height="200" font-family="Helvetica, Arial, sans-serif" font-size="14">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#444"/></marker></defs>
+<rect width="880" height="200" fill="#fff"/>
+<rect x="20" y="20" width="150" height="48" rx="6" fill="#f3f6fb" stroke="#4a6fa5" stroke-width="1.5"/><text x="95.0" y="49.0" text-anchor="middle" fill="#1b2a41">Author</text>
+<rect x="250" y="20" width="150" height="48" rx="6" fill="#f3f6fb" stroke="#4a6fa5" stroke-width="1.5"/><text x="325.0" y="49.0" text-anchor="middle" fill="#1b2a41">Grant</text>
+<rect x="480" y="20" width="150" height="48" rx="6" fill="#f3f6fb" stroke="#4a6fa5" stroke-width="1.5"/><text x="555.0" y="49.0" text-anchor="middle" fill="#1b2a41">Application</text>
+<rect x="710" y="20" width="150" height="48" rx="6" fill="#f3f6fb" stroke="#4a6fa5" stroke-width="1.5"/><text x="785.0" y="49.0" text-anchor="middle" fill="#1b2a41">Publication</text>
+<path d="M170 44.0L250 44.0" stroke="#444" stroke-width="1.4" fill="none" marker-end="url(#a)"/><rect x="186.5" y="33.0" width="47.0" height="18" fill="#fff"/><text x="210.0" y="47.0" text-anchor="middle" font-size="12.5" fill="#444">signs</text>
+<path d="M400 44.0L480 44.0" stroke="#444" stroke-width="1.4" fill="none" marker-end="url(#a)"/><rect x="416.5" y="33.0" width="47.0" height="18" fill="#fff"/><text x="440.0" y="47.0" text-anchor="middle" font-size="12.5" fill="#444">names</text>
+<path d="M630 44.0L710 44.0" stroke="#444" stroke-width="1.4" fill="none" marker-end="url(#a)"/><rect x="646.5" y="33.0" width="47.0" height="18" fill="#fff"/><text x="670.0" y="47.0" text-anchor="middle" font-size="12.5" fill="#444">signs</text>
+<path d="M765.0 68C765.0 138 325.0 138 325.0 68" stroke="#444" stroke-width="1.4" fill="none" marker-end="url(#a)"/><rect x="521.5" y="109.5" width="47.0" height="18" fill="#fff"/><text x="545.0" y="123.5" text-anchor="middle" font-size="12.5" fill="#444">names</text>
+<path d="M805.0 68C805.0 198 95.0 198 95.0 68" stroke="#444" stroke-width="1.4" fill="none" marker-end="url(#a)"/><rect x="422.8" y="154.5" width="54.400000000000006" height="18" fill="#fff"/><text x="450.0" y="168.5" text-anchor="middle" font-size="12.5" fill="#444">claims</text>
+</svg>
