@@ -39,7 +39,8 @@ export interface FeedKeymaster {
 }
 
 // The indexer's reads that the service makes through a feed.
-export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'thread' | 'boosts' | 'tags'>;
+export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'thread' | 'boosts' | 'tags'>
+    & Pick<IndexerClient, 'search' | 'tagged' | 'recent' | 'authors'>;
 
 // Where the document of a published feed is read from: the node, which limits
 // how much it reads to its own download limit.
@@ -1587,4 +1588,52 @@ export function feedRoutes(
     router.get('/boosts/:did', through((feed, req) => indexer!.boosts(String(req.params.did), { hides: feed.hides })));
 
     router.get('/tags/:did', through((feed, req) => indexer!.tags(String(req.params.did), { hides: feed.hides })));
+
+    // Finding publications and authors through a feed: by text, by a
+    // publication's own tag, everything recent, and authors by name. The
+    // indexer checks the query and the tag, and its refusal is passed on.
+    type Page = { limit?: number; offset?: number; kinds?: string[]; titled?: boolean };
+    const finding = (read: (feed: FeedLists, req: Request, page: Page) => Promise<unknown> | undefined) =>
+        through(async (feed, req, res) => {
+            const page = paging(req, res);
+            const { titled } = req.query;
+
+            if (!page) {
+                return undefined;
+            }
+            if (titled !== undefined && titled !== 'true' && titled !== 'false') {
+                res.status(400).json({ error: 'expected titled as true or false' });
+                return undefined;
+            }
+
+            const answer = read(feed, req, { ...page, ...(titled === undefined ? {} : { titled: titled === 'true' }) });
+
+            if (answer === undefined) {
+                res.status(400).json({ error: 'expected one q parameter, or one tag parameter' });
+            }
+
+            return answer;
+        });
+    const one = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+
+    router.get('/search', finding((feed, req, page) => {
+        const q = one(req.query.q);
+
+        return q === undefined ? undefined : indexer!.search(q, { ...page, ...lists(feed) });
+    }));
+
+    router.get('/tagged', finding((feed, req, page) => {
+        const tag = one(req.query.tag);
+
+        return tag === undefined ? undefined : indexer!.tagged(tag, { ...page, ...lists(feed) });
+    }));
+
+    router.get('/recent', finding((feed, _req, page) => indexer!.recent({ ...page, ...lists(feed) })));
+
+    // Authors take only the feed's hidden authors.
+    router.get('/authors', finding((feed, req, page) => {
+        const q = one(req.query.q);
+
+        return q === undefined ? undefined : indexer!.authors(q, { limit: page.limit, offset: page.offset, hides: feed.hides });
+    }));
 }

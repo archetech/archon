@@ -114,17 +114,20 @@ export function normalizePath(path: string): string {
         .replace(/^\/memepool\/(p|a|feeds|f)\/[^/]+/, '/memepool/$1/:did')
         // The thread of a publication opened at one of its replies.
         .replace(/^\/memepool\/p\/:did\/r\/[^/]+/, '/memepool/p/:did/r/:reply')
+        // The page of a tag, which names the tag.
+        .replace(/^\/memepool\/t\/[^/]+/, '/memepool/t/:tag')
         // The admin page names a session by its ID and a block list's member by its DID.
         .replace(/^\/memepool\/api\/v1\/admin\/sessions\/[^/]+/, '/memepool/api/v1/admin/sessions/:id')
         .replace(/^\/memepool\/api\/v1\/admin\/blocklist\/members\/[^/]+/, '/memepool/api/v1/admin/blocklist/members/:did');
 
     // The indexer's routes are few and fixed, and its mount is public, so a
     // path under it that is none of them shares one label.
-    if ((label === '/memeplex' || label.startsWith('/memeplex/')) && !MEMEPLEX_ROUTES.test(label)) {
+    if ((label === '/memeplex' || label.startsWith('/memeplex/')) && !MEMEPLEX_ROUTES.test(label) && !MEMEPLEX_FIND_ROUTES.test(label)) {
         return '/memeplex/:other';
     }
 
-    if ((label === '/memepool' || label.startsWith('/memepool/')) && !MEMEPOOL_ROUTES.test(label) && !MEMEPOOL_ADMIN_ROUTES.test(label)) {
+    if ((label === '/memepool' || label.startsWith('/memepool/')) && !MEMEPOOL_ROUTES.test(label) && !MEMEPOOL_ADMIN_ROUTES.test(label)
+        && !MEMEPOOL_FIND_ROUTES.test(label)) {
         return '/memepool/:other';
     }
 
@@ -135,3 +138,7 @@ const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|settings|feeds\/:d
 // The admin page and its routes.
 const MEMEPOOL_ADMIN_ROUTES = /^\/memepool\/(?:admin|api\/v1\/admin\/(?:status|settings|use|sessions(?:\/:id)?|blocklists|blocklist(?:\/members(?:\/:did)?)?))$/;
 const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|activity|feeds|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;
+// Finding publications and authors: the indexer's views, the Memepool
+// service's reads of them through a feed, and the pages that show them.
+const MEMEPLEX_FIND_ROUTES = /^\/memeplex\/api\/v1\/(?:search|tagged|recent|authors)$/;
+const MEMEPOOL_FIND_ROUTES = /^\/memepool\/(?:search|t\/:tag|api\/v1\/(?:search|tagged|recent|authors))$/;

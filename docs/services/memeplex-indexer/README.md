@@ -57,18 +57,23 @@ All routes return JSON. They are `GET` routes; the reads that take lists are als
 | `/api/v1/ratings/:did` | `{ ratings, mean }`: the rating that counts for each author, and their mean on the scale from 0 to 1. |
 | `/api/v1/tags/:did` | `[{ tag, authors, applied }]`: each tag others have applied, with who applied it. `applied` is each object that applies it, `{ did, author, grant, version }`, which is what its author withdraws to take the tag away; `version` is the version of the object it was put on, and `grant` is the grant the tag is held under at the version shown, absent for one its author holds under their own key. |
 | `/api/v1/coauthors/:did` | For a paper, how each listed coauthor stands towards the revision shown: `confirmed`, `confirmed-other` or `listed`. |
+| `/api/v1/search?q=&kind=&titled=&limit=&offset=` | `{ total, publications }`: the published posts and papers whose text contains every word of `q`. See [Finding publications and authors](#finding-publications-and-authors). |
+| `/api/v1/tagged?tag=&kind=&titled=&limit=&offset=` | `{ total, publications }`: the published posts and papers whose own `tags` include `tag`. |
+| `/api/v1/recent?kind=&titled=&limit=&offset=` | `{ total, publications }`: every published post and paper. |
+| `/api/v1/authors?q=&limit=&offset=` | `{ total, authors }`: the authors whose name contains every word of `q`, each `{ did, name, publications, latest }`. |
 | `/metrics` | Prometheus exposition. Not reachable through Drawbridge. |
 
 An object with no attributed version appears in no view: a claim is not a publication.
 
-`/api/v1/publications/:did` (with or without `versionId`), `/api/v1/timeline`, `/api/v1/activity` and `/api/v1/threads/:did` also take `labellers=<did>,<did>,…` and `hideLabels=<label>,<label>,…`. See [Labels](#6-labels).
+`/api/v1/publications/:did` (with or without `versionId`), `/api/v1/timeline`, `/api/v1/activity`, `/api/v1/threads/:did`, `/api/v1/search`, `/api/v1/tagged` and `/api/v1/recent` also take `labellers=<did>,<did>,…` and `hideLabels=<label>,<label>,…`. See [Labels](#6-labels).
 
-Those four reads, and `/api/v1/boosts/:did`, `/api/v1/ratings/:did` and `/api/v1/tags/:did`, also take `hides=<did>,<did>,…`: authors whose publications the read leaves out.
+Those reads, and `/api/v1/boosts/:did`, `/api/v1/ratings/:did`, `/api/v1/tags/:did` and `/api/v1/authors`, also take `hides=<did>,<did>,…`: authors whose publications the read leaves out.
 
 - A timeline, activity list or boost list does not include them, and their ratings and tags are not counted.
 - A reply by one of them is left out of a thread along with every reply under it, and an object by one of them has no thread.
 - `/api/v1/publications/:did` answers 404 for a publication by one of them, with or without `versionId`, as it does for a blocked one.
 - Their tags are not labels.
+- `/api/v1/authors` does not list them.
 
 The site's block lists are applied first, so `hides` can only narrow what a read returns. Unlike the block lists, `hides` is part of each request and is not kept by the indexer.
 
@@ -89,8 +94,19 @@ A query is limited by the length of a URL, so the reads that take lists are also
 | `limit`, `offset` | numbers |
 | `titled` | `true` or `false` |
 | `versionId` | a string |
+| `q`, `tag` | strings |
 
 A body that is not a JSON object, or a field of the wrong type, answers 400; a count is a number in a body, not a string. A request whose content type is not `application/json` answers 415, since its lists would otherwise be dropped unread. Drawbridge's public mount of the indexer answers 405 to a `POST`: these requests are for services on the node's internal network, such as Memepool.
+
+### Finding publications and authors
+
+`/search`, `/tagged` and `/recent` list posts and papers, never replies, ratings, tags or feeds. A boost (a post that names a target and has no text or content of its own) is left out; a quote post is included. Only publications whose state is `published` are listed, so a withdrawn object is not. Each lists newest first by when the version it shows was anchored, and two anchored at the same time by DID. Nothing is ranked, and a claimed `firstPublished` date is never used for ordering. Each takes `kind` (among `post` and `paper`), `titled`, `limit` and `offset` as `/timeline` does, and `labellers`, `hides` and `hideLabels`.
+
+Text is matched by words. `q` is normalized (NFKC), lower-cased, and split into words at every character that is not a letter, a mark or a number. It may be at most 200 characters and have 1 to 8 words; anything else answers 400. A publication matches when each word occurs in its text, normalized and split the same way: its `title`, `subtitle`, `summary`, `text` and its own `tags`, at the version it shows. A word matches inside a longer one, so `anchor` finds `anchoring`, and text in a script written without spaces is found by any part of it. The body of an article or paper is on IPFS and is not read.
+
+`/tagged` compares `tag` with each publication's own `tags` exactly as they were published, with no change of case or normalization. `tag` is 1 to 64 characters. A tag object that someone else applied to a publication does not put it in this list.
+
+`/authors` finds authors by the name an agent gives itself in its DID document's data (`didDocumentData.name`) at its latest version. A name is a claim: anyone can give any name, so a result always comes with the DID. The name has every run of control characters and spaces replaced by one space and is cut to 64 characters, as Memepool shows it. An asset, a deleted agent, an agent with no name, and an agent with no published post, paper or reply are not listed. The indexer reads every agent's history when it rebuilds and whenever the agent's DID is in the changes it polls, so a name it gives follows the agent's document without any extra request. Each result has the number of its author's published posts, papers and replies (boosts are not counted) and the time of the newest one, and results are listed newest first by that time. `/authors` takes `hides`, and no `labellers` or `hideLabels`. A blocked author is not listed, and blocked publications are not counted.
 
 ## 4. Metrics
 
@@ -106,7 +122,8 @@ A site can stop its indexer from showing content by applying block lists. A bloc
 
 An object is blocked when its DID or its author's DID is a member of any list. A blocked object is left out of every view:
 
-- it is not in a timeline, activity list, feed list, boost list or coauthor view, and a blocked tag or rating is not counted;
+- it is not in a timeline, activity list, feed list, boost list, coauthor view, search, tag list or recent list, and a blocked tag or rating is not counted;
+- a blocked author is not in `/api/v1/authors`;
 - `/api/v1/publications/:did` answers 404 for it, with or without `versionId`;
 - a blocked reply is left out of a thread along with every reply under it, and a blocked object has no thread.
 

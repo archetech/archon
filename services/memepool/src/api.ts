@@ -625,10 +625,12 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // What a publication is shown with is read by anyone, as the publication
     // itself is from the indexer: who its author says they are, their avatar,
     // and the images its text embeds. So are a published feed and the reads
-    // through one, which answer a visitor only for a published feed.
+    // through one, which answer a visitor only for a published feed, and
+    // finding publications and authors through one.
     // Everything else is for a user who has signed in.
     const open = (req: Request): boolean => (req.method === 'GET' || req.method === 'HEAD')
-        && (/^\/(identities|avatars|images|published|publications|threads|boosts|tags)\/[^/]+$/.test(req.path) || /^\/(timeline|activity)$/.test(req.path));
+        && (/^\/(identities|avatars|images|published|publications|threads|boosts|tags)\/[^/]+$/.test(req.path) || /^\/(timeline|activity)$/.test(req.path)
+            || /^\/(search|tagged|recent|authors)$/.test(req.path));
 
     // The DID signed in with a request's session cookie, which marks the
     // session as used.

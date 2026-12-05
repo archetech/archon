@@ -9,6 +9,8 @@ export { coauthors, currentRatings, ratingValue } from './views.js';
 export type { Coauthor } from './views.js';
 export { ACTIVITY_KINDS, MemeplexIndex, TIMELINE_KINDS, isWordTag } from './index-core.js';
 export type { Hidden, Label, RatingSummary, Reply } from './index-core.js';
+export type { AuthorResult } from './index-core.js';
+export { FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, queryWords } from './find.js';
 export { Blocklists, blocklistSetting, groupMembers } from './blocklists.js';
 export type { BlocklistOptions } from './blocklists.js';
 export { GRANT_LINK_PREFIX, grantLink, parseGrantLink, readGrantRequest } from './grant-link.js';

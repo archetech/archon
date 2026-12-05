@@ -357,6 +357,16 @@ export interface Api {
     // Adds to the user's seen state at the service and gives the state as it
     // then is. `leaving` sends it so that it is still sent as the page closes.
     addSeen(added: Partial<SeenState>, leaving?: boolean): Promise<SeenState>;
+    // One page of the posts and papers whose version shown contains every
+    // word of `q` in its title, subtitle, summary, text or own tags; of those
+    // whose own tags include `tag`; and of everything published, each newest
+    // first by when the version shown was anchored. They are read as the
+    // timeline is, through the feed or with the labellers.
+    search(q: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
+    tagged(tag: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
+    recent(offset?: number): Promise<{ total: number; publications: Publication[] }>;
+    // One page of the authors whose claimed name contains every word of `q`.
+    authors(q: string, offset?: number): Promise<{ total: number; authors: FoundAuthor[] }>;
     // The admin page's reads and changes.
     admin: AdminApi;
 }
@@ -374,6 +384,16 @@ export interface FileRef {
     cid: string;
     type: string;
     bytes: number;
+}
+
+// An author found by name: the name it gives itself, which is a claim and
+// no proof of who it is, how many posts, papers and replies it has published,
+// and when the latest was anchored.
+export interface FoundAuthor {
+    did: string;
+    name: string;
+    publications: number;
+    latest: string;
 }
 
 export interface Person {
@@ -759,5 +779,12 @@ export function createApi(
             body: JSON.stringify(added),
             ...(leaving ? { keepalive: true } : {}),
         })),
+        search: async (q, offset = 0) => json(await call(reader, `/search?${reading(paging([['q', q]], offset))}`)),
+        tagged: async (tag, offset = 0) => json(await call(reader, `/tagged?${reading(paging([['tag', tag]], offset))}`)),
+        recent: async (offset = 0) => json(await call(reader, `/recent${querying(reading(paging([], offset)))}`)),
+        authors: async (q, offset = 0) => json(await call(reader, `/authors?${reading(paging([['q', q]], offset))}`)),
     };
 }
+
+// A query with these parameters, and the offset where it is past the start.
+const paging = (entries: [string, string][], offset: number) => new URLSearchParams([...entries, ...(offset > 0 ? [['offset', String(offset)]] : [])]);

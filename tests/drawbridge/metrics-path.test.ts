@@ -256,3 +256,27 @@ describe('bounds on route labels', () => {
         expect(labels).toStrictEqual([UNROUTED, UNROUTED, '/api/v1/ready']);
     });
 });
+
+describe('route labels of the views that find publications and authors', () => {
+    it.each([
+        ['/memeplex/api/v1/search', '/memeplex/api/v1/search'],
+        ['/memeplex/api/v1/tagged', '/memeplex/api/v1/tagged'],
+        ['/memeplex/api/v1/recent', '/memeplex/api/v1/recent'],
+        ['/memeplex/api/v1/authors', '/memeplex/api/v1/authors'],
+        ['/memeplex/api/v1/search/more', '/memeplex/:other'],
+        ['/memeplex/api/v1/searching', '/memeplex/:other'],
+        ['/memepool/api/v1/search', '/memepool/api/v1/search'],
+        ['/memepool/api/v1/tagged', '/memepool/api/v1/tagged'],
+        ['/memepool/api/v1/recent', '/memepool/api/v1/recent'],
+        ['/memepool/api/v1/authors', '/memepool/api/v1/authors'],
+        ['/memepool/api/v1/authors/did:cid:bagaaiera', '/memepool/:other'],
+        ['/memepool/search', '/memepool/search'],
+        ['/memepool/search/more', '/memepool/:other'],
+        ['/memepool/t/archon', '/memepool/t/:tag'],
+        ['/memepool/t/and%2For', '/memepool/t/:tag'],
+        ['/memepool/t/archon/more', '/memepool/:other'],
+        ['/memepool/t', '/memepool/:other'],
+    ])('labels %s as %s', (path, label) => {
+        expect(normalizePath(path)).toBe(label);
+    });
+});

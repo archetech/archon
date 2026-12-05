@@ -605,6 +605,8 @@ interface ReadParams extends ReadLists {
     offset?: number;
     titled?: boolean;
     versionId?: string;
+    q?: string;
+    tag?: string;
 }
 
 // A list in a query is one parameter of comma-separated entries, given only when
@@ -657,6 +659,8 @@ export class IndexerClient {
             if (params.offset !== undefined) body.offset = params.offset;
             if (params.titled !== undefined) body.titled = params.titled;
             if (params.versionId !== undefined) body.versionId = params.versionId;
+            if (params.q !== undefined) body.q = params.q;
+            if (params.tag !== undefined) body.tag = params.tag;
 
             return await this.get(path, absent, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         }
@@ -673,6 +677,8 @@ export class IndexerClient {
         if (params.offset !== undefined) query.set('offset', String(params.offset));
         if (params.titled !== undefined) query.set('titled', String(params.titled));
         if (params.versionId !== undefined) query.set('versionId', params.versionId);
+        if (params.q !== undefined) query.set('q', params.q);
+        if (params.tag !== undefined) query.set('tag', params.tag);
 
         const text = String(query);
 
@@ -738,4 +744,40 @@ export class IndexerClient {
     async tags(did: string, options: Pick<ReadLists, 'hides'> = {}): Promise<AppliedTag[]> {
         return await this.read(`/tags/${encodeURIComponent(did)}`, { hides: options.hides }) as AppliedTag[];
     }
+
+    // The posts and papers whose version shown contains every word of `q` in
+    // its title, subtitle, summary, inline text or own tags, newest first by
+    // when that version was anchored. `kinds` and `titled` are as a timeline's.
+    async search(q: string, page: FindPage = {}): Promise<{ total: number; publications: Labelled[] }> {
+        return await this.read('/search', { ...page, q }) as { total: number; publications: Labelled[] };
+    }
+
+    // The posts and papers whose own `tags` include `tag`, newest first.
+    async tagged(tag: string, page: FindPage = {}): Promise<{ total: number; publications: Labelled[] }> {
+        return await this.read('/tagged', { ...page, tag }) as { total: number; publications: Labelled[] };
+    }
+
+    // Every post and paper published and not withdrawn, newest first.
+    async recent(page: FindPage = {}): Promise<{ total: number; publications: Labelled[] }> {
+        return await this.read('/recent', page) as { total: number; publications: Labelled[] };
+    }
+
+    // The authors whose claimed name contains every word of `q`, leaving out
+    // those in `hides`, newest first by their latest publication.
+    async authors(q: string, page: { limit?: number; offset?: number } & Pick<ReadLists, 'hides'> = {}): Promise<{ total: number; authors: FoundAuthor[] }> {
+        return await this.read('/authors', { limit: page.limit, offset: page.offset, hides: page.hides, q }) as { total: number; authors: FoundAuthor[] };
+    }
+}
+
+// The page of a view that finds publications, and the lists it is read with.
+export type FindPage = { limit?: number; offset?: number; kinds?: string[]; titled?: boolean } & ReadLists;
+
+// An author found by name: the name it claims, which is a claim and not an
+// identity, how many posts, papers and replies it has published, and when the
+// latest was anchored.
+export interface FoundAuthor {
+    did: string;
+    name: string;
+    publications: number;
+    latest: string;
 }

@@ -3,6 +3,7 @@ import { coauthors, currentRatings, ratingValue } from './views.js';
 import type { Publication } from './attribution.js';
 import type { ResolvedVersion } from './grant.js';
 import type { Coauthor } from './views.js';
+import { FIND_KINDS, claimedName, containsAll, isBoost, nameText, searchTextOf } from './find.js';
 
 // An index of publications, derived from the versions of the DIDs it is handed:
 // docs/plans/memeplex-1436.md, "A graph anyone can reconstruct".
@@ -67,6 +68,49 @@ function newestFirst(a: Publication, b: Publication): number {
     return createdAt(b) - createdAt(a) || (a.did! < b.did! ? -1 : 1);
 }
 
+// When the version a publication shows was anchored. A publication the index
+// holds is replaced, never changed, when its history changes, so the time is
+// kept with the publication it was read from.
+const shownTimes = new WeakMap<Publication, number>();
+
+function shownAt(publication: Publication): number {
+    let time = shownTimes.get(publication);
+
+    if (time === undefined) {
+        const version = publication.versions[publication.current ?? -1];
+
+        time = version?.outcome === 'attributed' ? Date.parse(version.position.time) : NaN;
+        shownTimes.set(publication, time);
+    }
+
+    return time;
+}
+
+// One publication a view that finds publications lists, with when its
+// version shown was anchored and its search text.
+interface Findable {
+    publication: Publication;
+    time: number;
+    text: string;
+}
+
+// Newest first by the version shown; two anchored at one time, by DID.
+function newestShownFirst(a: Findable, b: Findable): number {
+    return b.time - a.time || (a.publication.did! < b.publication.did! ? -1 : 1);
+}
+
+// A post with a title, which is an article.
+const isArticle = (each: Publication) => typeof each.memeplex?.title === 'string' && each.memeplex.title.trim() !== '';
+
+// An author found by name: the name it claims, how many posts, papers and
+// replies it has published, and when the version shown of the latest was anchored.
+export interface AuthorResult {
+    did: string;
+    name: string;
+    publications: number;
+    latest: string;
+}
+
 // The kinds of object a timeline holds.
 export const TIMELINE_KINDS = ['post', 'paper', 'reply'] as const;
 
@@ -109,6 +153,8 @@ export class MemeplexIndex {
     // the DID is removed. Versions of DIDs that are neither objects nor
     // grants are kept out.
     put(did: string, history: ResolvedVersion[]): void {
+        this.fileName(did, history);
+
         const data = history[0]?.didDocumentData as Record<string, unknown> | undefined;
         const relevant = history.length > 0 && data && typeof data === 'object'
             && (data.memeplex !== undefined || data.memeplexGrant !== undefined);
@@ -165,6 +211,9 @@ export class MemeplexIndex {
         }
         this.filed.delete(did);
         this.publications.delete(did);
+        if (this.searchTexts.delete(did) || before) {
+            this.changes += 1;
+        }
 
         if (!history || claimed === undefined) {
             return;
@@ -191,6 +240,8 @@ export class MemeplexIndex {
             const { author, target } = publication.memeplex!;
 
             this.publications.set(did, publication);
+            this.searchTexts.set(did, searchTextOf(publication.memeplex!));
+            this.changes += 1;
             filed.author = author;
             this.link(this.byAuthor, author, did);
             if (typeof target === 'string') {
@@ -423,6 +474,120 @@ export class MemeplexIndex {
         const publication = this.publication(paper);
 
         return publication ? coauthors(publication, this.under(this.byTarget, paper)) : [];
+    }
+
+    // What the views that find publications and authors read (find.ts). Each
+    // publication's search text is built when it is filed, so a search is a
+    // scan of strings. `changes` counts every change to what is filed, and the
+    // publications those views list are sorted once for each count.
+    private searchTexts = new Map<string, string>();
+    private changes = 0;
+    private findable: { at: number; list: Findable[] } = { at: -1, list: [] };
+    // The name each agent gives itself, from the last version of its history.
+    // Every DID the node has is handed to the index, agents too, so a name is
+    // kept current by the same reads that keep publications current.
+    private names = new Map<string, { name: string; text: string }>();
+
+    private fileName(did: string, history: ResolvedVersion[]): void {
+        const name = claimedName(history);
+
+        if (name === undefined) {
+            this.names.delete(did);
+        }
+        else {
+            this.names.set(did, { name, text: nameText(name) });
+        }
+    }
+
+    // The posts and papers published and not withdrawn, without boosts,
+    // newest first by when the version shown was anchored.
+    private listed(): Findable[] {
+        if (this.findable.at !== this.changes) {
+            const kinds: readonly string[] = FIND_KINDS;
+            const list = [...this.publications.values()]
+                .filter(each => each.state === 'published' && kinds.includes(kindOf(each)!) && !isBoost(each.memeplex!))
+                .map(publication => ({ publication, time: shownAt(publication), text: this.searchTexts.get(publication.did!) ?? '' }));
+
+            this.findable = { at: this.changes, list: list.sort(newestShownFirst) };
+        }
+
+        return this.findable.list;
+    }
+
+    // The listed publications that pass `matches`, of the kinds asked for and,
+    // with `titled`, the posts that have a title or those that have none, as
+    // a timeline takes them. Blocked publications and those of the authors in
+    // `hides` are left out.
+    private finding(matches: (found: Findable) => boolean, kinds: readonly string[], titled: boolean | undefined, hides: Hidden): Publication[] {
+        const found: Publication[] = [];
+
+        for (const each of this.listed()) {
+            const { publication } = each;
+
+            if (matches(each) && kinds.includes(kindOf(publication)!)
+                && (titled === undefined || kindOf(publication) !== 'post' || isArticle(publication) === titled)
+                && !this.excluded(publication, hides)) {
+                found.push(publication);
+            }
+        }
+
+        return found;
+    }
+
+    // The posts and papers whose version shown contains every one of `words`
+    // (from `queryWords`) in its title, subtitle, summary, inline text or own
+    // tags, newest first by when that version was anchored.
+    search(words: readonly string[], kinds: readonly string[] = FIND_KINDS, titled?: boolean, hides: Hidden = NONE): Publication[] {
+        return this.finding(each => containsAll(each.text, words), kinds, titled, hides);
+    }
+
+    // The posts and papers whose version shown lists `tag` among its own
+    // `tags`, compared exactly as published. Tags others applied with `tag`
+    // objects do not count: anyone can apply any tag to anything.
+    tagged(tag: string, kinds: readonly string[] = FIND_KINDS, titled?: boolean, hides: Hidden = NONE): Publication[] {
+        return this.finding(({ publication }) => Array.isArray(publication.memeplex!.tags) && publication.memeplex!.tags.includes(tag), kinds, titled, hides);
+    }
+
+    // Every post and paper published and not withdrawn, newest first by when
+    // the version shown was anchored.
+    recent(kinds: readonly string[] = FIND_KINDS, titled?: boolean, hides: Hidden = NONE): Publication[] {
+        return this.finding(() => true, kinds, titled, hides);
+    }
+
+    // The authors whose name contains every one of `words`, and who have
+    // published at least one post, paper or reply that is not withdrawn. Each
+    // is given with the name it claims, how many of those it has, and when the
+    // version shown of the latest was anchored; newest first by that time. A
+    // blocked author, an author in `hides`, and an agent that gives no name are
+    // left out, and blocked publications are not counted.
+    authors(words: readonly string[], hides: Hidden = NONE): AuthorResult[] {
+        const found: AuthorResult[] = [];
+
+        for (const [author, objects] of this.byAuthor) {
+            const named = this.names.get(author);
+
+            if (!named || this.blockedDids.has(author) || hides.has(author) || !containsAll(named.text, words)) {
+                continue;
+            }
+
+            let publications = 0;
+            let latest = -Infinity;
+
+            for (const did of objects) {
+                const each = this.publications.get(did);
+
+                if (each && each.state === 'published' && !this.blockedDids.has(did)
+                    && (TIMELINE_KINDS as readonly string[]).includes(kindOf(each)!) && !isBoost(each.memeplex!)) {
+                    publications += 1;
+                    latest = Math.max(latest, shownAt(each));
+                }
+            }
+            if (publications > 0) {
+                found.push({ did: author, name: named.name, publications, latest: new Date(latest).toISOString() });
+            }
+        }
+
+        return found.sort((a, b) => (a.latest !== b.latest ? (a.latest < b.latest ? 1 : -1) : a.did < b.did ? -1 : 1));
     }
 
     // Every publication held, by DID: what two indexes are compared by. It is

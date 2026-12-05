@@ -1,5 +1,6 @@
 import express from 'express';
 import { ACTIVITY_KINDS, TIMELINE_KINDS } from '@didcid/memeplex';
+import { FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, queryWords } from '@didcid/memeplex';
 import type { MemeplexIndex, Publication } from '@didcid/memeplex';
 
 // The indexer's views over HTTP. Every answer is read from the index as it
@@ -94,7 +95,14 @@ interface Params {
     labellers: ReadonlySet<string> | undefined | null;
     hides: ReadonlySet<string> | undefined | null;
     hideLabels: ReadonlySet<string> | undefined | null;
+    // The text a search or an author search asks for, and the tag a list by
+    // tag asks for. Null when not a string.
+    q: string | undefined | null;
+    tag: string | undefined | null;
 }
+
+// A string parameter, undefined when absent and null when anything else.
+const text = (value: unknown): string | undefined | null => (value === undefined ? undefined : typeof value === 'string' ? value : null);
 
 // A query string: `author` given once for each author, `kind` once for each
 // kind, and `labellers`, `hides` and `hideLabels` each as one parameter of
@@ -111,6 +119,8 @@ function fromQuery(query: Record<string, unknown>): Params {
         labellers: commaList(query.labellers, MAX_AUTHORS, isDid),
         hides: commaList(query.hides, MAX_AUTHORS, isDid),
         hideLabels: commaList(query.hideLabels, MAX_LABELS, isLabel),
+        q: text(query.q),
+        tag: text(query.tag),
     };
 }
 
@@ -142,6 +152,8 @@ function fromBody(body: unknown): Params | undefined {
         labellers: arrayList(fields.labellers, isDid),
         hides: arrayList(fields.hides, isDid),
         hideLabels: arrayList(fields.hideLabels, isLabel),
+        q: text(fields.q),
+        tag: text(fields.tag),
     };
 }
 
@@ -285,6 +297,68 @@ const tags: Read = (index, params, did) => {
     return ok([...index.tags(did, hides)].map(([tag, authors]) => ({ tag, authors, applied: applied.get(tag) ?? [] })));
 };
 
+// The views that find publications: by text, by their own tags, and
+// everything recent. Each takes `kind` among posts and papers, `titled`,
+// paging and the three lists as a timeline does, and lists newest first by
+// when the version shown was anchored.
+const FIND_ERROR = `limit 1 to ${MAX_LIMIT}, offset, any kind parameters among ${FIND_KINDS.join(', ')}, and titled as true or false`;
+// A tag is 1 to 64 code points, as the schema allows.
+const isTag = (tag: string) => tag !== '' && Array.from(tag).length <= 64;
+
+function finding(index: MemeplexIndex, params: Params, list: (kinds: readonly string[]) => Publication[]): Answer {
+    const limit = count(params.limit, DEFAULT_LIMIT, MAX_LIMIT);
+    const offset = count(params.offset, 0, Number.MAX_SAFE_INTEGER);
+    const kinds = params.kind ?? FIND_KINDS;
+
+    if (!limit || offset === undefined || params.titled === null
+        || kinds.length === 0 || kinds.some(kind => !(FIND_KINDS as readonly string[]).includes(kind))) {
+        return refused(`expected ${FIND_ERROR}`);
+    }
+
+    return listsError(params) ?? paged(list(kinds), limit, offset, labelling(index, params));
+}
+
+const QUERY_ERROR = `expected q with 1 to ${QUERY_WORDS} words and at most ${QUERY_LENGTH} characters`;
+
+const search: Read = (index, params) => {
+    const words = typeof params.q === 'string' ? queryWords(params.q) : undefined;
+
+    return words
+        ? finding(index, params, kinds => index.search(words, kinds, params.titled ?? undefined, params.hides ?? NONE))
+        : refused(QUERY_ERROR);
+};
+
+const tagged: Read = (index, params) => (typeof params.tag === 'string' && isTag(params.tag)
+    ? finding(index, params, kinds => index.tagged(params.tag!, kinds, params.titled ?? undefined, params.hides ?? NONE))
+    : refused('expected tag as 1 to 64 characters'));
+
+const recent: Read = (index, params) => finding(index, params, kinds => index.recent(kinds, params.titled ?? undefined, params.hides ?? NONE));
+
+// The authors whose name contains the words of `q`. A name is what an author
+// calls itself, which is a claim and nothing more.
+const authors: Read = (index, params) => {
+    const words = typeof params.q === 'string' ? queryWords(params.q) : undefined;
+    const limit = count(params.limit, DEFAULT_LIMIT, MAX_LIMIT);
+    const offset = count(params.offset, 0, Number.MAX_SAFE_INTEGER);
+
+    if (!words) {
+        return refused(QUERY_ERROR);
+    }
+    if (!limit || offset === undefined) {
+        return refused(`expected limit 1 to ${MAX_LIMIT}, and offset`);
+    }
+
+    const error = hidesError(params);
+
+    if (error) {
+        return error;
+    }
+
+    const found = index.authors(words, params.hides ?? NONE);
+
+    return ok({ total: found.length, authors: found.slice(offset, offset + limit) });
+};
+
 // The reads that take lists, each offered as a GET with the lists in the query
 // and as a POST with them in a JSON body.
 const READS: [string, Read][] = [
@@ -295,6 +369,10 @@ const READS: [string, Read][] = [
     ['/boosts/:did', boosts],
     ['/ratings/:did', ratings],
     ['/tags/:did', tags],
+    ['/search', search],
+    ['/tagged', tagged],
+    ['/recent', recent],
+    ['/authors', authors],
 ];
 
 export function createIndexerRouter({ index, status, version }: ApiOptions): express.Router {
