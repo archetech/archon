@@ -300,7 +300,7 @@ const tags: Read = (index, params, did) => {
 // The views that find publications: by text, by their own tags, and
 // everything recent. Each takes `kind` among posts and papers, `titled`,
 // paging and the three lists as a timeline does, and lists newest first by
-// when the version shown was anchored.
+// when the creation was anchored, as a timeline does.
 const FIND_ERROR = `limit 1 to ${MAX_LIMIT}, offset, any kind parameters among ${FIND_KINDS.join(', ')}, and titled as true or false`;
 // A tag is 1 to 64 code points, as the schema allows.
 const isTag = (tag: string) => tag !== '' && Array.from(tag).length <= 64;

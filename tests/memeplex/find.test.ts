@@ -53,12 +53,12 @@ beforeAll(async () => {
     dids.article = await record(await publish(alice, grants.alice, {
         kind: 'post', title: 'Anchoring Identities', subtitle: 'On chains', summary: 'Why a block is a clock.', content, tags: ['archon', 'Chains'],
     }, 200));
-    dids.note = await record(await publish(bob, grants.bob, { kind: 'post', text: 'A short note about anchoring, and STRASSE.', tags: ['archon'] }, 210));
+    dids.note = await record(await publish(bob, grants.bob, { kind: 'post', text: 'A short note about anchoring at a party, and STRASSE.', tags: ['archon'] }, 210));
     dids.paper = await record(await publish(carol, grants.carol, {
         kind: 'paper', title: 'A paper', summary: 'Its abstract mentions zebras.', authors: [carol.did], content,
     }, 220));
     dids.unicode = await record(await publish(carol, grants.carol, { kind: 'post', text: 'Ünïcode: 日本語の記事、ｆｕｌｌｗｉｄｔｈ。' }, 230));
-    // Edited: the version shown is what matches, and it was anchored later than anything else.
+    // Edited: the version shown is what matches, and the edit was anchored later than anything else.
     dids.edited = await record(await (await publish(bob, grants.bob, { kind: 'post', text: 'Draft about giraffes.', tags: ['draft'] }, 240))
         .update(web, { didDocumentData: { memeplex: { ...by(bob, grants.bob), kind: 'post', text: 'Final about okapis.', tags: ['final'] } } }, 400));
     dids.withdrawn = await record(await (await publish(alice, grants.alice, { kind: 'post', text: 'Anchoring, withdrawn.', tags: ['archon'] }, 250))
@@ -93,7 +93,7 @@ describe('the words of a query', () => {
 describe('search', () => {
     const search = (index: MemeplexIndex, query: string, ...rest: [string[]?, boolean?, Set<string>?]) => didsOf(index.search(queryWords(query)!, ...rest));
 
-    it('finds posts and papers that contain every word, in any case, newest first by the version shown', () => {
+    it('finds posts and papers with a word beginning with each word asked for, in any case, newest first by creation', () => {
         const index = filled();
 
         // The quote post is newest; the reply, the boost, the withdrawn, the pending and the feed are left out.
@@ -102,7 +102,7 @@ describe('search', () => {
         expect(search(index, 'anchoring zebras')).toStrictEqual([]);
     });
 
-    it('reads the title, subtitle, summary, text and own tags, and a word may be part of a longer one', () => {
+    it('reads the title, subtitle, summary, text and own tags, and a word asked for may begin a longer one', () => {
         const index = filled();
 
         expect(search(index, 'identities')).toStrictEqual([dids.article]);
@@ -110,6 +110,11 @@ describe('search', () => {
         expect(search(index, 'clock')).toStrictEqual([dids.article]);
         expect(search(index, 'zebras')).toStrictEqual([dids.paper]);
         expect(search(index, 'anch ident')).toStrictEqual([dids.article]);
+        expect(search(index, 'part')).toStrictEqual([dids.note]);
+        // A word asked for must begin a word: `art` is inside `party` and `lock` inside `block` and `clock`.
+        expect(search(index, 'art')).toStrictEqual([]);
+        expect(search(index, 'lock')).toStrictEqual([]);
+        expect(search(index, 'choring')).toStrictEqual([]);
         // Tags others applied are not the publication's.
         expect(search(index, 'archon')).toStrictEqual([dids.note, dids.article]);
     });
@@ -120,6 +125,11 @@ describe('search', () => {
         expect(search(index, 'ÜNÏCODE')).toStrictEqual([dids.unicode]);
         expect(search(index, 'fullwidth')).toStrictEqual([dids.unicode]);
         expect(search(index, '記事')).toStrictEqual([dids.unicode]);
+        // Han text is not split into words, so a word in it is found anywhere in it.
+        expect(search(index, '本語')).toStrictEqual([dids.unicode]);
+        expect(search(index, 'の記')).toStrictEqual([dids.unicode]);
+        // A word in another script still has to begin a word.
+        expect(search(index, 'nicode')).toStrictEqual([]);
         expect(search(index, 'strasse')).toStrictEqual([dids.note]);
     });
 
@@ -184,14 +194,29 @@ describe('publications with a tag', () => {
 });
 
 describe('what was published recently', () => {
-    it('lists every post and paper published and not withdrawn, newest first by the version shown', () => {
+    it('lists every post and paper published and not withdrawn, newest first by creation', () => {
         const index = filled();
 
-        expect(didsOf(index.recent())).toStrictEqual([dids.edited, dids.quote, dids.unicode, dids.paper, dids.note, dids.article]);
+        expect(didsOf(index.recent())).toStrictEqual([dids.quote, dids.edited, dids.unicode, dids.paper, dids.note, dids.article]);
         expect(didsOf(index.recent(['paper']))).toStrictEqual([dids.paper]);
         expect(didsOf(index.recent(undefined, false, new Set([carol.did])))).toStrictEqual([dids.edited, dids.note]);
         index.setBlocked([carol.did]);
         expect(didsOf(index.recent())).toStrictEqual([dids.edited, dids.note, dids.article]);
+    });
+
+    it('does not move a publication up when it is edited, as a timeline does not', () => {
+        const index = filled();
+        const before = didsOf(index.recent());
+        const edited = histories.get(dids.edited)!;
+
+        // Its edit was anchored after everything else, and it stays below the quote post created after it.
+        expect(index.publication(dids.edited)!.current).toBe(1);
+        expect(didsOf(index.recent()).indexOf(dids.edited)).toBeGreaterThan(didsOf(index.recent()).indexOf(dids.quote));
+        // Without the edit it is in the same place.
+        index.put(dids.edited, edited.slice(0, 1));
+        expect(didsOf(index.recent())).toStrictEqual(before);
+        // The same order as the authors' timeline.
+        expect(didsOf(index.timeline([bob.did, carol.did], ['post'])).filter(did => before.includes(did))).toStrictEqual(before.filter(did => did !== dids.paper && did !== dids.article));
     });
 
     it('is the same whatever order the histories arrived in', () => {
@@ -214,7 +239,7 @@ describe('authors by name', () => {
         return index;
     };
 
-    it('lists the authors whose claimed name contains every word, with their count and latest publication, newest first', () => {
+    it('lists the authors whose claimed name matches every word, with their count and latest publication, newest first', () => {
         const index = named();
         const [carolAt, aliceAt] = [histories.get(dids.quote)!, histories.get(dids.article)!].map(each => new Date(each[0].didDocumentMetadata!.timestamp!.upperBound!.timeISO!).toISOString());
 

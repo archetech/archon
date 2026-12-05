@@ -5,11 +5,14 @@ import type { ResolvedVersion } from './grant.js';
 //
 // Text is matched by words. A query is split into words at every character
 // that is not a letter, a mark or a number (Unicode's `L`, `M` and `N`
-// categories), after NFKC normalization and lower-casing. A publication
-// matches when each word of the query occurs somewhere in its text, which is
-// normalized and lower-cased the same way: a word may be part of a longer one,
-// so that text in scripts written without spaces is found too. Nothing is
-// ranked: a view lists what matches newest first.
+// categories), after NFKC normalization and lower-casing. A publication's text
+// is normalized and split the same way. A publication matches when each word
+// of the query begins some word of its text: `anchor` matches `anchoring`, and
+// `art` does not match `party`. Text in a script written without spaces
+// between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar) is not
+// split into words, so a query word that contains a character of one of those
+// scripts matches anywhere in the text. Nothing is ranked: a view lists what
+// matches newest first.
 
 // The kinds a view that finds publications lists: posts and papers. A boost
 // (a post with a target and no text of its own) is left out, as are replies,
@@ -27,6 +30,9 @@ const SEPARATOR = /[^\p{L}\p{M}\p{N}]+/u;
 
 const folded = (text: string) => text.normalize('NFKC').toLowerCase();
 
+// A character of a script written without spaces between words.
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
 // The words of a query, or undefined when it is longer than QUERY_LENGTH,
 // has more than QUERY_WORDS words, or has none.
 export function queryWords(query: string): string[] | undefined {
@@ -40,15 +46,19 @@ export function queryWords(query: string): string[] | undefined {
 }
 
 // The text a query is matched against: its words, normalized and lower-cased,
-// each separated by one space, so that no query word, which never contains a
-// separator, can match across two of them.
+// each preceded by one space. A query word never contains a space, so it
+// begins a word of the text exactly when the text contains a space followed
+// by it, and a substring of the text never runs across two words.
 function searchable(parts: string[]): string {
-    return parts.map(part => folded(part).split(SEPARATOR).filter(word => word !== '').join(' ')).filter(part => part !== '').join(' ');
+    return parts.map(part => folded(part).split(SEPARATOR).filter(word => word !== '').map(word => ` ${word}`).join('')).join('');
 }
 
-// Whether a text contains every word.
-export function containsAll(text: string, words: readonly string[]): boolean {
-    return words.every(word => text.includes(word));
+// A test of whether a text (from `searchTextOf` or `nameText`) matches every
+// one of `words` (from `queryWords`), made once for a query and applied to each text.
+export function matcher(words: readonly string[]): (text: string) => boolean {
+    const needles = words.map(word => (UNSPACED.test(word) ? word : ` ${word}`));
+
+    return text => needles.every(needle => text.includes(needle));
 }
 
 // The text of an object that a search reads: its title, subtitle and summary

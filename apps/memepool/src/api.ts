@@ -357,15 +357,15 @@ export interface Api {
     // Adds to the user's seen state at the service and gives the state as it
     // then is. `leaving` sends it so that it is still sent as the page closes.
     addSeen(added: Partial<SeenState>, leaving?: boolean): Promise<SeenState>;
-    // One page of the posts and papers whose version shown contains every
-    // word of `q` in its title, subtitle, summary, text or own tags; of those
-    // whose own tags include `tag`; and of everything published, each newest
-    // first by when the version shown was anchored. They are read as the
+    // One page of the posts and papers that have a word beginning with each
+    // word of `q` in the title, subtitle, summary, text or own tags of their
+    // version shown; of those whose own tags include `tag`; and of everything
+    // published, each newest first by creation, as a timeline is. They are read as the
     // timeline is, through the feed or with the labellers.
     search(q: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
     tagged(tag: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
     recent(offset?: number): Promise<{ total: number; publications: Publication[] }>;
-    // One page of the authors whose claimed name contains every word of `q`.
+    // One page of the authors whose claimed name matches every word of `q`.
     authors(q: string, offset?: number): Promise<{ total: number; authors: FoundAuthor[] }>;
     // The admin page's reads and changes.
     admin: AdminApi;

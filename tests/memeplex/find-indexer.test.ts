@@ -43,10 +43,9 @@ async function anchor(block: number) {
 const publish = (name: string, object: Record<string, unknown>) =>
     client.createAsset({ memeplex: { v: 1, author: users[name].did, grant: users[name].grant, ...object } }, { registry: REGISTRY });
 
-// When the version an object shows was anchored.
+// When the creation of an object was anchored.
 const anchoredAt = (did: string) => {
-    const publication = index.publication(did)!;
-    const version = publication.versions[publication.current!];
+    const version = index.publication(did)!.versions[0];
 
     return version.outcome === 'attributed' ? new Date(version.position.time).toISOString() : '';
 };
@@ -123,7 +122,7 @@ beforeAll(async () => {
 }, 180_000);
 
 describe('search', () => {
-    it('finds posts and papers that contain every word, newest first, and answers a POST as a GET', async () => {
+    it('finds posts and papers with a word that begins with each word asked for, newest first, and answers a POST as a GET', async () => {
         const found = await both('/search', { q: 'ANCHORING' }, { q: 'ANCHORING' });
 
         expect(found.status).toBe(200);
@@ -131,6 +130,8 @@ describe('search', () => {
         expect(dids(found.body)).toStrictEqual([dated.spam, dated.paper, dated.note, dated.article]);
         expect(dids((await both('/search', { q: 'anchoring note' }, { q: 'anchoring note' })).body)).toStrictEqual([dated.note]);
         expect(dids((await both('/search', { q: 'stripes' }, { q: 'stripes' })).body)).toStrictEqual([dated.paper]);
+        expect((await both('/search', { q: 'anchor' }, { q: 'anchor' })).body.total).toBe(4);
+        expect((await both('/search', { q: 'choring' }, { q: 'choring' })).body.total).toBe(0);
         // The body of an article is not read.
         expect((await both('/search', { q: 'body' }, { q: 'body' })).body.total).toBe(0);
     }, 60_000);
@@ -217,7 +218,7 @@ describe('what was published recently', () => {
         }
     }, 60_000);
 
-    it('lists an edit by the time the version shown was anchored, and leaves out a withdrawal', async () => {
+    it('lists an edited publication by its creation, so that an edit does not move it up, and leaves out a withdrawal', async () => {
         const edited = await publish('bob', { kind: 'post', text: 'Before.' });
         const gone = await publish('bob', { kind: 'post', text: 'Gone soon.' });
 
@@ -229,7 +230,8 @@ describe('what was published recently', () => {
         await anchor(block += 10);
 
         try {
-            expect(dids((await both('/recent', {}, {})).body).slice(0, 2)).toStrictEqual([dated.note, edited]);
+            // The note was edited last, and stays where its creation puts it.
+            expect(dids((await both('/recent', {}, {})).body)).toStrictEqual([edited, dated.spam, dated.paper, dated.note, dated.article]);
             expect(dids((await both('/search', { q: 'anchoring' }, { q: 'anchoring' })).body)).toStrictEqual([edited, dated.spam, dated.paper, dated.article]);
             expect((await both('/search', { q: 'before' }, { q: 'before' })).body.total).toBe(0);
             expect((await both('/search', { q: 'gone' }, { q: 'gone' })).body.total).toBe(0);
@@ -243,7 +245,7 @@ describe('what was published recently', () => {
 });
 
 describe('authors by name', () => {
-    it('lists the authors whose claimed name contains every word, with their count and latest publication', async () => {
+    it('lists the authors whose claimed name matches every word, with their count and latest publication', async () => {
         const found = await both('/authors', { q: 'anchor' }, { q: 'anchor' });
 
         expect(found.body).toStrictEqual({
@@ -298,10 +300,9 @@ describe('the indexer client', () => {
             for (const reader of [new IndexerClient(url), new IndexerClient(url, undefined, { post: true })]) {
                 const lists = { labellers: [users.alice.did], hideLabels: ['spam'] };
 
-                // The note was edited and then edited back, so it is newest.
-                expect(dids(await reader.search('anchoring', { kinds: ['post'], titled: false, ...lists }))).toStrictEqual([dated.note, dated.spam]);
+                expect(dids(await reader.search('anchoring', { kinds: ['post'], titled: false, ...lists }))).toStrictEqual([dated.spam, dated.note]);
                 // A body read by fetch is made in another realm, so it is compared by value.
-                expect((await reader.search('anchoring', lists)).publications[1].labels).toEqual([{ tag: 'spam', author: users.alice.did, hides: true }]);
+                expect((await reader.search('anchoring', lists)).publications[0].labels).toEqual([{ tag: 'spam', author: users.alice.did, hides: true }]);
                 expect(dids(await reader.tagged('archon', { limit: 1 }))).toStrictEqual([dated.note]);
                 expect(dids(await reader.recent({ offset: 3 }))).toStrictEqual([dated.article]);
                 expect((await reader.authors('alice')).authors.map(each => each.did)).toStrictEqual([users.alice.did]);

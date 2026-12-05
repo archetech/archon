@@ -525,10 +525,10 @@ including its `400` for a query it does not accept.
 The pages:
 
 - have a search box in the header. It opens `search?q=<words>`, which lists the
-  publications that contain every word and, beside them, the authors whose
+  publications that match every word and, beside them, the authors whose
   name does. Without words, `search` lists what was published most recently.
-  Each list is newest first by when the version shown was anchored, and loads
-  more on request;
+  Each list is newest first by creation, as a timeline is, so an edit does not
+  move a publication up, and loads more on request;
 - show an author found by name with their avatar, their name as text and their
   shortened DID, linked to their page, with a note that a name is only what an
   author calls themselves. Following is done from the author's page, not from

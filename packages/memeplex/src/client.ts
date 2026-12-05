@@ -745,9 +745,9 @@ export class IndexerClient {
         return await this.read(`/tags/${encodeURIComponent(did)}`, { hides: options.hides }) as AppliedTag[];
     }
 
-    // The posts and papers whose version shown contains every word of `q` in
+    // The posts and papers whose version shown matches every word of `q` in
     // its title, subtitle, summary, inline text or own tags, newest first by
-    // when that version was anchored. `kinds` and `titled` are as a timeline's.
+    // creation. `kinds` and `titled` are as a timeline's.
     async search(q: string, page: FindPage = {}): Promise<{ total: number; publications: Labelled[] }> {
         return await this.read('/search', { ...page, q }) as { total: number; publications: Labelled[] };
     }
@@ -762,7 +762,7 @@ export class IndexerClient {
         return await this.read('/recent', page) as { total: number; publications: Labelled[] };
     }
 
-    // The authors whose claimed name contains every word of `q`, leaving out
+    // The authors whose claimed name matches every word of `q`, leaving out
     // those in `hides`, newest first by their latest publication.
     async authors(q: string, page: { limit?: number; offset?: number } & Pick<ReadLists, 'hides'> = {}): Promise<{ total: number; authors: FoundAuthor[] }> {
         return await this.read('/authors', { limit: page.limit, offset: page.offset, hides: page.hides, q }) as { total: number; authors: FoundAuthor[] };
