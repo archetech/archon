@@ -175,7 +175,7 @@ A version that is not anchored yet leaves it and every version after it **pendin
 
 The same state applies everywhere an object is counted: timelines, threads, ratings, labels and coauthor confirmations. For example, a rating created at block 20 and edited at block 30, whose grant is revoked at block 40 and which the client then deletes at block 50, remains the rating from block 30: the deletion came after the grant ended and is not attributed. Had the deletion been anchored at block 35, the rating would be withdrawn. No special rule for ratings or revocation is needed.
 
-A version whose `v` the verifier does not support is neither attributed nor rejected: the object is `unsupported` there. This lets a later version of the rules add fields without older verifiers misreading them.
+A version whose `v` the verifier does not support is neither attributed nor rejected. When it is the creation, the object's state is `unsupported`. When it is a later version, attribution stops before it, and the publication stays the last attributed version. This lets a later version of the rules add fields without older verifiers misreading them.
 
 ### 3.6 Publishing under the author's own key
 
@@ -307,7 +307,7 @@ Clients can present the graph differently (ranking, layout, which kinds they sho
 Revocation and expiry end a client's future authority and keep its past. When a grant ends:
 
 - New objects that the client creates under it are not attributed.
-- Edits and deletions that the client makes to objects it holds under the grant are not attributed. The objects are frozen at their last attributed versions.
+- Edits and deletions that the client makes to objects it holds under the grant are not attributed. The objects are frozen at their last attributed versions. This includes a deletion: an object the client deletes after its grant ended stays published at its last attributed version, although its DID resolves as deactivated.
 - Everything the client published while the grant was in force stays attributed. Revocation does not remove or hide earlier publications, and needs no list of what the client published.
 - The client can still hand each object to the author, to another of the author's clients, or to a new grant the author gives the same client (§3.7). The new holder can then edit or withdraw it.
 
