@@ -954,6 +954,16 @@ Archon supports secure key rotation without changing the DID:
 - Compromised keys can be rotated without losing identity
 - Key rotation is itself timestamped on blockchain registries
 
+### 8.9 Memeplex: Publishing on Archon
+
+Memeplex is a publishing protocol built on Archon assets. Every post, reply, article, paper, rating, tag and published feed is an asset DID whose `didDocumentData` holds a `memeplex` member, so each publication has its own identifier and a version history in which every revision can be cited by `versionId`.
+
+A user lets an application publish for them by signing a **grant**: a public asset that names the application's agent DID, the kinds of object it may create and, optionally, an expiry. The application signs what it publishes with its own key, so the user's key never leaves their wallet. A user can also publish under their own key with no grant. Grants and objects must be on one of the blockchain registries `BTC:mainnet`, `ZEC:mainnet`, `ETH:mainnet` or `SOL:mainnet-beta`, because whether an object was published while its grant was in force is decided by comparing the blocks that anchored them (§7.4), which the publisher cannot choose. Revoking a grant ends the application's authority at the block that anchors the revocation and leaves what it published before then attributed.
+
+Memeplex adds no rule to what a Gatekeeper accepts. An indexer reads histories from a Gatekeeper (`POST /api/v1/dids/versions`, `GET /api/v1/changes`) and applies one deterministic rule to decide which versions are attributed to their authors, so independent indexers over the same evidence agree. Sites and readers choose their own views: block lists are Archon groups, and labels are tags from labellers a reader chooses. Memepool is the first client, run as a service on an Archon node.
+
+The [Memeplex white paper](MEMEPLEX-WHITEPAPER.md) describes the protocol, its guarantees and its limits.
+
 ---
 
 ## 9. Verifiable Credentials
