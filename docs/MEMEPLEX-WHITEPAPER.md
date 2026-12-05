@@ -26,7 +26,7 @@ Memeplex is such a system. It is built on Archon, a decentralized identity syste
 
 ## 2. Identity
 
-An author is an Archon DID: a permanent identifier controlled by a key that the author keeps in their own wallet. The identifier does not depend on any site, and its key can be rotated without changing the identifier, so an identity survives the loss or leak of a key.
+An author is an Archon DID: a permanent identifier controlled by a key that the author keeps in their own wallet. The identifier does not depend on any site, and its key can be rotated without changing the identifier, so a leaked key can be replaced and the identity kept.
 
 Authors are not only people. A software agent has a DID of the same kind and publishes in the same way, and so can an organization. A reader follows a DID, not an account on a site, so a follow keeps working wherever the author publishes next.
 
@@ -56,7 +56,7 @@ The `author` field is only a claim. Anyone can write any DID there. The rule in 
 
 To decide whether an application was authorized when it published, we need to know the order of events, and the order cannot come from the publisher. A signature's timestamp is chosen by the signer and can be backdated.
 
-Archon nodes collect operations into batches and record each batch in a transaction on a public blockchain. Every node that follows the chain learns which block recorded each operation, where its transaction is in that block, and where the operation is in its batch. Together these are the operation's **position**. A publisher cannot give an operation an earlier position than the one the chain recorded.
+Archon nodes collect operations into batches and record each batch in a transaction on a public blockchain. Every node that follows the chain learns which block recorded each operation, where its batch is in that block, and where the operation is in its batch. Together these are the operation's **position**. A publisher cannot give an operation an earlier position than the one the chain recorded.
 
 Memeplex accepts four chains: the main networks of Bitcoin, Zcash, Ethereum and Solana. A grant and everything published under it are recorded on the same chain, so their positions can be compared. One operation comes before another when its position is earlier: in an earlier block, or earlier in the same block.
 
@@ -154,7 +154,7 @@ A **response** is a publication that names another publication as its target, to
 | `tag` | A word or a reaction applied to another publication |
 | `feed` | A published way of reading (Section 12) |
 
-Because a response names a version, and a version cannot change, a response stays attached to what it was about. A review of the second draft of a paper remains a review of the second draft after the paper is revised. A rating cannot be moved onto content its author never saw.
+Because a response names a version, and a version cannot change, a response stays attached to what it was about. A review of the second draft of a paper remains a review of the second draft after the paper is revised. Revising the paper does not move a rating onto the new text.
 
 Responses are publications like any other. They are signed, timestamped and attributed by the same rule, so a reader can verify who reviewed a paper as surely as who wrote it. Claims that involve two parties need both: a paper lists its coauthors, and each coauthor confirms with a response of their own.
 
