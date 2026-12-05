@@ -17,11 +17,18 @@
 // their published feeds.
 export const LISTS = ['posts', 'articles', 'papers', 'replies', 'feeds'] as const;
 export type Listing = typeof LISTS[number];
+// The tabs of a timeline: the reader's, a visitor's landing page and a
+// published feed's. Posts are what a timeline's address names by itself, and
+// articles and papers are each at an address under it.
+export const TABS = ['posts', 'articles', 'papers'] as const;
+export type Tab = typeof TABS[number];
 
 export type Route =
     // A publication, the list of its boosts with `boosts`, or its thread with a reply in it marked.
     | { publication: string; boosts?: true; reply?: string }
     | { author: string; list?: Listing }
+    // The articles or papers of the reader's timeline, or of what a visitor is shown first.
+    | { timeline: Tab }
     // The page on getting a wallet.
     | { wallet: true }
     // The signed-in user's notifications.
@@ -33,7 +40,7 @@ export type Route =
     // The page of one of the signed-in user's feeds.
     | { feed: string }
     // A published feed, read by anyone.
-    | { published: string }
+    | { published: string; list?: Tab }
     | null;
 
 const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
@@ -61,6 +68,9 @@ const named = (parts: (string | undefined)[]): Route => {
     if (kind === 'admin' && parts.length === 1) {
         return { admin: true };
     }
+    if ((kind === 'articles' || kind === 'papers') && parts.length === 1) {
+        return { timeline: kind };
+    }
     if (more.length > (kind === 'p' && rest === 'r' ? 1 : 0) || !DID.test(did ?? '')) {
         return null;
     }
@@ -69,6 +79,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (kind === 'f' && rest === undefined) {
         return { published: did as string };
+    }
+    if (kind === 'f' && (rest === 'articles' || rest === 'papers')) {
+        return { published: did as string, list: rest };
     }
     if (kind === 'p' && rest === undefined) {
         return { publication: did as string };
@@ -129,7 +142,12 @@ export function pathOf(route: Route): string {
         return `${root}feeds/${route.feed}`;
     }
     if ('published' in route) {
-        return `${root}f/${route.published}`;
+        const list = route.list && route.list !== 'posts' ? `/${route.list}` : '';
+
+        return `${root}f/${route.published}${list}`;
+    }
+    if ('timeline' in route) {
+        return route.timeline === 'posts' ? root : `${root}${route.timeline}`;
     }
 
     // An author's posts are at the author's own address, and each other list under it.

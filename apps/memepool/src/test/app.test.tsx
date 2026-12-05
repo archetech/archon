@@ -59,8 +59,9 @@ const offered = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 const PAGE = 50;
-// The kinds a reader's timeline and an author's posts are, and an author's replies.
-const POSTS = ['post', 'paper'];
+// The kinds on a timeline's Posts tab and an author's posts, which are posts
+// without a title, and an author's replies.
+const POSTS = ['post'];
 const REPLIES = ['reply'];
 
 // Seen state merged as the service merges it: an entry already stored keeps
@@ -822,7 +823,7 @@ describe('reading and publishing', () => {
         expect(await screen.findByText('Mine.')).toBeTruthy();
         expect(screen.getByText('Bob\'s.')).toBeTruthy();
         expect(screen.queryByText('Carol\'s.')).toBeNull();
-        expect(api.timeline).toHaveBeenCalledWith([ALICE, BOB], 0, POSTS);
+        expect(api.timeline).toHaveBeenCalledWith([ALICE, BOB], 0, POSTS, false);
     });
 
     it('publishes a post, and shows it as waiting until the indexer has it', async () => {
@@ -1023,7 +1024,7 @@ describe('reading and publishing', () => {
 
         expect(await screen.findByText('Post 59.')).toBeTruthy();
         expect(screen.getByText('Post 0.')).toBeTruthy();
-        expect(api.timeline).toHaveBeenLastCalledWith([ALICE], 50, POSTS);
+        expect(api.timeline).toHaveBeenLastCalledWith([ALICE], 50, POSTS, false);
         expect(screen.queryByRole('button', { name: 'Older' })).toBeNull();
     });
 
@@ -1040,7 +1041,7 @@ describe('reading and publishing', () => {
         await user.click(await screen.findByRole('link', { name: 'Edit feed' }));
         await user.click(await screen.findByRole('button', { name: 'Remove' }));
         await user.click(screen.getByRole('link', { name: 'Memepool' }));
-        await waitFor(() => expect(api.timeline).toHaveBeenLastCalledWith([ALICE], 0, POSTS));
+        await waitFor(() => expect(api.timeline).toHaveBeenLastCalledWith([ALICE], 0, POSTS, false));
         late({ total: 1, publications: [post('did:cid:2', BOB, 'Bob\'s.')] });
 
         expect(await screen.findByText('Nothing here yet.')).toBeTruthy();
@@ -1151,7 +1152,7 @@ describe('reading and publishing', () => {
 
         await user.click(screen.getByRole('button', { name: 'Older' }));
         expect(await screen.findByText('Post 119.')).toBeTruthy();
-        expect(api.timeline).toHaveBeenLastCalledWith([ALICE], 100, POSTS);
+        expect(api.timeline).toHaveBeenLastCalledWith([ALICE], 100, POSTS, false);
         expect(screen.queryByRole('button', { name: 'Older' })).toBeNull();
     });
 
@@ -1220,11 +1221,14 @@ describe('reading and publishing', () => {
             ],
         });
         render(<App api={api} />);
+        const user = userEvent.setup();
 
+        // A list shows what an entry says of itself, and reads no body.
+        expect(await screen.findByText('Open it to read the full text.')).toBeTruthy();
+        await user.click(screen.getByRole('tab', { name: 'Papers' }));
         expect(await screen.findByText('On DIDs')).toBeTruthy();
         expect(screen.getByText('A summary.')).toBeTruthy();
-        // A list shows what an article says of itself, and reads no body.
-        expect(screen.getAllByText('Open it to read the full text.')).toHaveLength(2);
+        expect(screen.getAllByText('Open it to read the full text.')).toHaveLength(1);
         expect(api.content).not.toHaveBeenCalled();
     });
 
@@ -2431,7 +2435,7 @@ describe('an author\'s own posts', () => {
         await user.click(screen.getByRole('link', { name: 'Memepool' }));
         expect(await screen.findByText('From Alice.')).toBeTruthy();
         expect(screen.getByLabelText('Post')).toBeTruthy();
-        expect(lastRead(api)).toStrictEqual([[ALICE, BOB], 0, POSTS]);
+        expect(lastRead(api)).toStrictEqual([[ALICE, BOB], 0, POSTS, false]);
     });
 
     it('can be followed and unfollowed from there, which is kept as any follow is', async () => {
@@ -2553,7 +2557,7 @@ describe('an author\'s own posts', () => {
         // The reader's timeline holds no reply.
         await screen.findByText('From Bob.');
         expect(screen.queryByText('What Bob answered.')).toBeNull();
-        expect(lastRead(api)).toStrictEqual([[ALICE, BOB], 0, POSTS]);
+        expect(lastRead(api)).toStrictEqual([[ALICE, BOB], 0, POSTS, false]);
 
         // Nor does the author's posts.
         await user.click(authorOf('From Bob.'));
@@ -2622,7 +2626,7 @@ describe('an author\'s own posts', () => {
         await user.click(await screen.findByRole('button', { name: 'Older' }));
 
         expect(await screen.findByText('An older post.')).toBeTruthy();
-        expect(lastRead(api)).toStrictEqual([[ALICE], PAGE, POSTS]);
+        expect(lastRead(api)).toStrictEqual([[ALICE], PAGE, POSTS, false]);
         expect(screen.queryByRole('button', { name: 'Older' })).toBeNull();
     });
 
@@ -3132,6 +3136,7 @@ describe('a post that is listed, and what an open one offers', () => {
         state.known['did:cid:2'] = original;
         state.known['did:cid:9'] = boost;
         state.revisions['did:cid:2 op-did:cid:2'] = original;
+        window.history.replaceState(null, '', '/articles');
         const view = render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -3594,16 +3599,21 @@ describe('an author\'s articles and papers', () => {
         ({ ...post(did, author, ''), memeplex: { kind: 'paper', author, title, summary: 'About it.', authors: [author], content: { cid: `bafy${did.slice(-1)}`, type: 'text/markdown', bytes: 3 } } });
     const all = () => [post('did:cid:1', BOB, 'A note from Bob.'), article('did:cid:2', BOB, 'An article by Bob'), paper('did:cid:3', BOB, 'A paper by Bob')];
 
-    it('are each listed apart from the author\'s posts, and all of them are in a reader\'s timeline', async () => {
+    it('are each listed apart from the author\'s posts, as they are on a reader\'s timeline', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api } = services({ me: granted, timeline: all() });
         render(<App api={api} />);
         const user = userEvent.setup();
 
-        // A reader's timeline is what those they follow have published, of every kind but replies.
+        // A reader's timeline lists posts, articles and papers on tabs of their own.
         await screen.findByText('A note from Bob.');
-        expect(screen.getByText('An article by Bob')).toBeTruthy();
-        expect(screen.getByText('A paper by Bob')).toBeTruthy();
+        expect(screen.queryByText('An article by Bob')).toBeNull();
+        expect(screen.queryByText('A paper by Bob')).toBeNull();
+        await user.click(screen.getByRole('tab', { name: 'Articles' }));
+        expect(await screen.findByText('An article by Bob')).toBeTruthy();
+        expect(screen.queryByText('A note from Bob.')).toBeNull();
+        await user.click(screen.getByRole('tab', { name: 'Posts' }));
+        await screen.findByText('A note from Bob.');
 
         await user.click(within(screen.getByText('A note from Bob.').closest('article')!).getByRole('button', { name: /Posts by this author|did:cid/ }));
 
@@ -3654,11 +3664,17 @@ describe('an author\'s articles and papers', () => {
         render(<App api={api} />);
         const user = userEvent.setup();
 
-        // The reader's timeline has all but the reply.
+        const shown = () => ['A waiting note.', 'A waiting article', 'A waiting paper', 'A waiting reply.'].filter(text => screen.queryByText(text));
+
+        // The reader's timeline has each but the reply on its own tab.
         await screen.findByText('A waiting note.');
-        expect(screen.getByText('A waiting article')).toBeTruthy();
-        expect(screen.getByText('A waiting paper')).toBeTruthy();
-        expect(screen.queryByText('A waiting reply.')).toBeNull();
+        expect(shown()).toStrictEqual(['A waiting note.']);
+        await user.click(screen.getByRole('tab', { name: 'Articles' }));
+        await screen.findByText('A waiting article');
+        expect(shown()).toStrictEqual(['A waiting article']);
+        await user.click(screen.getByRole('tab', { name: 'Papers' }));
+        await screen.findByText('A waiting paper');
+        expect(shown()).toStrictEqual(['A waiting paper']);
 
         await user.click(within(document.querySelector('header.top') as HTMLElement).getByRole('button', { name: /did:cid/ }));
         await screen.findByRole('tab', { name: 'Articles' });
@@ -3666,7 +3682,7 @@ describe('an author\'s articles and papers', () => {
             await user.click(screen.getByRole('tab', { name: tab }));
             await screen.findByRole('heading', { name: new RegExp(tab) });
 
-            return ['A waiting note.', 'A waiting article', 'A waiting paper', 'A waiting reply.'].filter(text => screen.queryByText(text));
+            return shown();
         };
 
         expect(await waits('Articles')).toStrictEqual(['A waiting article']);
@@ -5054,6 +5070,8 @@ describe('a post embedded in another', () => {
         state.timeline.push(state.known[QUOTED]);
         const user = userEvent.setup();
         const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+        // It has a title, so it is listed on the Articles tab.
+        window.history.replaceState(null, '', '/articles');
         render(<App api={api} />);
 
         await user.click((await screen.findByText('What Bob wrote.')).closest('article')!);
@@ -5292,6 +5310,9 @@ describe('an article', () => {
         ...post(did, author, ''),
         memeplex: { kind: 'post', author, title: 'On DIDs', summary: 'A summary.', content: { cid: 'bafkreibody', type: 'text/markdown', bytes: BODY.length }, v: 1 },
     }, 'did:cid:grant');
+
+    // An article is listed on the timeline's Articles tab.
+    beforeEach(() => window.history.replaceState(null, '', '/articles'));
 
     it('is written with a title, a subtitle if the writer gives one, and a body, which the service is sent to store', async () => {
         const { api, state } = services({ me: granted });
@@ -5617,6 +5638,7 @@ describe('an article', () => {
         const { api, state } = services({ me: granted, timeline: [paper] });
         state.bodies.bafkreibody = BODY;
         state.bodies.bafkreisecond = 'Rewritten elsewhere.';
+        window.history.replaceState(null, '', '/papers');
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -5670,6 +5692,9 @@ describe('a paper', () => {
         },
         ...more,
     });
+
+    // A paper is listed on the timeline's Papers tab.
+    beforeEach(() => window.history.replaceState(null, '', '/papers'));
 
     it('reads the DIDs written as coauthors, and says what among them is none', () => {
         expect(coauthorsIn(`${BOB}\n ${CAROL}, ${BOB}`)).toStrictEqual({ dids: [BOB, CAROL], others: [] });
@@ -5770,6 +5795,7 @@ describe('a paper', () => {
         // One who confirmed an earlier revision is told so, and one who has confirmed this is asked nothing.
         // A reader with no confirmation that waits in this browser.
         cleanup();
+        window.history.replaceState(null, '', '/papers');
         localStorage.removeItem(`memepool.responding.${ALICE}`);
         state.coauthors['did:cid:9'] = [{ did: ALICE, status: 'confirmed-other' }];
         render(<App api={api} />);
@@ -5777,6 +5803,8 @@ describe('a paper', () => {
         expect(await screen.findByText(/You confirmed an earlier revision/)).toBeTruthy();
 
         cleanup();
+
+        window.history.replaceState(null, '', '/papers');
         state.coauthors['did:cid:9'] = [{ did: ALICE, status: 'confirmed' }];
         render(<App api={api} />);
         await user.click(await toOpen());
@@ -5801,6 +5829,7 @@ describe('a paper', () => {
         // As it is after a reload.
         await waitFor(() => expect(state.published).toHaveLength(1));
         view.unmount();
+        window.history.replaceState(null, '', '/papers');
         render(<App api={api} />);
         await user.click(await toOpen());
         expect((await waitFor(() => mine().getByText('confirmed'))).title).toBe('Waiting to be anchored');
@@ -5862,6 +5891,7 @@ describe('a paper', () => {
         await user.click(await screen.findByRole('button', { name: named('Remove tag coauthor') }));
         await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:c1'));
         view.unmount();
+        window.history.replaceState(null, '', '/papers');
 
         render(<App api={api} />);
         await user.click(await toOpen());
@@ -6073,6 +6103,7 @@ describe('a paper', () => {
     it('asks for no verdict where what is answered is no paper', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'A post.')] });
+        window.history.replaceState(null, '', '/');
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -6094,6 +6125,8 @@ describe('a paper', () => {
         expect(screen.queryByRole('button', { name: 'Confirm this revision' })).toBeNull();
 
         cleanup();
+
+        window.history.replaceState(null, '', '/papers');
         const narrowed = services({ me: { ...granted, actions: ['memeplex:post'] }, timeline: [paper()] });
         narrowed.state.coauthors['did:cid:9'] = [{ did: ALICE, status: 'listed' }];
         render(<App api={narrowed.api} />);
@@ -6495,6 +6528,7 @@ describe('the earlier versions of a post', () => {
         state.known['did:cid:1'] = authored(2);
         state.revisions['did:cid:1 v1'] = authored(0);
         state.coauthors['did:cid:1'] = [{ did: ALICE, status: 'listed' }];
+        window.history.replaceState(null, '', '/papers');
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -6550,6 +6584,7 @@ describe('the earlier versions of a post', () => {
         state.known['did:cid:1'] = authored('The paper', 2);
         state.revisions['did:cid:1 v1'] = authored('The paper, first', 0);
         state.coauthors['did:cid:1'] = [{ did: ALICE, status: 'confirmed' }];
+        window.history.replaceState(null, '', '/papers');
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -6640,6 +6675,7 @@ describe('editing', () => {
                 content: { cid: 'bafynew', type: 'text/markdown', bytes: 28 },
             },
         };
+        window.history.replaceState(null, '', '/articles');
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -6764,6 +6800,7 @@ describe('editing', () => {
                 content: { cid: 'bafkreinew', type: 'text/markdown', bytes: 17 },
             },
         };
+        window.history.replaceState(null, '', '/papers');
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -7358,6 +7395,33 @@ describe('the address of what is shown', () => {
         expect(pathOf(null)).toBe('/');
         expect(linkTo({ publication: BOB }, { origin: 'https://node.example' })).toBe(`https://node.example/p/${BOB}`);
 
+    });
+
+    it('names the articles and papers of a timeline and of a published feed, whose posts are at its own address', () => {
+        const at = (pathname: string) => routeOf({ pathname });
+
+        expect(at('/articles')).toStrictEqual({ timeline: 'articles' });
+        expect(at('/papers')).toStrictEqual({ timeline: 'papers' });
+        expect(pathOf({ timeline: 'articles' })).toBe('/articles');
+        expect(pathOf({ timeline: 'papers' })).toBe('/papers');
+        expect(pathOf({ timeline: 'posts' })).toBe('/');
+        expect(at(`/f/${BOB}/articles`)).toStrictEqual({ published: BOB, list: 'articles' });
+        expect(at(`/f/${BOB}/papers`)).toStrictEqual({ published: BOB, list: 'papers' });
+        expect(pathOf({ published: BOB, list: 'papers' })).toBe(`/f/${BOB}/papers`);
+        expect(pathOf({ published: BOB, list: 'posts' })).toBe(`/f/${BOB}`);
+        for (const path of ['/posts', '/articles/', '/papers/more', '/replies', '/feeds', `/f/${BOB}/posts`, `/f/${BOB}/replies`, `/f/${BOB}/articles/`, `/f/${BOB}/papers/more`]) {
+            expect([path, at(path)]).toStrictEqual([path, null]);
+        }
+
+        setRoot('/memepool/');
+        try {
+            expect(pathOf({ timeline: 'articles' })).toBe('/memepool/articles');
+            expect(routeOf({ pathname: '/memepool/papers' })).toStrictEqual({ timeline: 'papers' });
+            expect(routeOf({ pathname: `/memepool/f/${BOB}/articles` })).toStrictEqual({ published: BOB, list: 'articles' });
+        }
+        finally {
+            setRoot('/');
+        }
     });
 
     it('is under the path the pages are served at, wherever that is', () => {
@@ -8152,10 +8216,12 @@ describe('the authors a site features on its landing page', () => {
         const signIn = screen.getByRole('button', { name: 'Sign in with your wallet' });
 
         expect(within(section).getByText('From Alice.')).toBeTruthy();
-        expect(within(section).getByText('An article by Bob')).toBeTruthy();
+        // An article is on its own tab.
+        expect(within(section).queryByText('An article by Bob')).toBeNull();
+        expect(within(section).getAllByRole('tab').map(each => each.textContent)).toStrictEqual(['Posts', 'Articles', 'Papers']);
         expect(screen.queryByText('From Carol.')).toBeNull();
         expect(screen.queryByText('A reply from Alice.')).toBeNull();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE, BOB], 0, POSTS]]);
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE, BOB], 0, POSTS, false]]);
         // What this is, then what is published here, then what publishing takes, then the sign-in.
         expect(about.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(section.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -8165,6 +8231,12 @@ describe('the authors a site features on its landing page', () => {
             expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
         }
         expect(screen.queryByRole('alert')).toBeNull();
+
+        await userEvent.setup().click(within(section).getByRole('tab', { name: 'Articles' }));
+        expect(await within(await shownSection()).findByText('An article by Bob')).toBeTruthy();
+        expect(within(featured()!).queryByText('From Alice.')).toBeNull();
+        expect(window.location.pathname).toBe('/articles');
+        expect(vi.mocked(api.timeline).mock.lastCall).toStrictEqual([[ALICE, BOB], 0, ['post'], true]);
     });
 
     it('opens a post a visitor clicks at its address, and its author at theirs', async () => {
@@ -8196,7 +8268,7 @@ describe('the authors a site features on its landing page', () => {
         await user.click(within(featured()!).getByRole('button', { name: 'Older' }));
 
         expect(await screen.findByText(`Post ${PAGE + 1}.`)).toBeTruthy();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS], [[ALICE], PAGE, POSTS]]);
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS, false], [[ALICE], PAGE, POSTS, false]]);
         expect(within(featured()!).queryByRole('button', { name: 'Older' })).toBeNull();
     });
 
@@ -8216,7 +8288,7 @@ describe('the authors a site features on its landing page', () => {
         await user.click(older);
 
         expect(await within(featured()!).findByText('An older post.')).toBeTruthy();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS], [[ALICE], 2, POSTS]]);
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS, false], [[ALICE], 2, POSTS, false]]);
         expect(within(featured()!).queryByRole('button', { name: 'Older' })).toBeNull();
     });
 
@@ -8321,7 +8393,8 @@ describe('the authors a site features on its landing page', () => {
         expect(await screen.findByText('From Alice.')).toBeTruthy();
         expect(screen.queryByText('From Carol.')).toBeNull();
         expect(featured()).toBeNull();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS]]);
+        // The first pages of the other tabs are read beside the one shown, for the counts on their tabs.
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, ['post'], true], [[ALICE], 0, ['paper']], [[ALICE], 0, POSTS, false]]);
     });
 
     it('asks for only the entries that are DIDs', async () => {
@@ -8330,7 +8403,7 @@ describe('the authors a site features on its landing page', () => {
         render(<App api={api} />);
 
         expect(await screen.findByText('From Alice.')).toBeTruthy();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE, BOB], 0, POSTS]]);
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE, BOB], 0, POSTS, false]]);
     });
 
     it('asks for nobody where no entry is a DID', async () => {
@@ -9406,6 +9479,8 @@ describe('new posts on the timeline', () => {
 
         return found.textContent!.replace(/ ?Refresh$/, '');
     };
+    // How many times the timeline's Posts tab was read. The other tabs are read beside it.
+    const postReads = (api: Api) => vi.mocked(api.timeline).mock.calls.filter(([, , kinds, titled]) => kinds?.[0] === 'post' && titled === false).length;
     // The posts listed with the "New" marker, by their text.
     const marked = () => [...document.querySelectorAll('article.post.unread')].map(each => [
         each.querySelector('.markdown')?.textContent?.trim(),
@@ -9453,7 +9528,7 @@ describe('new posts on the timeline', () => {
         expect(await heading()).toBe('Timeline (1 new)');
         await user.click(screen.getByText('Post b2.'));
         await user.click(await screen.findByRole('button', { name: 'Back' }));
-        await waitFor(() => expect(vi.mocked(api.timeline)).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(postReads(api)).toBe(2));
         expect(await heading()).toBe('Timeline');
         expect(marked()).toStrictEqual([]);
 
@@ -9463,7 +9538,7 @@ describe('new posts on the timeline', () => {
         expect(await heading()).toBe('Timeline (1 new)');
 
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
-        await waitFor(() => expect(vi.mocked(api.timeline)).toHaveBeenCalledTimes(4));
+        await waitFor(() => expect(postReads(api)).toBe(4));
         await waitFor(() => expect(marked()).toStrictEqual([]));
         expect(await heading()).toBe('Timeline');
         cleanup();
@@ -9588,7 +9663,7 @@ describe('new posts on the timeline', () => {
         render(<App api={api} />);
 
         await screen.findByRole('heading', { name: 'Notifications' });
-        await waitFor(() => expect(api.timeline).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(postReads(api)).toBe(1));
         await act(async () => { await Promise.resolve(); });
         expect(storedSeen(state)).toStrictEqual({ seen: [['did:cid:b1', minute(1)]] });
 
@@ -9597,7 +9672,7 @@ describe('new posts on the timeline', () => {
 
         expect(await heading()).toBe('Timeline (1 new)');
         expect(marked()).toStrictEqual([['Post b2.', 'New']]);
-        expect(api.timeline).toHaveBeenCalledTimes(1);
+        expect(postReads(api)).toBe(1);
         expect(storedSeen(state).seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:b1', 'did:cid:b2']);
         cleanup();
 
@@ -9650,6 +9725,146 @@ describe('new posts on the timeline', () => {
         await waitFor(async () => expect((await screen.findByRole('link', { name: /^Notifications/ })).textContent).toBe('Notifications (1)'));
         expect(storedSeen(state).seen.map(([did]) => did)).not.toContain('did:cid:reply');
         expect(localStorage.getItem(`memepool.seen.${ALICE}`)).toBeNull();
+    });
+
+    describe('on its tabs', () => {
+        const articleAt = (did: string, author: string, n: number): Publication => {
+            const made = at(did, author, n, '');
+
+            return { ...made, memeplex: { kind: 'post', author, title: `Article ${did.slice(8)}`, text: 'Its body.' } };
+        };
+        const paperAt = (did: string, author: string, n: number): Publication => {
+            const made = at(did, author, n, '');
+
+            return { ...made, memeplex: { kind: 'paper', author, title: `Paper ${did.slice(8)}`, summary: 'About it.', authors: [author], content: { cid: 'bafypaper', type: 'text/markdown', bytes: 3 } } };
+        };
+        // The names of the timeline's tabs, with their counts.
+        const tabs = () => within(screen.getByRole('tablist', { name: 'What of the timeline is listed' })).getAllByRole('tab').map(each => each.textContent);
+        // What the list shows, in order: a boost as such, and anything else by its title or text.
+        const listed = () => [...document.querySelectorAll('#timeline-list > article')].map(each => (each.classList.contains('boost')
+            ? 'boost'
+            : each.querySelector('h3')?.textContent ?? each.querySelector('.markdown')?.textContent?.trim()));
+        // What each read of the timeline asked for: its kinds, and whether a post has a title.
+        const asked = (api: Api) => vi.mocked(api.timeline).mock.calls.map(([, , kinds, titled]) => [kinds, titled] as const);
+
+        it('reads each tab with its kinds, lists a titled post on Articles and not on Posts, and a boost of an article on Posts', async () => {
+            const article = articleAt('did:cid:b2', BOB, 2);
+            const boost = { ...at('did:cid:b3', BOB, 3, ''), memeplex: { kind: 'post', author: BOB, target: 'did:cid:b2', targetVersion: article.versions[0].opid } };
+            const { api, state } = setup([boost, article, at('did:cid:b1', BOB, 1), paperAt('did:cid:c4', CAROL, 4)]);
+            state.revisions[`did:cid:b2 ${article.versions[0].opid}`] = article;
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(() => expect(listed()).toStrictEqual(['boost', 'Post b1.']));
+            expect(asked(api)).toStrictEqual(expect.arrayContaining([[['post'], false], [['post'], true], [['paper'], undefined]]));
+            expect(tabs()).toStrictEqual(['Posts', 'Articles', 'Papers']);
+            expect(window.location.pathname).toBe('/');
+
+            await user.click(screen.getByRole('tab', { name: 'Articles' }));
+            await waitFor(() => expect(listed()).toStrictEqual(['Article b2']));
+            expect(window.location.pathname).toBe('/articles');
+
+            await user.click(screen.getByRole('tab', { name: 'Papers' }));
+            await waitFor(() => expect(listed()).toStrictEqual(['Paper c4']));
+            expect(window.location.pathname).toBe('/papers');
+            expect(screen.getByRole('tab', { name: 'Papers' }).getAttribute('aria-selected')).toBe('true');
+
+            await user.click(screen.getByRole('tab', { name: 'Posts' }));
+            await waitFor(() => expect(listed()).toStrictEqual(['boost', 'Post b1.']));
+            expect(window.location.pathname).toBe('/');
+        });
+
+        it('opens at the tab its address names, and goes back to Posts from the site\'s title', async () => {
+            window.history.replaceState(null, '', '/papers');
+            const { api } = setup([articleAt('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1), paperAt('did:cid:c4', CAROL, 4)]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(() => expect(listed()).toStrictEqual(['Paper c4']));
+            expect(screen.getByRole('tab', { name: 'Papers' }).getAttribute('aria-selected')).toBe('true');
+
+            await user.click(screen.getByRole('link', { name: 'Memepool' }));
+            await waitFor(() => expect(listed()).toStrictEqual(['Post b1.']));
+            expect(window.location.pathname).toBe('/');
+        });
+
+        it('counts what is new on the other tabs from the one seen state, and clears a tab\'s count once it is read', async () => {
+            storeSeen([['did:cid:b1', minute(1)], ['did:cid:b2', minute(2)]]);
+            const { api, state } = setup([articleAt('did:cid:c5', CAROL, 5), paperAt('did:cid:b4', BOB, 4), articleAt('did:cid:b3', BOB, 3), articleAt('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            expect(await heading()).toBe('Timeline');
+            await waitFor(() => expect(tabs()).toStrictEqual(['Posts', 'Articles (2)', 'Papers (1)']));
+            // Reading the other tabs for their counts marks nothing seen.
+            expect(storedSeen(state).seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:b1', 'did:cid:b2']);
+
+            await user.click(screen.getByRole('tab', { name: /^Articles/ }));
+            expect(await heading()).toBe('Timeline (2 new)');
+            expect([...document.querySelectorAll('article.post.unread h3')].map(each => each.textContent)).toStrictEqual(['Article c5', 'Article b3']);
+            expect(tabs()).toStrictEqual(['Posts', 'Articles', 'Papers (1)']);
+
+            await user.click(screen.getByRole('tab', { name: 'Posts' }));
+            expect(await heading()).toBe('Timeline');
+            await waitFor(() => expect(asked(api).filter(([kinds, titled]) => kinds?.[0] === 'post' && titled === true)).toHaveLength(3));
+            await waitFor(() => expect(tabs()).toStrictEqual(['Posts', 'Articles', 'Papers (1)']));
+            expect(storedSeen(state).seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:b1', 'did:cid:b2', 'did:cid:b3', 'did:cid:c5']);
+
+            // A new article is counted when the timeline is read again.
+            state.timeline = [articleAt('did:cid:c6', CAROL, 6), ...state.timeline];
+            await user.click(screen.getByRole('button', { name: 'Refresh' }));
+            await waitFor(() => expect(tabs()).toStrictEqual(['Posts', 'Articles (1)', 'Papers (1)']));
+        });
+
+        it('marks nothing new on any tab on the first visit', async () => {
+            const { api, state } = setup([articleAt('did:cid:b3', BOB, 3), paperAt('did:cid:c2', CAROL, 2), at('did:cid:b1', BOB, 1)]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            expect(await heading()).toBe('Timeline');
+            await waitFor(() => expect(storedSeen(state).seen.map(([did]) => did).sort()).toStrictEqual(['did:cid:b1', 'did:cid:b3', 'did:cid:c2']));
+            expect(tabs()).toStrictEqual(['Posts', 'Articles', 'Papers']);
+
+            await user.click(screen.getByRole('tab', { name: 'Articles' }));
+            expect(await heading()).toBe('Timeline');
+            expect(document.querySelectorAll('article.post.unread')).toHaveLength(0);
+            await user.click(screen.getByRole('tab', { name: 'Papers' }));
+            expect(await heading()).toBe('Timeline');
+            expect(document.querySelectorAll('article.post.unread')).toHaveLength(0);
+        });
+
+        it('shows the user\'s waiting article at the top of Articles and not on Posts, and a waiting post on Posts', async () => {
+            localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([
+                { did: 'did:cid:w1', title: 'A waiting article' },
+                { did: 'did:cid:w2', text: 'A waiting post.' },
+            ]));
+            const { api } = setup([articleAt('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(() => expect(listed()).toStrictEqual(['A waiting post.', 'Post b1.']));
+            expect(screen.queryByText('A waiting article')).toBeNull();
+
+            await user.click(screen.getByRole('tab', { name: 'Articles' }));
+            await waitFor(() => expect(listed()).toStrictEqual(['A waiting article', 'Article b2']));
+            expect(screen.queryByText('A waiting post.')).toBeNull();
+        });
+
+        it('shows an article the user publishes on Articles, as waiting', async () => {
+            const { api } = setup([at('did:cid:b1', BOB, 1)]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(() => expect(listed()).toStrictEqual(['Post b1.']));
+            await user.click(screen.getByRole('button', { name: 'Write an article' }));
+            await user.type(screen.getByLabelText('Title'), 'On DIDs');
+            await user.type(screen.getByLabelText('Article'), 'Every post is one.');
+            await user.click(screen.getByRole('button', { name: 'Publish article' }));
+
+            await waitFor(() => expect(listed()).toStrictEqual(['On DIDs']));
+            expect(window.location.pathname).toBe('/articles');
+            expect(screen.getByRole('tab', { name: 'Articles' }).getAttribute('aria-selected')).toBe('true');
+        });
     });
 });
 
@@ -10680,6 +10895,41 @@ describe('published feeds', () => {
         }
     });
 
+    it('lists a published feed\'s posts, articles and papers on tabs of their own, each at its own address', async () => {
+        const { api, state } = services({ timeline: [
+            postAt('did:cid:c1', CAROL, 3, 'A note from Carol.'),
+            { ...postAt('did:cid:c2', CAROL, 2, ''), memeplex: { kind: 'post', author: CAROL, title: 'An article by Carol', text: 'Its body.' } },
+            { ...postAt('did:cid:c3', CAROL, 1, ''), memeplex: { kind: 'paper', author: CAROL, title: 'A paper by Carol', summary: 'About it.', authors: [CAROL], content: { cid: 'bafypaper', type: 'text/markdown', bytes: 3 } } },
+        ] });
+        state.publishedFeeds[PUBLISHED] = bobs();
+        window.history.replaceState(null, '', `/f/${PUBLISHED}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const listed = () => ['A note from Carol.', 'An article by Carol', 'A paper by Carol'].filter(text => screen.queryByText(text));
+
+        expect(await screen.findByText('A note from Carol.')).toBeTruthy();
+        expect(listed()).toStrictEqual(['A note from Carol.']);
+        expect(screen.getAllByRole('tab').map(each => each.textContent)).toStrictEqual(['Posts', 'Articles', 'Papers']);
+
+        await user.click(screen.getByRole('tab', { name: 'Articles' }));
+        expect(await screen.findByText('An article by Carol')).toBeTruthy();
+        expect(listed()).toStrictEqual(['An article by Carol']);
+        expect(window.location.pathname).toBe(`/f/${PUBLISHED}/articles`);
+
+        await user.click(screen.getByRole('tab', { name: 'Papers' }));
+        expect(await screen.findByText('A paper by Carol')).toBeTruthy();
+        expect(listed()).toStrictEqual(['A paper by Carol']);
+        expect(window.location.pathname).toBe(`/f/${PUBLISHED}/papers`);
+        cleanup();
+
+        // The address of a tab opens the page at that tab.
+        window.history.replaceState(null, '', `/f/${PUBLISHED}/articles`);
+        render(<App api={api} />);
+        expect(await screen.findByText('An article by Carol')).toBeTruthy();
+        expect(screen.getByRole('tab', { name: 'Articles' }).getAttribute('aria-selected')).toBe('true');
+        expect(screen.queryByText('A note from Carol.')).toBeNull();
+    });
+
     it('reads a published feed\'s own details again with its timeline, and copies them as they are then', async () => {
         const { api, state } = keeping([[HOME, homeOf([BOB])]]);
         window.history.replaceState(null, '', `/f/${PUBLISHED}`);
@@ -11086,7 +11336,7 @@ describe('the feed a site names', () => {
         expect(within(landing()!).getByText('From Bob.')).toBeTruthy();
         expect(screen.queryByText('From Carol.')).toBeNull();
         expect(screen.queryByText('From Alice.')).toBeNull();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[BOB], 0, POSTS]]);
+        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[BOB], 0, POSTS, false]]);
         expect(new Set(state.feedReads)).toStrictEqual(new Set([SITE]));
         expect(api.labelledBy).not.toHaveBeenCalled();
         expect(screen.queryByRole('alert')).toBeNull();
