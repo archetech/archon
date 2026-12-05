@@ -755,6 +755,39 @@ describe('the HTTP views', () => {
         expect((await request(app).get('/api/v1/feeds').query(query)).status).toBe(400);
     });
 
+    // A grant's data names its client and not its user, so a client finds a
+    // user's grants to other clients here.
+    it('serves the grants a user created, to any client, whatever has become of them, and follows a deletion', async () => {
+        const other = 'did:cid:bagaaieraotherclient';
+        const second = await user.createAsset({ memeplexGrant: { v: 1, client: other } }, { registry: REGISTRY });
+        const waiting = await user.createAsset({ memeplexGrant: { v: 1, client: other, expiresAt: '2099-01-01T00:00:00Z' } }, { registry: REGISTRY });
+        const index = new MemeplexIndex();
+        const sync = syncing(index);
+
+        await anchor(200);
+        await client.createAsset({ memeplexGrant: { v: 1, client: other } }, { registry: REGISTRY });
+        await sync.rebuild();
+
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+        const grantsOf = async (of: string) => (await request(app).get('/api/v1/grants').query({ user: of })).body;
+        const listed = await grantsOf(userDid);
+
+        expect(listed.map((each: { did: string }) => each.did)).toStrictEqual([grant, second, waiting].sort());
+        expect(listed.find((each: { did: string }) => each.did === second).grant).toMatchObject({ status: 'valid', user: userDid, client: other, registry: REGISTRY });
+        // The client's own grant is pending, and is the client's, not the user's.
+        expect((await grantsOf(clientDid))[0].grant).toMatchObject({ status: 'pending', user: clientDid, client: other });
+
+        expect(await user.revokeDID(second)).toBe(true);
+        await anchor(300);
+        await sync.poll();
+        expect((await grantsOf(userDid)).find((each: { did: string }) => each.did === second).grant.ended).toMatchObject({ block: 300 });
+
+        expect(await grantsOf('did:cid:bagaaieranobody')).toStrictEqual([]);
+        for (const query of [{}, { user: 'alice' }, { user: [userDid, clientDid] }]) {
+            expect((await request(app).get('/api/v1/grants').query(query)).status).toBe(400);
+        }
+    }, 60_000);
+
     it('serves the responses to an object', async () => {
         const { app, first, reply, rating } = await serving();
 

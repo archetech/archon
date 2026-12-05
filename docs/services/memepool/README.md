@@ -59,6 +59,8 @@ through a published feed.
 | `PUT /objects/:did` | Replaces one of the user's objects with another version |
 | `DELETE /objects/:did` | Withdraws one of the user's objects |
 | `GET /objects/:did/state` | Where an object of the user's that this service holds stands: `{ state, registry? }`, with `pending` while it waits to be anchored and `none` when it never will be |
+| `GET /moves` | What the service holds for the user and where it can move it: `{ held, destinations, unlisted? }`. `held` counts the objects it holds for the user. Each destination is `{ to, objects, left }` with `to` either `own` (the user's own key) or a grant's DID: another client's (`client`, its DID; `site`, the address its DID document states, which nothing has confirmed; `registry`), or this service's grant in force (`here: true`, `registry`), offered on a registry where the service holds objects under a grant of the user's that is not in force. `objects` are the DIDs that would move there and `left` those that would not, as `{ did, reason }`. `unlisted: true` says the indexer could not list the user's other grants. With `?did=`, of that one object |
+| `POST /moves` | Moves objects the service holds for the user. The body is `{ to, dids }`: `own` or the DID of a grant of the user's in force, and 1 to 20 object DIDs. Returns `{ results: [{ did, moved, reason? }] }`, one for each DID, in order. `reason` is `registry` (on another chain than the grant), `feed` (a published feed, which moves only to this service's grant), `there` (held under that grant already), `not-held`, `unpublished` (never to be published), `refused` or `failed`. `400` for a destination that is not a grant of the user's in force, and nothing is moved |
 | `GET /identities/:did` | What an identity says of itself: `{ did, name?, address? }`, with the address only when its domain confirms it |
 | `GET /addresses/:address` | The DID an address (`name@domain`) belongs to, as its domain says: `{ address, did }`, or 404 when the domain gives none, does not answer, or gives a DID on the site's block lists. Lets a user follow an author by address |
 | `POST /images` | Stores an image the user means to embed, sent as `application/octet-stream`, and makes an image asset of it; returns its `did`, `versionId`, `type`, `bytes`, `width` and `height` |
@@ -435,6 +437,37 @@ on the node, by who made them, each time they are needed. With more than one in
 force, a new object goes under the earliest, and a change to an object goes under
 the grant the object is held under: under any other it would not be
 attributed.
+
+## Moving what a user published
+
+Only the holder of an object can sign a change to it, so a user who wants to edit
+or withdraw what this service published for them from somewhere else asks this
+service to [hand it over](../../plans/memeplex-1436.md#handing-an-object-over):
+to their own key, to another client they have granted, or to their grant to this
+service in force, for what it holds under a grant of theirs that has ended. Each
+handover is one update the service signs, which changes the holder and nothing
+else, and waits to be anchored like any other.
+
+The service keeps no record of what it published or moved. What it holds for a
+user is found on the node each time: the objects whose current data names the
+user as author, whose controller is the service and whose grant is one from the
+user to the service, whatever has become of that grant. An object whose creation
+waits to be anchored is found, and a withdrawn one is not. The user's grants to
+other clients are read from the indexer (`GET /api/v1/grants?user=`), because a
+grant's data does not name its user; without an indexer the service offers only
+the user's own key and its own grant. A destination grant must be from the user,
+anchored, in force now and on the object's registry; its scope does not matter,
+since a scope limits creations only.
+
+The pages move everything in requests of at most 20 objects, until nothing is
+left. A request that fails part way moves what it reached, and asking again moves
+what is left, since an object that moved is not held here any more. One user's moves
+are made one at a time, so two browsers do not hand the same object over twice.
+
+A published feed stays at this service, except under another of the user's grants
+to it: it is named by a private feed in a vault the service owns, which is the
+only way it is edited or withdrawn. A user who wants it gone withdraws it on its
+feed's page.
 
 ## What publishing means
 

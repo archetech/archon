@@ -9,6 +9,7 @@ import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
 import { PERMITTED_REGISTRIES, actionFor, readGrant } from '@didcid/memeplex';
+import { siteOf } from '@didcid/keymaster/grant';
 import { MemeplexClientError, allows, holderOf, liveGrants } from '@didcid/memeplex/client';
 import type { FoundGrant, MemeplexClient, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
 
@@ -26,7 +27,7 @@ export interface LoginKeymaster {
     createChallenge(challenge?: Record<string, unknown>): Promise<string>;
     verifyResponse(response: string, options?: { retries?: number }): Promise<{ challenge: string; match: boolean; responder?: string }>;
     resolveDID(did: string, options?: { versionSequence?: number; versionId?: string }): Promise<{
-        didDocument?: { controller?: string };
+        didDocument?: { id?: string; controller?: string; service?: unknown };
         didDocumentData?: unknown;
         didDocumentRegistration?: { registry?: string };
         didDocumentMetadata?: { versionSequence?: string | number; deactivated?: boolean; versionId?: string };
@@ -128,6 +129,12 @@ export interface MemepoolOptions {
     // Where users' feeds and settings are kept, and the indexer that is read
     // through a feed. Without it the service keeps no feeds.
     feeds?: FeedOptions;
+    // Where the grants a user has made to other clients are found: the
+    // indexer, since a grant's data does not name its user and the node's
+    // search reads only data. Without it, a user can move what the service
+    // holds for them to their own key or to this site's grant, and to no
+    // other site.
+    grants?: { grantsBy(user: string): Promise<FoundGrant[]> };
     // The site's admins and what their page reads and changes. Without it the
     // site has no admins.
     admin?: AdminOptions;
@@ -198,6 +205,9 @@ const BODY_KINDS = ['post', 'paper'];
 const REFERENCES = ['content', 'pdf', 'source'];
 // How many answers sent to the callback are verified at once.
 const MAX_VERIFYING = 8;
+// How many objects one request moves. Each is an update the node signs and
+// queues, so the pages move everything in steps of this many.
+export const MOVE_LIMIT = 20;
 
 // A map whose entries end at a time, and that holds no more than a limit.
 class Expiring<V> {
@@ -318,6 +328,37 @@ function cookieOf(req: Request, wanted = COOKIE): string | undefined {
 }
 
 type Signed = Request & { user: string };
+
+// An object the service holds for a user: its kind as its latest version
+// states it, the registry it was created on, and the grant it is held under.
+interface HeldObject {
+    did: string;
+    kind: unknown;
+    registry: string;
+    grant: string;
+}
+
+// Where a user can move what the service holds for them: `own`, their own
+// key, or a grant of theirs in force, to another client (`client`, with the
+// site it states, `site`) or to this service (`here`). A grant takes only the
+// objects on its registry.
+interface Destination {
+    to: string;
+    client?: string;
+    site?: string;
+    registry?: string;
+    here?: true;
+}
+
+// Why an object did not move: it is on another registry than the destination
+// grant (`registry`); it is a published feed (`feed`); it is held under that
+// grant already (`there`); the service does not hold it for the user
+// (`not-held`); it will never be published (`unpublished`); the handover was
+// refused as one the rules do not allow (`refused`); or the node could not be
+// read or did not take the update (`failed`).
+type MoveRefusal = 'registry' | 'feed' | 'there' | 'not-held' | 'unpublished' | 'refused' | 'failed';
+
+type MoveResult = { did: string; moved: true } | { did: string; moved: false; reason: MoveRefusal };
 
 // A signed-in session: who, its ID as the admin page names it (the cookie's
 // token is never shown), and when it began and was last used.
@@ -1023,6 +1064,259 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         catch {
             none();
         }
+    });
+
+    // Moving what the service holds for a user: a handover of each object to
+    // the user's own key, to another client the user has granted, or to the
+    // user's grant to this service that is in force, for an object held under
+    // one of theirs that has ended. docs/plans/memeplex-1436.md, "Handing an
+    // object over".
+    //
+    // The service keeps no record of what it published or moved. What it holds
+    // for a user is found on the node each time (`heldFor`), and an object
+    // that has been moved is not held here, so a move that stopped part way
+    // is finished by asking again.
+
+    // The objects the service holds for a user: by them, controlled by the
+    // service, and under a grant from them to the service, whatever has
+    // become of that grant. With `only`, that one object if it is such.
+    const heldFor = async (user: string, only?: string): Promise<HeldObject[]> => {
+        const own = await client.did();
+        const one = async (did: string) => {
+            const versions = await client.versions(did);
+            const holder = holderOf(versions);
+            const latest = versions.at(-1);
+            const kind = (latest?.didDocumentData as { memeplex?: { kind?: unknown } } | undefined)?.memeplex?.kind;
+
+            return holder && holder.author === user && holder.controller === own && !latest?.didDocumentMetadata?.deactivated
+                ? [{ did, holder, kind }]
+                : [];
+        };
+        const found = only === undefined ? await client.heldFor(user) : await one(only);
+        const grants = new Map<string, Promise<boolean>>();
+        // Whether a grant is one from the user to this service: the only grant
+        // an object the service holds for them can be attributed under.
+        const fromUser = (grant: string) => {
+            if (!grants.has(grant)) {
+                grants.set(grant, client.versions(grant).then(versions => {
+                    const read = readGrant(versions);
+
+                    return (read.status === 'valid' || read.status === 'pending') && read.user === user && read.client === own;
+                }, () => false));
+            }
+
+            return grants.get(grant)!;
+        };
+        const held: HeldObject[] = [];
+
+        for (const { did, holder, kind } of found) {
+            if (holder.grant !== undefined && holder.registry !== undefined && await fromUser(holder.grant)) {
+                held.push({ did, kind, registry: holder.registry, grant: holder.grant });
+            }
+        }
+
+        return held;
+    };
+
+    // Why an object cannot move to a destination, or nothing when it can. A
+    // published feed is named by a private feed in a vault this service owns,
+    // which is the only way it is edited or withdrawn, so it moves only to
+    // another grant of the user's to this service, where both keep working.
+    const blockedMove = (object: HeldObject, to: Destination): MoveRefusal | undefined => {
+        if (to.registry !== undefined && object.registry !== to.registry) {
+            return 'registry';
+        }
+        if (object.kind === 'feed' && !to.here) {
+            return 'feed';
+        }
+        if (to.here && object.grant === to.to) {
+            return 'there';
+        }
+
+        return undefined;
+    };
+
+    // Where a user can move what the service holds for them: their own key;
+    // the client of each grant of theirs to another client that is in force,
+    // with the site it states on its DID document; and, on a registry where
+    // the service holds objects under a grant of theirs that is not in
+    // force, their grant to this service in force there.
+    const destinationsFor = async (user: string, held: HeldObject[]): Promise<{ destinations: Destination[]; unlisted: boolean; live: UsableGrant[] }> => {
+        const own = await client.did();
+        const registries = await registriesNow();
+        const live = liveGrants(await client.grantsFrom(user), new Date(now())).filter(reachable(registries));
+        const destinations: Destination[] = [{ to: 'own' }];
+        let unlisted = false;
+
+        if (options.grants) {
+            try {
+                const found = await options.grants.grantsBy(user);
+
+                for (const each of liveGrants(found, new Date(now()))) {
+                    const read = found.find(one => one.did === each.did)!.grant;
+                    const other = read.status === 'valid' ? read.client : undefined;
+
+                    if (other === undefined || other === own || other === user) {
+                        continue;
+                    }
+
+                    const site = await keymaster.resolveDID(other).then(doc => siteOf(doc as never), () => undefined);
+
+                    destinations.push({ to: each.did, client: other, registry: each.registry, ...(site ? { site } : {}) });
+                }
+            }
+            catch {
+                unlisted = true;
+            }
+        }
+
+        const ended = held.filter(object => !live.some(grant => grant.did === object.grant));
+
+        for (const registry of [...new Set(ended.map(object => object.registry))]) {
+            const current = live.find(grant => grant.registry === registry);
+
+            if (current) {
+                destinations.push({ to: current.did, here: true, registry });
+            }
+        }
+
+        return { destinations, unlisted, live };
+    };
+
+    // The objects the service holds for the user and where each could go:
+    // for each destination, the objects that would move there, and those that
+    // would not, with why. Only the objects under a grant not in force
+    // move to this site's grant in force; the others are held under one
+    // already. With `did`, of that one object.
+    router.get('/moves', async (req: Request, res: Response) => {
+        const { user } = req as Signed;
+        const only = typeof req.query.did === 'string' ? req.query.did : undefined;
+
+        if (only !== undefined && !isDid(only)) {
+            res.status(400).json({ error: 'expected the DID of an object' });
+            return;
+        }
+
+        try {
+            const held = await heldFor(user, only);
+            const { destinations, unlisted, live } = await destinationsFor(user, held);
+            const inForce = new Set(live.map(grant => grant.did));
+
+            res.json({
+                held: held.length,
+                destinations: destinations.map(destination => {
+                    const objects: string[] = [];
+                    const left: { did: string; reason: MoveRefusal }[] = [];
+
+                    for (const object of held) {
+                        const reason = blockedMove(object, destination);
+
+                        if (destination.here && (reason === 'there' || inForce.has(object.grant))) {
+                            continue;
+                        }
+                        if (reason) {
+                            left.push({ did: object.did, reason });
+                        }
+                        else {
+                            objects.push(object.did);
+                        }
+                    }
+
+                    return { ...destination, objects, left };
+                }),
+                ...(unlisted ? { unlisted: true } : {}),
+            });
+        }
+        catch {
+            res.status(502).json({ error: 'the node could not be read' });
+        }
+    });
+
+    // One user's moves at a time, so that two browsers do not hand the same
+    // object over twice: the second finds it held elsewhere.
+    const moving = new Map<string, Promise<unknown>>();
+    const inTurn = <T>(user: string, work: () => Promise<T>): Promise<T> => {
+        const done = (moving.get(user) ?? Promise.resolve()).then(work, work);
+        const settled = done.catch(() => undefined);
+
+        moving.set(user, settled);
+        void settled.then(() => {
+            if (moving.get(user) === settled) {
+                moving.delete(user);
+            }
+        });
+
+        return done;
+    };
+
+    // Moves objects the service holds for the signed-in user to `to`: `own`
+    // for their own key, or a grant of theirs in force, to another client or
+    // to this service. `dids` names at most MOVE_LIMIT objects. Each is
+    // reported as moved, or with why it was not, and one that fails does not
+    // stop the others.
+    router.post('/moves', async (req: Request, res: Response) => {
+        const { user } = req as Signed;
+        const { to, dids } = fields(req) as { to?: unknown; dids?: unknown };
+
+        if ((to !== 'own' && (typeof to !== 'string' || !isDid(to)))
+            || !Array.isArray(dids) || dids.length === 0 || dids.length > MOVE_LIMIT
+            || !dids.every(did => typeof did === 'string' && isDid(did)) || new Set(dids).size !== dids.length) {
+            res.status(400).json({ error: `expected \`to\`, \`own\` or the DID of a grant, and \`dids\`, 1 to ${MOVE_LIMIT} DIDs of objects` });
+            return;
+        }
+
+        let destination: Destination = { to: 'own' };
+
+        try {
+            if (to !== 'own') {
+                const read = readGrant(await client.versions(to));
+
+                if (read.status !== 'valid' || read.user !== user || liveGrants([{ did: to, grant: read }], new Date(now())).length === 0) {
+                    res.status(400).json({ error: 'that is not a grant of yours in force' });
+                    return;
+                }
+                destination = { to, client: read.client, registry: read.registry, ...(read.client === await client.did() ? { here: true } : {}) };
+            }
+        }
+        catch {
+            res.status(502).json({ error: 'the node could not be read' });
+            return;
+        }
+
+        const results = await inTurn(user, async () => {
+            const moved: MoveResult[] = [];
+
+            for (const did of dids as string[]) {
+                try {
+                    const [object] = await heldFor(user, did);
+                    const reason = object ? blockedMove(object, destination) : 'not-held';
+
+                    if (reason) {
+                        moved.push({ did, moved: false, reason });
+                        continue;
+                    }
+
+                    const { state } = await client.publication(did);
+
+                    // What is never to be published moves nowhere: the
+                    // handover would not be attributed either.
+                    if (state === 'none' || state === 'unsupported') {
+                        moved.push({ did, moved: false, reason: 'unpublished' });
+                        continue;
+                    }
+
+                    await client.handOver(did, to === 'own' ? undefined : to as string);
+                    moved.push({ did, moved: true });
+                }
+                catch (error) {
+                    moved.push({ did, moved: false, reason: error instanceof MemeplexClientError && error.reason === 'invalid' ? 'refused' : 'failed' });
+                }
+            }
+
+            return moved;
+        });
+
+        res.json({ results });
     });
 
     // What an identity says of itself in its document, which is where a wallet

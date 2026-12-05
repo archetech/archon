@@ -8,9 +8,9 @@ import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
 import type { Operation } from '@didcid/gatekeeper/types';
-import { parseGrantLink, readGrantRequest } from '@didcid/memeplex';
+import { MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
-import { AVATAR_LIMIT, BODY_LIMIT, FILE_LIMIT, IMAGE_LIMIT, createMemepoolApp } from '../../services/memepool/src/api.ts';
+import { AVATAR_LIMIT, BODY_LIMIT, FILE_LIMIT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp } from '../../services/memepool/src/api.ts';
 
 // The Memepool service: a Memeplex client whose key the service holds. Users
 // sign in with a wallet, grant the service, and publish through it. The
@@ -33,20 +33,20 @@ let clock: number;
 
 // Anchors in the next block the operations queued for the chain, or those of
 // them that `only` picks.
-async function anchor(only: (operation: Operation) => boolean = () => true) {
-    const operations = (await gatekeeper.getQueue(REGISTRY)).filter(only);
+async function anchor(only: (operation: Operation) => boolean = () => true, registry = REGISTRY) {
+    const operations = (await gatekeeper.getQueue(registry)).filter(only);
 
     block += 100;
-    await gatekeeper.addBlock(REGISTRY, { height: block, hash: `block-${block}`, time: Date.parse(blockTime(block)) / 1000 });
+    await gatekeeper.addBlock(registry, { height: block, hash: `block-${block}`, time: Date.parse(blockTime(block)) / 1000 });
     await gatekeeper.importBatch(operations.map((operation, position) => ({
-        registry: REGISTRY,
+        registry,
         time: blockTime(block),
         ordinal: [block, 0, position],
         registration: { height: block, index: 0, txid: `tx-${block}`, batch: `did:cid:batch-${block}`, opidx: position },
         operation,
     })) as never);
     await gatekeeper.processEvents();
-    await gatekeeper.clearQueue(REGISTRY, operations);
+    await gatekeeper.clearQueue(registry, operations);
 }
 
 async function keymasterFor(name: string) {
@@ -150,7 +150,7 @@ beforeEach(async () => {
     block = 0;
     clock = Date.UTC(2026, 10, 2);
     gatekeeper = new Gatekeeper({
-        db: new DbJsonMemory('memepool'), ipfs: new MemoryClient(), registries: ['hyperswarm', REGISTRY],
+        db: new DbJsonMemory('memepool'), ipfs: new MemoryClient(), registries: ['hyperswarm', REGISTRY, 'ZEC:mainnet'],
         console: { log: () => undefined, error: () => undefined, time: () => undefined, timeEnd: () => undefined } as never,
     });
     ({ keymaster: service, did: serviceDid } = await keymasterFor('memepool'));
@@ -1936,5 +1936,319 @@ describe('block lists', () => {
         expect((await embedded()).status).toBe(404);
         expect((await avatar()).status).toBe(404);
         expect((await request(app).get(`/api/v1/identities/${encodeURIComponent(aliceDid)}`)).status).toBe(200);
+    }, 120_000);
+});
+
+describe('moving what the service holds for a user', () => {
+    const ZEC = 'ZEC:mainnet';
+    let reader: MemeplexClient;
+    let readerKeymaster: Keymaster;
+    let readerDid: string;
+
+    // The indexer's list of a user's grants, from an index filled with every
+    // DID the node has, as the indexer fills one.
+    const grants = {
+        async grantsBy(user: string) {
+            const index = new MemeplexIndex();
+            const dids = await gatekeeper.getDIDs() as string[];
+            const histories = await gatekeeper.resolveVersions(dids);
+
+            dids.forEach((did, at) => index.put(did, histories[at] as never));
+
+            return index.grantsBy(user);
+        },
+    };
+
+    beforeEach(async () => {
+        ({ keymaster: readerKeymaster, did: readerDid } = await keymasterFor('reader'));
+        reader = new MemeplexClient({ keymaster: readerKeymaster, gatekeeper, identity: 'reader' });
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY, ZEC],
+            sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, blocked: did => blockedDids.has(did), grants,
+        });
+    });
+
+    // Alice's grant to the other client, the reader, anchored.
+    async function grantReader(more: Record<string, unknown> = {}) {
+        const { link } = await reader.requestGrant({ name: 'Reader', registries: [REGISTRY] });
+        const readerGrant = await grant(alice, link, more);
+
+        await anchor();
+
+        return readerGrant;
+    }
+
+    const moves = (agent: ReturnType<typeof browser>, did?: string) => agent.get('/api/v1/moves').query(did ? { did } : {});
+    const move = (agent: ReturnType<typeof browser>, to: string, dids: string[]) => agent.post('/api/v1/moves').send({ to, dids });
+    const postsBy = async (agent: ReturnType<typeof browser>, count: number) => {
+        const dids: string[] = [];
+
+        for (let made = 0; made < count; made++) {
+            dids.push((await agent.post('/api/v1/objects').send({ kind: 'post', text: `Post ${made}.` })).body.did);
+        }
+
+        return dids;
+    };
+
+    it('lists the user\'s own key as a destination, and moves what it holds there', async () => {
+        const { agent } = await granted(alice);
+        const [post] = await postsBy(agent, 1);
+        await anchor();
+        const targetVersion = (await client.publication(post)).versions[0].opid;
+        const { did: tag } = (await agent.post('/api/v1/objects').send({ kind: 'tag', target: post, targetVersion, tag: 'good' })).body;
+        await anchor();
+
+        expect((await moves(agent)).body).toStrictEqual({ held: 2, destinations: [{ to: 'own', objects: [post, tag], left: [] }] });
+
+        expect((await move(agent, 'own', [post, tag])).body).toStrictEqual({ results: [{ did: post, moved: true }, { did: tag, moved: true }] });
+        await anchor();
+
+        for (const did of [post, tag]) {
+            const publication = await client.publication(did);
+
+            expect(publication).toMatchObject({ state: 'published', current: 1 });
+            expect(publication.memeplex!.grant).toBeUndefined();
+            expect((await gatekeeper.resolveDID(did)).didDocument!.controller).toBe(aliceDid);
+        }
+
+        // The service does not hold them: it does not change or report on them.
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' })).status).toBe(400);
+        expect((await agent.delete(`/api/v1/objects/${tag}`)).status).toBe(400);
+        expect((await agent.get(`/api/v1/objects/${encodeURIComponent(post)}/state`)).status).toBe(404);
+        expect((await moves(agent)).body).toStrictEqual({ held: 0, destinations: [{ to: 'own', objects: [], left: [] }] });
+    }, 120_000);
+
+    it('lists another client the user has granted, with the site it states, and moves to it what that client can then change', async () => {
+        const { agent } = await granted(alice);
+        const [post] = await postsBy(agent, 1);
+        await readerKeymaster.publishSite('https://reader.example/pool');
+        const readerGrant = await grantReader();
+
+        expect((await moves(agent)).body.destinations).toStrictEqual([
+            { to: 'own', objects: [post], left: [] },
+            { to: readerGrant, client: readerDid, registry: REGISTRY, site: 'https://reader.example/pool', objects: [post], left: [] },
+        ]);
+
+        expect((await move(agent, readerGrant, [post])).body).toStrictEqual({ results: [{ did: post, moved: true }] });
+        await anchor();
+        expect(await client.publication(post)).toMatchObject({ state: 'published', current: 1, memeplex: { grant: readerGrant } });
+
+        await reader.edit(post, { did: readerGrant, user: aliceDid, registry: REGISTRY }, { kind: 'post', text: 'Edited by the reader.' });
+        await anchor();
+        expect(await client.publication(post)).toMatchObject({ state: 'published', current: 2, memeplex: { text: 'Edited by the reader.' } });
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' })).status).toBe(400);
+    }, 120_000);
+
+    it('moves to another client only what is on that client\'s registry', async () => {
+        const { agent, grantDid } = await granted(alice);
+        const onZec = await alice.createAsset({ memeplexGrant: { v: 1, client: serviceDid } }, { registry: ZEC });
+        await anchor(() => true, ZEC);
+        const [post] = await postsBy(agent, 1);
+        const elsewhere = await client.publish({ did: onZec, user: aliceDid, registry: ZEC }, { kind: 'post', text: 'On another chain.' });
+        await anchor();
+        await anchor(() => true, ZEC);
+        const readerGrant = await grantReader();
+
+        expect((await client.publication(post)).memeplex!.grant).toBe(grantDid);
+        expect((await moves(agent)).body.destinations).toStrictEqual([
+            { to: 'own', objects: [post, elsewhere], left: [] },
+            { to: readerGrant, client: readerDid, registry: REGISTRY, objects: [post], left: [{ did: elsewhere, reason: 'registry' }] },
+        ]);
+        expect((await move(agent, readerGrant, [elsewhere, post])).body).toStrictEqual({
+            results: [{ did: elsewhere, moved: false, reason: 'registry' }, { did: post, moved: true }],
+        });
+        expect((await move(agent, 'own', [elsewhere])).body).toStrictEqual({ results: [{ did: elsewhere, moved: true }] });
+    }, 120_000);
+
+    it('refuses a destination that is not a grant of the user\'s in force, and moves nothing', async () => {
+        const { agent } = await granted(alice);
+        const [post] = await postsBy(agent, 1);
+        await anchor();
+        const { link } = await reader.requestGrant({ name: 'Reader', registries: [REGISTRY] });
+        const waiting = await grant(alice, link);
+        const bobs = await bob.createAsset({ memeplexGrant: { v: 1, client: readerDid } }, { registry: REGISTRY });
+        await anchor();
+        const revoked = await grantReader();
+        expect(await alice.revokeDID(revoked)).toBe(true);
+        await anchor();
+        const before = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        for (const to of [bobs, revoked, aliceDid, post]) {
+            const refused = await move(agent, to, [post]);
+
+            expect([refused.status, refused.body]).toStrictEqual([400, { error: 'that is not a grant of yours in force' }]);
+        }
+        // The grant that waited is anchored, and in force.
+        expect((await move(agent, waiting, [post])).body).toStrictEqual({ results: [{ did: post, moved: true }] });
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(before + 1);
+        expect((await moves(agent)).body.destinations.map((each: { to: string }) => each.to)).toStrictEqual(['own', waiting]);
+    }, 120_000);
+
+    it('lists no grant that is not anchored or has expired', async () => {
+        const { agent } = await granted(alice);
+        const { link } = await reader.requestGrant({ name: 'Reader', registries: [REGISTRY] });
+        await grant(alice, link, { expiresAt: '2026-11-01T00:00:00.000Z' });
+        await anchor();
+        await grant(alice, link);
+
+        expect((await moves(agent)).body.destinations).toStrictEqual([{ to: 'own', objects: [], left: [] }]);
+    }, 120_000);
+
+    it('moves nothing it does not hold for the signed-in user', async () => {
+        const { agent } = await granted(alice);
+        const { agent: other } = await granted(bob);
+        const [bobs] = await postsBy(other, 1);
+        const [handed] = await postsBy(agent, 1);
+        const own = await alice.createAsset({ memeplex: { v: 1, kind: 'post', author: aliceDid, text: 'My own.' } }, { registry: REGISTRY });
+        await anchor();
+        await client.handOver(handed);
+        await anchor();
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        expect((await move(agent, 'own', [bobs, handed, own, aliceDid])).body).toStrictEqual({
+            results: [bobs, handed, own, aliceDid].map(did => ({ did, moved: false, reason: 'not-held' })),
+        });
+        expect((await moves(agent, bobs)).body).toStrictEqual({ held: 0, destinations: [{ to: 'own', objects: [], left: [] }] });
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+    }, 120_000);
+
+    it('does not move an object that will never be published', async () => {
+        const { agent, grantDid } = await granted(alice);
+        const [late] = await postsBy(agent, 1);
+        await alice.revokeDID(grantDid);
+        await anchor(operation => operation.did === grantDid);
+        await anchor();
+        const second = await alice.createAsset({ memeplexGrant: { v: 1, client: serviceDid } }, { registry: REGISTRY });
+        await anchor();
+
+        expect((await move(agent, 'own', [late])).body).toStrictEqual({ results: [{ did: late, moved: false, reason: 'unpublished' }] });
+        expect((await move(agent, second, [late])).body).toStrictEqual({ results: [{ did: late, moved: false, reason: 'unpublished' }] });
+    }, 120_000);
+
+    it('leaves a published feed out of a move to another client or the user\'s key', async () => {
+        const { agent, grantDid } = await granted(alice);
+        const lists = { cid: await gatekeeper.addText('{"feed":1}'), type: 'application/json', bytes: 10 };
+        const feed = await client.publish({ did: grantDid, user: aliceDid, registry: REGISTRY }, { kind: 'feed', title: 'Reading', content: lists });
+        const [post] = await postsBy(agent, 1);
+        await anchor();
+        const readerGrant = await grantReader();
+
+        expect((await moves(agent)).body).toStrictEqual({
+            held: 2,
+            destinations: [
+                { to: 'own', objects: [post], left: [{ did: feed, reason: 'feed' }] },
+                { to: readerGrant, client: readerDid, registry: REGISTRY, objects: [post], left: [{ did: feed, reason: 'feed' }] },
+            ],
+        });
+        expect((await move(agent, 'own', [feed])).body).toStrictEqual({ results: [{ did: feed, moved: false, reason: 'feed' }] });
+        expect((await move(agent, readerGrant, [feed])).body).toStrictEqual({ results: [{ did: feed, moved: false, reason: 'feed' }] });
+    }, 120_000);
+
+    it('moves what it holds under a grant that ended to the user\'s grant in force, feeds included, and can then change it', async () => {
+        const { agent, grantDid: first } = await granted(alice);
+        const [post] = await postsBy(agent, 1);
+        const lists = { cid: await gatekeeper.addText('{"feed":1}'), type: 'application/json', bytes: 10 };
+        const feed = await client.publish({ did: first, user: aliceDid, registry: REGISTRY }, { kind: 'feed', title: 'Reading', content: lists });
+        await anchor();
+        expect(await alice.revokeDID(first)).toBe(true);
+        await anchor();
+        const second = await alice.createAsset({ memeplexGrant: { v: 1, client: serviceDid } }, { registry: REGISTRY });
+        await anchor();
+        const [later] = await postsBy(agent, 1);
+        await anchor();
+
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' })).status).toBe(400);
+        const listed = (await moves(agent)).body.destinations;
+
+        expect(listed).toHaveLength(2);
+        expect(listed[0]).toStrictEqual({ to: 'own', objects: [post, later], left: [{ did: feed, reason: 'feed' }] });
+        expect(listed.find((each: { here?: true }) => each.here)).toStrictEqual({ to: second, here: true, registry: REGISTRY, objects: [post, feed], left: [] });
+
+        expect((await move(agent, second, [post, feed, later])).body).toStrictEqual({
+            results: [{ did: post, moved: true }, { did: feed, moved: true }, { did: later, moved: false, reason: 'there' }],
+        });
+        await anchor();
+
+        expect(await client.publication(post)).toMatchObject({ state: 'published', current: 1, memeplex: { grant: second } });
+        expect(await client.publication(feed)).toMatchObject({ state: 'published', current: 1, memeplex: { grant: second } });
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' })).status).toBe(200);
+        expect((await agent.get(`/api/v1/objects/${encodeURIComponent(post)}/state`)).body).toStrictEqual({ state: 'published', registry: REGISTRY });
+        expect((await moves(agent)).body.destinations.some((each: { here?: true }) => each.here)).toBe(false);
+    }, 120_000);
+
+    it('moves everything in several requests, a bounded number at a time, until nothing is left', async () => {
+        const { agent } = await granted(alice);
+        const posts = await postsBy(agent, MOVE_LIMIT + 3);
+        await anchor();
+
+        expect((await move(agent, 'own', posts)).status).toBe(400);
+
+        let left: string[] = (await moves(agent)).body.destinations[0].objects;
+        let requests = 0;
+
+        expect(new Set(left)).toStrictEqual(new Set(posts));
+        while (left.length > 0) {
+            const { results } = (await move(agent, 'own', left.slice(0, MOVE_LIMIT))).body;
+
+            expect(results.every((each: { moved: boolean }) => each.moved)).toBe(true);
+            requests += 1;
+            left = (await moves(agent)).body.destinations[0].objects;
+        }
+
+        expect(requests).toBe(2);
+        expect((await moves(agent)).body.held).toBe(0);
+        await anchor();
+        expect((await client.publication(posts[0])).memeplex!.grant).toBeUndefined();
+    }, 120_000);
+
+    it('reports a failure part way, moves the rest, and moves what failed when asked again', async () => {
+        const { agent } = await granted(alice);
+        const posts = await postsBy(agent, 3);
+        await anchor();
+        const update = jest.spyOn(service, 'updateDID').mockImplementationOnce(() => Promise.reject(new Error('the node is unreachable')));
+
+        expect((await move(agent, 'own', posts)).body).toStrictEqual({
+            results: [{ did: posts[0], moved: false, reason: 'failed' }, { did: posts[1], moved: true }, { did: posts[2], moved: true }],
+        });
+        update.mockRestore();
+
+        expect((await move(agent, 'own', posts)).body).toStrictEqual({
+            results: [{ did: posts[0], moved: true }, { did: posts[1], moved: false, reason: 'not-held' }, { did: posts[2], moved: false, reason: 'not-held' }],
+        });
+    }, 120_000);
+
+    it('hands an object over once when two requests ask at the same time', async () => {
+        const { agent } = await granted(alice);
+        const [post] = await postsBy(agent, 1);
+        await anchor();
+        const second = await signIn(alice);
+
+        const answers = await Promise.all([move(agent, 'own', [post]), move(second, 'own', [post])]);
+
+        expect(answers.map(each => each.body.results[0].moved).sort()).toStrictEqual([false, true]);
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(1);
+    }, 120_000);
+
+    it('refuses a move to nobody signed in, to a listed author, and a request it cannot read', async () => {
+        const { agent } = await granted(alice);
+        const [post] = await postsBy(agent, 1);
+
+        expect((await request(app).post('/api/v1/moves').send({ to: 'own', dids: [post] })).status).toBe(401);
+        expect((await request(app).get('/api/v1/moves')).status).toBe(401);
+        for (const body of [{ to: 'own' }, { to: 'own', dids: [] }, { to: 'own', dids: [post, post] }, { to: 'nobody', dids: [post] }, { dids: [post] }, { to: 'own', dids: ['post'] }]) {
+            expect((await agent.post('/api/v1/moves').send(body)).status).toBe(400);
+        }
+        expect((await agent.get('/api/v1/moves').query({ did: 'post' })).status).toBe(400);
+
+        blockedDids.add(aliceDid);
+        expect((await move(agent, 'own', [post])).status).toBe(403);
+    }, 120_000);
+
+    it('lists no other client, and says so, where the indexer cannot be read', async () => {
+        const { agent } = await granted(alice);
+        await grantReader();
+
+        jest.spyOn(grants, 'grantsBy').mockRejectedValueOnce(new Error('the indexer is down'));
+        expect((await moves(agent)).body).toStrictEqual({ held: 0, destinations: [{ to: 'own', objects: [], left: [] }], unlisted: true });
     }, 120_000);
 });
