@@ -25,27 +25,24 @@ export interface ResolvedVersion {
         // Set on the version that deletes the DID.
         deactivated?: boolean;
         // The blocks that bound the version on `chain`. `upperBound` is the block
-        // that anchored it, with the receipt that places the version in it.
+        // that anchored it, with the receipt's place in the block (`txidx`) and
+        // the operation's place in its batch (`opidx`).
         timestamp?: {
             chain?: string;
-            upperBound?: { height?: number; timeISO?: string; txid?: string; txidx?: number; batchid?: string; opidx?: number };
+            upperBound?: { height?: number; timeISO?: string; txidx?: number; opidx?: number };
         };
     };
 }
 
 // Where a version sits on the grant's registry: the block that anchors it, that
-// block's time, and the receipt within the block as the Gatekeeper reports it.
-// `precedes` compares two positions.
+// block's time, and the rest of the chain ordinal that Archon gives the
+// operation, as the Gatekeeper reports it. `precedes` compares two positions.
 export interface Position {
     block: number;
     time: string;
-    // The transaction that carries the batch.
-    txid?: string;
-    // The receipt's `index`: what it counts depends on the chain (`INDEX_SCOPE`).
+    // The receipt's `index`, the second part of the ordinal.
     txidx?: number;
-    // The batch DID.
-    batchid?: string;
-    // The operation's place in the batch.
+    // The operation's place in its batch, the last part of the ordinal.
     opidx?: number;
 }
 
@@ -95,25 +92,12 @@ export type Grant =
         pending: number;
     };
 
-// What a receipt's `index` counts on each permitted chain, as its mediator
-// records it. 'block': the receipt's place in the block, which orders two
-// transactions of one block (the transaction's place on Bitcoin and Zcash, the
-// log's place on Ethereum). 'transaction': the instruction's place in its
-// transaction, which orders nothing across transactions (Solana).
-const INDEX_SCOPE: Record<(typeof PERMITTED_REGISTRIES)[number], 'block' | 'transaction'> = {
-    'BTC:mainnet': 'block',
-    'ZEC:mainnet': 'block',
-    'ETH:mainnet': 'block',
-    'SOL:mainnet-beta': 'transaction',
-};
-
 const isIndex = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
-const isName = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 
 // The position of a version on a registry, if it is anchored there.
 export function positionOn(version: ResolvedVersion, registry: string): Position | undefined {
     const timestamp = version.didDocumentMetadata?.timestamp;
-    const { height, timeISO, txid, txidx, batchid, opidx } = timestamp?.upperBound ?? {};
+    const { height, timeISO, txidx, opidx } = timestamp?.upperBound ?? {};
 
     if (timestamp?.chain !== registry || !Number.isSafeInteger(height) || typeof timeISO !== 'string') {
         return undefined;
@@ -122,41 +106,26 @@ export function positionOn(version: ResolvedVersion, registry: string): Position
     return {
         block: height as number,
         time: timeISO,
-        ...(isName(txid) ? { txid } : {}),
         ...(isIndex(txidx) ? { txidx } : {}),
-        ...(isName(batchid) ? { batchid } : {}),
         ...(isIndex(opidx) ? { opidx } : {}),
     };
 }
 
-// Whether position `a` comes before position `b` on a registry. A lower block
-// comes first. In one block, receipts at different places (`txidx`) are in that
-// order where the chain makes it one: on a chain where `index` counts places in
-// the block, and on any chain for two receipts in one transaction. Two operations
-// at the same place in one transaction and one batch are in the batch's order
-// (`opidx`). Any other two positions in one block are unordered, as are two that
-// are equal or that lack a field the comparison needs.
-//
-// Where it orders two positions, this is the order of the Gatekeeper's event
-// ordinal, [height, index, opidx].
-export function precedes(a: Position, b: Position, registry: string): boolean {
+// Whether position `a` comes before position `b` on one registry, by the chain
+// ordinal [height, index, opidx] compared in that order, which is the order the
+// Gatekeepers authorize by. A lower block comes first. In one block, two
+// positions with equal ordinals are unordered, as are two where either lacks
+// `txidx` or `opidx`. The operation's CID does not break a tie, since a
+// publisher can choose it.
+export function precedes(a: Position, b: Position): boolean {
     if (a.block !== b.block) {
         return a.block < b.block;
     }
-    if (!isIndex(a.txidx) || !isIndex(b.txidx)) {
+    if (!isIndex(a.txidx) || !isIndex(b.txidx) || !isIndex(a.opidx) || !isIndex(b.opidx)) {
         return false;
     }
 
-    const sameTransaction = isName(a.txid) && a.txid === b.txid;
-
-    if (a.txidx !== b.txidx) {
-        const scope = Object.hasOwn(INDEX_SCOPE, registry) ? INDEX_SCOPE[registry as keyof typeof INDEX_SCOPE] : undefined;
-
-        return (scope === 'block' || (scope === 'transaction' && sameTransaction)) && a.txidx < b.txidx;
-    }
-
-    return sameTransaction && isName(a.batchid) && a.batchid === b.batchid
-        && isIndex(a.opidx) && isIndex(b.opidx) && a.opidx < b.opidx;
+    return a.txidx !== b.txidx ? a.txidx < b.txidx : a.opidx < b.opidx;
 }
 
 const dataOf = (version: ResolvedVersion): Record<string, any> | undefined => {
@@ -253,7 +222,7 @@ export function readGrant(versions: ResolvedVersion[]): Grant {
     }
 
     // The first in history order of those that no other one precedes.
-    const ended = ends.find(end => !ends.some(other => precedes(other, end, registry))) ?? ends[0];
+    const ended = ends.find(end => !ends.some(other => precedes(other, end))) ?? ends[0];
 
     return { status: 'valid', user, client, registry, versions: scopes, ...(ended ? { ended, ends } : {}), pending };
 }
@@ -293,24 +262,23 @@ export type Authority =
 // covers it.
 export function authorityAt(grant: Extract<Grant, { status: 'valid' }>, position: Position, kind?: Kind): Authority {
     const [creation, ...updates] = grant.versions;
-    const before = (a: Position, b: Position) => precedes(a, b, grant.registry);
 
-    if (!before(creation.position, position)) {
+    if (!precedes(creation.position, position)) {
         return 'before-grant';
     }
-    if ((grant.ends ?? (grant.ended ? [grant.ended] : [])).some(end => !before(position, end))) {
+    if ((grant.ends ?? (grant.ended ? [grant.ended] : [])).some(end => !precedes(position, end))) {
         return 'after-end';
     }
-    if (updates.some(update => !before(update.position, position) && !before(position, update.position))) {
+    if (updates.some(update => !precedes(update.position, position) && !precedes(position, update.position))) {
         return 'unordered';
     }
 
     // The latest before the position: of those that no other one comes after,
     // the later in the history, since two of them can be unordered with each
     // other.
-    const eligible = grant.versions.filter(version => before(version.position, position));
+    const eligible = grant.versions.filter(version => precedes(version.position, position));
     const inForce = eligible
-        .filter(version => !eligible.some(other => before(version.position, other.position)))
+        .filter(version => !eligible.some(other => precedes(version.position, other.position)))
         .at(-1)!;
 
     if (inForce.expiresAt !== undefined) {

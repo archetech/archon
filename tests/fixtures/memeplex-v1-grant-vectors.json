@@ -58,9 +58,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -100,9 +98,7 @@
      "time": "2026-11-02T01:40:00.000Z",
      "expect": "before-grant",
      "receipt": {
-      "txid": "tx-100",
       "txidx": 0,
-      "batchid": "did:cid:batch-100",
       "opidx": 0
      }
     },
@@ -112,9 +108,7 @@
      "kind": "post",
      "expect": "permitted",
      "receipt": {
-      "txid": "tx-100",
       "txidx": 0,
-      "batchid": "did:cid:batch-100",
       "opidx": 1
      }
     },
@@ -123,9 +117,7 @@
      "time": "2026-11-02T01:40:00.000Z",
      "expect": "before-grant",
      "receipt": {
-      "txid": "other-100",
       "txidx": 0,
-      "batchid": "did:cid:other-100",
       "opidx": 0
      }
     },
@@ -135,9 +127,7 @@
      "kind": "post",
      "expect": "permitted",
      "receipt": {
-      "txid": "other-100",
       "txidx": 1,
-      "batchid": "did:cid:other-100",
       "opidx": 0
      }
     }
@@ -272,9 +262,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -282,18 +270,14 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "tx-200",
      "txidx": 0,
-     "batchid": "did:cid:batch-200",
      "opidx": 1
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     ],
@@ -325,9 +309,7 @@
      "time": "2026-11-02T03:20:00.000Z",
      "expect": "permitted",
      "receipt": {
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 0
      }
     },
@@ -336,9 +318,7 @@
      "time": "2026-11-02T03:20:00.000Z",
      "expect": "after-end",
      "receipt": {
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     },
@@ -347,9 +327,7 @@
      "time": "2026-11-02T03:20:00.000Z",
      "expect": "after-end",
      "receipt": {
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 2
      }
     },
@@ -358,9 +336,7 @@
      "time": "2026-11-02T03:20:00.000Z",
      "expect": "after-end",
      "receipt": {
-      "txid": "other-200",
       "txidx": 1,
-      "batchid": "did:cid:other-200",
       "opidx": 0
      }
     }
@@ -441,9 +417,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -606,9 +580,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      },
@@ -616,9 +588,7 @@
       "position": {
        "block": 200,
        "time": "2026-11-02T03:20:00.000Z",
-       "txid": "tx-200",
        "txidx": 0,
-       "batchid": "did:cid:batch-200",
        "opidx": 1
       },
       "actions": [
@@ -629,9 +599,7 @@
       "position": {
        "block": 300,
        "time": "2026-11-02T05:00:00.000Z",
-       "txid": "tx-300",
        "txidx": 0,
-       "batchid": "did:cid:batch-300",
        "opidx": 2
       }
      }
@@ -703,9 +671,7 @@
      "kind": "post",
      "expect": "permitted",
      "receipt": {
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 0
      }
     },
@@ -715,9 +681,7 @@
      "kind": "tag",
      "expect": "unordered",
      "receipt": {
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     },
@@ -727,9 +691,7 @@
      "kind": "post",
      "expect": "scope",
      "receipt": {
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 2
      }
     },
@@ -739,9 +701,7 @@
      "kind": "tag",
      "expect": "permitted",
      "receipt": {
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 2
      }
     },
@@ -751,9 +711,7 @@
      "kind": "post",
      "expect": "scope",
      "receipt": {
-      "txid": "other-200",
       "txidx": 1,
-      "batchid": "did:cid:other-200",
       "opidx": 0
      }
     }
@@ -859,9 +817,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       },
       "expiresAt": "2026-11-02T03:20:00.000Z"
@@ -870,9 +826,7 @@
       "position": {
        "block": 150,
        "time": "2026-11-02T02:30:00.000Z",
-       "txid": "tx-150",
        "txidx": 0,
-       "batchid": "did:cid:batch-150",
        "opidx": 1
       },
       "expiresAt": "2026-11-02T06:40:00.000Z"
@@ -970,9 +924,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       },
       "expiresAt": "2026-11-02T03:20:00.000Z"
@@ -1101,9 +1053,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -1111,18 +1061,14 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "tx-200",
      "txidx": 0,
-     "batchid": "did:cid:batch-200",
      "opidx": 1
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     ],
@@ -1240,9 +1186,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -1250,18 +1194,14 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "tx-200",
      "txidx": 0,
-     "batchid": "did:cid:batch-200",
      "opidx": 1
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     ],
@@ -1368,9 +1308,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -1378,18 +1316,14 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "tx-200",
      "txidx": 0,
-     "batchid": "did:cid:batch-200",
      "opidx": 1
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     ],
@@ -1489,9 +1423,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -1499,18 +1431,14 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "tx-200",
      "txidx": 0,
-     "batchid": "did:cid:batch-200",
      "opidx": 1
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     ],
@@ -1658,9 +1586,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -1668,26 +1594,20 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "tx-200",
      "txidx": 0,
-     "batchid": "did:cid:batch-200",
      "opidx": 1
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      },
      {
       "block": 300,
       "time": "2026-11-02T05:00:00.000Z",
-      "txid": "tx-300",
       "txidx": 0,
-      "batchid": "did:cid:batch-300",
       "opidx": 2
      }
     ],
@@ -1848,9 +1768,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      },
@@ -1858,9 +1776,7 @@
       "position": {
        "block": 200,
        "time": "2026-11-02T03:20:00.000Z",
-       "txid": "tx-200",
        "txidx": 0,
-       "batchid": "did:cid:batch-200",
        "opidx": 1
       },
       "actions": [
@@ -1871,18 +1787,14 @@
     "ended": {
      "block": 300,
      "time": "2026-11-02T05:00:00.000Z",
-     "txid": "tx-300",
      "txidx": 0,
-     "batchid": "did:cid:batch-300",
      "opidx": 2
     },
     "ends": [
      {
       "block": 300,
       "time": "2026-11-02T05:00:00.000Z",
-      "txid": "tx-300",
       "txidx": 0,
-      "batchid": "did:cid:batch-300",
       "opidx": 2
      }
     ],
@@ -2006,9 +1918,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -2016,18 +1926,14 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "tx-200",
      "txidx": 0,
-     "batchid": "did:cid:batch-200",
      "opidx": 1
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     ],
@@ -2144,9 +2050,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -2154,18 +2058,14 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "tx-200",
      "txidx": 0,
-     "batchid": "did:cid:batch-200",
      "opidx": 1
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     ],
@@ -2185,7 +2085,7 @@
    ]
   },
   {
-   "name": "ended in two transactions of one block on Solana",
+   "name": "ended twice at one ordinal in two transactions of a Solana block",
    "did": "did:cid:bagaaierawlhrn7eaycw2nz7ptfqglelvxb6dnr5cdrpnkq5buo63fchdpcnq",
    "history": [
     {
@@ -2294,7 +2194,7 @@
         "blockid": "block-200",
         "height": 200,
         "txid": "sol-b",
-        "txidx": 0,
+        "txidx": 1,
         "batchid": "did:cid:batch-b",
         "opidx": 0
        }
@@ -2324,9 +2224,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -2334,26 +2232,20 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "sol-a",
      "txidx": 1,
-     "batchid": "did:cid:batch-a",
      "opidx": 0
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "sol-a",
       "txidx": 1,
-      "batchid": "did:cid:batch-a",
       "opidx": 0
      },
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "sol-b",
-      "txidx": 0,
-      "batchid": "did:cid:batch-b",
+      "txidx": 1,
       "opidx": 0
      }
     ],
@@ -2368,11 +2260,27 @@
     {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
+     "expect": "permitted",
+     "receipt": {
+      "txidx": 0,
+      "opidx": 5
+     }
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
      "expect": "after-end",
      "receipt": {
-      "txid": "sol-a",
-      "txidx": 0,
-      "batchid": "did:cid:batch-c",
+      "txidx": 1,
+      "opidx": 0
+     }
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "expect": "after-end",
+     "receipt": {
+      "txidx": 2,
       "opidx": 0
      }
     }
@@ -2465,9 +2373,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -2581,9 +2487,7 @@
       "position": {
        "block": 100,
        "time": "2026-11-02T01:40:00.000Z",
-       "txid": "tx-100",
        "txidx": 0,
-       "batchid": "did:cid:batch-100",
        "opidx": 0
       }
      }
@@ -2591,18 +2495,14 @@
     "ended": {
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
-     "txid": "tx-200",
      "txidx": 0,
-     "batchid": "did:cid:batch-200",
      "opidx": 1
     },
     "ends": [
      {
       "block": 200,
       "time": "2026-11-02T03:20:00.000Z",
-      "txid": "tx-200",
       "txidx": 0,
-      "batchid": "did:cid:batch-200",
       "opidx": 1
      }
     ],

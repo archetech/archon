@@ -109,7 +109,7 @@ it('reads a Keymaster\'s update of a grant as a scope update, and its revocation
     await anchor(500);
     const ended = readGrant(await history(grant));
     expect(ended.status === 'valid' && ended.ended).toStrictEqual({
-        block: 500, time: blockTime(500), txid: 'tx-500', txidx: 0, batchid: 'did:cid:batch-500', opidx: 0,
+        block: 500, time: blockTime(500), txidx: 0, opidx: 0,
     });
     expect(ended.status === 'valid' && authorityAt(ended, { block: 499, time: blockTime(499) })).toBe('permitted');
 

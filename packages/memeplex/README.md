@@ -57,7 +57,7 @@ if (grant.status === 'valid') {
 
 `readGrant` takes the versions a Gatekeeper returns from `POST /api/v1/dids/versions` for the grant's DID. It returns the grant's user, client and registry, the scope in force from each anchored position, and the positions at which the grant ended, if it has. A grant that confers nothing is `void` with a reason; one whose creation is not anchored is `pending`.
 
-A position is where a version is anchored on a registry: `positionOn(version, registry)` reads it from the version's `didDocumentMetadata.timestamp.upperBound`, with the block's height and time and the receipt within the block (`txid`, `txidx`, `batchid`, `opidx`). `precedes(a, b, registry)` compares two positions: a lower block comes first, and two positions in one block are ordered where the chain orders them, as the plan's [Authority is an interval](../../docs/plans/memeplex-1436.md#authority-is-an-interval) states. Otherwise they are unordered.
+A position is where a version is anchored on a registry: `positionOn(version, registry)` reads it from the version's `didDocumentMetadata.timestamp.upperBound`, with the block's height and time, the receipt's `txidx` and the operation's `opidx`. `precedes(a, b)` compares two positions by the chain ordinal `[height, index, opidx]`, the order the Gatekeepers authorize by. Two positions with equal ordinals are unordered, as are two in one block where either lacks `txidx` or `opidx`.
 
 `authorityAt` says whether a valid grant confers authority at a position on its registry: `'permitted'`, `'before-grant'`, `'after-end'`, `'unordered'`, `'expired'` or `'scope'`. Given a kind, it also checks that the scope in force permits creating that kind.
 

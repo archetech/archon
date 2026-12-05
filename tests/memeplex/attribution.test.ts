@@ -55,9 +55,9 @@ it('gives each version its operation and each attributed one its position', () =
         expect(versions.map(version => version.opid)).toStrictEqual(each.object.map(version => version.didDocumentMetadata!.versionId));
         for (const [index, version] of versions.entries()) {
             if (version.outcome === 'attributed') {
-                const { height, timeISO, txid, txidx, batchid, opidx } = each.object[index].didDocumentMetadata!.timestamp!.upperBound!;
+                const { height, timeISO, txidx, opidx } = each.object[index].didDocumentMetadata!.timestamp!.upperBound!;
 
-                expect(version.position).toStrictEqual({ block: height, time: timeISO, txid, txidx, batchid, opidx });
+                expect(version.position).toStrictEqual({ block: height, time: timeISO, txidx, opidx });
             }
         }
     }

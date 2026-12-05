@@ -849,27 +849,18 @@ cutoff, even though Archon supports historical resolution by time.
 
 ### Positions on each chain
 
-A chain mediator imports each batch it finds with a receipt: the block's height,
-the transaction (`txid`), the batch DID (`batch`) and an `index`. The Gatekeeper
-adds the operation's place in the batch's list of operations (`opidx`), and orders
-chain receipts by the ordinal `[height, index, opidx]`. Resolution reports the
-receipt of each version in `didDocumentMetadata.timestamp.upperBound` as `height`,
-`txid`, `txidx` (the receipt's `index`), `batchid` and `opidx`, with the block's
-time. What `index` counts depends on the chain, and decides which receipts in one
-block are ordered (see [Authority is an interval](memeplex-1436.md#authority-is-an-interval)):
+A chain mediator imports each batch it finds with a receipt that holds the
+block's height and an `index`, and the Gatekeeper adds the operation's place in
+the batch's list of operations (`opidx`). Every anchored operation so has the
+chain ordinal `[height, index, opidx]`, and both Gatekeepers order chain receipts
+by it. Resolution reports it in `didDocumentMetadata.timestamp.upperBound` as
+`height`, `txidx` and `opidx`, and Memeplex compares positions by the same order.
 
-| Registry | `index` | Two receipts in one block, in different transactions |
-|---|---|---|
-| `BTC:mainnet` | The transaction's place in the block | Ordered by `index` |
-| `ZEC:mainnet` | The transaction's place in the block | Ordered by `index` |
-| `ETH:mainnet` | The `ArchonBatch` log's place in the block (its log index) | Ordered by `index` |
-| `SOL:mainnet-beta` | The memo instruction's place in its transaction | Unordered: the receipt does not record the transaction's place in the block |
-
-On every chain, two receipts in one transaction are ordered by `index`, and two
-operations at one `index` in one transaction and one batch are ordered by `opidx`.
-On Bitcoin and Zcash, two batches in one transaction would share an `index`, so
-their operations are unordered; the bundled mediators write one batch per
-transaction.
+`index` is the transaction's place in the block on Bitcoin and Zcash, and the
+`ArchonBatch` log's place in the block on Ethereum. On Solana it is the memo
+instruction's place in its transaction, so two operations in different
+transactions of one Solana block are ordered by that index, which is not their
+order in the block, and they can tie.
 
 ## Grant request flow
 

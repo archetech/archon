@@ -22,7 +22,7 @@ export interface Probe {
     block: number;
     time: string;
     // Where in the block, for a probe that shares a block with a version.
-    receipt?: { txid?: string; txidx?: number; batchid?: string; opidx?: number };
+    receipt?: { txidx?: number; opidx?: number };
     kind?: Kind;
     expect: Authority;
 }
@@ -179,16 +179,16 @@ export async function build(): Promise<{ description: string; registry: string; 
         cases.push({ name, did, history, expect, probes });
     };
     const at = (block: number, expect: Authority, kind?: Kind): Probe => ({ block, time: blockTime(block), ...(kind ? { kind } : {}), expect });
-    // A probe in the transaction and batch that anchored a block's versions, at
-    // a place in the batch, or in another transaction at a place in the block.
+    // A probe at the index of a block's versions and a place in their batch, or
+    // at another index and the first place in its batch.
     const inBatch = (block: number, opidx: number, expect: Authority, kind?: Kind): Probe =>
-        ({ ...at(block, expect, kind), receipt: { txid: `tx-${block}`, txidx: 0, batchid: `did:cid:batch-${block}`, opidx } });
+        ({ ...at(block, expect, kind), receipt: { txidx: 0, opidx } });
     const inTransaction = (block: number, txidx: number, expect: Authority, kind?: Kind): Probe =>
-        ({ ...at(block, expect, kind), receipt: { txid: `other-${block}`, txidx, batchid: `did:cid:other-${block}`, opidx: 0 } });
+        ({ ...at(block, expect, kind), receipt: { txidx, opidx: 0 } });
     // The position of the operation at a place in a history, anchored as
     // `exported` anchors it when a step names no receipt.
     const position = (block: number, place: number) =>
-        ({ block, time: blockTime(block), txid: `tx-${block}`, txidx: 0, batchid: `did:cid:batch-${block}`, opidx: place });
+        ({ block, time: blockTime(block), txidx: 0, opidx: place });
     // `versions` are the first steps of the history, and `ended` the blocks of
     // the anchored steps after them.
     const valid = (versions: { block: number; actions?: string[]; expiresAt?: string }[], rest: { ended?: number[]; pending?: number } = {}): Grant => {
@@ -355,9 +355,9 @@ export async function build(): Promise<{ description: string; registry: string; 
         await add('registry changed', [{ operation: made, block: 100 }, { operation: moved, block: 200 }],
             valid([{ block: 100 }], { ended: [200] }), [at(199, 'permitted'), at(200, 'after-end')]);
     }
-    // Two versions after the active history that are unordered with each other,
-    // in two transactions of one Solana block. A position has authority only if
-    // it comes before both.
+    // Two versions after the active history that tie, in two transactions of
+    // one Solana block at the same index and place in their batches. A position
+    // has authority only if it comes before both.
     {
         const solana = 'SOL:mainnet-beta';
         const base = { ...grant, request: `${request}s` };
@@ -365,22 +365,23 @@ export async function build(): Promise<{ description: string; registry: string; 
             previous => update(previous, { didDocumentData: { memeplexGrant: { ...base, client: other.did } } }, 200),
             previous => update(previous, { didDocumentData: { memeplexGrant: base } }, 200));
         const first = { txid: 'sol-a', index: 1, batch: 'did:cid:batch-a', opidx: 0 };
-        const second = { txid: 'sol-b', index: 0, batch: 'did:cid:batch-b', opidx: 0 };
-        const position = (block: number, { txid, index, batch, opidx }: Receipt) =>
-            ({ block, time: blockTime(block), txid, txidx: index, batchid: batch, opidx });
+        const second = { txid: 'sol-b', index: 1, batch: 'did:cid:batch-b', opidx: 0 };
+        const position = (block: number, { index, opidx }: Receipt) => ({ block, time: blockTime(block), txidx: index, opidx });
         const ends = [position(200, first), position(200, second)];
 
-        await add('ended in two transactions of one block on Solana', [
+        await add('ended twice at one ordinal in two transactions of a Solana block', [
             { operation: made, block: 100, registry: solana },
             { operation: changed, block: 200, registry: solana, receipt: first },
             { operation: restored, block: 200, registry: solana, receipt: second },
         ], {
             status: 'valid', user: user.did, client: client.did, registry: solana,
-            versions: [{ position: position(100, { txid: 'tx-100', index: 0, batch: 'did:cid:batch-100', opidx: 0 }) }],
+            versions: [{ position: position(100, { index: 0, opidx: 0 }) }],
             ended: ends[0], ends, pending: 0,
         }, [
             at(199, 'permitted'),
-            { ...at(200, 'after-end'), receipt: { txid: 'sol-a', txidx: 0, batchid: 'did:cid:batch-c', opidx: 0 } },
+            { ...at(200, 'permitted'), receipt: { txidx: 0, opidx: 5 } },
+            { ...at(200, 'after-end'), receipt: { txidx: 1, opidx: 0 } },
+            { ...at(200, 'after-end'), receipt: { txidx: 2, opidx: 0 } },
         ]);
     }
     // A scope update that is not anchored changes nothing yet.

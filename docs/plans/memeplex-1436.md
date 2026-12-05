@@ -159,21 +159,13 @@ of the following:
    has an accepted chain receipt on `R`.
 4. Its creation data names a client agent `A` different from `U`.
 
-`X ≺ Y` means receipt `X` on the grant's registry comes before receipt `Y` on that
-chain:
-
-1. A receipt in a lower block comes first.
-2. In the same block, the chain's own order of the two receipts decides, where the
-   chain gives them one. Two receipts at different places are in the order of those
-   places on a chain whose receipts record a place in the block (Bitcoin, Zcash,
-   Ethereum), and on any chain when both are in one transaction. Two operations at
-   the same place, in one transaction and one batch, are in the batch's order.
-3. Any other two receipts in the same block are unordered: neither comes before the
-   other. So are two receipts at the same position, and two where either lacks a
-   field the comparison needs.
-
-The [reference](memeplex-reference-1436.md#positions-on-each-chain) lists what a
-receipt records on each permitted chain.
+`X ≺ Y` means receipt `X` on the grant's registry comes before receipt `Y`.
+Positions are compared by the chain ordinal that Archon gives every anchored
+operation, `[height, index, opidx]`, in that order, which is the order the
+Gatekeepers authorize by. Two receipts with equal ordinals are unordered, and so
+are two in one block where either lacks `index` or `opidx`. The
+[reference](memeplex-reference-1436.md#positions-on-each-chain) says what `index`
+is on each chain.
 
 A valid grant permits an operation at position `P` when:
 
@@ -342,10 +334,9 @@ its trusted Gatekeeper does not repeat signature verification.
 A position is the block that anchored the version on the object's registry,
 which is its grant's registry, or the one it was created on when it names no
 grant (`didDocumentMetadata.timestamp.upperBound`, when `timestamp.chain` is that
-registry), with that block's height and time and the receipt within the block:
-its transaction (`txid`), its place (`txidx`), its batch (`batchid`) and the
-operation's place in the batch (`opidx`). A version without one is not anchored
-there yet.
+registry), with that block's height and time and the rest of the operation's
+chain ordinal: the receipt's `index` (reported as `txidx`) and the operation's
+place in its batch (`opidx`). A version without one is not anchored there yet.
 
 ## References remember what was read
 

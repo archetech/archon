@@ -262,10 +262,18 @@ export async function build(): Promise<{ description: string; registry: string; 
     }
     {
         // A Solana receipt's index is the instruction's place in its
-        // transaction, which orders nothing across transactions.
+        // transaction. Two transactions of one block are ordered by it, and
+        // can tie.
         const grant = await History.create(user, grantData(), inTransaction(100, 0), SOLANA);
-        await add('created in another transaction of its grant\'s block on Solana',
-            await History.create(client, post(grant), inTransaction(100, 1), SOLANA), grant,
+        const data = post(grant);
+        await add('created in another transaction of its grant\'s Solana block, at a higher index',
+            await History.create(client, data, inTransaction(100, 1), SOLANA), grant,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const grant = await History.create(user, grantData(), inTransaction(100, 0), SOLANA);
+        await add('created in another transaction of its grant\'s Solana block, at the same index and place in its batch',
+            await History.create(client, post(grant), { ...inTransaction(100, 0), txid: 'tx-100-other', batch: 'did:cid:batch-100-other' }, SOLANA), grant,
             { state: 'none', versions: [outside('before-grant')] });
     }
     {
@@ -360,8 +368,15 @@ export async function build(): Promise<{ description: string; registry: string; 
     }
     {
         const grant = await narrowed(inTransaction(300, 0), SOLANA);
-        await add('anchored in another transaction of the block of a scope update on Solana',
-            await History.create(client, tag(grant), inTransaction(300, 1), SOLANA), grant,
+        const data = tag(grant);
+        await add('created in another transaction of the Solana block of a scope update, at a higher index',
+            await History.create(client, data, inTransaction(300, 1), SOLANA), grant,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const grant = await narrowed(inTransaction(300, 0), SOLANA);
+        await add('created in another transaction of the Solana block of a scope update, at the same index and place in its batch',
+            await History.create(client, tag(grant), { ...inTransaction(300, 0), txid: 'tx-300-other', batch: 'did:cid:batch-300-other' }, SOLANA), grant,
             { state: 'none', versions: [outside('unordered')] });
     }
 
