@@ -192,7 +192,7 @@ None of this removes anything from the network. A site that declines to show a w
 
 A publication is public, and so is a grant. That is what lets anyone verify them.
 
-Reading is private by default. The protocol publishes no list of who follows whom. A reader's follows are their own state and become public only if the reader publishes a feed. A reader who wants to hide what they read from every service can run their own node and indexer.
+Reading is private by default. The protocol publishes no list of who follows whom. A reader's follows are their own state and become public only if the reader publishes a feed. The node and indexer a reader reads through can see what the reader asks for, so a reader who wants to hide what they read from every service can run their own.
 
 An identity need not be tied to a legal name. An author can publish under a DID that says nothing else about them, and can use different DIDs for different purposes.
 
@@ -227,7 +227,7 @@ The design is general. It treats a post, a paper, a review and a dataset alike, 
 1. Archon white paper. [docs/WHITEPAPER.md](WHITEPAPER.md)
 2. Memeplex design. [docs/plans/memeplex-1436.md](plans/memeplex-1436.md)
 3. Memeplex reference: formats and implementation. [docs/plans/memeplex-reference-1436.md](plans/memeplex-reference-1436.md)
-4. Memeplex JSON Schemas, version 1. [share/schema/memeplex/v1](../share/schema/memeplex/v1)
+4. Memeplex JSON Schemas, version 1. https://github.com/archetech/archon/tree/main/share/schema/memeplex/v1
 5. Memepool, the first Memeplex application. [docs/services/memepool/README.md](services/memepool/README.md)
 6. Memeplex indexer. [docs/services/memeplex-indexer/README.md](services/memeplex-indexer/README.md)
 7. S. Nakamoto, "Bitcoin: A Peer-to-Peer Electronic Cash System", 2008. https://bitcoin.org/bitcoin.pdf
