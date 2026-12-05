@@ -174,6 +174,10 @@ const ADMIN = 'Status, block list, settings, use and sessions of this site, for 
 // What the page of one of a user's feeds says of itself. A feed is private, so
 // the head says nothing about which feed it is.
 const FEED = 'Who a feed follows, whose labels it uses, and which labels hide a post.';
+// What the search page and the page of a tag say of themselves. Neither says
+// what was searched for or which tag it is.
+const SEARCH = 'Search the posts, articles and papers published here, and the authors who wrote them.';
+const TAGGED = 'Posts, articles and papers whose authors gave them a tag.';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -365,6 +369,13 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known, blocked(did))));
     // An author's articles, papers, replies and published feeds are each listed at an address of their own.
     router.get(['/a/:did/articles', '/a/:did/papers', '/a/:did/replies', '/a/:did/feeds'], serve('../../', (did, known) => authorAt(did, site, known, blocked(did))));
+
+    router.get('/search', async (req, res) => {
+        await page(res, './', headOf({ title: `Search ${site}`, line: SEARCH, kind: 'website' }, site, root && `${root}${req.path}`, root));
+    });
+    router.get('/t/:tag', async (req, res) => {
+        await page(res, '../', headOf({ title: `Tagged on ${site}`, line: TAGGED, kind: 'website' }, site, root && `${root}${req.path}`, root));
+    });
 
     return router;
 }

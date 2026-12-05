@@ -113,6 +113,10 @@ const postAt = (did: string, author: string, n: number, text = `Post ${did.slice
     versions: [{ opid: `bafy${did.replace(/\W/g, '')}`, type: 'create', outcome: 'attributed', position: { block: 1, time: new Date(Date.UTC(2026, 10, 21, 12, n)).toISOString() } }],
 });
 
+// What the indexer's views that find publications list: posts and papers, not boosts.
+const findable = (each: Publication) => each.state === 'published' && ['post', 'paper'].includes(String(each.memeplex?.kind))
+    && !(each.memeplex?.kind === 'post' && each.memeplex.target !== undefined && each.memeplex.text === undefined && each.memeplex.content === undefined);
+
 // The services, as far as the pages can tell.
 function services(start: { me?: Me; timeline?: Publication[] } = {}) {
     const state = {
@@ -402,6 +406,35 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
 
             return state.seen;
         }),
+        // The indexer finds posts and papers among the timeline's publications,
+        // newest first as listed: by every word of a search in their title or
+        // text, by their own tags, or all of them; and authors by the name
+        // the service has for them, which the indexer reads as the same claim.
+        search: vi.fn(async (q: string, offset = 0) => {
+            const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+            const all = state.timeline.filter(each => findable(each)
+                && words.every(word => `${each.memeplex!.title ?? ''} ${each.memeplex!.text ?? ''}`.toLowerCase().includes(word)));
+
+            return { total: all.length, publications: all.slice(offset, offset + PAGE) };
+        }),
+        tagged: vi.fn(async (tag: string, offset = 0) => {
+            const all = state.timeline.filter(each => findable(each) && Array.isArray(each.memeplex!.tags) && each.memeplex!.tags.includes(tag));
+
+            return { total: all.length, publications: all.slice(offset, offset + PAGE) };
+        }),
+        recent: vi.fn(async (offset = 0) => {
+            const all = state.timeline.filter(findable);
+
+            return { total: all.length, publications: all.slice(offset, offset + PAGE) };
+        }),
+        authors: vi.fn(async (q: string, offset = 0) => {
+            const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+            const all = [...new Set(state.timeline.filter(findable).map(each => each.memeplex!.author))]
+                .filter(did => words.every(word => (state.people[did]?.name ?? '').toLowerCase().includes(word)))
+                .map(did => ({ did, name: state.people[did]!.name!, publications: state.timeline.filter(each => each.memeplex!.author === did).length, latest: '2026-11-21T12:00:00Z' }));
+
+            return { total: all.length, authors: all.slice(offset, offset + PAGE) };
+        }),
         // The service reads the indexer with the feed's lists: the user's timeline
         // is theirs and the feed's follows', and the labels are those of the feed's
         // labellers, marked where they are in the feed's hiding labels.
@@ -448,6 +481,9 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
                 return { ...found, ...lists };
             };
             const shown = (doc: FeedDocument) => (publication: Publication) => !doc.hides.includes(publication.memeplex?.author ?? '');
+            // A page of found publications, without the hidden authors' and labelled.
+            const finding = (doc: FeedDocument, page: { total: number; publications: Publication[] }) =>
+                ({ ...page, publications: page.publications.filter(shown(doc)).map(publication => labelled(doc)(publication)) });
             // A publication whose labels a test gave it is passed on as it is.
             const labelled = (doc: FeedDocument) => (publication: Publication): Publication => (state.labels[publication.did ?? '']
                 ? {
@@ -504,6 +540,15 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
 
                     return found && shown(doc)(found) ? labelled(doc)(found) : undefined;
                 },
+                search: async (...args: Parameters<Api['search']>) => finding(docOf(), await api.search(...args)),
+                tagged: async (...args: Parameters<Api['tagged']>) => finding(docOf(), await api.tagged(...args)),
+                recent: async (...args: Parameters<Api['recent']>) => finding(docOf(), await api.recent(...args)),
+                authors: async (...args: Parameters<Api['authors']>) => {
+                    const doc = docOf();
+                    const page = await api.authors(...args);
+
+                    return { ...page, authors: page.authors.filter(each => !doc.hides.includes(each.did)) };
+                },
                 revision: async (did: string, version: string) => {
                     const doc = docOf();
                     const found = await api.revision(did, version);
@@ -548,6 +593,21 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
                     const found = await api.revision(did, version);
 
                     return found && found !== 'no-revision' ? labelled(found) : found;
+                },
+                search: async (...args: Parameters<Api['search']>) => {
+                    const page = await api.search(...args);
+
+                    return { ...page, publications: page.publications.map(labelled) };
+                },
+                tagged: async (...args: Parameters<Api['tagged']>) => {
+                    const page = await api.tagged(...args);
+
+                    return { ...page, publications: page.publications.map(labelled) };
+                },
+                recent: async (...args: Parameters<Api['recent']>) => {
+                    const page = await api.recent(...args);
+
+                    return { ...page, publications: page.publications.map(labelled) };
                 },
             };
         }),
@@ -7625,6 +7685,204 @@ describe('the address of what is shown', () => {
         expect(window.location.pathname).toBe('/p/did:cid:1');
         expect(screen.getByText('From Alice.')).toBeTruthy();
         expect(screen.queryByText('From Bob.')).toBeNull();
+    });
+});
+
+describe('finding publications and authors', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    const tagged = (did: string, author: string, text: string, tags: string[]) => post(did, author, text, { memeplex: { kind: 'post', author, text, tags } });
+    const found = () => [
+        tagged('did:cid:1', BOB, 'Anchoring on a chain.', ['archon', 'chains']),
+        post('did:cid:2', CAROL, 'Nothing about that.'),
+        tagged('did:cid:3', CAROL, 'Anchoring again, by Carol.', ['archon']),
+    ];
+    // Services whose user reads through their feed, Home.
+    const signedIn = (timeline = found()) => {
+        const made = services({ me: granted, timeline });
+
+        blockingIn(made.state, [], [BOB]);
+        for (const each of timeline) {
+            made.state.known[each.did!] = each;
+        }
+
+        return made;
+    };
+    const listedTexts = (name: string) => [...screen.getByRole('region', { name }).querySelectorAll('article.post .markdown')].map(each => each.textContent?.trim());
+
+    it('searches from the header, through the user\'s feed, and lists publications and authors at the search address', async () => {
+        const { api, state } = signedIn();
+        state.people[BOB] = { name: 'Bob' };
+        state.people[CAROL] = { name: 'Carol Builder' };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('Anchoring on a chain.');
+        await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'anchoring{Enter}');
+
+        await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/search?q=anchoring'));
+        await waitFor(() => expect(listedTexts('Publications')).toStrictEqual(['Anchoring on a chain.', 'Anchoring again, by Carol.']));
+        // Read through the user's feed, which applies its lists.
+        expect(api.through).toHaveBeenCalledWith(HOME_FEED);
+        expect(api.search).toHaveBeenCalledWith('anchoring', 0);
+        expect(screen.getByRole('heading', { name: 'Search for anchoring' })).toBeTruthy();
+        // Nothing is marked new, and the timeline is not shown.
+        expect(screen.queryByRole('heading', { name: /^Timeline/ })).toBeNull();
+
+        await user.clear(screen.getByRole('searchbox', { name: 'Search' }));
+        await user.type(screen.getByRole('searchbox', { name: 'Search' }), 'builder{Enter}');
+        const authors = await screen.findByRole('region', { name: 'Authors' });
+        const result = await within(authors).findByRole('link', { name: /Carol Builder/ });
+
+        // A name is shown as text, with the shortened DID beside it, and links to the author's page.
+        expect(result.getAttribute('href')).toBe(pathOf({ author: CAROL }));
+        expect(result.textContent).toContain(short(CAROL));
+        expect(within(authors).queryByText('Bob')).toBeNull();
+        expect(within(authors).getByText(/anyone can use any name/)).toBeTruthy();
+        // Following is offered on the author's page, not on the result.
+        expect(within(authors).queryByRole('button', { name: 'Follow' })).toBeNull();
+
+        await user.click(result);
+        await waitFor(() => expect(window.location.pathname).toBe(`/a/${CAROL}`));
+        expect(await screen.findByRole('button', { name: 'Follow' })).toBeTruthy();
+
+        // Back goes to the search, read again.
+        act(() => { window.history.back(); });
+        await waitFor(() => expect(window.location.search).toBe('?q=builder'));
+        expect(await screen.findByRole('region', { name: 'Authors' })).toBeTruthy();
+    });
+
+    it('shows what was published recently for an empty search, and opens a result', async () => {
+        const { api } = signedIn();
+        window.history.replaceState(null, '', '/search');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(listedTexts('Recent')).toStrictEqual(['Anchoring on a chain.', 'Nothing about that.', 'Anchoring again, by Carol.']));
+        expect(api.recent).toHaveBeenCalledWith(0);
+        expect(api.search).not.toHaveBeenCalled();
+        expect(screen.queryByRole('region', { name: 'Authors' })).toBeNull();
+
+        await user.click(screen.getByText('Nothing about that.').closest('article')!);
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:2'));
+        await user.click(await screen.findByRole('button', { name: 'Back' }));
+        await waitFor(() => expect(window.location.pathname).toBe('/search'));
+        expect(await screen.findByRole('region', { name: 'Recent' })).toBeTruthy();
+    });
+
+    it('links a publication\'s own tags to the page of that tag, which lists the publications with it', async () => {
+        const { api, state } = signedIn();
+        state.responses = { boosts: [], tags: [{ tag: 'news', authors: [CAROL] }] };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const card = (await screen.findByText('Anchoring on a chain.')).closest('article')!;
+        const tags = within(card).getByLabelText('Tags');
+
+        expect([...tags.querySelectorAll('a')].map(each => [each.textContent, each.getAttribute('href')]))
+            .toStrictEqual([['#archon', '/t/archon'], ['#chains', '/t/chains']]);
+
+        await user.click(within(tags).getByRole('link', { name: '#archon' }));
+        await waitFor(() => expect(window.location.pathname).toBe('/t/archon'));
+        await waitFor(() => expect(listedTexts('Publications')).toStrictEqual(['Anchoring on a chain.', 'Anchoring again, by Carol.']));
+        expect(api.tagged).toHaveBeenCalledWith('archon', 0);
+        expect(screen.getByRole('heading', { name: 'Tagged archon' })).toBeTruthy();
+
+        // A tag readers applied stays a control on the open post.
+        await user.click(screen.getByText('Anchoring on a chain.').closest('article')!);
+        expect(await screen.findByRole('button', { name: named('Add tag news') })).toBeTruthy();
+    });
+
+    it('reads a tag with a slash in it from its address', async () => {
+        const { api, state } = signedIn([tagged('did:cid:9', BOB, 'Either way.', ['and/or'])]);
+        void state;
+        window.history.replaceState(null, '', pathOf({ tag: 'and/or' }));
+        render(<App api={api} />);
+
+        expect(window.location.pathname).toBe('/t/and%2For');
+        await waitFor(() => expect(listedTexts('Publications')).toStrictEqual(['Either way.']));
+        expect(api.tagged).toHaveBeenCalledWith('and/or', 0);
+    });
+
+    it('collapses a result a labeller in the user\'s feed labelled with a hiding label', async () => {
+        const { api, state } = signedIn();
+        state.feeds = [{ did: HOME_FEED, feed: homeOf([], { labellers: [CAROL] }), version: 'v0' }];
+        state.labels['did:cid:1'] = [{ tag: 'spam', author: CAROL }];
+        window.history.replaceState(null, '', '/search?q=anchoring');
+        render(<App api={api} />);
+
+        const line = await screen.findByText((_, element) => element?.tagName === 'P' && element.classList.contains('collapsed') && /^Post labelled spam by /.test(element.textContent ?? ''));
+        expect(line).toBeTruthy();
+        expect(screen.queryByText('Anchoring on a chain.')).toBeNull();
+        expect(screen.getByText('Anchoring again, by Carol.')).toBeTruthy();
+    });
+
+    it('leaves out a blocked author\'s results, and what the user withdrew', async () => {
+        const { api, state } = signedIn();
+        state.feeds = [{ did: HOME_FEED, feed: homeOf([], { hides: [CAROL] }), version: 'v0' }];
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify(['did:cid:1']));
+        window.history.replaceState(null, '', '/search');
+        render(<App api={api} />);
+
+        await screen.findByRole('region', { name: 'Recent' });
+        await waitFor(() => expect(screen.getByText('Nothing found.')).toBeTruthy());
+    });
+
+    it('lets a visitor search, with the site\'s labellers where the site names no feed', async () => {
+        siteNames(CAROL);
+        const { api, state } = services({ timeline: found() });
+        state.labels['did:cid:3'] = [{ tag: 'nsfw', author: CAROL }];
+        window.history.replaceState(null, '', '/search?q=anchoring');
+        try {
+            render(<App api={api} />);
+
+            await screen.findByText('Anchoring on a chain.');
+            expect(api.labelledBy).toHaveBeenCalledWith([CAROL], ['spam', 'nsfw']);
+            await screen.findByText((_, element) => element?.tagName === 'P' && element.classList.contains('collapsed') && /^Post labelled nsfw by /.test(element.textContent ?? ''));
+            // The page is shown in place of the sign-in a visitor gets at the landing address.
+            expect(screen.queryByRole('button', { name: 'Sign in with your wallet' })).toBeNull();
+            expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
+            expect(api.through).not.toHaveBeenCalled();
+        }
+        finally {
+            document.head.querySelectorAll('meta[name="memepool:labellers"]').forEach(tag => tag.remove());
+        }
+    });
+
+    it('names the search page and a tag\'s page by their addresses', () => {
+        expect(pathOf({ search: '' })).toBe('/search');
+        expect(pathOf({ search: '  two words ' })).toBe('/search?q=two+words');
+        expect(pathOf({ tag: 'and/or' })).toBe('/t/and%2For');
+        expect(routeOf({ pathname: '/search', search: '?q=two+words' })).toStrictEqual({ search: 'two words' });
+        expect(routeOf({ pathname: '/search' })).toStrictEqual({ search: '' });
+        expect(routeOf({ pathname: '/t/and%2For' })).toStrictEqual({ tag: 'and/or' });
+        expect(routeOf({ pathname: '/t/%E0%A4%A' })).toBeNull();
+        expect(routeOf({ pathname: `/t/${'x'.repeat(65)}` })).toBeNull();
+        expect(routeOf({ pathname: '/t/a/b' })).toBeNull();
+    });
+
+    it('reads the views through the feed from the Memepool service, or from the indexer with the labellers', async () => {
+        const asked: string[] = [];
+        const fetcher = (async (url: string) => {
+            asked.push(url);
+
+            return new Response(JSON.stringify({ total: 0, publications: [], authors: [] }), { status: 200 });
+        }) as unknown as typeof fetch;
+        const base = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, fetcher);
+        const feed = 'did:cid:bagaaierafeed';
+        const named = `feed=${encodeURIComponent(feed)}`;
+
+        await base.through(feed).search('a b', 50);
+        await base.through(feed).tagged('and/or');
+        await base.through(feed).recent();
+        await base.through(feed).authors('bob');
+        await base.labelledBy([CAROL], ['spam']).recent(50);
+        expect(asked).toStrictEqual([
+            `/memepool/api/v1/search?q=a+b&offset=50&${named}`,
+            `/memepool/api/v1/tagged?tag=and%2For&${named}`,
+            `/memepool/api/v1/recent?${named}`,
+            `/memepool/api/v1/authors?q=bob&${named}`,
+            `/memeplex/api/v1/recent?offset=50&labellers=${encodeURIComponent(CAROL)}&hideLabels=spam`,
+        ]);
     });
 });
 

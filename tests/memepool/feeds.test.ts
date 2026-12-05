@@ -706,6 +706,98 @@ describe('reading through a feed', () => {
     }, 120_000);
 });
 
+describe('finding publications and authors through a feed', () => {
+    const NO_LISTS = { follows: [], hides: [], labellers: [], hideLabels: [] };
+
+    it('gives the same answers as the indexer asked directly with the feed\'s lists, and passes on its refusals', async () => {
+        const [aliceAgent, bobAgent] = [await granted(alice), await granted(bob)];
+        const { keymaster: carol, did: carolDid } = await keymasterFor('carol');
+        const carolAgent = await granted(carol);
+
+        await bob.mergeData(bobDid, { name: 'Bob Anchor' });
+        await carol.mergeData(carolDid, { name: 'Carol Anchor' });
+        const bobPost = (await bobAgent.post('/api/v1/objects').send({ kind: 'post', text: 'Anchoring, by Bob.', tags: ['archon'] })).body.did;
+        const carolPost = (await carolAgent.post('/api/v1/objects').send({ kind: 'post', text: 'Anchoring, by Carol.', tags: ['archon'] })).body.did;
+
+        await anchor();
+        await aliceAgent.post('/api/v1/objects').send({ kind: 'tag', target: bobPost, targetVersion: await versionIdOf(bobPost), tag: 'spam' });
+        await anchor();
+
+        const lists = { hides: [carolDid], labellers: [aliceDid], hideLabels: ['spam'] };
+        const { did: feed } = (await aliceAgent.post('/api/v1/feeds').send(feedOf([], lists))).body;
+        const compare = async (path: string, params: [string, string][], direct: [string, string][]) => {
+            const served = await aliceAgent.get(`/api/v1${path}?${new URLSearchParams([...params, ['feed', feed]])}`);
+            const asked = await fetch(`${indexerURL}/api/v1${path}?${new URLSearchParams(direct)}`);
+
+            // A body read by fetch is made in another realm, so it is compared by value.
+            expect([path, served.status, served.body]).toEqual([path, asked.status, await asked.json()]);
+
+            return served;
+        };
+        const withLists: [string, string][] = [['hides', carolDid], ['labellers', aliceDid], ['hideLabels', 'spam']];
+
+        const search = await compare('/search', [['q', 'anchoring']], [['q', 'anchoring'], ...withLists]);
+
+        expect(search.body.publications.map((each: { did: string }) => each.did)).toStrictEqual([bobPost]);
+        expect(search.body.publications[0].labels).toStrictEqual([{ tag: 'spam', author: aliceDid, hides: true }]);
+        await compare('/search', [['q', 'anchoring'], ['kind', 'post'], ['titled', 'false'], ['limit', '1'], ['offset', '0']],
+            [['q', 'anchoring'], ['kind', 'post'], ['titled', 'false'], ['limit', '1'], ['offset', '0'], ...withLists]);
+        expect((await compare('/tagged', [['tag', 'archon']], [['tag', 'archon'], ...withLists])).body.total).toBe(1);
+        expect((await compare('/recent', [], withLists)).body.publications.map((each: { did: string }) => each.did)).toStrictEqual([bobPost]);
+        // Authors take only the hidden authors.
+        const authors = await compare('/authors', [['q', 'anchor']], [['q', 'anchor'], ['hides', carolDid]]);
+
+        expect(authors.body.authors.map((each: { did: string; name: string }) => [each.did, each.name])).toStrictEqual([[bobDid, 'Bob Anchor']]);
+
+        // The indexer's refusals are passed on as they are.
+        await compare('/search', [['q', '']], [['q', ''], ...withLists]);
+        await compare('/tagged', [['tag', 'x'.repeat(65)]], [['tag', 'x'.repeat(65)], ...withLists]);
+        await compare('/recent', [['kind', 'reply']], [['kind', 'reply'], ...withLists]);
+        // A query or tag that is missing is refused before the indexer is asked.
+        for (const path of ['/search', '/tagged', '/authors']) {
+            expect([path, (await aliceAgent.get(`/api/v1${path}?feed=${feed}`)).status]).toStrictEqual([path, 400]);
+        }
+        expect((await aliceAgent.get(`/api/v1/recent?feed=${feed}&titled=maybe`)).status).toBe(400);
+        expect((await aliceAgent.get(`/api/v1/recent?feed=${feed}&limit=many`)).status).toBe(400);
+        expect(carolPost).toBeDefined();
+    }, 240_000);
+
+    it('lets a visitor find through a published feed, and answers 404 for any other DID', async () => {
+        const aliceAgent = await granted(alice);
+        const bobAgent = await granted(bob);
+        const bobPost = (await bobAgent.post('/api/v1/objects').send({ kind: 'post', text: 'Anchoring, by Bob.' })).body.did;
+
+        await anchor();
+
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const first = await aliceAgent.post(`/api/v1/feeds/${home}/publish`).send(NO_LISTS);
+        const object = (first.status === 409
+            ? await aliceAgent.post(`/api/v1/feeds/${home}/publish`).send({ follows: first.body.follows, hides: first.body.hides, labellers: first.body.labellers, hideLabels: first.body.hideLabels })
+            : first).body.did;
+
+        await anchor();
+
+        const visitor = request(app);
+
+        for (const path of [`/search?q=anchoring&feed=${object}`, `/tagged?tag=archon&feed=${object}`, `/recent?feed=${object}`, `/authors?q=bob&feed=${object}`]) {
+            expect([path, (await visitor.get(`/api/v1${path}`)).status]).toStrictEqual([path, 200]);
+        }
+        expect((await visitor.get(`/api/v1/search?q=anchoring&feed=${object}`)).body.publications.map((each: { did: string }) => each.did)).toStrictEqual([bobPost]);
+        // Alice's own feed is private: a visitor and another user get the same 404 as for a DID that is no feed.
+        for (const reader of [visitor, bobAgent]) {
+            for (const feed of [home, bobPost]) {
+                const answer = await reader.get(`/api/v1/recent?feed=${feed}`);
+
+                expect([feed, answer.status, answer.body]).toStrictEqual([feed, 404, { error: 'no feed of yours or published feed with that DID' }]);
+            }
+        }
+        expect((await visitor.get('/api/v1/recent')).status).toBe(400);
+        expect((await visitor.get('/api/v1/recent?feed=nothing')).status).toBe(400);
+        // Alice reads through her own feed.
+        expect((await aliceAgent.get(`/api/v1/recent?feed=${home}`)).status).toBe(200);
+    }, 240_000);
+});
+
 describe('feeds that include other feeds', () => {
     const dids = (body: { publications: { did: string }[] }) => body.publications.map(each => each.did).sort();
     const timeline = async (agent: ReturnType<typeof request.agent>, feed: string) => {

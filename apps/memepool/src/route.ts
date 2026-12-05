@@ -8,6 +8,9 @@
 // The thread of a publication can also be opened at one of its replies, which
 // is marked and scrolled to: `p/<DID>/r/<reply DID>`.
 //
+// The search page is `search`, with what is searched for as `?q=`, and the
+// publications with one tag are at `t/<tag>`.
+//
 // It is a path under the pages' own, `p/<DID>` and `a/<DID>`, since whatever
 // shows a link asks for the address and is given the page that says what is
 // there, and the part of an address after a `#` is never asked for. The
@@ -34,7 +37,12 @@ export type Route =
     | { feed: string }
     // A published feed, read by anyone.
     | { published: string }
+    | FindRoute
     | null;
+
+// The search page, with what is searched for, which is empty for what was
+// published recently, and the page of the publications with one tag.
+export type FindRoute = { search: string } | { tag: string };
 
 const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
 
@@ -89,7 +97,13 @@ const named = (parts: (string | undefined)[]): Route => {
 // The route an address names, or none for one that names nothing the pages
 // show. The address is whatever was in a link, so a DID is taken only where
 // it has the shape of one.
-export function routeOf(at: Pick<Location, 'pathname'>): Route {
+export function routeOf(at: Pick<Location, 'pathname'> & Partial<Pick<Location, 'search'>>): Route {
+    const finding = findRouteOf(at.pathname, at.search ?? '');
+
+    if (finding !== undefined) {
+        return finding;
+    }
+
     let path: string;
 
     try {
@@ -102,10 +116,49 @@ export function routeOf(at: Pick<Location, 'pathname'>): Route {
     return path.startsWith(root) ? named(path.slice(root.length).split('/')) : null;
 }
 
+// The longest tag, in code points, as the schema allows.
+const TAG_LENGTH = 64;
+
+// The search page or a tag's page, from an address that has not been decoded,
+// since a tag may contain a slash; null for a tag that is not one; undefined
+// for any other address.
+function findRouteOf(pathname: string, search: string): FindRoute | null | undefined {
+    if (!pathname.startsWith(root)) {
+        return undefined;
+    }
+
+    const rest = pathname.slice(root.length);
+
+    if (rest === 'search') {
+        return { search: new URLSearchParams(search).get('q') ?? '' };
+    }
+
+    const [, encoded] = /^t\/([^/]+)$/.exec(rest) ?? [];
+
+    if (encoded === undefined) {
+        return undefined;
+    }
+
+    try {
+        const tag = decodeURIComponent(encoded);
+
+        return Array.from(tag).length <= TAG_LENGTH ? { tag } : null;
+    }
+    catch {
+        return null;
+    }
+}
+
 // The path that names a route, which is the pages' own for the reader's timeline.
 export function pathOf(route: Route): string {
     if (!route) {
         return root;
+    }
+    if ('search' in route) {
+        return route.search.trim() ? `${root}search?${new URLSearchParams({ q: route.search.trim() })}` : `${root}search`;
+    }
+    if ('tag' in route) {
+        return `${root}t/${encodeURIComponent(route.tag)}`;
     }
 
     if ('publication' in route) {

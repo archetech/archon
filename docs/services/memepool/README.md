@@ -86,6 +86,8 @@ through a published feed.
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
 | `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
 | `GET /boosts/:did?feed=`, `GET /tags/:did?feed=` | The indexer's boosts and tags, leaving out the feed's `hides` |
+| `GET /search?feed=&q=`, `GET /tagged?feed=&tag=`, `GET /recent?feed=` | The indexer's search, list by tag and recent list, with the feed's effective `hides`, `labellers` and `hideLabels`. Take `kind`, `titled`, `limit` and `offset` as the indexer does. `400` without `q` or `tag`. See [Finding publications](#finding-publications) |
+| `GET /authors?feed=&q=` | The indexer's authors by name, leaving out the feed's `hides`. Takes `limit` and `offset` |
 | `/admin/...` | The routes of the admin page. See [The admin page](#the-admin-page) |
 
 The service states an object's `v`, `author` and `grant` itself, from the session
@@ -543,6 +545,41 @@ never applies a list that the indexer does not.
 A change to the list takes effect as any change to a block list does: the
 service reads its lists every minute, and the indexer reads a list again when
 the group's DID is in the changes it polls.
+
+## Finding publications
+
+The pages find publications and authors through the
+[indexer's views](../memeplex-indexer/README.md#finding-publications-and-authors):
+by words, by a publication's own tag, everything recently published, and
+authors by name. The service adds only the reader's feed: `/search`, `/tagged`,
+`/recent` and `/authors` take `feed=` like `/timeline`, are open to a visitor
+through a published feed, answer `404` for a DID that is neither one of the
+user's feeds nor a published feed, and pass on the indexer's status and body,
+including its `400` for a query it does not accept.
+
+The pages:
+
+- have a search box in the header. It opens `search?q=<words>`, which lists the
+  publications that match every word and, beside them, the authors whose
+  name does. Without words, `search` lists what was published most recently.
+  Each list is newest first by creation, as a timeline is, so an edit does not
+  move a publication up, and loads more on request;
+- show an author found by name with their avatar, their name as text and their
+  shortened DID, linked to their page, with a note that a name is only what an
+  author calls themselves. Following is done from the author's page, not from
+  the result;
+- list the publications whose own tags include a tag at `t/<tag>`, and link
+  each tag a publication's author gave it there;
+- read through the user's current feed, so that the feed's hidden authors are
+  left out and its labels collapse what they mark, as on the timeline. A
+  visitor reads through the site's feed where it names one, and otherwise the
+  indexer with the site's labellers.
+
+The service serves `search` and `t/<tag>` with a fixed title and description.
+Neither the words searched for nor the tag is written into the page's head.
+
+The indexer does not read the body of an article or a paper, list publications
+by tags that others applied to them, or rank anything.
 
 ## Labels
 
