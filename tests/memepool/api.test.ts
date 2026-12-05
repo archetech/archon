@@ -2121,8 +2121,74 @@ describe('moving what the service holds for a user', () => {
         const second = await alice.createAsset({ memeplexGrant: { v: 1, client: serviceDid } }, { registry: REGISTRY });
         await anchor();
 
+        // What a move refuses is not offered either, so asking again does not offer it again.
+        expect((await moves(agent)).body.destinations).toStrictEqual([
+            { to: 'own', objects: [], left: [{ did: late, reason: 'unpublished' }] },
+            { to: second, here: true, registry: REGISTRY, objects: [], left: [{ did: late, reason: 'unpublished' }] },
+        ]);
         expect((await move(agent, 'own', [late])).body).toStrictEqual({ results: [{ did: late, moved: false, reason: 'unpublished' }] });
         expect((await move(agent, second, [late])).body).toStrictEqual({ results: [{ did: late, moved: false, reason: 'unpublished' }] });
+    }, 120_000);
+
+    it('does not move an object whose latest version will never be attributed, and moves one whose latest version waits', async () => {
+        const { agent, grantDid } = await granted(alice);
+        const [late, waiting] = await postsBy(agent, 2);
+        await anchor();
+        expect((await agent.put(`/api/v1/objects/${waiting}`).send({ kind: 'post', text: 'Waiting.' })).status).toBe(200);
+        expect(await alice.revokeDID(grantDid)).toBe(true);
+        await anchor(operation => operation.did === grantDid);
+        // An edit anchored after its grant was revoked: the object stays published as it was.
+        await client.edit(late, { did: grantDid, user: aliceDid, registry: REGISTRY }, { kind: 'post', text: 'Too late.' });
+        await anchor(operation => operation.did === late);
+        const publication = await client.publication(late);
+
+        expect(publication).toMatchObject({ state: 'published', current: 0 });
+        expect(publication.versions[1].outcome).toBe('unattributed');
+        expect((await client.publication(waiting)).versions[1].outcome).toBe('pending');
+
+        expect((await moves(agent)).body.destinations).toStrictEqual([{ to: 'own', objects: [waiting], left: [{ did: late, reason: 'unattributed' }] }]);
+        expect((await move(agent, 'own', [late, waiting])).body).toStrictEqual({
+            results: [{ did: late, moved: false, reason: 'unattributed' }, { did: waiting, moved: true }],
+        });
+    }, 120_000);
+
+    it('makes an edit wait for a move of the same user\'s object, which then refuses it instead of the move undoing it', async () => {
+        const { agent } = await granted(alice);
+        const [post] = await postsBy(agent, 1);
+        await anchor();
+        const original = service.updateDID.bind(service);
+        let release!: () => void;
+        // Opened by the edit's write, where the edit does not wait for the move, and otherwise after a while.
+        const gate = new Promise<void>(resolve => { release = resolve; setTimeout(resolve, 2000); });
+        let calls = 0;
+        const update = jest.spyOn(service, 'updateDID').mockImplementation(async (did, doc) => {
+            calls += 1;
+            if (calls === 1) {
+                await gate;
+                return original(did, doc);
+            }
+
+            const written = await original(did, doc);
+
+            release();
+            return written;
+        });
+
+        const moving = move(agent, 'own', [post]).then(answer => answer);
+
+        while (calls === 0) {
+            await new Promise(resolve => setTimeout(resolve, 10));
+        }
+
+        const edit = await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' });
+
+        expect((await moving).body).toStrictEqual({ results: [{ did: post, moved: true }] });
+        update.mockRestore();
+        expect(edit.status).toBe(400);
+        const latest = await gatekeeper.resolveDID(post);
+
+        expect(latest.didDocument!.controller).toBe(aliceDid);
+        expect((latest.didDocumentData as { memeplex: { text: string } }).memeplex.text).toBe('Post 0.');
     }, 120_000);
 
     it('leaves a published feed out of a move to another client or the user\'s key', async () => {

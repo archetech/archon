@@ -3269,6 +3269,15 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const gone = root.state === 'withdrawn' || taken.dids.has(root.did ?? '');
     // Where the post is being moved to, where it is.
     const movingTo = moving.where.get(root.did ?? '');
+
+    // An editor open when the post stops being the reader's to change, by a
+    // move from here or another tab or a grant that ends, is closed: what it
+    // saved would be refused, or written under a holder that does not hold it.
+    useEffect(() => {
+        if (!mine) {
+            setEditing(false);
+        }
+    }, [mine]);
     // The post as the reader's pending edit leaves it, or as the indexer shows it where no edit is pending.
     const current: Publication = waits ? { ...root, memeplex: waits } : root;
     const asGone = (publication: Publication): Publication => (gone ? { ...publication, state: 'withdrawn' } : publication);
@@ -3341,7 +3350,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 )}
                 {/* An editor is of one version. When another is shown it starts again from that one,
                     so that what is saved was written against what the reader saw. */}
-                {editing && !gone && <Edit key={lastId ?? versionKey(root)} api={api} publication={current} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
+                {editing && mine && !gone && <Edit key={lastId ?? versionKey(root)} api={api} publication={current} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
             </div>
             {/* Below whichever version of the post is shown, at the head of the responses it filters. */}
             {(revisions.length > 1 || looking) && (
@@ -6117,6 +6126,7 @@ const NOT_MOVED: Record<MoveRefusal, string> = {
     there: 'it is already held there',
     'not-held': 'this site does not hold it for you',
     unpublished: 'it will never be published',
+    unattributed: 'its latest version will never count, so a move would not either',
     refused: 'the move was refused',
     failed: 'the node did not take the move; move again to try once more',
 };
@@ -7556,10 +7566,13 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         const pairs = asked.flatMap((did, at) => (at % 2 === 0 ? [[did, asked[at + 1]] as const] : []));
 
         Promise.all(pairs.map(([did]) => base.publication(did).catch(() => undefined))).then(found => {
-            const done = pairs.filter(([, to], at) => heldWhereMoved(found[at], to)).map(([did]) => did);
+            const done = pairs.flatMap(([, to], at) => (heldWhereMoved(found[at], to) ? [found[at]!] : []));
 
             if (current && done.length > 0) {
-                keepMoved(all => all.filter(each => !done.includes(each.did)));
+                // The open publication is shown as the indexer has it after the move, so that
+                // who may change it follows the holder it was moved to.
+                setOpened(shown => done.find(each => each.did !== undefined && each.did === shown?.did) ?? shown);
+                keepMoved(all => all.filter(each => !done.some(one => one.did === each.did)));
             }
         });
 
@@ -8004,7 +8017,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     target={{ did: each.target, version: each.version }}
                                     waiting
                                     onOpen={setOpen}
-                                    onWithdraw={() => unboost(each.did, each.target)}
+                                    // A boost being moved is not this site's to take back.
+                                    onWithdraw={moving.where.has(each.did) ? undefined : () => unboost(each.did, each.target)}
                                 />
                             ))}{listing === 'feeds' && author ? listed?.map(each => <FeedItem key={each.did} publication={each} />) : listed?.map(each => (
                                 <Post

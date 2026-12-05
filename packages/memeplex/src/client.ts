@@ -433,11 +433,12 @@ export class MemeplexClient {
     // lists them. They are found by the node's search of each DID's current
     // data, so an object whose creation is not anchored yet is found, and one
     // that is withdrawn is not. Whether the verifier attributes them is not
-    // consulted.
-    async heldFor(author: string): Promise<{ did: string; holder: Holder; kind: unknown }[]> {
+    // consulted; each comes with its versions, from which a caller that needs
+    // to can.
+    async heldFor(author: string): Promise<{ did: string; holder: Holder; kind: unknown; versions: ResolvedVersion[] }[]> {
         const me = await this.did();
         const dids = await this.gatekeeper.queryDocs({ 'memeplex.author': { $in: [author] } });
-        const held: { did: string; holder: Holder; kind: unknown }[] = [];
+        const held: { did: string; holder: Holder; kind: unknown; versions: ResolvedVersion[] }[] = [];
 
         for (let start = 0; start < dids.length; start += BATCH) {
             const batch = dids.slice(start, start + BATCH);
@@ -448,7 +449,7 @@ export class MemeplexClient {
                 const latest = versions.at(-1);
 
                 if (holder && holder.author === author && holder.controller === me && !latest?.didDocumentMetadata?.deactivated) {
-                    held.push({ did: batch[index], holder, kind: (memeplexOf(latest) as { kind?: unknown }).kind });
+                    held.push({ did: batch[index], holder, kind: (memeplexOf(latest) as { kind?: unknown }).kind, versions });
                 }
             });
         }

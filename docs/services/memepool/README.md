@@ -60,7 +60,7 @@ through a published feed.
 | `DELETE /objects/:did` | Withdraws one of the user's objects |
 | `GET /objects/:did/state` | Where an object of the user's that this service holds stands: `{ state, registry? }`, with `pending` while it waits to be anchored and `none` when it never will be |
 | `GET /moves` | What the service holds for the user and where it can move it: `{ held, destinations, unlisted? }`. `held` counts the objects it holds for the user. Each destination is `{ to, objects, left }` with `to` either `own` (the user's own key) or a grant's DID: another client's (`client`, its DID; `site`, the address its DID document states, which nothing has confirmed; `registry`), or this service's grant in force (`here: true`, `registry`), offered on a registry where the service holds objects under a grant of the user's that is not in force. `objects` are the DIDs that would move there and `left` those that would not, as `{ did, reason }`. `unlisted: true` says the indexer could not list the user's other grants. With `?did=`, of that one object |
-| `POST /moves` | Moves objects the service holds for the user. The body is `{ to, dids }`: `own` or the DID of a grant of the user's in force, and 1 to 20 object DIDs. Returns `{ results: [{ did, moved, reason? }] }`, one for each DID, in order. `reason` is `registry` (on another chain than the grant), `feed` (a published feed, which moves only to this service's grant), `there` (held under that grant already), `not-held`, `unpublished` (never to be published), `refused` or `failed`. `400` for a destination that is not a grant of the user's in force, and nothing is moved |
+| `POST /moves` | Moves objects the service holds for the user. The body is `{ to, dids }`: `own` or the DID of a grant of the user's in force, and 1 to 20 object DIDs. Returns `{ results: [{ did, moved, reason? }] }`, one for each DID, in order. `reason` is `registry` (on another chain than the grant), `feed` (a published feed, which moves only to this service's grant), `there` (held under that grant already), `not-held`, `unpublished` (never to be published), `unattributed` (its latest version will never be attributed, so a handover on top of it would not be either), `refused` or `failed`. `GET /moves` lists an object that would be refused for `unpublished` or `unattributed` in `left`, with that reason. `400` for a destination that is not a grant of the user's in force, and nothing is moved |
 | `GET /identities/:did` | What an identity says of itself: `{ did, name?, address? }`, with the address only when its domain confirms it |
 | `GET /addresses/:address` | The DID an address (`name@domain`) belongs to, as its domain says: `{ address, did }`, or 404 when the domain gives none, does not answer, or gives a DID on the site's block lists. Lets a user follow an author by address |
 | `POST /images` | Stores an image the user means to embed, sent as `application/octet-stream`, and makes an image asset of it; returns its `did`, `versionId`, `type`, `bytes`, `width` and `height` |
@@ -461,8 +461,10 @@ since a scope limits creations only.
 
 The pages move everything in requests of at most 20 objects, until nothing is
 left. A request that fails part way moves what it reached, and asking again moves
-what is left, since an object that moved is not held here any more. One user's moves
-are made one at a time, so two browsers do not hand the same object over twice.
+what is left, since an object that moved is not held here any more. One user's moves,
+edits, withdrawals and feed publishing are made one at a time, so two browsers do
+not hand the same object over twice, and an edit cannot be undone by a handover
+that read the object before it.
 
 A published feed stays at this service, except under another of the user's grants
 to it: it is named by a private feed in a vault the service owns, which is the

@@ -8,7 +8,8 @@ import { pageRoutes } from './pages.js';
 import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
-import { PERMITTED_REGISTRIES, actionFor, readGrant } from '@didcid/memeplex';
+import { PERMITTED_REGISTRIES, actionFor, attribute, namedGrants, readGrant } from '@didcid/memeplex';
+import type { ResolvedVersion } from '@didcid/memeplex';
 import { siteOf } from '@didcid/keymaster/grant';
 import { MemeplexClientError, allows, holderOf, liveGrants } from '@didcid/memeplex/client';
 import type { FoundGrant, MemeplexClient, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
@@ -331,11 +332,14 @@ type Signed = Request & { user: string };
 
 // An object the service holds for a user: its kind as its latest version
 // states it, the registry it was created on, and the grant it is held under.
+// `stuck` says why a handover of it could never be attributed, where one
+// could not.
 interface HeldObject {
     did: string;
     kind: unknown;
     registry: string;
     grant: string;
+    stuck?: 'unpublished' | 'unattributed';
 }
 
 // Where a user can move what the service holds for them: `own`, their own
@@ -353,10 +357,12 @@ interface Destination {
 // Why an object did not move: it is on another registry than the destination
 // grant (`registry`); it is a published feed (`feed`); it is held under that
 // grant already (`there`); the service does not hold it for the user
-// (`not-held`); it will never be published (`unpublished`); the handover was
-// refused as one the rules do not allow (`refused`); or the node could not be
-// read or did not take the update (`failed`).
-type MoveRefusal = 'registry' | 'feed' | 'there' | 'not-held' | 'unpublished' | 'refused' | 'failed';
+// (`not-held`); it will never be published (`unpublished`); its latest
+// version is not attributed and never will be, so neither would a handover
+// written on top of it (`unattributed`); the handover was refused as one the
+// rules do not allow (`refused`); or the node could not be read or did not
+// take the update (`failed`).
+type MoveRefusal = 'registry' | 'feed' | 'there' | 'not-held' | 'unpublished' | 'unattributed' | 'refused' | 'failed';
 
 type MoveResult = { did: string; moved: true } | { did: string; moved: false; reason: MoveRefusal };
 
@@ -904,15 +910,42 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     };
 
     // `of` names the object a request changes.
+    // One user's changes to objects the service holds, one at a time: edits,
+    // withdrawals, feed publishing and moves. Each reads the object and then
+    // writes a whole new version of it, and Keymaster writes that on top of
+    // whatever version is latest by then, so a change made in between would
+    // be undone, or a handover overtaken by an edit under the grant it ends.
+    const changing = new Map<string, Promise<unknown>>();
+    const inTurn = <T>(user: string, work: () => Promise<T>): Promise<T> => {
+        const done = (changing.get(user) ?? Promise.resolve()).then(work, work);
+        const settled = done.catch(() => undefined);
+
+        changing.set(user, settled);
+        void settled.then(() => {
+            if (changing.get(user) === settled) {
+                changing.delete(user);
+            }
+        });
+
+        return done;
+    };
+
+    // A creation changes no object that exists, so it waits for nothing.
     const publishing = (act: (req: Signed, grant: UsableGrant) => Promise<unknown>, of?: (req: Request) => string) =>
         async (req: Request, res: Response) => {
             try {
-                const grant = await grantFor((req as Signed).user, fields(req).kind, of?.(req));
+                const { user } = req as Signed;
+                const work = async () => {
+                    const grant = await grantFor(user, fields(req).kind, of?.(req));
 
-                if (grant instanceof FeedRefusal) {
-                    throw grant;
-                }
-                res.json(await act(req as Signed, grant));
+                    if (grant instanceof FeedRefusal) {
+                        throw grant;
+                    }
+
+                    return act(req as Signed, grant);
+                };
+
+                res.json(await (of ? inTurn(user, work) : work()));
             }
             catch (error) {
                 const refusal = refusalOf(error);
@@ -1080,6 +1113,12 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // The objects the service holds for a user: by them, controlled by the
     // service, and under a grant from them to the service, whatever has
     // become of that grant. With `only`, that one object if it is such.
+    //
+    // Each is read with the verifier, from its versions and those of the
+    // grants they name, so that what a move would refuse is known before it
+    // is asked for. The objects' versions come with the search, a hundred to
+    // a request, and each grant is read once, so the cost grows with the
+    // number of the user's grants and not of their objects.
     const heldFor = async (user: string, only?: string): Promise<HeldObject[]> => {
         const own = await client.did();
         const one = async (did: string) => {
@@ -1089,30 +1128,43 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             const kind = (latest?.didDocumentData as { memeplex?: { kind?: unknown } } | undefined)?.memeplex?.kind;
 
             return holder && holder.author === user && holder.controller === own && !latest?.didDocumentMetadata?.deactivated
-                ? [{ did, holder, kind }]
+                ? [{ did, holder, kind, versions }]
                 : [];
         };
         const found = only === undefined ? await client.heldFor(user) : await one(only);
-        const grants = new Map<string, Promise<boolean>>();
-        // Whether a grant is one from the user to this service: the only grant
-        // an object the service holds for them can be attributed under.
-        const fromUser = (grant: string) => {
+        const grants = new Map<string, Promise<ResolvedVersion[]>>();
+        const grantVersions = (grant: string) => {
             if (!grants.has(grant)) {
-                grants.set(grant, client.versions(grant).then(versions => {
-                    const read = readGrant(versions);
-
-                    return (read.status === 'valid' || read.status === 'pending') && read.user === user && read.client === own;
-                }, () => false));
+                grants.set(grant, client.versions(grant));
             }
 
             return grants.get(grant)!;
         };
+        // Whether a grant is one from the user to this service: the only grant
+        // an object the service holds for them can be attributed under.
+        const fromUser = async (grant: string) => {
+            const read = readGrant(await grantVersions(grant).catch(() => []));
+
+            return (read.status === 'valid' || read.status === 'pending') && read.user === user && read.client === own;
+        };
         const held: HeldObject[] = [];
 
-        for (const { did, holder, kind } of found) {
-            if (holder.grant !== undefined && holder.registry !== undefined && await fromUser(holder.grant)) {
-                held.push({ did, kind, registry: holder.registry, grant: holder.grant });
+        for (const { did, holder, kind, versions } of found) {
+            if (holder.grant === undefined || holder.registry === undefined || !await fromUser(holder.grant)) {
+                continue;
             }
+
+            // A history that waits to be anchored can still be attributed, and
+            // a handover with it. One that is never published, or whose latest
+            // version never will be attributed, cannot: attribution is a prefix.
+            const named = await Promise.all(namedGrants(versions).map(grantVersions));
+            const { state, versions: outcomes } = attribute(versions, named);
+            const last = outcomes.at(-1)?.outcome;
+            const stuck = state === 'none' || state === 'unsupported' || state === 'withdrawn' ? 'unpublished'
+                : last === 'unattributed' || last === 'unsupported' ? 'unattributed'
+                    : undefined;
+
+            held.push({ did, kind, registry: holder.registry, grant: holder.grant, ...(stuck ? { stuck } : {}) });
         }
 
         return held;
@@ -1123,6 +1175,9 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // which is the only way it is edited or withdrawn, so it moves only to
     // another grant of the user's to this service, where both keep working.
     const blockedMove = (object: HeldObject, to: Destination): MoveRefusal | undefined => {
+        if (object.stuck) {
+            return object.stuck;
+        }
         if (to.registry !== undefined && object.registry !== to.registry) {
             return 'registry';
         }
@@ -1232,23 +1287,6 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
     });
 
-    // One user's moves at a time, so that two browsers do not hand the same
-    // object over twice: the second finds it held elsewhere.
-    const moving = new Map<string, Promise<unknown>>();
-    const inTurn = <T>(user: string, work: () => Promise<T>): Promise<T> => {
-        const done = (moving.get(user) ?? Promise.resolve()).then(work, work);
-        const settled = done.catch(() => undefined);
-
-        moving.set(user, settled);
-        void settled.then(() => {
-            if (moving.get(user) === settled) {
-                moving.delete(user);
-            }
-        });
-
-        return done;
-    };
-
     // Moves objects the service holds for the signed-in user to `to`: `own`
     // for their own key, or a grant of theirs in force, to another client or
     // to this service. `dids` names at most MOVE_LIMIT objects. Each is
@@ -1293,15 +1331,6 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
                     if (reason) {
                         moved.push({ did, moved: false, reason });
-                        continue;
-                    }
-
-                    const { state } = await client.publication(did);
-
-                    // What is never to be published moves nowhere: the
-                    // handover would not be attributed either.
-                    if (state === 'none' || state === 'unsupported') {
-                        moved.push({ did, moved: false, reason: 'unpublished' });
                         continue;
                     }
 
@@ -1727,7 +1756,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // object: under the user's grant, with its document stored on the node,
     // which pins it, as an article's body is.
     const publisher: FeedPublisher = {
-        async publish(user, title, document, existing) {
+        publish: (user, title, document, existing) => inTurn(user, async () => {
             try {
                 const edited = existing !== undefined && await standing(existing) ? existing : undefined;
                 const grant = await grantFor(user, 'feed', edited);
@@ -1758,8 +1787,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             catch (error) {
                 throw refusalOf(error) ?? error;
             }
-        },
-        async withdraw(user, did) {
+        }),
+        withdraw: (user, did) => inTurn(user, async () => {
             try {
                 if (!await standing(did)) {
                     return;
@@ -1775,7 +1804,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             catch (error) {
                 throw refusalOf(error) ?? error;
             }
-        },
+        }),
     };
 
     if (options.feeds) {

@@ -12119,5 +12119,93 @@ describe('moving publications', () => {
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
         await waitFor(() => expect(movedKept()).toStrictEqual([]));
         expect(screen.queryByText('Moving to another site you have granted.')).toBeNull();
+        // The open post is the other site's: nothing here offers to change it.
+        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+        expect(await offered(user)).not.toContain('Withdraw');
+    });
+
+    it('offers to change a post again once the indexer shows it moved from a grant that ended to the user\'s grant in force', async () => {
+        const ended = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:ended');
+        const { api, state } = services({ me: granted, timeline: [ended] });
+
+        state.known[ended.did!] = ended;
+        localStorage.setItem(`memepool.moved.${ALICE}`, JSON.stringify([{ did: ended.did, to: 'did:cid:grant', where: 'your grant to this site in force' }]));
+        window.history.replaceState(null, '', `/p/${ended.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Moving to your grant to this site in force.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+
+        state.known[ended.did!] = under(ended, 'did:cid:grant');
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(movedKept()).toStrictEqual([]));
+        expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
+        expect(await offered(user)).toContain('Withdraw');
+    });
+
+    it('closes an editor that is open when the post is moved from its menu', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+
+        state.known[mine.did!] = mine;
+        state.moves = { held: 1, destinations: [{ to: 'own', objects: [mine.did!], left: [] }] };
+        window.history.replaceState(null, '', `/p/${mine.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        expect(screen.getByLabelText('Edit')).toBeTruthy();
+        await choose(user, 'Move…');
+        const move = await screen.findByRole('region', { name: 'Move this publication' });
+
+        await user.click(await within(move).findByRole('radio', { name: /Your own key/ }));
+        await user.click(within(move).getByRole('button', { name: 'Move…' }));
+        await user.click(within(move).getByRole('button', { name: 'Move' }));
+
+        expect(await screen.findByText('Moving to your own key.')).toBeTruthy();
+        expect(screen.queryByLabelText('Edit')).toBeNull();
+        expect(api.edit).not.toHaveBeenCalled();
+    });
+
+    it('closes an editor that is open when another tab moves the post', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        const key = `memepool.moved.${ALICE}`;
+        const entries = JSON.stringify([{ did: mine.did, to: 'own', where: 'your own key' }]);
+
+        state.known[mine.did!] = mine;
+        window.history.replaceState(null, '', `/p/${mine.did}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        expect(screen.getByLabelText('Edit')).toBeTruthy();
+        localStorage.setItem(key, entries);
+        fireEvent(window, new StorageEvent('storage', { key, newValue: entries }));
+
+        expect(await screen.findByText('Moving to your own key.')).toBeTruthy();
+        expect(screen.queryByLabelText('Edit')).toBeNull();
+    });
+
+    it('offers no undoing of a pending boost in the timeline while it is being moved', async () => {
+        const target = post('did:cid:bagaaieratarget', BOB, 'Boosted.');
+        const boost = { target: target.did, did: 'did:cid:bagaaieraboost', boost: true };
+        const shown = async () => {
+            const { api, state } = services({ me: granted });
+
+            state.known[target.did!] = target;
+            render(<App api={api} />);
+            await waitFor(() => expect(document.querySelector('article.boost')).not.toBeNull());
+        };
+
+        localStorage.setItem(`memepool.responding.${ALICE}`, JSON.stringify([boost]));
+        await shown();
+        expect(await screen.findByRole('button', { name: 'Undo boost' })).toBeTruthy();
+        cleanup();
+
+        localStorage.setItem(`memepool.moved.${ALICE}`, JSON.stringify([{ did: boost.did, to: 'own', where: 'your own key' }]));
+        await shown();
+        expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull();
     });
 });

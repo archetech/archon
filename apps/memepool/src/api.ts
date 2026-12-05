@@ -235,7 +235,7 @@ export class StillPublished extends Error {
 // it for the user (`not-held`); it will never be published (`unpublished`);
 // the move is one the rules do not allow (`refused`); or the node could not be
 // read or did not take it (`failed`).
-export type MoveRefusal = 'registry' | 'feed' | 'there' | 'not-held' | 'unpublished' | 'refused' | 'failed';
+export type MoveRefusal = 'registry' | 'feed' | 'there' | 'not-held' | 'unpublished' | 'unattributed' | 'refused' | 'failed';
 
 // Somewhere the service can move what it holds for the user: `own`, the
 // user's own key, or a grant of theirs in force, to another client (`client`,
