@@ -213,7 +213,7 @@ The AT Protocol [10] gives each account a DID and a signed repository of records
 
 Farcaster [11] comes closest in how it treats applications. An account registers on a blockchain the keys of the applications it permits, and each message is signed with one of those keys. The chain orders the changes of keys and not the messages, and removing an application's key removes the messages that key signed.
 
-In ActivityPub [12], an identity is an account at a server, and a post lives at that server's address. An author who changes servers keeps their followers and leaves their posts behind.
+In ActivityPub [12], an identity is an account at a server, and a post lives at that server's address. An author who changes servers gets a new identity. Some implementations carry followers across, and the posts stay behind.
 
 Scholarly publishing already has persistent identifiers and versions. A DOI [13] names a work through a registry, and resolves to wherever the registrant currently keeps it. A preprint server keeps each version of a paper. In both, the registry or the server is what says who published a work and when.
 
