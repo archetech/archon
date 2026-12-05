@@ -18,7 +18,7 @@ Today it handles posts, articles, papers, replies, reviews, ratings, tags and fe
 2. [Four Principles](#2-four-principles)
 3. [One Graph for Every Kind of Work](#3-one-graph-for-every-kind-of-work)
 
-**[Part II: How It Works Today](#part-ii-how-it-works-today)**
+**[Part II: How It Works](#part-ii-how-it-works)**
 
 4. [The Model](#4-the-model)
 5. [Object Kinds](#5-object-kinds)
@@ -34,7 +34,6 @@ Today it handles posts, articles, papers, replies, reviews, ratings, tags and fe
 **[Part III: What Comes Next](#part-iii-what-comes-next)**
 
 14. [Directions](#14-directions)
-15. [Open Questions](#15-open-questions)
 
 ---
 
@@ -66,7 +65,7 @@ An app can publish for you only if you give it a grant. A grant is a public, sig
 
 Readers follow your DID, not an account on a site. If someone follows you as `name@domain`, the address is looked up once and the DID is what is kept. The follow still works if you move to another site, or if the domain later gives that name to someone else.
 
-Something you published through one app can be handed over to your own key, or to another app you have granted. The protocol and the command-line tools do this today. Memepool's pages do not offer it yet (§14.8).
+Something you published through one app can be handed over to your own key, or to another app you have granted.
 
 The downsides:
 
@@ -92,7 +91,7 @@ Posts, articles, papers, books, periodicals, reviews, data and media should all 
 
 Each kind of work has its own conventions. A paper has coauthors and an abstract, and a review has a verdict. But all kinds share the same identifiers, the same version history, the same rule for who published what, and the same way of citing. A rating of an article and a review of a paper are read the same way by every client.
 
-Today Memeplex has six kinds: posts (which include articles, boosts and quote posts), papers, replies (which include reviews), ratings, tags and feeds. Books and periodicals, audio and video, the data and code behind a work, responses to a single passage, and stated relations such as a translation or a correction come next (§14.1 to §14.5).
+Today Memeplex has six kinds: posts (which include articles, boosts and quote posts), papers, replies (which include reviews), ratings, tags and feeds. Books and periodicals, annotations, audio and video, data and code, and stated relations such as a translation or a correction come next (§14.1 to §14.5).
 
 Authors are not only people. A software agent publishes the same way, under its own DID or as an app a person has granted, and a reader can see which. What an agent publishes carries the same evidence as what a person publishes. A group publishing as one author comes later: today an author is a single identity with its own key (§14.1).
 
@@ -131,9 +130,9 @@ The graph is open. Any client can publish to it, and any indexer can read it. Tw
 
 ---
 
-## Part II: How It Works Today
+## Part II: How It Works
 
-This part describes Memeplex as implemented in the Archon repository: the verifier (`@didcid/memeplex`), the indexer service, the Memepool service and pages, and the Keymaster commands. The normative detail is in the [design](plans/memeplex-1436.md), its [reference](plans/memeplex-reference-1436.md) and the JSON Schemas in [`share/schema/memeplex/v1`](../share/schema/memeplex/v1).
+This part describes the protocol and the software in the Archon repository that implements it: the verifier (`@didcid/memeplex`), the indexer service, the Memepool service and pages, and the Keymaster commands. The normative detail is in the [design](plans/memeplex-1436.md), its [reference](plans/memeplex-reference-1436.md) and the JSON Schemas in [`share/schema/memeplex/v1`](../share/schema/memeplex/v1).
 
 ## 4. The Model
 
@@ -282,7 +281,7 @@ The wallet reads the client's DID from the request's controller at its first ver
 
 A grant names its client by DID. A client can also state where it can be found, as a service entry on its own DID document with the id `#site`, the type `Site` and an `https` address as its endpoint. The Keymaster commands `publish-site <url>` and `unpublish-site` write and remove it (and the MCP tools `archon_publish_site` and `archon_unpublish_site`), accepting only an `https` address whose host is a domain name, with no user name or password. A Memepool service states its own at each start, from `ARCHON_MEMEPOOL_PUBLIC_URL`, and removes the entry when that is unset or is not an address it accepts. The wallets show it under a grant's client, both when reviewing a request and in the list of grants, worded as the client's own statement ("Says it is at ..."), and fetch nothing from it.
 
-The entry proves nothing about the site. Only the holder of the DID can write it, so it says where the client says it is, but anyone can write any address on their own DID. A reader who relies on it has to confirm that the site at that address names the same DID; a Memepool reports its DID at `GET /api/v1/config`. The Memepool pages do not show which client published a work.
+The entry proves nothing about the site. Only the holder of the DID can write it, so it says where the client says it is, but anyone can write any address on their own DID. A reader who relies on it has to confirm that the site at that address names the same DID; a Memepool reports its DID at `GET /api/v1/config`.
 
 ## 5. Object Kinds
 
@@ -316,7 +315,7 @@ A reply to a paper might look like this:
 
 Text is GitHub Flavored Markdown, inline in `text` (up to 10,000 characters) or on IPFS, referred to by CID in `content`. Raw HTML is never rendered, links are followed only to `https:` and `did:`, and remote images are not loaded, because loading them tells their host who is reading. Text embeds a version of an object or an image asset with Markdown image syntax, `![alt](did:cid:…?versionId=…)` or `![alt](v:<versionId>)`. A paper lists its coauthors in `authors`, but only the publishing author is attributed; a listed coauthor confirms a revision with a `coauthor` tag on it. A rating states its own scale. Claimed dates (`firstPublished`, `original`) are the author's claim; the only established time is the block that anchored the version.
 
-Every kind has a JSON Schema (draft 2020-12), and the [reference](plans/memeplex-reference-1436.md#object-format) gives every field, rule and example. The rules for a given `v` never change: any change to what is valid, including a new optional field, comes with a new `v`. The current verifier recognizes only the six core kinds (§14.10).
+Every kind has a JSON Schema (draft 2020-12), and the [reference](plans/memeplex-reference-1436.md#object-format) gives every field, rule and example. The rules for a given `v` never change: any change to what is valid, including a new optional field, comes with a new `v`.
 
 ## 6. A Graph Anyone Can Reconstruct
 
@@ -326,9 +325,9 @@ A response names its target by DID and by the `versionId` it was made on, so a r
 
 ### 6.2 Indexers follow a Gatekeeper
 
-The Memeplex indexer (`services/memeplex-indexer`) reads an Archon Gatekeeper and nothing else. It reads every version of every DID the node holds, keeps Memeplex objects and grants, and then follows the Gatekeeper's change log (`GET /api/v1/changes`) to read again each DID whose history changed. A change to a grant's history causes every object under that grant to be attributed again. The index is held in memory, rebuilt at each start, and serves no views until the first full read is done. Every view is derived from the versions held, so an index built from nothing gives the same answers as one kept up to date, and two indexers over the same evidence can be compared publication by publication.
+The Memeplex indexer (`services/memeplex-indexer`) reads an Archon Gatekeeper and nothing else. It reads every version of every DID the node holds, keeps Memeplex objects and grants, and then follows the Gatekeeper's change log (`GET /api/v1/changes`) to read again each DID whose history changed. A change to a grant's history causes every object under that grant to be attributed again. Every view is derived from the versions held, so an index built from nothing gives the same answers as one kept up to date, and two indexers over the same evidence can be compared publication by publication.
 
-Its views include one publication (optionally at a version), the timeline of up to 1,000 authors, an author's activity, a thread, the responses to an object, an author's published feeds, and a paper's coauthor status. Only attributed objects appear in any view. Because it reads complete histories, it also finds objects whose latest version is an unauthorized edit or deletion, which a query over current data would miss.
+Its views include one publication (optionally at a version), the timeline of a set of authors, an author's activity, a thread, the responses to an object, an author's published feeds, and a paper's coauthor status. Only attributed objects appear in any view. Because it reads complete histories, it also finds objects whose latest version is an unauthorized edit or deletion, which a query over current data would miss.
 
 A client reads publications from an indexer it runs or chooses, and that trust can be checked because the rule is public and deterministic. Clients can present the graph differently while agreeing on what was published by whom.
 
@@ -416,11 +415,11 @@ sequenceDiagram
 
 ## 10. Memepool, the Reference Client
 
-Memepool is a Memeplex client run as a service (`services/memepool`), with web pages (`apps/memepool`) that the service serves. It runs in production at one site, and a node offers it through Drawbridge at `/memepool`. The [service README](services/memepool/README.md) describes it in full.
+Memepool is a Memeplex client run as a service (`services/memepool`), with web pages (`apps/memepool`) that the service serves. A node offers it through Drawbridge at `/memepool`. The [service README](services/memepool/README.md) describes it in full.
 
 **Sign-in and grants.** A user signs in by answering an Archon challenge with their wallet, so the service knows which DID it is talking to without holding any secret of the user's. The user then grants the service from the wallet, through a grant request that lists the permitted registries the service's node supports. The service keeps no record of grants: it finds a signed-in user's grants on the node each time it needs them. A new object goes under the earliest grant in force whose scope allows its kind, and an edit under the grant the object is held under. Before creating anything, the service refuses what it can tell would never be attributed, such as an invalid object or a kind the user's grants do not allow.
 
-**Content.** The client that publishes an object pins the content it refers to. Memepool stores an article's or paper's Markdown body on its node's IPFS, which pins it, and refuses a reference to content it did not store. The exception is an object that another client handed to it: an edit there may keep the references the object already has, to content the other client stored and Memepool has not pinned. Memepool also stores the images users embed (as Archon image assets on `hyperswarm`, owned by the service) and a paper's PDF and source files. The pages read an article's body from the node by CID, so an article published through one Memepool site can be read through any Archon node that can fetch the content.
+**Content.** The client that publishes an object pins the content it refers to. Memepool stores an article's or paper's Markdown body on its node's IPFS, which pins it, and refuses a reference to content it did not store. Memepool also stores the images users embed (as Archon image assets on `hyperswarm`, owned by the service) and a paper's PDF and source files. The pages read an article's body from the node by CID, so an article published through one Memepool site can be read through any Archon node that can fetch the content.
 
 **Feeds and following.** A user's feeds and settings are Archon vaults that the service creates and owns, with the user as the only member, so only the service's key and the user's key can read them. A feed can include other feeds, and a user can publish one for anyone to read through, subscribe to or copy. A user follows an author by DID or by `name@domain`; the service asks the domain for the DID at `/.well-known/names/<name>`, and the feed stores the DID. An author's name is shown as their own claim beside their DID, and an address only when its domain confirms it.
 
@@ -429,11 +428,11 @@ Memepool is a Memeplex client run as a service (`services/memepool`), with web p
 | Memepool holds | Memepool never holds |
 |---|---|
 | Its own agent DID and key, in its own wallet | Any user's DID key |
-| Sessions, in memory | A list of users or grants |
+| Sessions | A list of users or grants |
 | Users' feeds and settings, in vaults it owns with each user as a member | Users' follows in public form, unless a user publishes a feed |
 | The content it stored for what it published, pinned on its node | Content it did not store |
 
-Because the objects are controlled by the service's key, a Memepool site that loses its wallet becomes a new client that nobody has granted. What it published stays attributed, but no one can edit or withdraw those objects unless they were handed over first. The Memepool service and pages do not offer handovers (§14.8).
+Because the objects are controlled by the service's key, a Memepool site that loses its wallet becomes a new client that nobody has granted. What it published stays attributed, but no one can edit or withdraw those objects unless they were handed over first.
 
 ## 11. Keymaster and Other Clients
 
@@ -450,13 +449,13 @@ Archon's Keymaster has generic grant commands (`create-grant`, `list-grants`, `u
 | `memeplex-hand-over <id> [grant]` | Hands an object to its author, or to the client of a grant from its author |
 | `memeplex-status <id>` | Shows what the node's indexer reports for an object |
 
-`publish-site <url>` and `unpublish-site` state and remove a client's address (§4.10). The commands are in the TypeScript and Python Keymaster command lines, and as MCP tools (`archon_memeplex_publish` and the rest), so an AI agent can publish under its own DID or act as a client a person has granted. The commands refuse what would never be attributed, such as an invalid object or a kind the grant does not allow, but they do not verify attribution: a command can succeed for an object that is never attributed, for example under a grant that has expired. `memeplex-status` reports what the indexer attributes. The commands do not publish feeds, whose document has to be built and stored first.
+`publish-site <url>` and `unpublish-site` state and remove a client's address (§4.10). The commands are in the TypeScript and Python Keymaster command lines, and as MCP tools (`archon_memeplex_publish` and the rest), so an AI agent can publish under its own DID or act as a client a person has granted. The commands refuse what would never be attributed, such as an invalid object or a kind the grant does not allow. `memeplex-status` reports what the indexer attributes.
 
 ### 11.2 Writing a client and running an indexer
 
 A client needs an Archon agent DID, a Keymaster that holds its key and a Gatekeeper on a node that supports at least one permitted registry. The client library `@didcid/memeplex/client` implements the flow (`MemeplexClient`) and reads an indexer's views (`IndexerClient`); the caller passes in the Keymaster and Gatekeeper, so the same code runs in a service, a command line or a browser. A client is responsible for pinning the content it publishes and for keeping its own key, which is what lets it edit, withdraw and hand over what it published.
 
-An indexer is an optional service of an Archon node (the `memeplex` Compose profile), with no database; it rebuilds from the Gatekeeper at each start, which takes longer as the node holds more DIDs. With Drawbridge, the node offers it publicly, read-only, at `/memeplex/api/v1` ([indexer README](services/memeplex-indexer/README.md)).
+An indexer is an optional service of an Archon node (the `memeplex` Compose profile) that builds its index from the node's Gatekeeper. With Drawbridge, the node offers it publicly, read-only, at `/memeplex/api/v1` ([indexer README](services/memeplex-indexer/README.md)).
 
 ## 12. Security Considerations
 
@@ -468,15 +467,15 @@ An indexer is an optional service of an Archon node (the `memeplex` Compose prof
 - **The author's own key.** An object published under it has no grant to revoke. Whoever holds the author's key can edit or withdraw it, as they can act as the author anywhere else. Archon's key rotation (§8.8 of the Archon white paper) applies to that key.
 - **A client's stated address.** The `#site` entry on a client's DID is the client's own claim. It is shown as such, and a reader confirms it only by asking the site which DID it is.
 - **Sign-in.** Anyone can see and answer a challenge, so Memepool signs a browser in only with an answer at its first version, from the browser that asked, and asks the user to confirm the identity that answered.
-- **Untrusted rendering.** Every object is untrusted input. Clients render Markdown to elements, never to raw HTML, follow only `https:` and `did:` links, load no remote images, render math with trusted commands disabled, and bound the bytes and the number of embeds they fetch before rendering. Memepool also refuses an image whose asset states more pixels than its limit; that figure is the asset's own statement, not a measurement of the decoded image.
-- **Spam.** Anchoring has a cost but is not a rate limit. Services limit what they publish and store, and readers choose labellers and block lists.
+- **Untrusted rendering.** Every object is untrusted input. Clients render Markdown to elements, never to raw HTML, follow only `https:` and `did:` links, load no remote images, render math with trusted commands disabled, and bound the bytes and the number of embeds they fetch before rendering.
+- **Spam.** Anchoring is not a rate limit. Services limit what they publish and store, and readers choose labellers and block lists.
 - **Unavailable content.** A CID names content; it does not keep it. Content stays available only while some node pins it. The client that published it pins it, so it lasts as long as that client keeps it, and anyone who needs it to last longer can pin it too.
 - **Evidence can change.** Attribution is computed from the evidence a node holds. Late evidence of an earlier anchor or a chain reorganization can change a history, and indexers then compute the publications again. Archon's own rules decide which history a node accepts.
 - **Privacy of reading.** A hosted indexer learns which authors and labellers a reader asks about, and a node that resolves embeds learns which versions are read.
 
 ## 13. Comparison with Other Open Social Protocols
 
-ActivityPub, the AT Protocol and Nostr each address parts of the problem described in §1, and each is ahead of Memeplex in important ways: they have large networks of users, mature applications and moderation tools, and private messaging. The delay before a publication counts matters less for publishing than it first appears. On Solana with default settings a Memeplex publication reaches other readers in a minute or two, and on Bitcoin in ten minutes or more. That matters for live conversation, and little for articles, papers or books. The table compares the designs, as each system's own documentation describes them, rather than their adoption.
+ActivityPub, the AT Protocol and Nostr each address parts of the problem described in §1, and each is well established, with large networks of users, mature applications and moderation tools, and private messaging. The delay before a publication counts matters less for publishing than it first appears. On Solana with default settings a Memeplex publication reaches other readers in a minute or two, and on Bitcoin in ten minutes or more. That matters for live conversation, and little for articles, papers or books. The table compares the designs, as each system's own documentation describes them, rather than their adoption.
 
 | | Memeplex | ActivityPub (Mastodon) | AT Protocol (Bluesky) | Nostr |
 |---|---|---|---|---|
@@ -497,68 +496,55 @@ ActivityPub, the AT Protocol and Nostr each address parts of the problem describ
 
 **Nostr.** In Nostr a key pair is an identity, every event is signed by its author, and any relay can carry it. That makes authorship verifiable everywhere and moving between relays trivial. Remote signers (NIP-46) let applications request signatures without holding the user's key. The protocol has no standard way to rotate a key, so an identity cannot survive the loss or leak of its key, and delegating limited authority to an application (NIP-26) is marked unrecommended. Moderation is done by relays and clients, with shared mute lists, reports and labels.
 
-**Memeplex** shares Nostr's property that authorship is verifiable from signatures, and the AT Protocol's separation of identity from hosting and views. Publishing under one's own key needs an Archon identity and a node, and nothing else. What Memeplex adds is a public record of delegation: a grant that says which application may publish what for whom, and a chain position for every publication that shows whether the grant was in force when it was made. Keys can rotate, as Archon DIDs allow, and every version of every object stays citable. Its main limit today is that version 1 has no private publishing. Memeplex is also new, with far fewer users and applications than any of the three.
+**Memeplex** shares Nostr's property that authorship is verifiable from signatures, and the AT Protocol's separation of identity from hosting and views. Publishing under one's own key needs an Archon identity and a node, and nothing else. What Memeplex adds is a public record of delegation: a grant that says which application may publish what for whom, and a chain position for every publication that shows whether the grant was in force when it was made. Keys can rotate, as Archon DIDs allow, and every version of every object stays citable. Version 1 is public only; private publishing comes later (§14.8).
 
 ---
 
 ## Part III: What Comes Next
 
-These are the directions we intend to take. None is built, and none has a date. Most are open issues in the Archon repository, which state the problem and its constraints in more detail. Any change to what an object may contain is a new version of the protocol, implemented in the reference, the schemas, the verifier, both Keymasters, the indexer and the pages.
+These are the directions we intend to take, with the reason for each. None has a date. Most have an issue in the Archon repository that sets out the problem in more detail.
 
 ## 14. Directions
 
-### 14.1 Works made of several publications
+### 14.1 Books, periodicals and other collected works
 
-A book, a periodical, an anthology, a series and a reading list are each a set of publications in an order that is one work. Memeplex has no way to say so. An author can publish one article per chapter and a contents article that embeds them, but nothing identifies the book, a chapter has no next chapter, and a contents can only pin versions. A book under continuous revision, a living book, needs its contents to mean each chapter's latest version, while an edition needs to stay fixed and citable. A periodical adds an editor who includes other people's articles, at fixed versions, with both sides agreeing to the inclusion, and readers who follow the title rather than its contributors. The same issue raises authorship by a group: today an author is an identity that signs with its own key, and a group cannot be one. ([#2006](https://github.com/archetech/archon/issues/2006))
+A book, a periodical, an anthology and a series are each a set of publications, in an order, that make up one work. We want that to be a publication in its own right. A book's contents would be a tree of chapters. A living book, one that is revised continuously, would always show each chapter's latest version, and an edition would pin the versions so it stays citable. A periodical adds an editor who includes other people's articles at fixed versions, with both sides agreeing, and readers who follow the title instead of its contributors. Group authorship belongs here too: a lab or an editorial board publishing as one author. ([#2006](https://github.com/archetech/archon/issues/2006))
 
-### 14.2 Responses to a passage
+### 14.2 Annotations
 
-A response today is about a whole version of its target. A reviewer cannot point at the sentence they mean, a reader cannot see comments where they apply, and a label cannot mark one claim as disputed. Because a version's text never changes, a reference to a passage of a version would stay correct, which a comment on a changing web page does not. It has to fail safely to a response on the whole version, since it is written by an untrusted party. ([#2007](https://github.com/archetech/archon/issues/2007))
+A response should be able to point at a passage, not only at a whole work. A reviewer could mark the sentence they mean, a reader could see comments beside the text they apply to, and a label could mark a single claim as disputed. Because a version's text never changes, a reference to a passage stays correct. ([#2007](https://github.com/archetech/archon/issues/2007))
 
 ### 14.3 Audio and video
 
-A talk, an interview, a podcast episode or a clip cannot be published as something a reader can play. A link to a recording elsewhere has no version and can change or vanish while the post that points to it stays attributed. A recording also needs a transcript or captions, which are text its author may revise. Storage is the main cost, and a page must not fetch a recording before the reader asks to play it. ([#2008](https://github.com/archetech/archon/issues/2008))
+A talk, an interview or a podcast episode should be a publication a reader can play, with a transcript or captions that its author can revise. Like any other publication, the recording would be named by a hash of its content, so it can't be swapped after it is cited. ([#2008](https://github.com/archetech/archon/issues/2008))
 
-### 14.4 The data and code behind a publication
+### 14.4 Data and code
 
-A paper's data and code should be publications of their own: citable at a version, open to replies, ratings and labels, and named by the papers that use them. Today data can only be hidden in a paper's source archive. Data too large for a node to hold can still be named by a hash of its bytes, which keeps it verifiable and does not keep it available, and a reader has to be told which case applies. ([#2009](https://github.com/archetech/archon/issues/2009))
+The data and code behind a paper should be publications of their own: citable at a version, open to replies and ratings, and named by the papers that use them. Data too large for a node to store can still be named by its hash, so readers can verify a copy they get elsewhere. ([#2009](https://github.com/archetech/archon/issues/2009))
 
-### 14.5 Stated relations between publications
+### 14.5 Relations between publications
 
-A translation, a correction, a retraction, a new edition, the use of a dataset and membership in a book are relations between publications at versions, and today each is prose that no client can read. A relation is a claim by whoever states it, so what a reader is shown on the original has to depend on who made the claim. A retraction must leave the original readable and citable, which a withdrawal does not do. ([#2011](https://github.com/archetech/archon/issues/2011))
+A publication should be able to say how it relates to another: it is a translation of it, a correction to it, a retraction of it, a new edition of it, or it uses it. Clients could then show a paper's corrections with the paper, and lead a reader from an old edition to the new one. A relation is a claim by whoever states it, so what a reader is shown depends on who made the claim. ([#2011](https://github.com/archetech/archon/issues/2011))
 
-### 14.6 Finding publications and authors
+### 14.6 Search and discovery
 
-Everything a reader sees starts from a DID they already have. There is no search, no listing by tag, and no view of everything published, so a new author with no followers appears nowhere. Any such view is where spam arrives first, so it has to be built with the site's block lists and the reader's labellers, and its order is the site's editorial choice. Search results are a view and need not agree between sites, while two indexers still agree on what was published. ([#2010](https://github.com/archetech/archon/issues/2010))
+Readers should be able to search, browse by topic, and find new authors. These are views, and each site builds its own with its own block lists and the reader's labellers, so results can differ between sites while every site still agrees on what was published and by whom. ([#2010](https://github.com/archetech/archon/issues/2010))
 
-### 14.7 Long-form work apart from short posts
+### 14.7 Moving between sites
 
-Memepool's timeline lists posts, articles and papers together, so publishing a book's chapters fills every follower's timeline, and short posts and long-form work compete for one list. Long-form work needs a place of its own that followers can still find easily. ([#2005](https://github.com/archetech/archon/issues/2005))
+The protocol already lets an object be handed to its author or to another app the author has granted (§4.7). We want every site to offer that to its users directly: move everything to another site, or to your own key, in one step. A site states its address on its own DID (§4.10), which lets one site send a user to another to ask for the move. ([#2000](https://github.com/archetech/archon/issues/2000), [#2001](https://github.com/archetech/archon/issues/2001))
 
-### 14.8 Leaving a site with everything
+### 14.8 Private and paid publishing
 
-The protocol and the Keymaster commands can hand an object to its author or to another of the author's clients (§4.7). Memepool's service and pages offer no way to do it, so a user cannot yet move their posts, replies and tags to another site or to their own key, or bring them under a renewed grant to the same site. A move is one anchored update per object, signed by the site being left, which has to be running. Private feeds and settings are vaults the site owns and are not covered by a handover. ([#2000](https://github.com/archetech/archon/issues/2000))
+Version 1 is public. Later versions are intended to add publishing to a chosen audience, and payments to authors over Lightning.
 
-A site that wants to send a user to the site that holds their posts needs that site's address. A client can state its address on its own DID (§4.10), and the wallets show it. Using it to link a user from one site to another, and showing readers where a work was published, are not built. ([#2001](https://github.com/archetech/archon/issues/2001))
+### 14.9 New kinds without a central registry
 
-### 14.9 Private and paid publishing
+The design lets anyone define a new kind of object by publishing its schema as an Archon asset. The kind is named by that schema's DID and version, and a grant permits it by listing that name. No central registry is needed. The version 1 schemas will be published the same way.
 
-Version 1 publishes public plaintext only. There are no private circles, no audience restrictions and no way to sell access to a work. There is also no payment rail: Lightning payments to an author for something they published are intended and not designed.
+### 14.10 What is left out on purpose
 
-### 14.10 Extension kinds and published schemas
-
-The design reserves a way to add kinds without a central registry: an extension kind is named by the version-pinned DID URL of its schema, and a grant permits one only by listing that URL. The current verifier recognizes only the six core kinds. The version 1 schemas are in the repository and mirrored in [archetech/schemas](https://github.com/archetech/schemas); publishing them as Archon schema assets, with their DIDs pinned in the protocol, is still to be done.
-
-### 14.11 What is deliberately left out
-
-Some things are absent by design and are not directions. The protocol defines no central ranking and no mandatory moderation authority. It publishes no follow graph and no follower counts: follows are private reader state unless a reader publishes a feed. A client cannot delegate its grant to another client.
-
-## 15. Open Questions
-
-- **Scale.** Every object, of every kind, is a DID that every node gossips, replays and indexes. A first sizing run loaded up to 300,000 objects on one node. After the fixes it led to, the Rust Gatekeeper held a million objects in 2.8 GB of memory and was ready 373 seconds after a restart. Import is the current limit: about 2.3 ms for each operation in the Rust Gatekeeper and about 8 ms in the TypeScript one, so a node takes in a few hundred objects a second at most. The planned benchmark at 1, 5 and 10 million objects, including the cost of attribution, has not been run. The results are in [`tests/scale/memeplex`](../tests/scale/memeplex/README.md) and the reference's [Scale](plans/memeplex-reference-1436.md#scale) section.
-- **Indexers at scale.** The reference indexer holds its index in memory and rebuilds at start. How far that approach scales has not been measured, and any index that persists or is partial must still agree with a full rebuild on the same evidence.
-- **Latency.** An object waits for its chain. Readers and authors see different states during that time, and a client has to present pending work clearly.
-- **Content availability.** Pinning is the publishing client's responsibility. A client that stops pinning takes its content off the network unless someone else pins it.
+The protocol defines no ranking and no moderation authority. It publishes no follower counts and no list of who follows whom: follows are private unless a reader publishes a feed. An app cannot pass its grant on to another app.
 
 ---
 
