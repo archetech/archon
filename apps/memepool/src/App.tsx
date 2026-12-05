@@ -6910,6 +6910,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const [fresh, setFresh] = useState<Fresh>(NOTHING_NEW);
     // The count of new publications on each of the home timeline's other tabs.
     const [aside, setAside] = useState<Partial<Record<Tab, string>>>({});
+    // Whether each timeline tab's first page, as last read, has anything on
+    // it. The landing section is shown while any tab has something.
+    const [filled, setFilled] = useState<Partial<Record<Tab, boolean>>>({});
+    // Counts reads of the timeline from its start, which the reads of the
+    // other tabs' first pages belong to. Reading an older page does not count.
+    const firstReads = useRef(0);
     // The home timeline's last first page, until it has been shown and
     // compared with the seen state.
     const unmarked = useRef<{ posts: Publication[]; full: boolean; first: boolean } | null>(null);
@@ -6936,22 +6942,35 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         // A signed-in user's timeline is their feed's.
         const authors = author ? [author] : visitor ? (siteReads ? null : featured) : through ? null : [me.did];
 
-        // The first pages of the signed-in user's other timeline tabs are read
-        // beside the first page of the one shown, for the counts of new
-        // publications on their tabs. One that cannot be read keeps its count.
+        // The first pages of a timeline's other tabs are read beside the first
+        // page of the one shown: for a signed-in user, for the counts of new
+        // publications on their tabs, and for a visitor, to tell whether the
+        // landing section has anything to show. One that cannot be read keeps
+        // its count, and counts as empty for a visitor.
         const first = !author && !visitor && !older && firstVisit();
 
-        if (!author && !visitor && !older) {
-            // The tab shown has its count in its heading.
-            setAside(had => ({ ...had, [listing]: '' }));
+        if (!author && !older) {
+            const generation = firstReads.current += 1;
+
+            if (!visitor) {
+                // The tab shown has its count in its heading.
+                setAside(had => ({ ...had, [listing]: '' }));
+            }
             for (const tab of TABS.filter(each => each !== listing)) {
                 api.timeline(authors, 0, ...kindsOf(tab)).then(other => {
-                    if (mine === reads.current) {
-                        const { count } = seeAside(other.publications, other.publications.length >= TIMELINE_PAGE, first);
+                    if (generation === firstReads.current) {
+                        setFilled(had => ({ ...had, [tab]: other.publications.length > 0 || other.total > 0 }));
+                        if (!visitor) {
+                            const { count } = seeAside(other.publications, other.publications.length >= TIMELINE_PAGE, first);
 
-                        setAside(had => ({ ...had, [tab]: count }));
+                            setAside(had => ({ ...had, [tab]: count }));
+                        }
                     }
-                }, () => undefined);
+                }, () => {
+                    if (generation === firstReads.current) {
+                        setFilled(had => ({ ...had, [tab]: false }));
+                    }
+                });
             }
         }
 
@@ -6975,6 +6994,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             if (!older) {
                 setRefreshes(count => count + 1);
             }
+            if (!author && !older) {
+                setFilled(had => ({ ...had, [listing]: page.publications.length > 0 || page.total > 0 }));
+            }
             if (!author && !visitor && !older) {
                 unmarked.current = { posts: page.publications, full: page.publications.length >= TIMELINE_PAGE, first };
             }
@@ -6993,6 +7015,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             if (mine === reads.current && visitor && !author) {
                 setTimeline(older?.shown ?? []);
                 if (!older) {
+                    setFilled(had => ({ ...had, [listing]: false }));
                     setFetched(0);
                     setTotal(0);
                 }
@@ -7006,7 +7029,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     useEffect(() => {
         loadTimeline();
 
-        return () => { reads.current += 1; };
+        return () => {
+            reads.current += 1;
+            firstReads.current += 1;
+        };
     }, [loadTimeline]);
 
     // A first page is marked when the home timeline is first on screen with
@@ -7484,8 +7510,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
     // Shows an author's posts, or the author's replies. What was shown is the
     // other list, so it is put away until this one is read.
+    // It compares with the list shown now, which may have changed while a
+    // publication that asks for its list was being submitted.
     const list = (which: Listing) => {
-        if (which === listing) {
+        if (which === shown.current.listing) {
             return;
         }
         setTimeline(null);
@@ -7958,7 +7986,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
                 {nowhere && !arriving && (
                     <Introduction>
-                        {(timeline?.length !== 0 || fetched < total || listing !== 'posts') && (featured.length > 0 || siteReads) && (
+                        {(timeline?.length !== 0 || fetched < total || TABS.some(tab => tab !== listing && filled[tab])) && (featured.length > 0 || siteReads) && (
                             <section id="landing-list">
                                 <h2>Published here</h2>
                                 <Tabs label="What is listed" tabs={timelineTabs()} selected={listing as Tab} onSelect={list} panel="landing-list" />

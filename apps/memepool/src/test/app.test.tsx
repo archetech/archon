@@ -63,6 +63,8 @@ const PAGE = 50;
 // without a title, and an author's replies.
 const POSTS = ['post'];
 const REPLIES = ['reply'];
+// The reads of a timeline's Posts tab, without those of the other tabs' first pages.
+const postsReads = (api: Api) => vi.mocked(api.timeline).mock.calls.filter(([, , kinds, titled]) => kinds?.[0] === 'post' && titled === false);
 
 // Seen state merged as the service merges it: an entry already stored keeps
 // its time, the later cutoff counts, and only the newest 500 entries are kept,
@@ -8253,7 +8255,7 @@ describe('the authors a site features on its landing page', () => {
         expect(within(section).getAllByRole('tab').map(each => each.textContent)).toStrictEqual(['Posts', 'Articles', 'Papers']);
         expect(screen.queryByText('From Carol.')).toBeNull();
         expect(screen.queryByText('A reply from Alice.')).toBeNull();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE, BOB], 0, POSTS, false]]);
+        expect(postsReads(api)).toStrictEqual([[[ALICE, BOB], 0, POSTS, false]]);
         // What this is, then what is published here, then what publishing takes, then the sign-in.
         expect(about.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(section.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -8300,7 +8302,7 @@ describe('the authors a site features on its landing page', () => {
         await user.click(within(featured()!).getByRole('button', { name: 'Older' }));
 
         expect(await screen.findByText(`Post ${PAGE + 1}.`)).toBeTruthy();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS, false], [[ALICE], PAGE, POSTS, false]]);
+        expect(postsReads(api)).toStrictEqual([[[ALICE], 0, POSTS, false], [[ALICE], PAGE, POSTS, false]]);
         expect(within(featured()!).queryByRole('button', { name: 'Older' })).toBeNull();
     });
 
@@ -8308,9 +8310,11 @@ describe('the authors a site features on its landing page', () => {
         featuring(ALICE);
         const { api } = services();
         // An indexer that does not know the question gives what the pages leave out.
-        vi.mocked(api.timeline)
-            .mockResolvedValueOnce({ total: 3, publications: [], read: 2 })
-            .mockResolvedValueOnce({ total: 3, publications: [post('did:cid:older', ALICE, 'An older post.')], read: 1 });
+        vi.mocked(api.timeline).mockImplementation(async (_authors, offset = 0, kinds, titled) => (kinds?.[0] !== 'post' || titled !== false
+            ? { total: 0, publications: [] }
+            : offset === 0
+                ? { total: 3, publications: [], read: 2 }
+                : { total: 3, publications: [post('did:cid:older', ALICE, 'An older post.')], read: 1 }));
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -8320,7 +8324,7 @@ describe('the authors a site features on its landing page', () => {
         await user.click(older);
 
         expect(await within(featured()!).findByText('An older post.')).toBeTruthy();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE], 0, POSTS, false], [[ALICE], 2, POSTS, false]]);
+        expect(postsReads(api)).toStrictEqual([[[ALICE], 0, POSTS, false], [[ALICE], 2, POSTS, false]]);
         expect(within(featured()!).queryByRole('button', { name: 'Older' })).toBeNull();
     });
 
@@ -8338,7 +8342,7 @@ describe('the authors a site features on its landing page', () => {
         await user.click(await screen.findByRole('button', { name: 'Back' }));
 
         await screen.findByRole('heading', { name: 'What this is' });
-        await waitFor(() => expect(vi.mocked(api.timeline).mock.calls).toHaveLength(2));
+        await waitFor(() => expect(postsReads(api)).toHaveLength(2));
         await waitFor(() => expect(featured()).toBeNull());
         expect(screen.queryByRole('button', { name: 'Older' })).toBeNull();
         expect(screen.queryByRole('alert')).toBeNull();
@@ -8355,7 +8359,7 @@ describe('the authors a site features on its landing page', () => {
         vi.mocked(api.timeline).mockRejectedValue(new Error('the indexer is down'));
         await user.click(within(featured()!).getByRole('button', { name: 'Older' }));
 
-        await waitFor(() => expect(vi.mocked(api.timeline).mock.calls).toHaveLength(2));
+        await waitFor(() => expect(postsReads(api)).toHaveLength(2));
         expect(within(featured()!).getByText('Post 0.')).toBeTruthy();
         expect(within(featured()!).getByRole('button', { name: 'Older' })).toBeTruthy();
         expect(screen.queryByRole('alert')).toBeNull();
@@ -8416,6 +8420,30 @@ describe('the authors a site features on its landing page', () => {
         expect(screen.getByRole('heading', { name: 'What this is' })).toBeTruthy();
     });
 
+    it('shows the tabs to a visitor where only another tab than Posts has something, and leaves out the section where none has', async () => {
+        featuring(BOB);
+        const { api } = services({ timeline: [listed()[1]] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const section = await shownSection();
+        expect(await within(section).findByText('Nothing here yet.')).toBeTruthy();
+        await user.click(within(section).getByRole('tab', { name: 'Articles' }));
+        expect(await within(await shownSection()).findByText('An article by Bob')).toBeTruthy();
+        await user.click(within(await shownSection()).getByRole('tab', { name: 'Posts' }));
+        expect(await within(await shownSection()).findByText('Nothing here yet.')).toBeTruthy();
+        expect(within(featured()!).getAllByRole('tab').map(each => each.textContent)).toStrictEqual(['Posts', 'Articles', 'Papers']);
+        cleanup();
+
+        document.head.querySelectorAll('meta[name="memepool:featured"]').forEach(tag => tag.remove());
+        featuring('did:cid:bagaaieranobodynobody');
+        const empty = services({ timeline: listed() });
+        render(<App api={empty.api} />);
+        await waitFor(() => expect(vi.mocked(empty.api.timeline).mock.calls).toHaveLength(3));
+        await act(async () => { await Promise.resolve(); });
+        expect(featured()).toBeNull();
+    });
+
     it('leaves a signed-in reader\'s timeline as it is, of the authors they read', async () => {
         featuring(`${BOB},${CAROL}`);
         const { api } = services({ me: granted, timeline: listed() });
@@ -8435,7 +8463,7 @@ describe('the authors a site features on its landing page', () => {
         render(<App api={api} />);
 
         expect(await screen.findByText('From Alice.')).toBeTruthy();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[ALICE, BOB], 0, POSTS, false]]);
+        expect(postsReads(api)).toStrictEqual([[[ALICE, BOB], 0, POSTS, false]]);
     });
 
     it('asks for nobody where no entry is a DID', async () => {
@@ -9912,6 +9940,71 @@ describe('new posts on the timeline', () => {
             expect(window.location.pathname).toBe('/articles');
             expect(screen.getByRole('tab', { name: 'Articles' }).getAttribute('aria-selected')).toBe('true');
         });
+
+        // Publishes a post whose submission waits until the returned function is called.
+        const publishingSlowly = async (api: Api, user: ReturnType<typeof userEvent.setup>) => {
+            let done!: (did: string) => void;
+            vi.mocked(api.publish).mockReturnValue(new Promise(answer => { done = answer; }));
+            await user.type(await screen.findByLabelText('Post'), 'A waiting post.');
+            await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+            return () => act(async () => { done('did:cid:new1'); });
+        };
+
+        it('shows a post on Posts when the user went to another tab while it was submitted', async () => {
+            const { api } = setup([articleAt('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(() => expect(listed()).toStrictEqual(['Post b1.']));
+            const finish = await publishingSlowly(api, user);
+            await user.click(screen.getByRole('tab', { name: 'Articles' }));
+            await waitFor(() => expect(listed()).toStrictEqual(['Article b2']));
+            await finish();
+
+            await waitFor(() => expect(listed()).toStrictEqual(['A waiting post.', 'Post b1.']));
+            expect(window.location.pathname).toBe('/');
+        });
+
+        it('reads Posts when the user went there while a post was submitted from another tab', async () => {
+            window.history.replaceState(null, '', '/articles');
+            const { api } = setup([articleAt('did:cid:b2', BOB, 2), at('did:cid:b1', BOB, 1)]);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await waitFor(() => expect(listed()).toStrictEqual(['Article b2']));
+            const finish = await publishingSlowly(api, user);
+            await user.click(screen.getByRole('tab', { name: 'Posts' }));
+            await waitFor(() => expect(listed()).toStrictEqual(['Post b1.']));
+            await finish();
+
+            await waitFor(() => expect(listed()).toStrictEqual(['A waiting post.', 'Post b1.']));
+            expect(screen.queryByText('Loading…')).toBeNull();
+        });
+
+        it('keeps the other tabs\' counts when an older page is read before their first pages arrive', async () => {
+            storeSeen([['did:cid:elsewhere', minute(0)]]);
+            const { api } = setup([articleAt('did:cid:c99', CAROL, 99), ...Array.from({ length: 52 }, (_, index) => at(`did:cid:b${index}`, BOB, 90 - index))]);
+            const reading = vi.mocked(api.timeline).getMockImplementation()!;
+            let release!: () => void;
+            const held = new Promise<void>(resolve => { release = resolve; });
+            vi.mocked(api.timeline).mockImplementation(async (...args) => {
+                if (args[3] === true) {
+                    await held;
+                }
+
+                return reading(...args);
+            });
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            expect(await heading()).toBe('Timeline (50+ new)');
+            await user.click(screen.getByRole('button', { name: 'Older' }));
+            await waitFor(() => expect(vi.mocked(api.timeline).mock.calls.some(([, offset]) => offset === PAGE)).toBe(true));
+            await act(async () => { release(); });
+
+            await waitFor(() => expect(tabs()).toStrictEqual(['Posts', 'Articles (1)', 'Papers']));
+        });
     });
 });
 
@@ -11383,7 +11476,7 @@ describe('the feed a site names', () => {
         expect(within(landing()!).getByText('From Bob.')).toBeTruthy();
         expect(screen.queryByText('From Carol.')).toBeNull();
         expect(screen.queryByText('From Alice.')).toBeNull();
-        expect(vi.mocked(api.timeline).mock.calls).toStrictEqual([[[BOB], 0, POSTS, false]]);
+        expect(postsReads(api)).toStrictEqual([[[BOB], 0, POSTS, false]]);
         expect(new Set(state.feedReads)).toStrictEqual(new Set([SITE]));
         expect(api.labelledBy).not.toHaveBeenCalled();
         expect(screen.queryByRole('alert')).toBeNull();
