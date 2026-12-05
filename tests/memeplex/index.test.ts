@@ -233,6 +233,20 @@ describe('publications', () => {
     });
 });
 
+describe('grants', () => {
+    it('lists the grants each user created, to any client, as the verifier reads them, until their history is taken away', () => {
+        const index = filled();
+        const listed = (user: Signer) => index.grantsBy(user.did).map(each => [each.did, each.grant.status, (each.grant as { client?: string }).client]);
+
+        expect(listed(alice)).toStrictEqual([[aliceGrant.did, 'valid', web.did], [revokedGrant.did, 'valid', bot.did]].sort());
+        expect(index.grantsBy(alice.did).find(each => each.did === revokedGrant.did)!.grant).toHaveProperty('ended');
+        expect(listed(web)).toStrictEqual([]);
+
+        index.put(aliceGrant.did, []);
+        expect(listed(alice)).toStrictEqual([[revokedGrant.did, 'valid', bot.did]]);
+    });
+});
+
 describe('views', () => {
     it('lists what authors have published, newest first, without the withdrawn', () => {
         const index = filled();

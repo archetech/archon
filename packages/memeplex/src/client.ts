@@ -428,6 +428,35 @@ export class MemeplexClient {
         return { ...held, created: memeplexOf(versions[0]) as Record<string, unknown>, latest, version: version! };
     }
 
+    // The objects by `author` that this client holds now, each with its
+    // holder and the kind its latest version states, in the order the node
+    // lists them. They are found by the node's search of each DID's current
+    // data, so an object whose creation is not anchored yet is found, and one
+    // that is withdrawn is not. Whether the verifier attributes them is not
+    // consulted; each comes with its versions, from which a caller that needs
+    // to can.
+    async heldFor(author: string): Promise<{ did: string; holder: Holder; kind: unknown; versions: ResolvedVersion[] }[]> {
+        const me = await this.did();
+        const dids = await this.gatekeeper.queryDocs({ 'memeplex.author': { $in: [author] } });
+        const held: { did: string; holder: Holder; kind: unknown; versions: ResolvedVersion[] }[] = [];
+
+        for (let start = 0; start < dids.length; start += BATCH) {
+            const batch = dids.slice(start, start + BATCH);
+            const histories = await this.gatekeeper.resolveVersions(batch);
+
+            histories.forEach((versions, index) => {
+                const holder = holderOf(versions);
+                const latest = versions.at(-1);
+
+                if (holder && holder.author === author && holder.controller === me && !latest?.didDocumentMetadata?.deactivated) {
+                    held.push({ did: batch[index], holder, kind: (memeplexOf(latest) as { kind?: unknown }).kind, versions });
+                }
+            });
+        }
+
+        return held;
+    }
+
     // The versions of a DID, oldest first, as the Gatekeeper resolves them.
     async versions(did: string): Promise<ResolvedVersion[]> {
         const [versions = []] = await this.gatekeeper.resolveVersions([did]);
@@ -722,6 +751,11 @@ export class IndexerClient {
         if (page.offset !== undefined) query.set('offset', String(page.offset));
 
         return await this.get(`/feeds?${query}`) as { total: number; publications: Publication[] };
+    }
+
+    // The grants a user has created, to any client, whatever their status.
+    async grantsBy(user: string): Promise<FoundGrant[]> {
+        return await this.get(`/grants?${new URLSearchParams([['user', user]])}`) as FoundGrant[];
     }
 
     // The replies under an object, each with its depth.

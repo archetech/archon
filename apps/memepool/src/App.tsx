@@ -3,8 +3,8 @@ import { linkTo, pathOf, routeOf, TABS } from './route';
 import type { Listing, Tab } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { FeedChanged, FeedConflict, StillPublished } from './api';
-import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Reply, Responses, Seen, SeenState } from './api';
+import { FeedChanged, FeedConflict, MOVE_LIMIT, StillPublished } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 
@@ -1072,10 +1072,11 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, blocking, siteBlocking, reading, children }: {
+function Ways({ visit, open, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
+    moving: { where: ReadonlyMap<string, string>; add: (moved: Moved[], ended?: boolean) => void };
     upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; blocking: Blocking; reading: Reading; children: ReactNode;
     // How an admin blocks a DID on the site, where they can.
     siteBlocking?: SiteBlocking;
@@ -1088,9 +1089,11 @@ function Ways({ visit, open, gone, withdrawals, responding, embedding, upload, b
                         <Goings.Provider value={gone}>
                             <Withdrawn.Provider value={withdrawals}>
                                 <Pendings.Provider value={responding}>
-                                    <Embeds.Provider value={embedding}>
-                                        <Blocks.Provider value={blocking}><SiteBlocks.Provider value={siteBlocking}>{children}</SiteBlocks.Provider></Blocks.Provider>
-                                    </Embeds.Provider>
+                                    <Moving.Provider value={moving}>
+                                        <Embeds.Provider value={embedding}>
+                                            <Blocks.Provider value={blocking}><SiteBlocks.Provider value={siteBlocking}>{children}</SiteBlocks.Provider></Blocks.Provider>
+                                        </Embeds.Provider>
+                                    </Moving.Provider>
                                 </Pendings.Provider>
                             </Withdrawn.Provider>
                         </Goings.Provider>
@@ -1391,8 +1394,10 @@ const blockItems = ({ me, hides, block }: Blocking, author: string) => (block &&
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, waiting, reader, past, unread }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, undo, full, answers, waiting, reader, past, unread }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
+    // Offers to move the post to another holder, where it is the reader's.
+    onMove?: () => void;
     // How a boost of the reader's own is undone, where it is listed.
     undo?: () => void; full?: Api; answers?: boolean;
     // Who is reading, where the post is open to them: a paper that lists them
@@ -1437,6 +1442,7 @@ function Post({ publication, onOpen, opened, onWithdraw, undo, full, answers, wa
     const at = waiting ? `${WAITS}. Until it is, others see this as it was.` : anchoredWhen(publication);
     const more = opened && publication.did ? [
         ...(onWithdraw ? [{ label: 'Withdraw', act: onWithdraw }] : []),
+        ...(onMove ? [{ label: 'Move…', act: onMove }] : []),
         { label: 'Copy link', act: copying(link, `Could not copy. The link is ${link}`) },
         ...(shownVersion(publication) && !waiting
             ? [{ label: 'Copy embed', act: copying(embedFor(publication), `Could not copy. The embed is ${embedFor(publication)}`) }]
@@ -2567,6 +2573,13 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
     const [unpublished, setUnpublished] = useState<string[]>([]);
     const reads = useRef(0);
     const [loads, setLoads] = useState(0);
+    // The reader's responses whose move arrived after the responses were last
+    // read: what was read names the holder before the move, so they are not
+    // offered to take back until they are read again.
+    const [stale, setStale] = useState<ReadonlySet<string>>(new Set());
+    const staleNow = useRef(stale);
+
+    staleNow.current = stale;
     // What waits, as it is at each render, for an answer to a request made before it.
     const waiting = useRef(here);
     const revision = target.versions[target.current ?? 0]?.opid;
@@ -2578,12 +2591,16 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
 
     const load = useCallback(async () => {
         const mine = reads.current += 1;
+        const reading = staleNow.current;
 
         try {
             const answer = await api.responses(target.did!);
 
             if (mine === reads.current) {
                 setResponses(answer);
+                if (reading.size > 0) {
+                    setStale(kept => new Set([...kept].filter(did => !reading.has(did))));
+                }
                 setError('');
                 setLoads(count => count + 1);
                 // What the indexer shows has been anchored, and waits no more. A
@@ -2663,6 +2680,24 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
 
     const about = { target: target.did, targetVersion: target.versions[target.current ?? 0]?.opid };
     const withdrawn = useContext(Withdrawn);
+    // A response of the reader's being moved to another holder is not this site's to take back.
+    const moving = useContext(Moving);
+    const wasMoving = useRef(moving.where);
+
+    // When the move of one of the reader's responses here arrives, the
+    // responses are read again.
+    useEffect(() => {
+        const before = wasMoving.current;
+        const listed = new Set([...read?.boosts.map(each => each.did) ?? [], ...read?.tags.flatMap(each => each.applied?.map(made => made.did) ?? []) ?? []]);
+        const arrived = [...before.keys()].filter(did => !moving.where.has(did) && listed.has(did));
+
+        wasMoving.current = moving.where;
+        if (arrived.length > 0) {
+            staleNow.current = new Set([...staleNow.current, ...arrived]);
+            setStale(staleNow.current);
+            load();
+        }
+    }, [moving.where, read, load]);
 
     // Has a request made, while what it makes is shown as done. Whether it was
     // made: where it was not, what was shown is as it was.
@@ -2713,9 +2748,10 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
     // it is their writing.
     const boosts = all?.boosts
         .filter(each => byMe(each) && each.did && each.memeplex && boosted(each.memeplex)
-            && grants.has(String(each.memeplex.grant)) && !withdrawn.dids.has(each.did)) ?? [];
+            && grants.has(String(each.memeplex.grant)) && !withdrawn.dids.has(each.did) && !moving.where.has(each.did) && !stale.has(each.did)) ?? [];
     const own = (each: Responses['tags'][number]) => each.applied
-        ?.filter(made => made.author === me.did && made.grant !== undefined && grants.has(made.grant) && !withdrawn.dids.has(made.did)).map(made => made.did) ?? [];
+        ?.filter(made => made.author === me.did && made.grant !== undefined && grants.has(made.grant) && !withdrawn.dids.has(made.did) && !moving.where.has(made.did) && !stale.has(made.did))
+        .map(made => made.did) ?? [];
     // Each tag the reader has put on this, with the objects that apply it, read once.
     const mineByTag = new Map(all?.tags.map(each => [each.tag, own(each)] as const).filter(([, dids]) => dids.length > 0));
     const tagged = (value: string) => mineByTag.get(value) ?? [];
@@ -3067,8 +3103,12 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const open = useContext(Opens);
     // A reply the reader withdrew is shown as withdrawn from when they did.
     const taken = useContext(Withdrawn);
+    // Where the reader's objects being moved are going.
+    const moving = useContext(Moving);
     // The post as the indexer last showed it, which an edit changes once it is anchored.
     const [root, setRoot] = useState(opened);
+    // Whether the reader is choosing where to move the post.
+    const [moveShown, setMoveShown] = useState(false);
 
     // A post opened anew is given as it is at that moment, which may be a later
     // version than the one shown here.
@@ -3254,6 +3294,17 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // A post the reader withdrew is shown as the indexer will show it once
     // that is anchored, at any version, with nothing to answer or change.
     const gone = root.state === 'withdrawn' || taken.dids.has(root.did ?? '');
+    // Where the post is being moved to, where it is.
+    const movingTo = moving.where.get(root.did ?? '');
+
+    // An editor open when the post stops being the reader's to change, by a
+    // move from here or another tab or a grant that ends, is closed: what it
+    // saved would be refused, or written under a holder that does not hold it.
+    useEffect(() => {
+        if (!mine) {
+            setEditing(false);
+        }
+    }, [mine]);
     // The post as the reader's pending edit leaves it, or as the indexer shows it where no edit is pending.
     const current: Publication = waits ? { ...root, memeplex: waits } : root;
     const asGone = (publication: Publication): Publication => (gone ? { ...publication, state: 'withdrawn' } : publication);
@@ -3308,8 +3359,17 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         // A boost that is open is opened no further: a click on it goes to the post it is of.
                         onOpen={root.memeplex && boosted(root.memeplex) ? open : undefined}
                         onWithdraw={mine && root.state === 'published' ? withdraw : undefined}
+                        // Offered for a post of the reader's own that is not being moved: whether
+                        // this site holds it, under which grant, is asked of the service when chosen.
+                        onMove={root.memeplex?.author === me.did && root.state === 'published' && !gone && !movingTo ? () => setMoveShown(true) : undefined}
                     />
                 </Reads.Provider>
+                {movingTo && <p className="muted note" title={WAITS}>Moving to {movingTo}.</p>}
+                {moveShown && !movingTo && !gone && (
+                    <section className="card" aria-label="Move this publication">
+                        <Mover api={api} did={root.did} onMoved={(made, ended) => { moving.add(made, ended); if (made.length > 0) setMoveShown(false); }} onClose={() => setMoveShown(false)} />
+                    </section>
+                )}
                 {/* An edit is made of the post's last version, pending or not, so Edit is offered only
                     once the node has said which version that is. */}
                 {mine && !gone && (current.memeplex?.text !== undefined || current.memeplex?.content !== undefined) && !editing && edited === undefined && waits !== undefined && (
@@ -3317,7 +3377,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 )}
                 {/* An editor is of one version. When another is shown it starts again from that one,
                     so that what is saved was written against what the reader saw. */}
-                {editing && !gone && <Edit key={lastId ?? versionKey(root)} api={api} publication={current} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
+                {editing && mine && !gone && <Edit key={lastId ?? versionKey(root)} api={api} publication={current} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
             </div>
             {/* Below whichever version of the post is shown, at the head of the responses it filters. */}
             {(revisions.length > 1 || looking) && (
@@ -5991,7 +6051,7 @@ function applyTheme(theme: Theme): void {
 
 // Removes everything this browser keeps for a user.
 function forgetIn(reader: string): void {
-    for (const key of [WAITING, PENDING, WITHDRAWN, SEEN, SEEN_TIMELINE, LABELLERS]) {
+    for (const key of [WAITING, PENDING, WITHDRAWN, MOVED, SEEN, SEEN_TIMELINE, LABELLERS]) {
         try {
             localStorage.removeItem(key + reader);
         }
@@ -6058,6 +6118,289 @@ function usePreferences(api: Api, kept: Preferences | undefined, sending: boolea
 
 // One thing this browser keeps for the user that waits to be anchored, as the
 // settings page lists it.
+// A move of the reader's that its chain has not anchored yet: an object the
+// service held for them, handed over to `to`, which is `own` for their own key
+// or the DID of a grant of theirs, with where that is in the reader's words.
+// It is shown as done from when it is made, and kept in this browser, for each
+// reader, until the indexer shows the object held there.
+interface Moved {
+    did: string;
+    to: string;
+    where: string;
+}
+
+const MOVED = 'memepool.moved.';
+
+function movedIn(stored: string | null): Moved[] {
+    try {
+        const read = JSON.parse(stored ?? '[]');
+
+        return Array.isArray(read)
+            ? read.filter(each => each && typeof each === 'object' && typeof each.did === 'string' && typeof each.to === 'string')
+                .map(each => ({ did: each.did, to: each.to, where: typeof each.where === 'string' ? each.where : 'elsewhere' }))
+            : [];
+    }
+    catch {
+        return [];
+    }
+}
+
+function readMoved(reader: string): Moved[] {
+    try {
+        return movedIn(localStorage.getItem(MOVED + reader));
+    }
+    catch {
+        return [];
+    }
+}
+
+// The reader's objects being moved, each with where to, and how a move just
+// made is kept. Nothing here offers to edit or withdraw one of them: the
+// service is handing it to another holder.
+// `ended` says a move has finished, which is when to ask whether what is
+// pending has arrived.
+const Moving = createContext<{ where: ReadonlyMap<string, string>; add: (moved: Moved[], ended?: boolean) => void }>({ where: new Map(), add: () => undefined });
+
+// How many pending moves are read from the indexer at once.
+const SETTLE_READS = 4;
+
+// Whether the indexer shows an object held where a move sent it: under the
+// grant moved to, or under no grant for the reader's own key.
+const heldWhereMoved = (publication: Publication | undefined, to: string) =>
+    publication?.memeplex !== undefined && (to === 'own' ? publication.memeplex.grant === undefined : publication.memeplex.grant === to);
+
+// Where a destination is, in the reader's words.
+function whereOf(destination: MoveDestination): string {
+    if (destination.to === 'own') {
+        return 'your own key';
+    }
+    if (destination.here) {
+        const on = destination.registry ? ` on ${destination.registry}` : '';
+
+        return `your grant to this site in force${on}`;
+    }
+
+    return `another site you have granted, ${short(destination.client ?? destination.to)}`;
+}
+
+// What becomes of what is moved, said before it is.
+function afterMove(destination: MoveDestination): string {
+    if (destination.to === 'own') {
+        return 'Only your wallet can then edit or withdraw them. This site cannot.';
+    }
+    if (destination.here) {
+        return 'This site can then edit and withdraw them again.';
+    }
+
+    return 'That site can then edit and withdraw them. This site cannot.';
+}
+
+// Why something was not moved, in the reader's words.
+const NOT_MOVED: Record<MoveRefusal, string> = {
+    registry: 'it is on another chain than that grant',
+    feed: 'it is a published feed, which stays at this site',
+    there: 'it is already held there',
+    'not-held': 'this site does not hold it for you',
+    unpublished: 'it will never be published',
+    unattributed: 'its latest version will never count, so a move would not either',
+    refused: 'the move was refused',
+    failed: 'the node did not take the move; move again to try once more',
+};
+
+// A destination as it is offered: another site by its DID, and the address it
+// says it is at, which is its own claim and is linked only as https.
+function DestinationName({ destination }: { destination: MoveDestination }) {
+    if (destination.to === 'own') {
+        return <>Your own key</>;
+    }
+    if (destination.here) {
+        return <>This site, under your grant in force{destination.registry && <span className="muted"> on {destination.registry}</span>}</>;
+    }
+
+    const site = destination.site?.startsWith('https://') ? destination.site : undefined;
+
+    return (
+        <>
+            Another site you have granted: <span className="mono" title={destination.client}>{short(destination.client ?? '')}</span>
+            {site && <> · Says it is at <a href={site} target="_blank" rel="noopener noreferrer">{site}</a></>}
+            {destination.registry && <span className="muted"> on {destination.registry}</span>}
+        </>
+    );
+}
+
+// How many publications, in words.
+const howMany = (count: number) => `${count} publication${count === 1 ? '' : 's'}`;
+
+// Moves what the service holds for the reader, all of it or the one object
+// `did`, to a destination they choose: it lists where it can go and how much
+// would, asks them to confirm, then moves it in steps of as many as the
+// service moves at once, and says what moved and what did not, and why. It
+// can be run again, which moves what is left.
+function Mover({ api, did, onMoved, onClose }: { api: Api; did?: string; onMoved: (moved: Moved[], ended?: boolean) => void; onClose?: () => void }) {
+    // Undefined while it is read, null where it could not be.
+    const [moves, setMoves] = useState<Moves | null | undefined>(undefined);
+    const [readError, setReadError] = useState('');
+    const [chosen, setChosen] = useState('');
+    const [confirming, setConfirming] = useState(false);
+    const [progress, setProgress] = useState<{ done: number; of: number } | null>(null);
+    const [outcome, setOutcome] = useState<{ moved: number; where: string; not: { did: string; reason: MoveRefusal }[]; stopped?: string } | null>(null);
+    const reads = useRef(0);
+
+    const load = useCallback(async () => {
+        const mine = reads.current += 1;
+
+        try {
+            const found = await api.moves(did);
+
+            if (mine === reads.current) {
+                setMoves(found);
+                setReadError('');
+            }
+        }
+        catch (failure) {
+            if (mine === reads.current) {
+                setMoves(null);
+                setReadError(message(failure));
+            }
+        }
+    }, [api, did]);
+
+    useEffect(() => {
+        load();
+
+        return () => { reads.current += 1; };
+    }, [load]);
+
+    const destination = moves?.destinations.find(each => each.to === chosen);
+
+    const run = async () => {
+        if (!destination) {
+            return;
+        }
+
+        const where = whereOf(destination);
+        const all = destination.objects;
+        const not = [...destination.left];
+        let moved = 0;
+        let stopped: string | undefined;
+
+        setConfirming(false);
+        setOutcome(null);
+        setProgress({ done: 0, of: all.length });
+        for (let start = 0; start < all.length; start += MOVE_LIMIT) {
+            try {
+                const results = await api.move(destination.to, all.slice(start, start + MOVE_LIMIT));
+                const done = results.filter(each => each.moved);
+
+                moved += done.length;
+                not.push(...results.flatMap(each => (each.moved ? [] : [{ did: each.did, reason: each.reason ?? 'failed' }])));
+                onMoved(done.map(each => ({ did: each.did, to: destination.to, where })));
+                setProgress({ done: Math.min(start + MOVE_LIMIT, all.length), of: all.length });
+            }
+            catch (failure) {
+                stopped = message(failure);
+                break;
+            }
+        }
+
+        onMoved([], true);
+        setProgress(null);
+        setOutcome({ moved, where, not, ...(stopped ? { stopped } : {}) });
+        setChosen('');
+        load();
+    };
+
+    const notMoved = outcome && (outcome.not.length > 0 || outcome.stopped) && (
+        <>
+            {outcome.stopped && <p role="alert" className="error">Moving stopped: {outcome.stopped}. Move again to continue with what is left.</p>}
+            {outcome.not.length > 0 && (
+                <>
+                    <p>Not moved:</p>
+                    <ul className="plain">
+                        {outcome.not.map(each => <li key={each.did}><span className="mono" title={each.did}>{short(each.did)}</span>: {NOT_MOVED[each.reason]}</li>)}
+                    </ul>
+                </>
+            )}
+        </>
+    );
+
+    return (
+        <div className="mover">
+            {outcome && (
+                <div role="status">
+                    <p>{outcome.moved > 0 ? `Moved ${howMany(outcome.moved)} to ${outcome.where}. Each move waits to be anchored.` : 'Nothing was moved.'}</p>
+                    {notMoved}
+                </div>
+            )}
+            {progress && <p role="status">Moving… {progress.done} of {progress.of}</p>}
+            {moves === undefined && !progress && <p className="muted">Reading what this site holds for you…</p>}
+            {moves === null && (
+                <>
+                    <p role="alert" className="error">What this site holds for you could not be read: {readError}</p>
+                    <p><button className="quiet" onClick={load}>Try again</button></p>
+                </>
+            )}
+            {moves && !progress && moves.held === 0 && (
+                <p className="muted">{did ? 'This site does not hold this publication for you, so it cannot move it.' : 'This site holds nothing of yours to move.'}</p>
+            )}
+            {moves && !progress && moves.held > 0 && (
+                <>
+                    {!did && <p>This site holds {howMany(moves.held)} of yours: posts, articles, papers, replies, boosts and tags.</p>}
+                    {/* What no move can take is the same for every destination, so it is said once. Every list has the user's own key. */}
+                    {(['unpublished', 'unattributed'] as const).map(reason => {
+                        const count = moves.destinations[0]?.left.filter(left => left.reason === reason).length ?? 0;
+
+                        return count > 0 && (
+                            <p key={reason} className="muted note">
+                                {reason === 'unpublished'
+                                    ? `${howMany(count)} will never be published, so ${count === 1 ? 'it cannot' : 'they cannot'} move.`
+                                    : `${howMany(count)} ${count === 1 ? 'has a latest version' : 'have latest versions'} that will never count, so a move would not count either.`}
+                            </p>
+                        );
+                    })}
+                    <fieldset>
+                        <legend>Move to</legend>
+                        {moves.destinations.map(each => (
+                            <div key={each.to} className="destination">
+                                <label className="inline">
+                                    <input
+                                        type="radio"
+                                        name={`move-${did ?? 'all'}`}
+                                        checked={chosen === each.to}
+                                        disabled={each.objects.length === 0}
+                                        onChange={() => { setChosen(each.to); setConfirming(false); }}
+                                    />
+                                    <span><DestinationName destination={each} /> <span className="muted">({each.objects.length > 0 ? `${howMany(each.objects.length)} to move` : 'nothing to move'})</span></span>
+                                </label>
+                                {each.left.some(left => left.reason === 'feed') && (
+                                    <p className="muted note">Published feeds stay at this site. To take one down, withdraw it on its feed&apos;s page.</p>
+                                )}
+                                {each.left.some(left => left.reason === 'registry') && (
+                                    <p className="muted note">{howMany(each.left.filter(left => left.reason === 'registry').length)} on another chain cannot move under this grant.</p>
+                                )}
+                            </div>
+                        ))}
+                    </fieldset>
+                    {moves.unlisted && <p className="muted">Other sites you have granted could not be listed. Try again later.</p>}
+                    {confirming && destination ? (
+                        <div role="group" aria-label="Confirm the move">
+                            <p>Move {howMany(destination.objects.length)} to {whereOf(destination)}? {afterMove(destination)}</p>
+                            <button onClick={run}>Move</button>{' '}
+                            <button className="quiet" onClick={() => setConfirming(false)}>Cancel</button>
+                        </div>
+                    ) : (
+                        <p>
+                            <button disabled={!destination || destination.objects.length === 0} onClick={() => setConfirming(true)}>Move…</button>
+                            {onClose && <>{' '}<button className="quiet" onClick={onClose}>Close</button></>}
+                        </p>
+                    )}
+                </>
+            )}
+            {moves && !progress && moves.held === 0 && onClose && <p><button className="quiet" onClick={onClose}>Close</button></p>}
+        </div>
+    );
+}
+
 interface KeptItem {
     key: string;
     what: string;
@@ -6089,8 +6432,8 @@ function pendingWhat(each: Pending): string {
 // The signed-in user's settings: who they are here, their grant, their feeds,
 // how they read, what counts as unread, what this browser keeps for them, and
 // the removal of what this site keeps about them.
-function Settings({ me, now, feeds, site, unstored, preferences, onPreference, kept, onStopAll, onSignOut, onRemove, onMade }: {
-    me: Me; now: number; feeds: FeedControl; site: SiteDefaults;
+function Settings({ api, me, now, feeds, site, unstored, preferences, onPreference, kept, onStopAll, onSignOut, onRemove, onMade, onMoved }: {
+    api: Api; me: Me; now: number; feeds: FeedControl; site: SiteDefaults;
     // Why the user's feeds could not be read.
     unstored?: string;
     preferences: Preferences;
@@ -6103,6 +6446,8 @@ function Settings({ me, now, feeds, site, unstored, preferences, onPreference, k
     onRemove: () => Promise<PublishedOwn[] | string | undefined>;
     // Shows a feed just made.
     onMade: (did: string) => void;
+    // Keeps the moves just made, which are shown as done.
+    onMoved: (moved: Moved[], ended?: boolean) => void;
 }) {
     const { load } = feeds;
     const [making, make] = useMaking(feeds, onMade);
@@ -6181,6 +6526,16 @@ function Settings({ me, now, feeds, site, unstored, preferences, onPreference, k
                     </ul>
                 )}
                 {!unstored && <p><button className="quiet" disabled={making} onClick={() => make(emptyFeed('New feed', site))}>New feed</button></p>}
+            </section>
+
+            <section className="card" aria-labelledby="settings-move">
+                <h3 id="settings-move">Move my publications</h3>
+                <p className="muted">
+                    This site holds what you published through it, and only the holder can edit or withdraw a publication.
+                    You can move what it holds to your own key, or to another site you have granted. A publication stays where it is
+                    published and keeps its address; only who can change it moves.
+                </p>
+                <Mover api={api} onMoved={onMoved} />
             </section>
 
             <section className="card" aria-labelledby="settings-reading">
@@ -6734,6 +7089,61 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
     holding.current = { taken, tookBack: pendings.filter(each => each.withdrawn).map(each => each.did) };
 
+    // The reader's moves that wait to be anchored, as this browser keeps them.
+    // Each change is made to what this browser keeps, as with withdrawals.
+    const [moved, setMoved] = useState<Moved[]>(() => readMoved(me.did));
+    const keepMoved = useCallback((changing: (all: Moved[]) => Moved[]) => {
+        try {
+            const next = changing(movedIn(localStorage.getItem(MOVED + me.did)));
+
+            localStorage.setItem(MOVED + me.did, JSON.stringify(next));
+            setMoved(next);
+        }
+        catch {
+            // A browser that keeps nothing still shows what was moved, until the page is left.
+            setMoved(current => changing(current));
+        }
+    }, [me.did]);
+    // Each ask is a check of whether the pending moves have arrived.
+    const [settleAsks, setSettleAsks] = useState(0);
+    const movedNow = useRef(moved);
+
+    movedNow.current = moved;
+    const moving = useMemo(() => ({
+        where: new Map(moved.map(each => [each.did, each.where])) as ReadonlyMap<string, string>,
+        add: (made: Moved[], ended?: boolean) => {
+            if (made.length > 0) {
+                keepMoved(all => [...all.filter(each => !made.some(one => one.did === each.did)), ...made]);
+            }
+            if (ended) {
+                setSettleAsks(count => count + 1);
+            }
+        },
+    }), [moved, keepMoved]);
+    // The moved objects that the indexer shows held where they were moved,
+    // read a few at a time.
+    const arrivedOf = useCallback(async (asked: Moved[]): Promise<Publication[]> => {
+        const found: Publication[] = [];
+
+        for (let start = 0; start < asked.length; start += SETTLE_READS) {
+            const part = asked.slice(start, start + SETTLE_READS);
+            const read = await Promise.all(part.map(each => base.publication(each.did).catch(() => undefined)));
+
+            part.forEach((each, at) => {
+                if (heldWhereMoved(read[at], each.to)) {
+                    found.push(read[at]!);
+                }
+            });
+        }
+
+        return found;
+    }, [base]);
+    // The open publication is shown as the indexer has it after its move, so
+    // that who may change it follows the holder it was moved to.
+    const showArrived = useCallback((found: Publication[]) => {
+        setOpened(shown => found.find(each => each.did !== undefined && each.did === shown?.did) ?? shown);
+    }, []);
+
     // Which notifications the user has seen, and the first page of activity
     // the header's unread count is computed from.
     const [firstPage, setFirstPage] = useState<Publication[]>([]);
@@ -6773,6 +7183,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 fetchFirstPage();
                 refreshSeen().catch(() => undefined);
                 refreshFeeds?.();
+                setSettleAsks(count => count + 1);
             }
         };
         const timer = setInterval(back, ACTIVITY_POLL_MS);
@@ -7103,7 +7514,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // One the reader has withdrawn is theirs to change no more, though the
     // indexer shows it until that is anchored.
     const changeable = (each: Publication) =>
-        each.memeplex?.author === me.did && each.state === 'published' && grants.has(String(each.memeplex.grant)) && !taken.has(each.did ?? '') && !settled.has(each.did ?? '');
+        each.memeplex?.author === me.did && each.state === 'published' && grants.has(String(each.memeplex.grant)) && !taken.has(each.did ?? '') && !settled.has(each.did ?? '')
+        && !moving.where.has(each.did ?? '');
 
     // The boosts of the reader's that the service is being asked to withdraw,
     // which are out of the list from when the reader asks.
@@ -7232,12 +7644,23 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 settle([...holding.current.taken].filter(did => !stored.has(did)));
                 setTaken(stored);
             }
+            if (event.key === MOVED + me.did) {
+                const stored = readMoved(me.did);
+                const ended = movedNow.current.filter(each => !stored.some(one => one.did === each.did));
+
+                // A move another page saw arrive is read here too, so that the
+                // open publication shows its new holder before it is changeable.
+                arrivedOf(ended).then(found => {
+                    showArrived(found);
+                    setMoved(readMoved(me.did));
+                });
+            }
         };
 
         window.addEventListener('storage', taken);
 
         return () => window.removeEventListener('storage', taken);
-    }, [me.did, settle]);
+    }, [me.did, settle, arrivedOf, showArrived]);
 
     // Asks the service where each thing that waits stands, when the list or a
     // thread is read and when there is something new to ask about. The indexer
@@ -7285,6 +7708,29 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
         return () => { current = false; };
     }, [api, held, refreshes]);
+
+    // A move waits no more once the indexer shows the object held where it was
+    // moved to. The indexer is asked when the page starts, when the list or a
+    // thread is read, on the activity poll and when a move ends, a few objects
+    // at a time; not after each part of a move that is under way.
+    useEffect(() => {
+        const asked = movedNow.current;
+
+        if (asked.length === 0) {
+            return undefined;
+        }
+
+        let current = true;
+
+        arrivedOf(asked).then(found => {
+            if (current && found.length > 0) {
+                showArrived(found);
+                keepMoved(all => all.filter(each => !found.some(one => one.did === each.did)));
+            }
+        });
+
+        return () => { current = false; };
+    }, [arrivedOf, showArrived, refreshes, settleAsks, keepMoved]);
 
     // A boost of the reader's that the list shows is anchored, and waits no more.
     useEffect(() => {
@@ -7456,11 +7902,13 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             stop: () => change(now => now.filter(one => !(one.did === each.did && one.target === each.target && one.withdrawn === each.withdrawn))),
         })),
         ...[...taken].map(did => ({ key: `withdrawn ${did}`, what: `Withdrawal of ${short(did)}`, stop: () => keepTaken(all => all.filter(each => each !== did)) })),
+        ...moved.map(each => ({ key: `moved ${each.did}`, what: `Move of ${short(each.did)} to ${each.where}`, stop: () => keepMoved(all => all.filter(one => one.did !== each.did)) })),
     ];
     const stopAll = () => {
         setWaiting([]);
         change(() => []);
         keepTaken(() => []);
+        keepMoved(() => []);
     };
 
     // A visitor whose address names nothing has nothing to read, and signs in.
@@ -7469,7 +7917,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage;
 
     return (
-        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
+        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -7598,6 +8046,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                     />
                 ) : settingsShown ? (
                     <Settings
+                        api={base}
                         me={me}
                         now={grantNow}
                         feeds={feeds}
@@ -7610,6 +8059,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onSignOut={signOut}
                         onRemove={removeAll}
                         onMade={did => { feeds.choose(did); setSettingsShown(false); setFeedPage(did); }}
+                        onMoved={moving.add}
                     />
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} />
@@ -7730,7 +8180,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     target={{ did: each.target, version: each.version }}
                                     waiting
                                     onOpen={setOpen}
-                                    onWithdraw={() => unboost(each.did, each.target)}
+                                    // A boost being moved is not this site's to take back.
+                                    onWithdraw={moving.where.has(each.did) ? undefined : () => unboost(each.did, each.target)}
                                 />
                             ))}{listing === 'feeds' && author ? listed?.map(each => <FeedItem key={each.did} publication={each} />) : listed?.map(each => (
                                 <Post
