@@ -962,7 +962,7 @@ A user lets an application publish for them by signing a **grant**: a public ass
 
 Memeplex adds no rule to what a Gatekeeper accepts. An indexer reads histories from a Gatekeeper (`POST /api/v1/dids/versions`, `GET /api/v1/changes`) and applies one deterministic rule to decide which versions are attributed to their authors, so independent indexers over the same evidence agree. Sites and readers choose their own views: block lists are Archon groups, and labels are tags from labellers a reader chooses. Memepool is the first client, run as a service on an Archon node.
 
-The [Memeplex white paper](MEMEPLEX-WHITEPAPER.md) describes the protocol, its guarantees and its limits.
+The [Memeplex white paper](MEMEPLEX-WHITEPAPER.md) states the vision behind the protocol, describes the protocol as built, with its guarantees and its limits, and sets out what is intended next.
 
 ---
 

@@ -25,7 +25,7 @@ Three-minute animated explanations of how Archon works, each viewable in the bro
 
 - [did:cid Method Specification](https://archetech.com/didcid-specs/) — the normative definition of the protocol ([source](https://github.com/archetech/didcid-specs))
 - [White Paper](WHITEPAPER.md) — protocol design and rationale (v1.2)
-- [Memeplex White Paper](MEMEPLEX-WHITEPAPER.md) — Memeplex, the open publishing graph on Archon, and Memepool, its first client (v1.0)
+- [Memeplex White Paper](MEMEPLEX-WHITEPAPER.md) — the vision for Memeplex, open publishing on Archon; how it and Memepool, its first client, work today; and what comes next (v2.0)
 - [DID Scheme](scheme.md) — the `did:cid` method as Archon implements it (informative)
 - [Governance](https://github.com/archetech/archon/blob/main/GOVERNANCE.md) — Archon is governed by the [Archonomicon](https://github.com/archetech/archonomicon)
 - [Sidetree and Archon Comparison](sidetree-archon-comparison.md) — deep dive on Archon's Sidetree lineage and design differences

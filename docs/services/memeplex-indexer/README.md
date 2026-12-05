@@ -2,7 +2,7 @@
 
 Serves what has been published under [Memeplex](../../plans/memeplex-1436.md): publications, timelines, threads, ratings and tags. It reads a Gatekeeper and nothing else, applies Memeplex's rules to what the Gatekeeper resolves, and holds the result in memory.
 
-The [Memeplex white paper](../../MEMEPLEX-WHITEPAPER.md) explains the protocol the indexer applies.
+The [Memeplex white paper](../../MEMEPLEX-WHITEPAPER.md) explains the protocol the indexer applies (Part II) and the vision behind it (Part I).
 
 A client reads publication state from an indexer it runs or chooses, as it reads DIDs from a Gatekeeper it trusts. Anyone can run one over the same Gatekeeper and compare: an index built from nothing equals one that has been kept up to date.
 

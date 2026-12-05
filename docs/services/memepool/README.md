@@ -34,8 +34,8 @@ timelines, threads, activity and publications through their current feed; a
 visitor's pages read the indexer directly, or the service through a published
 feed.
 
-The [Memeplex white paper](../../MEMEPLEX-WHITEPAPER.md) explains the protocol
-and this service's place in it. The rules are in [the Memeplex plan](../../plans/memeplex-1436.md) and its
+The [Memeplex white paper](../../MEMEPLEX-WHITEPAPER.md) explains the vision
+behind the protocol, the protocol as built and this service's place in it. The rules are in [the Memeplex plan](../../plans/memeplex-1436.md) and its
 [reference](../../plans/memeplex-reference-1436.md).
 
 ## API
