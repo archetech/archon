@@ -412,7 +412,7 @@ The service keeps no record of grants. It finds a signed-in user's grants on the
 
 ### 9.2 Publishing and content
 
-The client that publishes an object pins the content it refers to. Memepool stores an article's or paper's Markdown body on its node's IPFS, which pins it, and refuses a reference to content it did not store. It also stores images that users embed (as Archon image assets on `hyperswarm`, owned by the service), and a paper's PDF and source files. The pages read an article's body from the node by CID, so an article published through one Memepool site can be read through any Archon node that can fetch the content.
+The client that publishes an object pins the content it refers to. Memepool stores an article's or paper's Markdown body on its node's IPFS, which pins it, and refuses a reference to content it did not store. The one exception is an object that another client handed to it: an edit there may keep the references the object already has, to content the other client stored and Memepool has not pinned. It also stores images that users embed (as Archon image assets on `hyperswarm`, owned by the service), and a paper's PDF and source files. The pages read an article's body from the node by CID, so an article published through one Memepool site can be read through any Archon node that can fetch the content.
 
 ### 9.3 Feeds and published feeds
 
