@@ -415,9 +415,12 @@ export class Memeplex {
         this.fields(unchanged.memeplex);
         await this.supported(unchanged.registry);
 
+        // The version checked is the one continued, even if the object gains
+        // a version while a body is stored.
+        const checked = { ...at, version: unchanged.memeplex.continuesVersion as string };
         const stated = await this.withBody({ kind: unchanged.memeplex.kind as string, ...changed }, body,
-            fields => client.checkContinuation(did, at, fields));
-        const continued = await this.run(() => client.continueAt(did, at, stated));
+            fields => client.checkContinuation(did, checked, fields));
+        const continued = await this.run(() => client.continueAt(did, checked, stated));
 
         if (!continued) {
             throw new KeymasterError('the node did not accept the object');

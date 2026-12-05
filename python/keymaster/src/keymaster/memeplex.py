@@ -764,11 +764,14 @@ class Memeplex:
         self._fields(unchanged["memeplex"])
         await self._supported(unchanged["registry"])
 
+        # The version checked is the one continued, even if the object gains
+        # a version while a body is stored.
+        checked = {**at, "version": unchanged["memeplex"]["continuesVersion"]}
         stated = await self._with_body(
             {"kind": unchanged["memeplex"]["kind"], **changed}, body,
-            lambda fields: client.check_continuation(did, at, fields),
+            lambda fields: client.check_continuation(did, checked, fields),
         )
-        continued = await self._run(client.continue_at(did, at, stated))
+        continued = await self._run(client.continue_at(did, checked, stated))
         if not continued:
             raise _keymaster_error("the node did not accept the object")
         return continued
