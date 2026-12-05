@@ -948,7 +948,8 @@ describe('Grants view: where a client says it is', () => {
         clientResolves(async () => clientDoc([SITE]));
         view();
 
-        expect(within(await screen.findByTestId('grant')).getByRole('link', { name: 'example.org/memepool' })).toBeTruthy();
+        // The link appears once the client's document has resolved, after the grant is listed.
+        expect(await within(await screen.findByTestId('grant')).findByRole('link', { name: 'example.org/memepool' })).toBeTruthy();
     });
 
     it.each([
