@@ -200,7 +200,7 @@ Scholarly publishing already has persistent identifiers and versions. A DOI [13]
 
 Timestamping a document by linking it into a public chain of hashes goes back to Haber and Stornetta [14], and Bitcoin [7] made such a chain that no one operates.
 
-Memeplex combines these. Its difference is where the order of events comes from. Every operation, whether a publication, an edit, a grant or a revocation, has a position on a public chain. So whether an application was authorized when it published is a fact anyone can check later, and it does not rest on a time that the author, the application or a server states. Revoking a grant ends an application's authority from that position on and leaves what it published before in place. And because every publication is an identifier with its own versions, a response names the exact version it is about, in one graph that holds a post and a paper alike.
+Memeplex combines these. Its difference is where the order of events comes from. Every operation, whether a publication, an edit, a grant or a revocation, takes effect at the position where a public chain records it. So whether an application was authorized when it published is a fact anyone can check later, and it does not rest on a time that the author, the application or a server states. Revoking a grant ends an application's authority from that position on and leaves what it published before in place. And because every publication is an identifier with its own versions, a response names the exact version it is about, in one graph that holds a post and a paper alike.
 
 ## 15. Conclusion
 
