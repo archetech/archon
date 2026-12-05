@@ -56,9 +56,9 @@ The `author` field is only a claim. Anyone can write any DID there. The rule in 
 
 To decide whether an application was authorized when it published, we need to know the order of events, and the order cannot come from the publisher. A signature's timestamp is chosen by the signer and can be backdated.
 
-Archon nodes collect operations into batches and record each batch in a transaction on a public blockchain. Every node that follows the chain learns which block recorded each operation. That block is the operation's **position**. A publisher cannot place an operation in an earlier block than the one that recorded it.
+Archon nodes collect operations into batches and record each batch in a transaction on a public blockchain. Every node that follows the chain learns which block recorded each operation, where its transaction is in that block, and where the operation is in its batch. Together these are the operation's **position**. A publisher cannot give an operation an earlier position than the one the chain recorded.
 
-Memeplex accepts four chains: the main networks of Bitcoin, Zcash, Ethereum and Solana. A grant and everything published under it are recorded on the same chain, so their positions can be compared. Memeplex compares positions by block only: one operation comes before another when it is in an earlier block.
+Memeplex accepts four chains: the main networks of Bitcoin, Zcash, Ethereum and Solana. A grant and everything published under it are recorded on the same chain, so their positions can be compared. One operation comes before another when its position is earlier: in an earlier block, or earlier in the same block.
 
 ## 5. Grants
 
@@ -82,8 +82,8 @@ A grant is public. Anyone can see which applications an author has authorized an
 A grant permits an operation at position `P` when:
 
 ```text
-the grant was created in an earlier block than P
-and P is in an earlier block than any version that ended the grant
+the grant was created before P
+and P is before any version that ended the grant
 and the block time of P is before the grant's expiry, if it has one
 ```
 
