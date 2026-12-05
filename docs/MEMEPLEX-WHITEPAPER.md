@@ -100,7 +100,7 @@ A verifier reads the history of an object from its creation onward and accepts v
 1. **Shape.** The object is valid for its kind.
 2. **Author.** The grant it names was created and signed by the DID it names as author, and the version was signed by the application that grant names.
 3. **Scope.** When the object was created, the grant allowed its kind.
-4. **Identity.** The object's author, kind, target and chain never change, nor does the object it continues, if any.
+4. **Identity.** The object's author, kind, target and chain never change, nor do the object and version it continues, if any.
 5. **Position.** The version is recorded on the grant's chain, at a position the grant permits.
 
 A version that is not yet recorded on the chain is pending, and so is every version after it. A version that fails a check ends the sequence. Neither affects the versions already accepted.
@@ -109,7 +109,7 @@ A version that is not yet recorded on the chain is pending, and so is every vers
 
 If that version is a deletion, the publication is withdrawn. If no version is accepted, there is no publication.
 
-When an object has a successor (Section 8), its versions are accepted only up to the successor's creation, and the publication is the last accepted version of the latest object in the sequence.
+When an object has a successor (Section 8), its versions are accepted only if they were recorded before the successor's creation, and the publication is the last accepted version of the latest object in the sequence.
 
 The rule uses only public data: the object's history, the grant's history, and the blocks that recorded them. It is deterministic. Any two parties who apply it to the same data reach the same answer.
 
@@ -125,9 +125,9 @@ An identity and a node are all that is required to publish.
 
 Only the key that controls an asset can change it, so only the application that holds an object can add versions to it. If that were the only way to change a publication, an author's work would depend on the application, and would be out of the author's reach if the application stopped running or refused.
 
-A **continuation** removes that dependence. It is a new object that names the object it continues and the version it continues from, with the same author, kind and target. Like any publication, it is created under a grant from the author or under the author's own key, and it is recorded on the same chain, after the version it names. It needs nothing from the application that holds the original.
+A **continuation** removes that dependence. It is a new object that names the object it continues and the version it continues from, which must be an accepted version that is not a deletion. It has the same author, kind and target. Like any publication, it is created under a grant from the author or under the author's own key, and it is recorded on the same chain, after the version it names. It needs nothing from the application that holds the original.
 
-The first continuation recorded becomes the original's **successor**, and the two are one publication. Its history is the original's versions up to the successor's creation, then the successor's. Later versions of the original are not accepted. Of two continuations recorded at the same position, the one with the lower identifier is the successor. The choice depends only on the order of creations, so it is final and every verifier makes the same one. A successor can be continued in turn.
+The first continuation recorded becomes the original's **successor**, and the two are one publication. Its history is the original's versions up to the successor's creation, then the successor's. Versions of the original recorded at or after that position are not accepted. Of two continuations recorded at the same position, the one with the lower identifier is the successor. The choice depends only on the order of creations, so it is final and every verifier makes the same one. A successor can be continued in turn.
 
 The publication keeps its identity across the sequence. The first object's DID names it, a link to any of its objects leads to it, and a response to any of its objects is a response to it.
 
