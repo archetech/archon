@@ -131,7 +131,7 @@ export function normalizePath(path: string): string {
     return label;
 }
 
-const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|settings|feeds\/:did|f\/:did|p\/:did(?:\/boosts|\/r\/:reply)?|a\/:did(?:\/(?:articles|papers|replies|feeds))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|objects(?:\/:did(?:\/state)?)?|images|files|(?:avatars|identities|images|published)\/:did|addresses\/:address|feeds(?:\/:did(?:\/publish)?)?|settings(?:\/(?:current|seen|preferences))?|timeline|activity|(?:publications|threads|boosts|tags)\/:did))$/;
+const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|settings|feeds\/:did|f\/:did|p\/:did(?:\/boosts|\/r\/:reply)?|a\/:did(?:\/(?:articles|papers|replies|feeds))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|moves|objects(?:\/:did(?:\/state)?)?|images|files|(?:avatars|identities|images|published)\/:did|addresses\/:address|feeds(?:\/:did(?:\/publish)?)?|settings(?:\/(?:current|seen|preferences))?|timeline|activity|(?:publications|threads|boosts|tags)\/:did))$/;
 // The admin page and its routes.
 const MEMEPOOL_ADMIN_ROUTES = /^\/memepool\/(?:admin|api\/v1\/admin\/(?:status|settings|use|sessions(?:\/:id)?|blocklists|blocklist(?:\/members(?:\/:did)?)?))$/;
-const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|activity|feeds|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;
+const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|activity|feeds|grants|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;

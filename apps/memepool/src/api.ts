@@ -229,6 +229,47 @@ export class StillPublished extends Error {
     }
 }
 
+// Why the service did not move an object: it is on another chain than the
+// destination grant (`registry`); it is a published feed, which stays at this
+// site (`feed`); it is held there already (`there`); the service does not hold
+// it for the user (`not-held`); it will never be published (`unpublished`);
+// the move is one the rules do not allow (`refused`); or the node could not be
+// read or did not take it (`failed`).
+export type MoveRefusal = 'registry' | 'feed' | 'there' | 'not-held' | 'unpublished' | 'unattributed' | 'refused' | 'failed';
+
+// Somewhere the service can move what it holds for the user: `own`, the
+// user's own key, or a grant of theirs in force, to another client (`client`,
+// with the address it states for itself, `site`, which nothing has confirmed)
+// or to this service (`here`), for what it holds under a grant that ended. A
+// grant takes only what is on its registry. `objects` are what would move
+// there, and `left` what would not, with why.
+export interface MoveDestination {
+    to: string;
+    client?: string;
+    site?: string;
+    registry?: string;
+    here?: true;
+    objects: string[];
+    left: { did: string; reason: MoveRefusal }[];
+}
+
+// What the service holds for the user and where it can move it. `unlisted`
+// says that the user's grants to other clients could not be read.
+export interface Moves {
+    held: number;
+    destinations: MoveDestination[];
+    unlisted?: true;
+}
+
+export interface MoveResult {
+    did: string;
+    moved: boolean;
+    reason?: MoveRefusal;
+}
+
+// How many objects one request moves.
+export const MOVE_LIMIT = 20;
+
 export class ApiError extends Error {
     constructor(readonly status: number, message: string) {
         super(message);
@@ -251,6 +292,12 @@ export interface Api {
     // chain it is on: 'pending' while it waits to be anchored, 'none' when it
     // never will be. Nothing when the service cannot say.
     state(did: string): Promise<{ state: Publication['state']; registry?: string } | undefined>;
+    // What the service holds for the user, and where it can move it; with
+    // `did`, of that one object.
+    moves(did?: string): Promise<Moves>;
+    // Moves at most MOVE_LIMIT of the objects the service holds for the user
+    // to `to`, `own` or a grant's DID, and says of each whether it moved.
+    move(to: string, dids: string[]): Promise<MoveResult[]>;
     // One page of a timeline, newest first, and how many publications it has in all.
     // `kinds` names the kinds wanted among posts, papers and replies: a
     // reader's timeline is posts and papers, and replies are an author's to list.
@@ -482,6 +529,8 @@ export function createApi(
         async withdraw(did) {
             await json(await post(`/objects/${encodeURIComponent(did)}`, undefined, 'DELETE'));
         },
+        moves: async did => json(await call(bases.memepool, did ? `/moves?${new URLSearchParams({ did })}` : '/moves')),
+        move: async (to, dids) => (await json(await post('/moves', { to, dids }))).results,
         async upload(image) {
             // Sent as bytes of no stated kind: the service says what an image
             // is from the bytes, and the node's proxy passes on no other body whole.
