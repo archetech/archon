@@ -977,7 +977,7 @@ describe('reading and publishing', () => {
         expect(screen.queryByText('Another.')).toBeNull();
     });
 
-    it('lets the user withdraw their own post, and not another author\'s', async () => {
+    it('lets the user withdraw their own post, wherever it is held, and not another author\'s', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api } = services({
             me: { ...granted, others: ['did:cid:second'] },
@@ -1002,7 +1002,8 @@ describe('reading and publishing', () => {
         };
 
         expect(await offers('Under my other grant.')).toBe(true);
-        expect(await offers('Through another client.')).toBe(false);
+        // Held by another site, it is withdrawn by continuing it here.
+        expect(await offers('Through another client.')).toBe(true);
         expect(await offers('Bob\'s.')).toBe(false);
         // Nothing listed is withdrawn from the list.
         await screen.findByText('Mine.');
@@ -1789,22 +1790,26 @@ describe('responding to a post', () => {
             await waitFor(() => expect(narrowed.api.withdraw).toHaveBeenCalledWith('did:cid:u1'));
         });
 
-        it('is kept until the indexer shows its own objects withdrawn, though another client\'s still applies the tag for the reader', async () => {
+        it('is kept until the indexer shows each of its objects withdrawn, the one another client holds taken back by continuing it', async () => {
             const both = made();
 
             both.tags = [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:grant' }, { did: 'did:cid:l2', author: ALICE, grant: 'did:cid:another' }] }];
-            const { state, user } = await responded(both);
+            const { api, state, user } = await responded(both);
 
             await user.click(await screen.findByRole('button', { name: named('Unlike') }));
-            // The other client's like is still the reader's, and still counted.
-            expect(await screen.findByRole('button', { name: named('Like') })).toBeTruthy();
-            expect(screen.getByText(/❤️ 1/)).toBeTruthy();
+            await user.click(within(await screen.findByRole('alertdialog', { name: 'Take this back' })).getByRole('button', { name: 'Continue' }));
+            await waitFor(() => expect(vi.mocked(api.withdraw).mock.calls.map(call => call[0])).toStrictEqual(['did:cid:l1', 'did:cid:l2']));
+            expect(screen.queryByText(/❤️ \d/)).toBeNull();
 
             state.responses = { ...both, tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l2', author: ALICE, grant: 'did:cid:another' }] }] };
             state.known['did:cid:l1'] = { ...post('did:cid:l1', ALICE, ''), state: 'withdrawn' };
             await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.responding.${ALICE}`)!).map((each: { did: string }) => each.did)).toStrictEqual(['did:cid:l2']));
+
+            state.responses = { ...both, tags: [] };
+            state.known['did:cid:l2'] = { ...post('did:cid:l2', ALICE, ''), state: 'withdrawn' };
+            await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
             await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.responding.${ALICE}`)!)).toStrictEqual([]));
-            expect(screen.getByRole('button', { name: named('Like') })).toBeTruthy();
         });
 
         it('removes the reader\'s thumb, like and tag, and no one else\'s', async () => {
@@ -1827,23 +1832,73 @@ describe('responding to a post', () => {
             expect(screen.queryByRole('button', { name: named('Remove tag cryptography') })).toBeNull();
         });
 
-        it('offers no undoing of what the reader made through another client', async () => {
+        // A response another site holds is taken back by continuing it here,
+        // through the head the indexer reports, and the reader is asked first, each time.
+        it('asks before taking back what the reader made through another client, and withdraws it through its head only on Continue', async () => {
             const elsewhere = made();
 
-            elsewhere.boosts = [under(mine('did:cid:b1'), 'did:cid:another')];
+            elsewhere.boosts = [{ ...under(mine('did:cid:b1'), 'did:cid:another'), head: 'did:cid:b1head' }];
             elsewhere.tags = [
-                { tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:another' }] },
+                { tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', head: 'did:cid:l1head', author: ALICE, grant: 'did:cid:another' }] },
                 { tag: '👍', authors: [ALICE], applied: [{ did: 'did:cid:u1', author: ALICE, grant: 'did:cid:another' }] },
             ];
-            await responded(elsewhere);
+            const { api, user } = await responded(elsewhere);
 
-            expect(await screen.findByRole('button', { name: 'Boost' })).toBeTruthy();
-            // What the user applied elsewhere is highlighted, though it is not removed here.
-            expect(screen.getByRole('button', { name: named('Like') }).className).toBe('tag mine');
-            expect(screen.getByRole('button', { name: named('Thumb up') })).toBeTruthy();
-            for (const name of ['Undo boost', 'Undo thumb up', 'Unlike']) {
-                expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
-            }
+            vi.mocked(api.withdraw).mockResolvedValue('did:cid:continued');
+            await user.click(await screen.findByRole('button', { name: named('Unlike') }));
+
+            let asking = await screen.findByRole('alertdialog', { name: 'Take this back' });
+
+            expect(asking.textContent).toContain('Your like is held by another site. Taking it back continues it here, under your grant to this site, and then withdraws it.');
+            expect(api.withdraw).not.toHaveBeenCalled();
+            await user.click(within(asking).getByRole('button', { name: 'Cancel' }));
+            expect(screen.queryByRole('alertdialog')).toBeNull();
+            expect(api.withdraw).not.toHaveBeenCalled();
+            expect(screen.getByRole('button', { name: named('Unlike') })).toBeTruthy();
+
+            // Asked again, and taken back through its head on Continue.
+            await user.click(screen.getByRole('button', { name: named('Unlike') }));
+            asking = await screen.findByRole('alertdialog', { name: 'Take this back' });
+            await user.click(within(asking).getByRole('button', { name: 'Continue' }));
+            await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:l1head'));
+            // It waits by the tag's first DID, and is asked about at the continuation.
+            expect(JSON.parse(localStorage.getItem(`memepool.responding.${ALICE}`)!)).toContainEqual(expect.objectContaining({ did: 'did:cid:l1', withdrawn: true, via: 'did:cid:continued' }));
+
+            await user.click(screen.getByRole('button', { name: 'Undo boost' }));
+            expect((await screen.findByRole('alertdialog', { name: 'Take this back' })).textContent).toContain('Your boost is held by another site.');
+            expect(api.withdraw).toHaveBeenCalledTimes(1);
+            await user.click(screen.getByRole('button', { name: 'Continue' }));
+            await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:b1head'));
+        });
+
+        it('takes back a response held here at once, with no question', async () => {
+            const { api, user } = await responded();
+
+            await user.click(await screen.findByRole('button', { name: named('Unlike') }));
+            await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:l1'));
+            expect(screen.queryByRole('alertdialog')).toBeNull();
+        });
+
+        it('tells the reader where a response taken back by continuing it was not taken back, because another site continued it first', async () => {
+            localStorage.setItem(`memepool.responding.${ALICE}`, JSON.stringify([
+                { target: root.did, did: 'did:cid:l1', withdrawn: true, what: 'Your like', tag: '❤️', via: 'did:cid:continued' },
+            ]));
+            const elsewhere = made();
+
+            elsewhere.tags = [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:another' }] }];
+            localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+            const { api, state } = services({ me: granted, timeline: [root] });
+
+            state.responses = elsewhere;
+            state.known['did:cid:l1'] = under(post('did:cid:l1', ALICE, ''), 'did:cid:another');
+            state.states['did:cid:continued'] = { state: 'none', registry: 'BTC:mainnet' };
+            render(<App api={api} />);
+            await userEvent.setup().click(await toOpen());
+
+            expect(await screen.findByText('Your like was not taken back: another site continued it first.')).toBeTruthy();
+            expect(api.state).toHaveBeenCalledWith('did:cid:continued');
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.responding.${ALICE}`)!)).toStrictEqual([]));
+            expect(screen.getByText(/❤️ 1/)).toBeTruthy();
         });
 
         it('says why a response could not be taken back, and offers it once more', async () => {
@@ -5368,11 +5423,11 @@ describe('previewing what is written', () => {
         expect(within(screen.getByRole('tabpanel', { name: 'Edit preview' })).getByText('more').tagName).toBe('EM');
     });
 
-    // Whether the service can change a post is read from the grant its current
-    // version names, which a handover changes.
+    // A post held here is edited as it is, and one held elsewhere is continued
+    // here; either way the user is offered Edit.
     it.each([
         ['offers Edit on a post handed to the service from another client', 'did:cid:grant', true],
-        ['offers no Edit on a post the service handed to another client', 'did:cid:elsewhere', false],
+        ['offers Edit on a post the service handed to another client', 'did:cid:elsewhere', true],
     ])('%s', async (_name, held, offered) => {
         const handed = under(post('did:cid:1', ALICE, 'A post.', {
             current: 1,
@@ -5395,6 +5450,163 @@ describe('previewing what is written', () => {
             await new Promise(resolve => setTimeout(resolve, 200));
             expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
         }
+    });
+});
+
+// A publication of the user's that another site holds is changed by continuing
+// it here, under the user's grant to this site, which the user is asked about
+// first, each time.
+describe('a publication another site holds', () => {
+    const CONTINUED = 'did:cid:bagaaieracontinued';
+    const theirs = () => under(post('did:cid:1', ALICE, 'Held elsewhere.'), 'did:cid:elsewhere');
+
+    // The service continues the post and names the continuation, whose last
+    // version the node then has.
+    const continuing = (made: ReturnType<typeof services>) => {
+        vi.mocked(made.api.edit).mockImplementation(async (did, object) => {
+            made.state.edited.push({ did, object });
+            made.state.unanchored[CONTINUED] = {
+                versionId: 'op-continued',
+                memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', text: String(object.text), continues: did } as NonNullable<Publication['memeplex']>,
+            };
+
+            return CONTINUED;
+        });
+    };
+
+    async function opened(publication = theirs(), me: Me = granted) {
+        const made = services({ me, timeline: [publication] });
+
+        made.state.known[publication.did!] = publication;
+        continuing(made);
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+
+        return { ...made, user };
+    }
+
+    it('offers Edit with a note, asks before saving, and sends nothing until Continue', async () => {
+        const { api, state, user } = await opened();
+
+        expect(await screen.findByText('This post is held by another site. Changing it here continues it under your grant to this site.')).toBeTruthy();
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await user.clear(screen.getByLabelText('Edit'));
+        await user.type(screen.getByLabelText('Edit'), 'Changed.');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+
+        let asking = await screen.findByRole('alertdialog', { name: 'Continue this publication here' });
+
+        expect(asking.textContent).toContain('This post is held by another site. Saving continues it here, under your grant to this site, and the other site can no longer change it.');
+        expect(api.edit).not.toHaveBeenCalled();
+
+        // Cancel sends nothing, and the text is still there to save.
+        await user.click(within(asking).getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+        expect(api.edit).not.toHaveBeenCalled();
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('Changed.');
+
+        // Asked again, and sent on Continue.
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+        asking = await screen.findByRole('alertdialog', { name: 'Continue this publication here' });
+        await user.click(within(asking).getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(state.edited).toStrictEqual([{ did: 'did:cid:1', object: { kind: 'post', text: 'Changed.' } }]));
+
+        // The edit waits, read from the continuation, and the post keeps its first DID.
+        await waitFor(() => expect(editWaits()).not.toBeNull());
+        expect(await screen.findByText('Changed.')).toBeTruthy();
+        expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({ 'did:cid:1': CONTINUED });
+        expect(window.location.pathname).toBe('/p/did:cid:1');
+        expect(api.unanchored).toHaveBeenCalledWith(CONTINUED);
+    });
+
+    it('saves an edit of a post held here with no question', async () => {
+        const { api, user } = await opened(under(post('did:cid:1', ALICE, 'Held here.'), 'did:cid:grant'));
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        expect(screen.queryByText(/Changing it here continues it/)).toBeNull();
+        await user.type(screen.getByLabelText('Edit'), ' More.');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(api.edit).toHaveBeenCalledTimes(1));
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it('says the post is held under the user\'s own key where it names no grant', async () => {
+        const own = post('did:cid:1', ALICE, 'Under my key.');
+        const { user } = await opened({ ...own, memeplex: { ...own.memeplex!, grant: undefined } });
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await user.type(screen.getByLabelText('Edit'), ' More.');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+
+        expect((await screen.findByRole('alertdialog')).textContent)
+            .toContain('This post is held under your own key. Saving continues it here, under your grant to this site, and it can no longer be changed under your own key.');
+    });
+
+    it('offers no Edit or Withdraw where the user\'s grant does not allow the kind', async () => {
+        const { user } = await opened(theirs(), { ...granted, actions: ['memeplex:reply'] });
+
+        await screen.findByLabelText('Reply');
+        await new Promise(resolve => setTimeout(resolve, 200));
+        expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+        expect(await offered(user)).not.toContain('Withdraw');
+    });
+
+    it('asks before withdrawing, sends nothing on Cancel, and withdraws on Continue', async () => {
+        const { api, user } = await opened();
+
+        vi.mocked(api.withdraw).mockResolvedValue(CONTINUED);
+        await choose(user, 'Withdraw');
+
+        let asking = await screen.findByRole('alertdialog', { name: 'Withdraw this publication' });
+
+        expect(asking.textContent).toContain('This post is held by another site. Withdrawing continues it here, under your grant to this site, and then withdraws it.');
+        expect(api.withdraw).not.toHaveBeenCalled();
+        await user.click(within(asking).getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+        expect(api.withdraw).not.toHaveBeenCalled();
+
+        await choose(user, 'Withdraw');
+        asking = await screen.findByRole('alertdialog', { name: 'Withdraw this publication' });
+        await user.click(within(asking).getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:1'));
+        expect(await screen.findByRole('heading', { name: /Timeline/ })).toBeTruthy();
+        expect(screen.queryByText('Held elsewhere.')).toBeNull();
+        expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({ 'did:cid:1': CONTINUED });
+    });
+
+    it('puts away an edit whose continuation will never count, and tells the user', async () => {
+        localStorage.setItem(`memepool.continued.${ALICE}`, JSON.stringify({ 'did:cid:1': CONTINUED }));
+        const publication = theirs();
+        const made = services({ me: granted, timeline: [publication] });
+
+        made.state.known[publication.did!] = publication;
+        made.state.states[CONTINUED] = { state: 'none', registry: 'BTC:mainnet' };
+        made.state.unanchored[CONTINUED] = {
+            versionId: 'op-continued',
+            memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', text: 'Mine, lost.' } as NonNullable<Publication['memeplex']>,
+        };
+        render(<App api={made.api} />);
+
+        expect(await screen.findByText('Your edit was not published: another site continued this publication first.')).toBeTruthy();
+        await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({}));
+        await userEvent.setup().click(await toOpen());
+        expect(await screen.findByText('Held elsewhere.')).toBeTruthy();
+        expect(screen.queryByText('Mine, lost.')).toBeNull();
+    });
+
+    it('lets the continuation go once the indexer shows it as the publication\'s head', async () => {
+        localStorage.setItem(`memepool.continued.${ALICE}`, JSON.stringify({ 'did:cid:1': CONTINUED }));
+        const publication = { ...under(post('did:cid:1', ALICE, 'Continued.'), 'did:cid:grant'), chain: ['did:cid:1', CONTINUED], head: CONTINUED };
+        const made = services({ me: granted, timeline: [publication] });
+
+        made.state.known[publication.did!] = publication;
+        made.state.states[CONTINUED] = { state: 'published', registry: 'BTC:mainnet' };
+        render(<App api={made.api} />);
+
+        await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({}));
     });
 });
 
@@ -6420,7 +6632,7 @@ describe('the earlier versions of a post', () => {
         expect(screen.getByRole('button', { name: named('Remove tag draft') })).toBeTruthy();
         // It is still the latest: the reader may answer it and make of it what they will.
         expect(labelled('Reply')).toHaveLength(1);
-        expect(screen.getByRole('button', { name: 'Boost' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: /^(Boost|Undo boost)$/ })).toBeTruthy();
 
         await user.click(only);
         expect(await screen.findByText(/^2 boosts$/)).toBeTruthy();
@@ -7213,7 +7425,8 @@ describe('the list of boosts', () => {
         const user = userEvent.setup();
 
         await user.click(await toOpen());
-        await screen.findByRole('button', { name: 'Boost' });
+        // The user's own boosts among them are offered to be undone.
+        await screen.findByRole('button', { name: /^(Boost|Undo boost)$/ });
 
         return { ...made, user };
     }
@@ -7259,7 +7472,7 @@ describe('the list of boosts', () => {
 
         await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:1'));
         expect(screen.queryByRole('heading', { name: 'Boosts' })).toBeNull();
-        expect(screen.getByRole('button', { name: 'Boost' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: /^(Boost|Undo boost)$/ })).toBeTruthy();
         expect(screen.getByRole('link', { name: '3 boosts' })).toBeTruthy();
     });
 
@@ -12703,7 +12916,8 @@ describe('moving publications', () => {
 
     it('keeps a move as pending until the indexer shows the object where it was moved, offering no withdrawal of it until then', async () => {
         const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
-        const { api, state } = services({ me: granted, timeline: [mine] });
+        // The user's grant allows no post, so the post cannot be continued here once it is held elsewhere.
+        const { api, state } = services({ me: { ...granted, actions: ['memeplex:reply'] }, timeline: [mine] });
 
         state.known[mine.did!] = mine;
         localStorage.setItem(`memepool.moved.${ALICE}`, JSON.stringify([{ did: mine.did, to: OTHER_GRANT, where: 'another site you have granted' }]));
@@ -12867,7 +13081,8 @@ describe('moving publications', () => {
 
     it('reads the open post again before offering to change it, when another tab sees its move arrive', async () => {
         const mine = under(post('did:cid:bagaaieramine', ALICE, 'Mine.'), 'did:cid:grant');
-        const { api, state } = services({ me: granted, timeline: [mine] });
+        // The user's grant allows no post, so the post cannot be continued here once it is held elsewhere.
+        const { api, state } = services({ me: { ...granted, actions: ['memeplex:reply'] }, timeline: [mine] });
         const key = `memepool.moved.${ALICE}`;
 
         state.known[mine.did!] = mine;
@@ -12908,10 +13123,10 @@ describe('moving publications', () => {
         state.responses = tagged(OTHER_GRANT);
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
         await waitFor(() => expect(movedKept()).toStrictEqual([]));
-        expect(screen.queryByRole('button', { name: /^Unlike/ })).toBeNull();
-        // Read again, the tag is held elsewhere and is not this site's to take back.
+        // Read again, the tag is held elsewhere: taking it back continues it here, which the user is asked about first.
         await waitFor(() => expect(vi.mocked(api.responses).mock.calls.length).toBeGreaterThan(1));
-        expect(await screen.findByRole('button', { name: /Like, 1/ })).toBeTruthy();
-        expect(screen.queryByRole('button', { name: /^Unlike/ })).toBeNull();
+        await user.click(await screen.findByRole('button', { name: /^Unlike/ }));
+        expect(await screen.findByRole('alertdialog', { name: 'Take this back' })).toBeTruthy();
+        expect(api.withdraw).not.toHaveBeenCalled();
     });
 });

@@ -39,15 +39,32 @@ export interface LoginKeymaster {
 }
 
 // Where the service keeps the content of what it publishes: its node's IPFS,
-// which pins what is added to it. `add` gives the CID of a text. Reading one
-// back is the node's to do, for whoever asks it.
+// which pins what is added to it. `add` gives the CID of a text. `text` reads
+// a text by its CID, with the node's download limit, or gives nothing when the
+// node cannot: the service reads only content that another client stored for
+// a publication it continues, to store it again here.
 export interface ContentStore {
     add(text: string): Promise<string>;
+    text?(cid: string): Promise<string | null>;
 }
 
 // Where the service stores a file, which gives the CID it is stored under.
+// `data` reads one by its CID, as `ContentStore.text` reads a text.
 export interface FileStore {
     add(data: Buffer): Promise<string>;
+    data?(cid: string): Promise<Buffer | null>;
+}
+
+// What the indexer says of a publication: its first DID, the object that
+// holds the version shown (`head`, for a chain of more than one), where it
+// stands, and its versions. Nothing when the indexer has no attributed
+// publication with that DID.
+export interface IndexedPublication {
+    did?: string;
+    head?: string;
+    state: string;
+    versions: { opid?: string; type: string }[];
+    current?: number;
 }
 
 // Where the service reads an image from: its node's IPFS. `get` gives the bytes
@@ -136,6 +153,10 @@ export interface MemepoolOptions {
     // holds for them to their own key or to this site's grant, and to no
     // other site.
     grants?: { grantsBy(user: string): Promise<FoundGrant[]> };
+    // Where the head of a publication is found: the indexer, which gives the
+    // object a change to the publication is made to. Without it, or when it
+    // does not answer, the head is found from the node (`MemeplexClient.head`).
+    indexer?: { publication(did: string): Promise<IndexedPublication | undefined> };
     // The site's admins and what their page reads and changes. Without it the
     // site has no admins.
     admin?: AdminOptions;
@@ -873,12 +894,16 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // object (`of`) goes under the grant the object is held under now, which
     // is the only one it counts under. A new object goes under the earliest
     // grant whose scope allows its kind: under another it would be created
-    // and never attributed.
-    const grantFor = async (user: string, kind: unknown, of?: string): Promise<UsableGrant | FeedRefusal> => {
-        const live = liveGrants(await client.grantsFrom(user), new Date(now())).filter(reachable(await registriesNow()));
+    // and never attributed. A continuation is a new object on the registry of
+    // the object it continues, so it goes under the earliest such grant on
+    // that registry (`registry`).
+    const grantFor = async (user: string, kind: unknown, of?: string, registry?: string): Promise<UsableGrant | FeedRefusal> => {
+        const live = liveGrants(await client.grantsFrom(user), new Date(now()))
+            .filter(reachable(await registriesNow()))
+            .filter(each => registry === undefined || each.registry === registry);
 
         if (live.length === 0) {
-            return new FeedRefusal(403, 'no grant to publish under');
+            return new FeedRefusal(403, registry === undefined ? 'no grant to publish under' : `no grant to publish under on ${registry}`);
         }
         if (of) {
             const under = await client.grantOf(of);
@@ -933,21 +958,17 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     };
 
     // A creation changes no object that exists, so it waits for nothing.
-    const publishing = (act: (req: Signed, grant: UsableGrant) => Promise<unknown>, of?: (req: Request) => string) =>
+    const publishing = (act: (req: Signed, grant: UsableGrant) => Promise<unknown>) =>
         async (req: Request, res: Response) => {
             try {
                 const { user } = req as Signed;
-                const work = async () => {
-                    const grant = await grantFor(user, fields(req).kind, of?.(req));
+                const grant = await grantFor(user, fields(req).kind);
 
-                    if (grant instanceof FeedRefusal) {
-                        throw grant;
-                    }
+                if (grant instanceof FeedRefusal) {
+                    throw grant;
+                }
 
-                    return act(req as Signed, grant);
-                };
-
-                res.json(await (of ? inTurn(user, work) : work()));
+                res.json(await act(req as Signed, grant));
             }
             catch (error) {
                 const refusal = refusalOf(error);
@@ -1008,9 +1029,17 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     //
     // A body is stored only for an object that would be published: what is
     // stored is pinned, and nothing unpins it.
-    const stating = async (req: Request, grant: UsableGrant, did?: string): Promise<ObjectFields> => {
+    //
+    // `kept` is the object whose references may be kept, and `check` refuses
+    // what would be refused, before a body is stored. `before` runs once the
+    // request is checked and before a body is stored.
+    const stating = async (
+        req: Request,
+        held: Record<string, any> | undefined,
+        check: (stated: ObjectFields) => Promise<unknown>,
+        before: (stated: ObjectFields) => Promise<unknown> = async () => undefined,
+    ): Promise<ObjectFields> => {
         const { body, ...stated } = fields(req) as ObjectFields & { body?: unknown };
-        const held = did ? await heldHere(did).catch(() => undefined) : undefined;
 
         for (const reference of REFERENCES) {
             // A paper's PDF and source are stored apart from it, by the one
@@ -1025,6 +1054,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             }
         }
         if (body === undefined) {
+            await before(stated);
             return stated;
         }
         if (!content) {
@@ -1043,19 +1073,203 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             throw new MemeplexClientError('invalid', `a body may be ${BODY_LIMIT} bytes, and this is ${bytes}`);
         }
 
-        await client.check(grant, { ...stated, content: { cid: UNSTORED, type: 'text/markdown', bytes } }, did);
+        await check({ ...stated, content: { cid: UNSTORED, type: 'text/markdown', bytes } });
+        await before(stated);
 
         return { ...stated, content: { cid: await content.add(body), type: 'text/markdown', bytes } };
     };
 
-    router.post('/objects', publishing(async (req, grant) => ({ did: await client.publish(grant, await stating(req, grant)) })));
+    router.post('/objects', publishing(async (req, grant) => ({ did: await client.publish(grant, await stating(req, undefined, stated => client.check(grant, stated))) })));
 
-    router.put('/objects/:did', publishing(async (req, grant) => {
-        const did = String(req.params.did);
+    // The head of the publication `did` is part of, and the version of it the
+    // publication shows, from the indexer: where a change to the publication is
+    // made. Undefined when the indexer has no attributed publication with that
+    // DID. Where there is no indexer, or it does not answer, the head is found
+    // from the node, and the version is left to the head's latest.
+    const headOf = async (did: string): Promise<{ did: string; version?: string; state?: string } | undefined> => {
+        if (options.indexer) {
+            try {
+                const found = await options.indexer.publication(did);
 
-        await client.edit(did, grant, await stating(req, grant, did));
-        return true;
-    }, req => String(req.params.did)));
+                if (!found) {
+                    return undefined;
+                }
+
+                // The version shown, or for a withdrawn publication what it last said.
+                let at = found.current ?? found.versions.length - 1;
+
+                while (at > 0 && found.versions[at]?.type === 'delete') {
+                    at -= 1;
+                }
+
+                return { did: found.head ?? found.did ?? did, version: found.versions[at]?.opid, state: found.state };
+            }
+            catch {
+                // The indexer did not answer: the node is asked instead.
+            }
+        }
+
+        return { did: await client.head(did).catch(() => did) };
+    };
+
+    // Whether the service holds an object for a user under one of their
+    // grants to it that is in force: what it can edit and withdraw as it is.
+    const holdsFor = async (user: string, did: string, live: Set<string>): Promise<boolean> => {
+        const versions = await client.versions(did).catch(() => []);
+        const holder = holderOf(versions);
+
+        return holder !== undefined && holder.author === user && holder.controller === await client.did()
+            && holder.grant !== undefined && live.has(holder.grant) && !versions.at(-1)?.didDocumentMetadata?.deactivated;
+    };
+
+    // What a change to the publication `did` is made to: the object this
+    // service holds for the user (`here`), or the head of a publication held
+    // elsewhere, which is continued here (`version` is the version continued,
+    // where the indexer says which).
+    //
+    // The indexer shows only what is anchored. A continuation the service made
+    // of the head and that waits to be anchored is the head as far as this
+    // user's changes go, so a second change is made to it and not to a second
+    // continuation, which could not count. A continuation that another client
+    // made and that waits is not known to be the successor until it is
+    // anchored; if it is, the one the service makes does not count, and
+    // `/objects/:did/state` says so.
+    const targetOf = async (user: string, did: string): Promise<{ did: string; here: boolean; version?: string }> => {
+        const head = await headOf(did);
+        const live = new Set(liveGrants(await client.grantsFrom(user), new Date(now())).map(each => each.did));
+
+        if (!head) {
+            // Nothing the indexer shows: an object of the user's that waits to
+            // be anchored, which only its holder can change.
+            if (await holdsFor(user, did, live)) {
+                return { did, here: true };
+            }
+            throw new FeedRefusal(404, 'no publication with that DID');
+        }
+        if (head.state === 'withdrawn') {
+            throw new FeedRefusal(400, 'this publication is withdrawn');
+        }
+        for (const each of await client.continuationsOf(head.did)) {
+            if (await holdsFor(user, each, live)) {
+                return { did: each, here: true };
+            }
+        }
+
+        return await holdsFor(user, head.did, live) ? { did: head.did, here: true } : { did: head.did, here: false, version: head.version };
+    };
+
+    // The fields of the version of `did` a continuation continues: `version`,
+    // or its latest version that is not a deletion.
+    const continuedOf = async (did: string, version?: string): Promise<{ memeplex: Record<string, any>; registry?: string }> => {
+        const versions = await client.versions(did).catch(() => []);
+        const at = versions.filter(each => (version === undefined ? !each.didDocumentMetadata?.deactivated : each.didDocumentMetadata?.versionId === version)).at(-1);
+        const memeplex = at && !at.didDocumentMetadata?.deactivated ? memeplexOf(at as never) : undefined;
+
+        if (!memeplex) {
+            throw new MemeplexClientError('invalid', `${did} is not a published object`);
+        }
+
+        return { memeplex, registry: versions[0]?.didDocumentRegistration?.registry };
+    };
+
+    // Stores on the node what a continuation refers to and the continued
+    // version referred to before it: the content another client stored, which
+    // the client that publishes an object pins. Each is read from the node by
+    // its CID, with the node's download limit, and added again, which pins it
+    // here; it must come back under the same CID. One that cannot be read
+    // refuses the continuation before anything is created.
+    const keep = async (continued: Record<string, any>, made: Record<string, unknown>): Promise<void> => {
+        for (const reference of REFERENCES) {
+            if (made[reference] === undefined || !sameReference(made[reference], continued[reference])) {
+                continue;
+            }
+
+            const cid = (made[reference] as { cid?: unknown }).cid;
+            let stored: string | undefined;
+
+            if (typeof cid === 'string') {
+                if (reference === 'content' && content?.text) {
+                    const text = await content.text(cid).catch(() => null);
+
+                    stored = text === null ? undefined : await content.add(text);
+                }
+                else if (reference !== 'content' && options.files?.data) {
+                    const data = await options.files.data(cid).catch(() => null);
+
+                    stored = data === null ? undefined : await options.files.add(data);
+                }
+            }
+            if (stored !== cid) {
+                throw new FeedRefusal(502, `what \`${reference}\` refers to could not be read from the node and stored here, so the publication was not continued`);
+            }
+        }
+    };
+
+    // The grant a continuation of the head `did` is made under: in force, on
+    // the head's registry, and allowing its kind, since a continuation is a
+    // creation. With the version continued and the client's DID, as
+    // `continueAt` takes it.
+    const continuing = async (user: string, did: string, version: string | undefined) => {
+        const continued = await continuedOf(did, version);
+        const grant = await grantFor(user, continued.memeplex.kind, undefined, continued.registry);
+
+        if (grant instanceof FeedRefusal) {
+            throw grant;
+        }
+
+        const options = { ...(version ? { version } : {}), grant: { ...grant, client: await client.did() } };
+
+        return { continued: continued.memeplex, options };
+    };
+
+    // The answer to a request that changes an object, and its refusals.
+    const changeRoute = (act: (user: string, req: Request) => Promise<unknown>) =>
+        async (req: Request, res: Response) => {
+            const { user } = req as Signed;
+
+            try {
+                res.json(await inTurn(user, () => act(user, req)));
+            }
+            catch (error) {
+                const refusal = refusalOf(error);
+
+                if (!refusal) {
+                    throw error;
+                }
+                res.status(refusal.status).json({ error: refusal.message });
+            }
+        };
+
+    // Edits a publication of the user's through any DID of it. Where the
+    // service holds the object it is made to, the edit is a new version of it,
+    // which names the object (`did`). Otherwise the head is continued here,
+    // under the user's grant to the service, with the edit as the
+    // continuation's first version, and the answer names the continuation
+    // (`continued`). Both are the user's change to wait on.
+    router.put('/objects/:did', changeRoute(async (user, req) => {
+        const target = await targetOf(user, String(req.params.did));
+
+        if (target.here) {
+            const grant = await grantFor(user, fields(req).kind, target.did);
+
+            if (grant instanceof FeedRefusal) {
+                throw grant;
+            }
+
+            const kept = await heldHere(target.did).catch(() => undefined);
+
+            await client.edit(target.did, grant, await stating(req, kept, stated => client.check(grant, stated, target.did)));
+
+            return { did: target.did };
+        }
+
+        const { continued, options: at } = await continuing(user, target.did, target.version);
+        const stated = await stating(req, continued, async () => undefined, async checked => {
+            await keep(continued, (await client.checkContinuation(target.did, at, checked)).memeplex);
+        });
+
+        return { did: await client.continueAt(target.did, at, stated), continued: true };
+    }));
 
     // The body of an article the service published, which is content it
     // stored. It reads no other: a reference in an object someone else made
@@ -1069,18 +1283,22 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // It is for the object's author, and of an object the service holds now
     // under one of that author's grants to it: the author is the one its
     // creation names, since nothing later can change it, and the holder is the
-    // controller and grant of its last version before any deletion.
+    // controller and grant of its last version before any deletion. A DID of
+    // a publication that is a chain is asked about at the chain's head, as the
+    // indexer reports it. A continuation the service made that does not count,
+    // such as one another client's continuation was anchored before, is
+    // `none`, with why (`continuation`).
     router.get('/objects/:did/state', async (req: Request, res: Response) => {
         const { user } = req as Signed;
         const none = () => { res.status(404).json({ error: 'no object of yours that this service published' }); };
-        const did = String(req.params.did);
 
-        if (!isDid(did)) {
+        if (!isDid(String(req.params.did))) {
             none();
             return;
         }
 
         try {
+            const did = (await headOf(String(req.params.did)))?.did ?? String(req.params.did);
             const own = await client.did();
             const held = holderOf(await client.versions(did));
             const grant = held?.grant === undefined ? undefined : readGrant(await client.versions(held.grant));
@@ -1091,10 +1309,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                 return;
             }
 
-            const { state } = await client.publication(did);
+            const { state, continuation } = await client.publication(did);
 
             // The chain it waits on is the one it was created on, which is its grant's.
-            res.json({ state, ...(held.registry === undefined ? {} : { registry: held.registry }) });
+            res.json({ state, ...(held.registry === undefined ? {} : { registry: held.registry }), ...(continuation ? { continuation } : {}) });
         }
         catch {
             none();
@@ -1257,7 +1475,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
 
         try {
-            const held = await heldFor(user, only);
+            // An object of a chain is moved at the chain's head.
+            const held = await heldFor(user, only === undefined ? undefined : (await headOf(only))?.did ?? only);
             const { destinations, unlisted, live } = await destinationsFor(user, held);
             const inForce = new Set(live.map(grant => grant.did));
 
@@ -1330,7 +1549,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
             for (const did of dids as string[]) {
                 try {
-                    const [object] = await heldFor(user, did);
+                    const head = (await headOf(did))?.did ?? did;
+                    const [object] = await heldFor(user, head);
                     const reason = object ? blockedMove(object, destination) : 'not-held';
 
                     if (reason) {
@@ -1338,7 +1558,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                         continue;
                     }
 
-                    await client.handOver(did, to === 'own' ? undefined : to as string);
+                    await client.handOver(head, to === 'own' ? undefined : to as string);
                     moved.push({ did, moved: true });
                 }
                 catch (error) {
@@ -1745,10 +1965,34 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
     });
 
-    router.delete('/objects/:did', publishing(async (req, grant) => {
-        await client.withdraw(String(req.params.did), grant);
-        return true;
-    }, req => String(req.params.did)));
+    // Withdraws a publication of the user's through any DID of it, as an edit
+    // is made: the object the service holds is withdrawn, or the head is
+    // continued here and the continuation withdrawn at once, which withdraws
+    // the publication once both are anchored. A continuation is a creation, so
+    // it needs a grant whose scope allows the publication's kind. Nothing is
+    // stored for a continuation that is withdrawn: content that can no longer
+    // be read does not keep a user from withdrawing what refers to it.
+    router.delete('/objects/:did', changeRoute(async (user, req) => {
+        const target = await targetOf(user, String(req.params.did));
+
+        if (target.here) {
+            const grant = await grantFor(user, undefined, target.did);
+
+            if (grant instanceof FeedRefusal) {
+                throw grant;
+            }
+            await client.withdraw(target.did, grant);
+
+            return { did: target.did };
+        }
+
+        const { options: at } = await continuing(user, target.did, target.version);
+        const made = await client.continueAt(target.did, at);
+
+        await client.withdraw(made, at.grant);
+
+        return { did: made, continued: true };
+    }));
 
     // Whether an object the service published is still there to change: an
     // object withdrawn some other way is published again as a new one. A
