@@ -1,6 +1,6 @@
 import type { ResolvedVersion, Publication } from '@didcid/memeplex';
 import { agent, blockTime, cid, exported, prove } from './grant-vectors.ts';
-import type { Signer, Step } from './grant-vectors.ts';
+import type { Receipt, Signer, Step } from './grant-vectors.ts';
 
 // Builds tests/fixtures/memeplex-v1-attribution-vectors.json: the versions of an
 // object and of its grant, both as a Gatekeeper resolves them, with the
@@ -32,14 +32,28 @@ export interface AttributionCase {
 
 type Operation = Record<string, unknown>;
 
+// The block that anchors an operation, and where in the block when a case
+// chooses it.
+export type Anchor = number | ({ block: number } & Receipt);
+
+const blockOf = (at?: Anchor) => typeof at === 'object' ? at.block : at;
+const anchoredAt = (at?: Anchor): Pick<Step, 'block' | 'receipt'> => {
+    if (typeof at !== 'object') {
+        return { block: at };
+    }
+
+    const { block, ...receipt } = at;
+    return { block, receipt };
+};
+
 // An asset's history under construction: its operations and the block of each.
 export class History {
     steps: Step[] = [];
     did = '';
 
-    static async create(by: Signer, data: Operation, block?: number, registration: Operation = {}, signedAt?: number) {
+    static async create(by: Signer, data: Operation, block?: Anchor, registration: Operation = {}, signedAt?: number) {
         const history = new History();
-        const time = blockTime((signedAt ?? block ?? 5000) - 1);
+        const time = blockTime((signedAt ?? blockOf(block) ?? 5000) - 1);
         const operation = prove({
             type: 'create',
             created: time,
@@ -49,24 +63,24 @@ export class History {
         }, by.keypair, `${by.did}#key-1`, time);
 
         history.did = `did:cid:${await cid(operation)}`;
-        history.steps.push({ operation, block, registry: (registration.registry as string) ?? REGISTRY });
+        history.steps.push({ operation, ...anchoredAt(block), registry: (registration.registry as string) ?? REGISTRY });
         return history;
     }
 
-    private async add(by: Signer, body: Operation, block?: number, signedAt?: number) {
-        const time = blockTime((signedAt ?? block ?? 5000) - 1);
+    private async add(by: Signer, body: Operation, block?: Anchor, signedAt?: number) {
+        const time = blockTime((signedAt ?? blockOf(block) ?? 5000) - 1);
         const operation = prove({ ...body, did: this.did, previd: await cid(this.steps.at(-1)!.operation) },
             by.keypair, `${by.did}#key-1`, time);
 
-        this.steps.push({ operation, block, registry: this.steps[0].registry });
+        this.steps.push({ operation, ...anchoredAt(block), registry: this.steps[0].registry });
         return this;
     }
 
-    update(by: Signer, doc: Operation, block?: number, signedAt?: number) {
+    update(by: Signer, doc: Operation, block?: Anchor, signedAt?: number) {
         return this.add(by, { type: 'update', doc }, block, signedAt);
     }
 
-    delete(by: Signer, block?: number) {
+    delete(by: Signer, block?: Anchor) {
         return this.add(by, { type: 'delete' }, block);
     }
 
@@ -94,6 +108,14 @@ export async function build(): Promise<{ description: string; registry: string; 
     const outside = (authority: string) => not('authority', { authority });
     const follows = not('follows-unattributed');
 
+    // An operation at a place in the one batch of a block's one transaction, or
+    // in a transaction of its own at a place in the block, with a batch of its own.
+    const inBatch = (block: number, opidx: number): { block: number } & Receipt =>
+        ({ block, txid: `tx-${block}`, index: 0, batch: `did:cid:batch-${block}`, opidx });
+    const inTransaction = (block: number, index: number): { block: number } & Receipt =>
+        ({ block, txid: `tx-${block}-${index}`, index, batch: `did:cid:batch-${block}-${index}`, opidx: 0 });
+    const SOLANA = { registry: 'SOL:mainnet-beta' };
+
     // An object its author publishes under their own key names no grant, and
     // is handed over with no grant versions. `others` are the other grants its
     // versions name, which it is handed over to.
@@ -111,7 +133,7 @@ export async function build(): Promise<{ description: string; registry: string; 
     const grantData = (more: Operation = {}, to: Signer = client) =>
         ({ memeplexGrant: { v: 1, client: to.did, request: `${request}${grants++}`, ...more } });
     const live = () => History.create(user, grantData(), 100);
-    const revoked = async (at: number) => (await live()).delete(user, at);
+    const revoked = async (at: Anchor) => (await live()).delete(user, at);
 
     const post = (grant: History, more: Operation = {}) =>
         ({ memeplex: { v: 1, author: user.did, grant: grant.did, kind: 'post', text: 'First.', ...more } });
@@ -184,11 +206,25 @@ export async function build(): Promise<{ description: string; registry: string; 
             { state: 'withdrawn', current: 2, versions: [attributed, attributed, attributed], memeplex: edited.memeplex });
     }
     {
-        const grant = await revoked(400);
+        const grant = await revoked(inBatch(400, 0));
         const data = post(grant);
-        const object = await (await History.create(client, data, 200)).update(client, { didDocumentData: post(grant, { text: 'Late.' }) }, 400);
-        await add('edited in the block that revoked its grant', object, grant,
+        const object = await (await History.create(client, data, 200)).update(client, { didDocumentData: post(grant, { text: 'Late.' }) }, inBatch(400, 1));
+        await add('edited in the batch that revoked its grant, after the revocation', object, grant,
             { state: 'published', current: 0, versions: [attributed, outside('after-end')], memeplex: data.memeplex });
+    }
+    {
+        const grant = await revoked(inBatch(400, 1));
+        const edited = post(grant, { text: 'In time.' });
+        const object = await (await History.create(client, post(grant), 200)).update(client, { didDocumentData: edited }, inBatch(400, 0));
+        await add('edited in the batch that revoked its grant, before the revocation', object, grant,
+            { state: 'published', current: 1, versions: [attributed, attributed], memeplex: edited.memeplex });
+    }
+    {
+        const grant = await revoked(inTransaction(400, 2));
+        const edited = post(grant, { text: 'In time.' });
+        const object = await (await History.create(client, post(grant), 200)).update(client, { didDocumentData: edited }, inTransaction(400, 1));
+        await add('edited in an earlier transaction of the block that revoked its grant', object, grant,
+            { state: 'published', current: 1, versions: [attributed, attributed], memeplex: edited.memeplex });
     }
     // A signature can be backdated. A block cannot.
     {
@@ -201,9 +237,47 @@ export async function build(): Promise<{ description: string; registry: string; 
         await add('anchored before its grant', await History.create(client, post(grant), 50), grant,
             { state: 'none', versions: [outside('before-grant')] });
     }
+    // In the block of its grant: ordered where the chain orders the two.
     {
-        const grant = await live();
-        await add('anchored in the block of its grant', await History.create(client, post(grant), 100), grant,
+        const grant = await History.create(user, grantData(), inBatch(100, 0));
+        const data = post(grant);
+        await add('created in its grant\'s batch, after the grant', await History.create(client, data, inBatch(100, 1)), grant,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const grant = await History.create(user, grantData(), inBatch(100, 1));
+        await add('created in its grant\'s batch, before the grant', await History.create(client, post(grant), inBatch(100, 0)), grant,
+            { state: 'none', versions: [outside('before-grant')] });
+    }
+    {
+        const grant = await History.create(user, grantData(), inTransaction(100, 1));
+        const data = post(grant);
+        await add('created in a later transaction of its grant\'s block', await History.create(client, data, inTransaction(100, 2)), grant,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const grant = await History.create(user, grantData(), inTransaction(100, 2));
+        await add('created in an earlier transaction of its grant\'s block', await History.create(client, post(grant), inTransaction(100, 1)), grant,
+            { state: 'none', versions: [outside('before-grant')] });
+    }
+    {
+        // A Solana receipt's index is the instruction's place in its
+        // transaction, which orders nothing across transactions.
+        const grant = await History.create(user, grantData(), inTransaction(100, 0), SOLANA);
+        await add('created in another transaction of its grant\'s block on Solana',
+            await History.create(client, post(grant), inTransaction(100, 1), SOLANA), grant,
+            { state: 'none', versions: [outside('before-grant')] });
+    }
+    {
+        const grant = await History.create(user, grantData(), { ...inTransaction(100, 0), batch: 'did:cid:batch-100-a' }, SOLANA);
+        const data = post(grant);
+        await add('created by a later instruction of its grant\'s transaction on Solana',
+            await History.create(client, data, { ...inTransaction(100, 0), index: 1, batch: 'did:cid:batch-100-b' }, SOLANA), grant,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const grant = await History.create(user, grantData(), inBatch(100, 0));
+        await add('anchored at the same position as its grant', await History.create(client, post(grant), inBatch(100, 0)), grant,
             { state: 'none', versions: [outside('before-grant')] });
     }
 
@@ -249,10 +323,10 @@ export async function build(): Promise<{ description: string; registry: string; 
         await add('edited after its grant expired', object, grant,
             { state: 'published', current: 0, versions: [attributed, outside('expired')], memeplex: data.memeplex });
     }
-    const narrowed = async () => {
-        const grant = await live();
+    const narrowed = async (at: Anchor = 300, registration: Operation = {}) => {
+        const grant = await History.create(user, grantData(), 100, registration);
         const data = grant.steps[0].operation.data as { memeplexGrant: Operation };
-        await grant.update(user, { didDocumentData: { memeplexGrant: { ...data.memeplexGrant, actions: ['memeplex:tag'] } } }, 300);
+        await grant.update(user, { didDocumentData: { memeplexGrant: { ...data.memeplexGrant, actions: ['memeplex:tag'] } } }, at);
         return grant;
     };
     {
@@ -274,8 +348,20 @@ export async function build(): Promise<{ description: string; registry: string; 
             { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
     }
     {
-        const grant = await narrowed();
-        await add('anchored in the block of a scope update', await History.create(client, tag(grant), 300), grant,
+        const grant = await narrowed(inBatch(300, 0));
+        await add('a kind the grant stops permitting, created in its batch after the scope update', await History.create(client, post(grant), inBatch(300, 1)), grant,
+            { state: 'none', versions: [outside('scope')] });
+    }
+    {
+        const grant = await narrowed(inBatch(300, 1));
+        const data = post(grant);
+        await add('a kind the grant stops permitting, created in its batch before the scope update', await History.create(client, data, inBatch(300, 0)), grant,
+            { state: 'published', current: 0, versions: [attributed], memeplex: data.memeplex });
+    }
+    {
+        const grant = await narrowed(inTransaction(300, 0), SOLANA);
+        await add('anchored in another transaction of the block of a scope update on Solana',
+            await History.create(client, tag(grant), inTransaction(300, 1), SOLANA), grant,
             { state: 'none', versions: [outside('unordered')] });
     }
 
@@ -496,7 +582,7 @@ export async function build(): Promise<{ description: string; registry: string; 
     // A handover: one version that changes the controller, and the grant to
     // match, and nothing else. The new holder is the author, with no grant, or
     // the client of a grant from the author that is in force there.
-    const handOver = (object: History, by: Signer, to: Signer, data: Operation, block?: number, more: Operation = {}) =>
+    const handOver = (object: History, by: Signer, to: Signer, data: Operation, block?: Anchor, more: Operation = {}) =>
         object.update(by, { didDocument: object.document(to), didDocumentData: data, ...more }, block);
     const ungranted = (data: Operation) => {
         const { grant, ...memeplex } = data.memeplex as Operation;
@@ -504,7 +590,7 @@ export async function build(): Promise<{ description: string; registry: string; 
         return { memeplex };
     };
     const regranted = (data: Operation, grant: History) => ({ memeplex: { ...data.memeplex as Operation, grant: grant.did } });
-    const secondGrant = (more: Operation = {}, block = 100, registration: Operation = {}) =>
+    const secondGrant = (more: Operation = {}, block: Anchor = 100, registration: Operation = {}) =>
         History.create(user, grantData(more, second), block, registration);
     const mine = (text: string) => ({ memeplex: { v: 1, author: user.did, kind: 'post', text } });
 
@@ -589,6 +675,24 @@ export async function build(): Promise<{ description: string; registry: string; 
         const object = await History.create(client, data, 200);
         await handOver(object, client, second, regranted(data, to), 300);
         await add('handed to a client before its grant was anchored', object, grant,
+            { state: 'published', current: 0, versions: [attributed, outside('before-grant')], memeplex: data.memeplex }, [to]);
+    }
+    {
+        const grant = await live();
+        const to = await secondGrant({}, inBatch(300, 0));
+        const data = post(grant);
+        const object = await History.create(client, data, 200);
+        await handOver(object, client, second, regranted(data, to), inBatch(300, 1));
+        await add('handed to a client in the batch that creates its grant, after the creation', object, grant,
+            { state: 'published', current: 1, versions: [attributed, attributed], memeplex: regranted(data, to).memeplex }, [to]);
+    }
+    {
+        const grant = await live();
+        const to = await secondGrant({}, inBatch(300, 1));
+        const data = post(grant);
+        const object = await History.create(client, data, 200);
+        await handOver(object, client, second, regranted(data, to), inBatch(300, 0));
+        await add('handed to a client in the batch that creates its grant, before the creation', object, grant,
             { state: 'published', current: 0, versions: [attributed, outside('before-grant')], memeplex: data.memeplex }, [to]);
     }
     {

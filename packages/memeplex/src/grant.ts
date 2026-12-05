@@ -25,16 +25,28 @@ export interface ResolvedVersion {
         // Set on the version that deletes the DID.
         deactivated?: boolean;
         // The blocks that bound the version on `chain`. `upperBound` is the block
-        // that anchored it.
-        timestamp?: { chain?: string; upperBound?: { height?: number; timeISO?: string } };
+        // that anchored it, with the receipt that places the version in it.
+        timestamp?: {
+            chain?: string;
+            upperBound?: { height?: number; timeISO?: string; txid?: string; txidx?: number; batchid?: string; opidx?: number };
+        };
     };
 }
 
-// Where a version sits on the grant's registry: the block that anchors it, and
-// that block's time. Two positions in one block are unordered.
+// Where a version sits on the grant's registry: the block that anchors it, that
+// block's time, and the receipt within the block as the Gatekeeper reports it.
+// `precedes` compares two positions.
 export interface Position {
     block: number;
     time: string;
+    // The transaction that carries the batch.
+    txid?: string;
+    // The receipt's `index`: what it counts depends on the chain (`INDEX_SCOPE`).
+    txidx?: number;
+    // The batch DID.
+    batchid?: string;
+    // The operation's place in the batch.
+    opidx?: number;
 }
 
 // The scope in force from a position: the grant's creation, then each scope update.
@@ -70,23 +82,81 @@ export type Grant =
         registry: string;
         // The creation, then the anchored scope updates, in history order.
         versions: GrantVersion[];
-        // The lowest position of an anchored version after the active history,
+        // The earliest position of an anchored version after the active history,
         // which is the creation and the scope updates that follow it directly.
         // The grant confers nothing from this position on.
         ended?: Position;
+        // The positions of every anchored version after the active history, in
+        // history order. Two of them can be unordered with each other, so a
+        // position has authority only if it comes before each of them.
+        ends?: Position[];
         // Later versions not anchored on the grant's registry yet. They have no
         // effect until they are.
         pending: number;
     };
 
+// What a receipt's `index` counts on each permitted chain, as its mediator
+// records it. 'block': the receipt's place in the block, which orders two
+// transactions of one block (the transaction's place on Bitcoin and Zcash, the
+// log's place on Ethereum). 'transaction': the instruction's place in its
+// transaction, which orders nothing across transactions (Solana).
+const INDEX_SCOPE: Record<(typeof PERMITTED_REGISTRIES)[number], 'block' | 'transaction'> = {
+    'BTC:mainnet': 'block',
+    'ZEC:mainnet': 'block',
+    'ETH:mainnet': 'block',
+    'SOL:mainnet-beta': 'transaction',
+};
+
+const isIndex = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const isName = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+
 // The position of a version on a registry, if it is anchored there.
 export function positionOn(version: ResolvedVersion, registry: string): Position | undefined {
     const timestamp = version.didDocumentMetadata?.timestamp;
-    const { height, timeISO } = timestamp?.upperBound ?? {};
+    const { height, timeISO, txid, txidx, batchid, opidx } = timestamp?.upperBound ?? {};
 
-    return timestamp?.chain === registry && Number.isSafeInteger(height) && typeof timeISO === 'string'
-        ? { block: height as number, time: timeISO }
-        : undefined;
+    if (timestamp?.chain !== registry || !Number.isSafeInteger(height) || typeof timeISO !== 'string') {
+        return undefined;
+    }
+
+    return {
+        block: height as number,
+        time: timeISO,
+        ...(isName(txid) ? { txid } : {}),
+        ...(isIndex(txidx) ? { txidx } : {}),
+        ...(isName(batchid) ? { batchid } : {}),
+        ...(isIndex(opidx) ? { opidx } : {}),
+    };
+}
+
+// Whether position `a` comes before position `b` on a registry. A lower block
+// comes first. In one block, receipts at different places (`txidx`) are in that
+// order where the chain makes it one: on a chain where `index` counts places in
+// the block, and on any chain for two receipts in one transaction. Two operations
+// at the same place in one transaction and one batch are in the batch's order
+// (`opidx`). Any other two positions in one block are unordered, as are two that
+// are equal or that lack a field the comparison needs.
+//
+// Where it orders two positions, this is the order of the Gatekeeper's event
+// ordinal, [height, index, opidx].
+export function precedes(a: Position, b: Position, registry: string): boolean {
+    if (a.block !== b.block) {
+        return a.block < b.block;
+    }
+    if (!isIndex(a.txidx) || !isIndex(b.txidx)) {
+        return false;
+    }
+
+    const sameTransaction = isName(a.txid) && a.txid === b.txid;
+
+    if (a.txidx !== b.txidx) {
+        const scope = Object.hasOwn(INDEX_SCOPE, registry) ? INDEX_SCOPE[registry as keyof typeof INDEX_SCOPE] : undefined;
+
+        return (scope === 'block' || (scope === 'transaction' && sameTransaction)) && a.txidx < b.txidx;
+    }
+
+    return sameTransaction && isName(a.batchid) && a.batchid === b.batchid
+        && isIndex(a.opidx) && isIndex(b.opidx) && a.opidx < b.opidx;
 }
 
 const dataOf = (version: ResolvedVersion): Record<string, any> | undefined => {
@@ -159,7 +229,7 @@ export function readGrant(versions: ResolvedVersion[]): Grant {
     });
     const scopes: GrantVersion[] = [{ position: created, ...scope(data.memeplexGrant) }];
     let active = true;
-    let ended: Position | undefined;
+    const ends: Position[] = [];
     let pending = 0;
 
     for (let index = 1; index < versions.length; index++) {
@@ -173,8 +243,8 @@ export function readGrant(versions: ResolvedVersion[]): Grant {
                 scopes.push({ position, ...scope(dataOf(version)!.memeplexGrant) });
             }
         }
-        else if (position && !(ended && ended.block <= position.block)) {
-            ended = position;
+        else if (position) {
+            ends.push(position);
         }
 
         if (!position) {
@@ -182,7 +252,10 @@ export function readGrant(versions: ResolvedVersion[]): Grant {
         }
     }
 
-    return { status: 'valid', user, client, registry, versions: scopes, ...(ended ? { ended } : {}), pending };
+    // The first in history order of those that no other one precedes.
+    const ended = ends.find(end => !ends.some(other => precedes(other, end, registry))) ?? ends[0];
+
+    return { status: 'valid', user, client, registry, versions: scopes, ...(ended ? { ended, ends } : {}), pending };
 }
 
 const ACTIONS: Record<Kind, string> = {
@@ -202,11 +275,11 @@ export function actionFor(kind: string): string | undefined {
 
 export type Authority =
     | 'permitted'
-    // The position is not after the grant's creation, or shares its block.
+    // The position does not come after the grant's creation.
     | 'before-grant'
-    // The position is not before the version that ended the grant.
+    // The position does not come before every version after the active history.
     | 'after-end'
-    // The position shares a block with a scope update, so which scope applies is
+    // The position is unordered with a scope update, so which scope applies is
     // not established.
     | 'unordered'
     // The block's time is at or after the expiry of the scope in force.
@@ -220,21 +293,23 @@ export type Authority =
 // covers it.
 export function authorityAt(grant: Extract<Grant, { status: 'valid' }>, position: Position, kind?: Kind): Authority {
     const [creation, ...updates] = grant.versions;
+    const before = (a: Position, b: Position) => precedes(a, b, grant.registry);
 
-    if (position.block <= creation.position.block) {
+    if (!before(creation.position, position)) {
         return 'before-grant';
     }
-    if (grant.ended && position.block >= grant.ended.block) {
+    if ((grant.ends ?? (grant.ended ? [grant.ended] : [])).some(end => !before(position, end))) {
         return 'after-end';
     }
-    if (updates.some(update => update.position.block === position.block)) {
+    if (updates.some(update => !before(update.position, position) && !before(position, update.position))) {
         return 'unordered';
     }
 
-    // The latest before the position; of two in one block, the later in the history.
+    // The latest before the position; of two that are unordered with each
+    // other, the later in the history.
     const inForce = grant.versions
-        .filter(version => version.position.block < position.block)
-        .reduce((latest, version) => version.position.block >= latest.position.block ? version : latest);
+        .filter(version => before(version.position, position))
+        .reduce((latest, version) => before(version.position, latest.position) ? latest : version);
 
     if (inForce.expiresAt !== undefined) {
         const time = Date.parse(position.time);

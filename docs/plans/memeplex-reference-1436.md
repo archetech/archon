@@ -847,6 +847,30 @@ changes the controller and leaves `grant` as it was, so it is not a handover. Th
 are not Memeplex migration mechanisms. Attribution never uses `versionTime` as a grant
 cutoff, even though Archon supports historical resolution by time.
 
+### Positions on each chain
+
+A chain mediator imports each batch it finds with a receipt: the block's height,
+the transaction (`txid`), the batch DID (`batch`) and an `index`. The Gatekeeper
+adds the operation's place in the batch's list of operations (`opidx`), and orders
+chain receipts by the ordinal `[height, index, opidx]`. Resolution reports the
+receipt of each version in `didDocumentMetadata.timestamp.upperBound` as `height`,
+`txid`, `txidx` (the receipt's `index`), `batchid` and `opidx`, with the block's
+time. What `index` counts depends on the chain, and decides which receipts in one
+block are ordered (see [Authority is an interval](memeplex-1436.md#authority-is-an-interval)):
+
+| Registry | `index` | Two receipts in one block, in different transactions |
+|---|---|---|
+| `BTC:mainnet` | The transaction's place in the block | Ordered by `index` |
+| `ZEC:mainnet` | The transaction's place in the block | Ordered by `index` |
+| `ETH:mainnet` | The `ArchonBatch` log's place in the block (its log index) | Ordered by `index` |
+| `SOL:mainnet-beta` | The memo instruction's place in its transaction | Unordered: the receipt does not record the transaction's place in the block |
+
+On every chain, two receipts in one transaction are ordered by `index`, and two
+operations at one `index` in one transaction and one batch are ordered by `opidx`.
+On Bitcoin and Zcash, two batches in one transaction would share an `index`, so
+their operations are unordered; the bundled mediators write one batch per
+transaction.
+
 ## Grant request flow
 
 1. The client creates its agent DID and a **grant request**: an asset, as a

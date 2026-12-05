@@ -44,18 +44,22 @@ An Archon wallet does not use these. It reads any app's request with Keymaster's
 ## Grants
 
 ```js
-import { readGrant, authorityAt } from '@didcid/memeplex';
+import { readGrant, authorityAt, positionOn } from '@didcid/memeplex';
 
 const grant = readGrant(versions);        // the versions of the grant's DID, as resolved
 
 if (grant.status === 'valid') {
-    authorityAt(grant, { block, time }, 'post');   // 'permitted', or why not
+    const position = positionOn(objectVersion, grant.registry);   // where it is anchored, if it is
+
+    authorityAt(grant, position, 'post');   // 'permitted', or why not
 }
 ```
 
-`readGrant` takes the versions a Gatekeeper returns from `POST /api/v1/dids/versions` for the grant's DID. It returns the grant's user, client and registry, the scope in force from each anchored position, and the position at which the grant ended, if it has. A grant that confers nothing is `void` with a reason; one whose creation is not anchored is `pending`.
+`readGrant` takes the versions a Gatekeeper returns from `POST /api/v1/dids/versions` for the grant's DID. It returns the grant's user, client and registry, the scope in force from each anchored position, and the positions at which the grant ended, if it has. A grant that confers nothing is `void` with a reason; one whose creation is not anchored is `pending`.
 
-`authorityAt` says whether a valid grant confers authority at a block of its registry: `'permitted'`, `'before-grant'`, `'after-end'`, `'unordered'`, `'expired'` or `'scope'`. Given a kind, it also checks that the scope in force permits creating that kind.
+A position is where a version is anchored on a registry: `positionOn(version, registry)` reads it from the version's `didDocumentMetadata.timestamp.upperBound`, with the block's height and time and the receipt within the block (`txid`, `txidx`, `batchid`, `opidx`). `precedes(a, b, registry)` compares two positions: a lower block comes first, and two positions in one block are ordered where the chain orders them, as the plan's [Authority is an interval](../../docs/plans/memeplex-1436.md#authority-is-an-interval) states. Otherwise they are unordered.
+
+`authorityAt` says whether a valid grant confers authority at a position on its registry: `'permitted'`, `'before-grant'`, `'after-end'`, `'unordered'`, `'expired'` or `'scope'`. Given a kind, it also checks that the scope in force permits creating that kind.
 
 Neither reads an operation or checks a signature. What each version of a DID is, and where it was anchored, is the Gatekeeper's to say, and the caller chooses which Gatekeeper to trust.
 

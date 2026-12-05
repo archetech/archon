@@ -159,9 +159,21 @@ of the following:
    has an accepted chain receipt on `R`.
 4. Its creation data names a client agent `A` different from `U`.
 
-`X ≺ Y` means receipt `X` on the grant's registry is in a lower block than receipt
-`Y`. Receipts in the same block are unordered, because finer positions are not
-stable evidence across chains and nodes.
+`X ≺ Y` means receipt `X` on the grant's registry comes before receipt `Y` on that
+chain:
+
+1. A receipt in a lower block comes first.
+2. In the same block, the chain's own order of the two receipts decides, where the
+   chain gives them one. Two receipts at different places are in the order of those
+   places on a chain whose receipts record a place in the block (Bitcoin, Zcash,
+   Ethereum), and on any chain when both are in one transaction. Two operations at
+   the same place, in one transaction and one batch, are in the batch's order.
+3. Any other two receipts in the same block are unordered: neither comes before the
+   other. So are two receipts at the same position, and two where either lacks a
+   field the comparison needs.
+
+The [reference](memeplex-reference-1436.md#positions-on-each-chain) lists what a
+receipt records on each permitted chain.
 
 A valid grant permits an operation at position `P` when:
 
@@ -176,7 +188,8 @@ time(P) < expiresAt of the version in force at P, if it has one
 ```
 
 The **version in force** at `P` is the latest of the creation and the anchored scope
-updates before `P`; the client always comes from the creation. A pending operation
+updates before `P`, and of two that are unordered with each other, the later in the
+history; the client always comes from the creation. A pending operation
 has no effect until it is anchored, and a pending creation leaves the grant's
 authority pending. `time(P)` is the time of the block that anchors `P`, set by the
 chain rather than the publisher. Block times are not strictly increasing, so expiry
@@ -280,7 +293,7 @@ leave what was published under it with no one who can edit it. A client whose
 grant has ended and that holds a new grant from the same author moves its objects
 to the new grant this way. A handover to a client needs the new grant to permit an operation at the handover's
 position, as [Authority is an interval](#authority-is-an-interval) defines it: the
-grant was created in a lower block, has not ended, and has not expired. Its scope is
+grant was created before it, has not ended, and has not expired. Its scope is
 not consulted, because a scope limits creations. A handover attributes nothing new:
 the object is unchanged, and the new holder is the author or one the author
 authorized.
@@ -329,8 +342,10 @@ its trusted Gatekeeper does not repeat signature verification.
 A position is the block that anchored the version on the object's registry,
 which is its grant's registry, or the one it was created on when it names no
 grant (`didDocumentMetadata.timestamp.upperBound`, when `timestamp.chain` is that
-registry), with that block's height and time. A version without one is not
-anchored there yet.
+registry), with that block's height and time and the receipt within the block:
+its transaction (`txid`), its place (`txidx`), its batch (`batchid`) and the
+operation's place in the batch (`opidx`). A version without one is not anchored
+there yet.
 
 ## References remember what was read
 

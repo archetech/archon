@@ -57,7 +57,11 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
@@ -90,6 +94,52 @@
      "time": "2026-11-05T11:20:00.000Z",
      "kind": "rating",
      "expect": "permitted"
+    },
+    {
+     "block": 100,
+     "time": "2026-11-02T01:40:00.000Z",
+     "expect": "before-grant",
+     "receipt": {
+      "txid": "tx-100",
+      "txidx": 0,
+      "batchid": "did:cid:batch-100",
+      "opidx": 0
+     }
+    },
+    {
+     "block": 100,
+     "time": "2026-11-02T01:40:00.000Z",
+     "kind": "post",
+     "expect": "permitted",
+     "receipt": {
+      "txid": "tx-100",
+      "txidx": 0,
+      "batchid": "did:cid:batch-100",
+      "opidx": 1
+     }
+    },
+    {
+     "block": 100,
+     "time": "2026-11-02T01:40:00.000Z",
+     "expect": "before-grant",
+     "receipt": {
+      "txid": "other-100",
+      "txidx": 0,
+      "batchid": "did:cid:other-100",
+      "opidx": 0
+     }
+    },
+    {
+     "block": 100,
+     "time": "2026-11-02T01:40:00.000Z",
+     "kind": "post",
+     "expect": "permitted",
+     "receipt": {
+      "txid": "other-100",
+      "txidx": 1,
+      "batchid": "did:cid:other-100",
+      "opidx": 0
+     }
     }
    ]
   },
@@ -221,14 +271,32 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
     "ended": {
      "block": 200,
-     "time": "2026-11-02T03:20:00.000Z"
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "tx-200",
+     "txidx": 0,
+     "batchid": "did:cid:batch-200",
+     "opidx": 1
     },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    ],
     "pending": 0
    },
    "probes": [
@@ -251,6 +319,50 @@
      "block": 201,
      "time": "2026-11-02T03:21:00.000Z",
      "expect": "after-end"
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "expect": "permitted",
+     "receipt": {
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 0
+     }
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "expect": "after-end",
+     "receipt": {
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "expect": "after-end",
+     "receipt": {
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 2
+     }
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "expect": "after-end",
+     "receipt": {
+      "txid": "other-200",
+      "txidx": 1,
+      "batchid": "did:cid:other-200",
+      "opidx": 0
+     }
     }
    ]
   },
@@ -328,7 +440,11 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
@@ -489,13 +605,21 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      },
      {
       "position": {
        "block": 200,
-       "time": "2026-11-02T03:20:00.000Z"
+       "time": "2026-11-02T03:20:00.000Z",
+       "txid": "tx-200",
+       "txidx": 0,
+       "batchid": "did:cid:batch-200",
+       "opidx": 1
       },
       "actions": [
        "memeplex:tag"
@@ -504,7 +628,11 @@
      {
       "position": {
        "block": 300,
-       "time": "2026-11-02T05:00:00.000Z"
+       "time": "2026-11-02T05:00:00.000Z",
+       "txid": "tx-300",
+       "txidx": 0,
+       "batchid": "did:cid:batch-300",
+       "opidx": 2
       }
      }
     ],
@@ -568,6 +696,66 @@
      "time": "2026-11-02T05:50:00.000Z",
      "kind": "post",
      "expect": "permitted"
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "kind": "post",
+     "expect": "permitted",
+     "receipt": {
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 0
+     }
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "kind": "tag",
+     "expect": "unordered",
+     "receipt": {
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "kind": "post",
+     "expect": "scope",
+     "receipt": {
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 2
+     }
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "kind": "tag",
+     "expect": "permitted",
+     "receipt": {
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 2
+     }
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "kind": "post",
+     "expect": "scope",
+     "receipt": {
+      "txid": "other-200",
+      "txidx": 1,
+      "batchid": "did:cid:other-200",
+      "opidx": 0
+     }
     }
    ]
   },
@@ -670,14 +858,22 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       },
       "expiresAt": "2026-11-02T03:20:00.000Z"
      },
      {
       "position": {
        "block": 150,
-       "time": "2026-11-02T02:30:00.000Z"
+       "time": "2026-11-02T02:30:00.000Z",
+       "txid": "tx-150",
+       "txidx": 0,
+       "batchid": "did:cid:batch-150",
+       "opidx": 1
       },
       "expiresAt": "2026-11-02T06:40:00.000Z"
      }
@@ -773,7 +969,11 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       },
       "expiresAt": "2026-11-02T03:20:00.000Z"
      }
@@ -900,14 +1100,32 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
     "ended": {
      "block": 200,
-     "time": "2026-11-02T03:20:00.000Z"
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "tx-200",
+     "txidx": 0,
+     "batchid": "did:cid:batch-200",
+     "opidx": 1
     },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    ],
     "pending": 0
    },
    "probes": [
@@ -1021,14 +1239,32 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
     "ended": {
      "block": 200,
-     "time": "2026-11-02T03:20:00.000Z"
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "tx-200",
+     "txidx": 0,
+     "batchid": "did:cid:batch-200",
+     "opidx": 1
     },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    ],
     "pending": 0
    },
    "probes": []
@@ -1131,14 +1367,32 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
     "ended": {
      "block": 200,
-     "time": "2026-11-02T03:20:00.000Z"
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "tx-200",
+     "txidx": 0,
+     "batchid": "did:cid:batch-200",
+     "opidx": 1
     },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    ],
     "pending": 0
    },
    "probes": []
@@ -1234,14 +1488,32 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
     "ended": {
      "block": 200,
-     "time": "2026-11-02T03:20:00.000Z"
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "tx-200",
+     "txidx": 0,
+     "batchid": "did:cid:batch-200",
+     "opidx": 1
     },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    ],
     "pending": 0
    },
    "probes": []
@@ -1385,14 +1657,40 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
     "ended": {
      "block": 200,
-     "time": "2026-11-02T03:20:00.000Z"
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "tx-200",
+     "txidx": 0,
+     "batchid": "did:cid:batch-200",
+     "opidx": 1
     },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     },
+     {
+      "block": 300,
+      "time": "2026-11-02T05:00:00.000Z",
+      "txid": "tx-300",
+      "txidx": 0,
+      "batchid": "did:cid:batch-300",
+      "opidx": 2
+     }
+    ],
     "pending": 0
    },
    "probes": [
@@ -1549,13 +1847,21 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      },
      {
       "position": {
        "block": 200,
-       "time": "2026-11-02T03:20:00.000Z"
+       "time": "2026-11-02T03:20:00.000Z",
+       "txid": "tx-200",
+       "txidx": 0,
+       "batchid": "did:cid:batch-200",
+       "opidx": 1
       },
       "actions": [
        "memeplex:rate"
@@ -1564,8 +1870,22 @@
     ],
     "ended": {
      "block": 300,
-     "time": "2026-11-02T05:00:00.000Z"
+     "time": "2026-11-02T05:00:00.000Z",
+     "txid": "tx-300",
+     "txidx": 0,
+     "batchid": "did:cid:batch-300",
+     "opidx": 2
     },
+    "ends": [
+     {
+      "block": 300,
+      "time": "2026-11-02T05:00:00.000Z",
+      "txid": "tx-300",
+      "txidx": 0,
+      "batchid": "did:cid:batch-300",
+      "opidx": 2
+     }
+    ],
     "pending": 0
    },
    "probes": [
@@ -1685,14 +2005,32 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
     "ended": {
      "block": 200,
-     "time": "2026-11-02T03:20:00.000Z"
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "tx-200",
+     "txidx": 0,
+     "batchid": "did:cid:batch-200",
+     "opidx": 1
     },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    ],
     "pending": 0
    },
    "probes": [
@@ -1805,14 +2143,32 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
     "ended": {
      "block": 200,
-     "time": "2026-11-02T03:20:00.000Z"
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "tx-200",
+     "txidx": 0,
+     "batchid": "did:cid:batch-200",
+     "opidx": 1
     },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    ],
     "pending": 0
    },
    "probes": [
@@ -1825,6 +2181,200 @@
      "block": 200,
      "time": "2026-11-02T03:20:00.000Z",
      "expect": "after-end"
+    }
+   ]
+  },
+  {
+   "name": "ended in two transactions of one block on Solana",
+   "did": "did:cid:bagaaierawlhrn7eaycw2nz7ptfqglelvxb6dnr5cdrpnkq5buo63fchdpcnq",
+   "history": [
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierawlhrn7eaycw2nz7ptfqglelvxb6dnr5cdrpnkq5buo63fchdpcnq",
+      "controller": "did:cid:bagaaierabrxakby2qxu7bahd2qzsvdv7ux5lrilwzdpppjxv5nsu2va3ntja"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T01:39:00Z",
+      "versionId": "bagaaierawlhrn7eaycw2nz7ptfqglelvxb6dnr5cdrpnkq5buo63fchdpcnq",
+      "versionSequence": "1",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "SOL:mainnet-beta",
+       "opid": "bagaaierawlhrn7eaycw2nz7ptfqglelvxb6dnr5cdrpnkq5buo63fchdpcnq",
+       "upperBound": {
+        "time": 1793583600,
+        "timeISO": "2026-11-02T01:40:00.000Z",
+        "blockid": "block-100",
+        "height": 100,
+        "txid": "tx-100",
+        "txidx": 0,
+        "batchid": "did:cid:batch-100",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplexGrant": {
+       "v": 1,
+       "client": "did:cid:bagaaieraubifxohhosai6o5nbl6zpn2rsdcfnlp6faopb3kawauykmdtj6xa",
+       "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestres"
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "SOL:mainnet-beta"
+     }
+    },
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierawlhrn7eaycw2nz7ptfqglelvxb6dnr5cdrpnkq5buo63fchdpcnq",
+      "controller": "did:cid:bagaaierabrxakby2qxu7bahd2qzsvdv7ux5lrilwzdpppjxv5nsu2va3ntja"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T01:39:00Z",
+      "updated": "2026-11-02T03:20:00Z",
+      "versionId": "bagaaierapdhlqsdbtnnkmjknuofa2i7oxckposgj5gsfcibsk3trmlkkoy2q",
+      "versionSequence": "2",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "SOL:mainnet-beta",
+       "opid": "bagaaierapdhlqsdbtnnkmjknuofa2i7oxckposgj5gsfcibsk3trmlkkoy2q",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "sol-a",
+        "txidx": 1,
+        "batchid": "did:cid:batch-a",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplexGrant": {
+       "v": 1,
+       "client": "did:cid:bagaaierawzacl67sbxxnmhb22ep4wjqrm6pv7774nkiwuwdskhzkcvwcwuoa",
+       "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestres"
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "SOL:mainnet-beta"
+     }
+    },
+    {
+     "didDocument": {
+      "@context": [
+       "https://www.w3.org/ns/did/v1"
+      ],
+      "id": "did:cid:bagaaierawlhrn7eaycw2nz7ptfqglelvxb6dnr5cdrpnkq5buo63fchdpcnq",
+      "controller": "did:cid:bagaaierabrxakby2qxu7bahd2qzsvdv7ux5lrilwzdpppjxv5nsu2va3ntja"
+     },
+     "didDocumentMetadata": {
+      "created": "2026-11-02T01:39:00Z",
+      "updated": "2026-11-02T03:20:00Z",
+      "versionId": "bagaaieraq2mi3ehgk35msat4rurjonwbfff6tuptikdavqb7rncsdmynne4q",
+      "versionSequence": "3",
+      "confirmed": true,
+      "timestamp": {
+       "chain": "SOL:mainnet-beta",
+       "opid": "bagaaieraq2mi3ehgk35msat4rurjonwbfff6tuptikdavqb7rncsdmynne4q",
+       "upperBound": {
+        "time": 1793589600,
+        "timeISO": "2026-11-02T03:20:00.000Z",
+        "blockid": "block-200",
+        "height": 200,
+        "txid": "sol-b",
+        "txidx": 0,
+        "batchid": "did:cid:batch-b",
+        "opidx": 0
+       }
+      }
+     },
+     "didDocumentData": {
+      "memeplexGrant": {
+       "v": 1,
+       "client": "did:cid:bagaaieraubifxohhosai6o5nbl6zpn2rsdcfnlp6faopb3kawauykmdtj6xa",
+       "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestres"
+      }
+     },
+     "didDocumentRegistration": {
+      "version": 1,
+      "type": "asset",
+      "registry": "SOL:mainnet-beta"
+     }
+    }
+   ],
+   "expect": {
+    "status": "valid",
+    "user": "did:cid:bagaaierabrxakby2qxu7bahd2qzsvdv7ux5lrilwzdpppjxv5nsu2va3ntja",
+    "client": "did:cid:bagaaieraubifxohhosai6o5nbl6zpn2rsdcfnlp6faopb3kawauykmdtj6xa",
+    "registry": "SOL:mainnet-beta",
+    "versions": [
+     {
+      "position": {
+       "block": 100,
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
+      }
+     }
+    ],
+    "ended": {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "sol-a",
+     "txidx": 1,
+     "batchid": "did:cid:batch-a",
+     "opidx": 0
+    },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "sol-a",
+      "txidx": 1,
+      "batchid": "did:cid:batch-a",
+      "opidx": 0
+     },
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "sol-b",
+      "txidx": 0,
+      "batchid": "did:cid:batch-b",
+      "opidx": 0
+     }
+    ],
+    "pending": 0
+   },
+   "probes": [
+    {
+     "block": 199,
+     "time": "2026-11-02T03:19:00.000Z",
+     "expect": "permitted"
+    },
+    {
+     "block": 200,
+     "time": "2026-11-02T03:20:00.000Z",
+     "expect": "after-end",
+     "receipt": {
+      "txid": "sol-a",
+      "txidx": 0,
+      "batchid": "did:cid:batch-c",
+      "opidx": 0
+     }
     }
    ]
   },
@@ -1914,7 +2464,11 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
@@ -2026,14 +2580,32 @@
      {
       "position": {
        "block": 100,
-       "time": "2026-11-02T01:40:00.000Z"
+       "time": "2026-11-02T01:40:00.000Z",
+       "txid": "tx-100",
+       "txidx": 0,
+       "batchid": "did:cid:batch-100",
+       "opidx": 0
       }
      }
     ],
     "ended": {
      "block": 200,
-     "time": "2026-11-02T03:20:00.000Z"
+     "time": "2026-11-02T03:20:00.000Z",
+     "txid": "tx-200",
+     "txidx": 0,
+     "batchid": "did:cid:batch-200",
+     "opidx": 1
     },
+    "ends": [
+     {
+      "block": 200,
+      "time": "2026-11-02T03:20:00.000Z",
+      "txid": "tx-200",
+      "txidx": 0,
+      "batchid": "did:cid:batch-200",
+      "opidx": 1
+     }
+    ],
     "pending": 0
    },
    "probes": [

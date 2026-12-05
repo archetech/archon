@@ -7,6 +7,7 @@ import CipherNode from '@didcid/cipher/node';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
+import type { Operation } from '@didcid/gatekeeper/types';
 import { parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
 import { AVATAR_LIMIT, BODY_LIMIT, FILE_LIMIT, IMAGE_LIMIT, createMemepoolApp } from '../../services/memepool/src/api.ts';
@@ -30,8 +31,10 @@ let app: ReturnType<typeof createMemepoolApp>;
 let block: number;
 let clock: number;
 
-async function anchor() {
-    const operations = await gatekeeper.getQueue(REGISTRY);
+// Anchors in the next block the operations queued for the chain, or those of
+// them that `only` picks.
+async function anchor(only: (operation: Operation) => boolean = () => true) {
+    const operations = (await gatekeeper.getQueue(REGISTRY)).filter(only);
 
     block += 100;
     await gatekeeper.addBlock(REGISTRY, { height: block, hash: `block-${block}`, time: Date.parse(blockTime(block)) / 1000 });
@@ -869,9 +872,10 @@ describe('publishing', () => {
         await anchor();
         expect(await stateOf(did)).toStrictEqual({ state: 'withdrawn', registry: REGISTRY });
 
-        // An object made under a grant that is revoked before it is anchored is never published.
+        // An object made under a grant whose revocation is anchored before it is never published.
         const late = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Too late.' })).body.did;
         await alice.revokeDID(grantDid);
+        await anchor(operation => operation.did === grantDid);
         await anchor();
         expect(await stateOf(late)).toStrictEqual({ state: 'none', registry: REGISTRY });
 

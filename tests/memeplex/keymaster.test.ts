@@ -108,7 +108,9 @@ it('reads a Keymaster\'s update of a grant as a scope update, and its revocation
     expect(await user.revokeDID(grant)).toBe(true);
     await anchor(500);
     const ended = readGrant(await history(grant));
-    expect(ended.status === 'valid' && ended.ended).toStrictEqual({ block: 500, time: blockTime(500) });
+    expect(ended.status === 'valid' && ended.ended).toStrictEqual({
+        block: 500, time: blockTime(500), txid: 'tx-500', txidx: 0, batchid: 'did:cid:batch-500', opidx: 0,
+    });
     expect(ended.status === 'valid' && authorityAt(ended, { block: 499, time: blockTime(499) })).toBe('permitted');
 
     // A deletion after the revocation withdraws nothing.
@@ -146,8 +148,9 @@ it('reads an update that resends the whole resolved document as a scope update o
     const read = readGrant(await history(grant));
     expect(read.status === 'valid' && read.ended).toBeUndefined();
     expect(read.status === 'valid' && read.versions.map(version => version.actions)).toStrictEqual([undefined, ['memeplex:post']]);
-    // The edit shares a block with the scope update, so it is not ordered against it.
-    expect((await publication(object, grant)).versions[1]).toMatchObject({ outcome: 'unattributed', authority: 'unordered' });
+    // The edit comes after the scope update in the batch that anchors both, and
+    // an edit needs the grant's interval alone.
+    expect((await publication(object, grant)).versions[1]).toMatchObject({ outcome: 'attributed' });
 }, 60_000);
 
 it('attributes an edit that resends the whole resolved document', async () => {
