@@ -305,11 +305,13 @@ export function authorityAt(grant: Extract<Grant, { status: 'valid' }>, position
         return 'unordered';
     }
 
-    // The latest before the position; of two that are unordered with each
-    // other, the later in the history.
-    const inForce = grant.versions
-        .filter(version => before(version.position, position))
-        .reduce((latest, version) => before(version.position, latest.position) ? latest : version);
+    // The latest before the position: of those that no other one comes after,
+    // the later in the history, since two of them can be unordered with each
+    // other.
+    const eligible = grant.versions.filter(version => before(version.position, position));
+    const inForce = eligible
+        .filter(version => !eligible.some(other => before(version.position, other.position)))
+        .at(-1)!;
 
     if (inForce.expiresAt !== undefined) {
         const time = Date.parse(position.time);

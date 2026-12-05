@@ -1,5 +1,5 @@
-import { positionOn, precedes } from '@didcid/memeplex';
-import type { Position } from '@didcid/memeplex';
+import { authorityAt, positionOn, precedes } from '@didcid/memeplex';
+import type { Grant, Position } from '@didcid/memeplex';
 
 // How two positions on one registry compare: docs/plans/memeplex-1436.md,
 // "Authority is an interval", and the reference's "Positions on each chain".
@@ -76,5 +76,30 @@ describe('positionOn', () => {
 
     it('leaves out a receipt field it cannot read', () => {
         expect(positionOn(version({ txid: '', txidx: -1, batchid: 7, opidx: 1.5 }), 'BTC:mainnet')).toStrictEqual({ block: 100, time });
+    });
+});
+
+describe('the scope in force', () => {
+    it('is not a scope that an earlier one in the history comes after on the chain', () => {
+        // Three scopes of one block on Solana, in history order: the last comes
+        // before the first in their transaction, and the second is unordered
+        // with both.
+        const scope = (position: Position, actions?: string[]) => ({ position, ...(actions ? { actions } : {}) });
+        const grant = {
+            status: 'valid',
+            user: 'did:cid:user',
+            client: 'did:cid:client',
+            registry: 'SOL:mainnet-beta',
+            versions: [
+                scope(at(90)),
+                scope(at(100, receipt('a', 2, 'x', 0)), ['memeplex:reply']),
+                scope(at(100, receipt('b', 0, 'y', 0)), ['memeplex:reply']),
+                scope(at(100, receipt('a', 1, 'x', 0)), ['memeplex:post']),
+            ],
+            pending: false,
+        } as unknown as Extract<Grant, { status: 'valid' }>;
+
+        expect(authorityAt(grant, at(101), 'post')).toBe('scope');
+        expect(authorityAt(grant, at(101), 'reply')).toBe('permitted');
     });
 });
