@@ -1,7 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { attribute } from '@didcid/memeplex';
+import { attribute, chains, continuesOf, successor } from '@didcid/memeplex';
+import type { Attributed, Publication } from '@didcid/memeplex';
 import { build } from './attribution-vectors.ts';
-import type { AttributionCase } from './attribution-vectors.ts';
+import type { AttributionCase, ChainCase, ChainExpected } from './attribution-vectors.ts';
 
 // Attribution and publication state: docs/plans/memeplex-1436.md, "One rule for
 // publication".
@@ -78,4 +79,76 @@ it('shows every state and every reason a version is not attributed', () => {
 
 it('attributes nothing without evidence', () => {
     expect(attribute([], [])).toStrictEqual({ state: 'none', versions: [] });
+});
+
+// Continuing a publication: docs/plans/memeplex-1436.md, "Continuing a
+// publication".
+describe('chains', () => {
+    const attributed = (each: ChainCase): Attributed[] =>
+        each.objects.map(({ versions, grants }) => ({ versions, publication: attribute(versions, grants) }));
+    const didOf = (each: ChainCase, index: number) => each.objects[index].versions[0].didDocument!.id!;
+
+    // What a case expects, read from what `chains` gives each object.
+    function read(each: ChainCase, found: Map<string, Publication>): ChainExpected[] {
+        const indexOf = (did: string | undefined) => each.objects.findIndex((_, index) => didOf(each, index) === did);
+
+        return each.objects.map((_, index) => {
+            const got = found.get(didOf(each, index))!;
+
+            if (got.current === undefined) {
+                return { state: got.state, ...(got.continuation ? { continuation: got.continuation } : {}) };
+            }
+
+            const chain = got.chain ?? [got.did!];
+
+            expect(got.did).toBe(chain[0]);
+            expect(got.head ?? got.did).toBe(chain.at(-1));
+            return {
+                state: got.state,
+                chain: chain.map(indexOf),
+                versions: got.versions.map(version => [indexOf(version.did ?? got.did),
+                    version.outcome === 'unattributed' ? version.reason : version.outcome] as [number, string]),
+                current: got.current,
+                memeplex: got.memeplex!,
+            };
+        });
+    }
+
+    it('gives each object the publication it belongs to, whatever order the objects are given in', () => {
+        const wrong = vectors.chains.flatMap(each => {
+            const objects = attributed(each);
+
+            return [objects, [...objects].reverse()].map(order => ({ name: each.name, expect: each.expect, got: read(each, chains(order)) }))
+                .filter(({ expect, got }) => JSON.stringify(got) !== JSON.stringify(expect));
+        });
+
+        expect(wrong).toStrictEqual([]);
+    });
+
+    it('shows every reason an object is not part of the publication of the one it continues', () => {
+        const reasons = new Set(vectors.chains.flatMap(each => each.expect.flatMap(expected => ('continuation' in expected && expected.continuation) || [])));
+
+        expect([...reasons].sort()).toStrictEqual(['identity', 'not-successor', 'original', 'position', 'registry', 'version']);
+    });
+
+    it('names the successor of an object among its continuations, and gives one object as `attribute` does', () => {
+        for (const each of vectors.chains) {
+            const objects = attributed(each);
+            const found = chains(objects);
+
+            for (const [index, object] of objects.entries()) {
+                const publication = found.get(didOf(each, index))!;
+                const chain = publication.chain ?? [];
+                const next = chain[chain.indexOf(didOf(each, index)) + 1];
+                const naming = objects.filter(other => continuesOf(other.versions)?.did === didOf(each, index));
+
+                if (chain.includes(didOf(each, index))) {
+                    expect(successor(object, naming)).toBe(next);
+                }
+                if (chain.length === 0 && publication.continuation === undefined) {
+                    expect(publication).toBe(object.publication);
+                }
+            }
+        }
+    });
 });

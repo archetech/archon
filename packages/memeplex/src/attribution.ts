@@ -3,6 +3,7 @@ import { PERMITTED_REGISTRIES, authorityAt, positionOn, readGrant } from './gran
 import { validateObject } from './validate.js';
 import type { Authority, Grant, Position, ResolvedVersion } from './grant.js';
 import type { Kind, Validity } from './validate.js';
+import type { Unchained } from './chain.js';
 
 // Which versions of an object are attributed to its author, and what the object
 // publishes as a result: docs/plans/memeplex-1436.md, "One rule for publication".
@@ -32,15 +33,19 @@ export type Unattributed =
     | 'registry'
     // The object was created with `validUntil`, or gained one.
     | 'expires-by-registration'
-    // An update changed `author`, `kind` or `target`, or the registry; or
-    // changed the controller or `grant` and is not a handover: something else
-    // changed too, or the controller is neither the author with no grant nor
-    // the client of the grant it names.
+    // An update changed `author`, `kind`, `target`, `continues` or
+    // `continuesVersion`, or the registry; or changed the controller or `grant`
+    // and is not a handover: something else changed too, or the controller is
+    // neither the author with no grant nor the client of the grant it names.
     | 'identity'
     // The grant confers no authority at the version's position. `authority` says why.
     | 'authority'
     // An earlier version is not attributed, and attribution is a prefix.
-    | 'follows-unattributed';
+    | 'follows-unattributed'
+    // Only in the publication of a chain (`chains`): the object was continued,
+    // and this version is not anchored before its successor's creation, or
+    // follows one that is not.
+    | 'continued';
 
 export type VersionOutcome =
     | { outcome: 'attributed'; position: Position }
@@ -57,6 +62,8 @@ export type Version = VersionOutcome & {
     opid?: string;
     // What made the version: its creation, an update or its deletion.
     type: 'create' | 'update' | 'delete';
+    // Only in the publication of a chain: the DID of the object the version is of.
+    did?: string;
 };
 
 export interface Publication {
@@ -68,14 +75,23 @@ export interface Publication {
     // 'none':      the creation is not attributed and cannot become so.
     // 'unsupported': the creation states a `v` this verifier does not know.
     state: 'published' | 'withdrawn' | 'pending' | 'none' | 'unsupported';
-    // The object's DID.
+    // The object's DID. For a chain, the DID of its first object, which
+    // identifies the publication.
     did?: string;
-    // One for each version of the object, in order.
+    // One for each version of the object, in order. For a chain, those of each
+    // object in it, in the order of the chain.
     versions: Version[];
     // The index in `versions` of the last attributed version.
     current?: number;
     // The object as published or, when withdrawn, as it last was.
     memeplex?: Record<string, any>;
+    // Only for a chain (`chains`): the DIDs of its objects, first to last, and
+    // the last, its head, which holds the version shown.
+    chain?: string[];
+    head?: string;
+    // Only for an object that names one it continues and is not part of that
+    // object's publication: why. Its state is then 'none'.
+    continuation?: Unchained;
 }
 
 type Check = Extract<VersionOutcome, { outcome: 'unattributed' | 'pending' | 'unsupported' }> | undefined;
@@ -130,7 +146,8 @@ function underOwnKey(author: string, registry: string): Publisher {
 
 // The parts of an object that every version has to keep. `grant` changes only
 // in a handover.
-const identity = ({ author, kind, target }: Record<string, any>) => ({ author, kind, target });
+const identity = ({ author, kind, target, continues, continuesVersion }: Record<string, any>) =>
+    ({ author, kind, target, continues, continuesVersion });
 
 // Everything a handover keeps: all of the object but its `grant`.
 const withoutGrant = ({ grant, ...rest }: Record<string, any>) => { void grant; return rest; };

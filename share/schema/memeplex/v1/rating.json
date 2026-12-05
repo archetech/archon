@@ -12,6 +12,12 @@
         "grant": {
             "$ref": "#/$defs/did"
         },
+        "continues": {
+            "$ref": "#/$defs/did"
+        },
+        "continuesVersion": {
+            "$ref": "#/$defs/versionId"
+        },
         "kind": {
             "const": "rating"
         },
@@ -61,6 +67,14 @@
         "min",
         "max"
     ],
+    "dependentRequired": {
+        "continues": [
+            "continuesVersion"
+        ],
+        "continuesVersion": [
+            "continues"
+        ]
+    },
     "$defs": {
         "did": {
             "type": "string",

@@ -125,30 +125,33 @@ const FOREIGN: Record<string, unknown> = {
     image: 'did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq?versionId=bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq',
 };
 
+// The fields that name the object an object continues, which every kind may carry.
+const CONTINUES = ['continues', 'continuesVersion'];
+
 // The fields each kind may carry and the ones it must, from the field table.
 export const KINDS: Record<string, { allowed: string[]; required: string[] }> = {
     post: {
-        allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'title', 'subtitle', 'summary', 'firstPublished', 'original'],
+        allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'title', 'subtitle', 'summary', 'firstPublished', 'original', ...CONTINUES],
         required: ['author'],
     },
     paper: {
-        allowed: ['content', 'tags', 'title', 'subtitle', 'summary', 'authors', 'source', 'pdf', 'firstPublished', 'original'],
+        allowed: ['content', 'tags', 'title', 'subtitle', 'summary', 'authors', 'source', 'pdf', 'firstPublished', 'original', ...CONTINUES],
         required: ['author', 'title', 'summary', 'authors', 'content'],
     },
     reply: {
-        allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'verdict'],
+        allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'verdict', ...CONTINUES],
         required: ['author', 'target', 'targetVersion'],
     },
     rating: {
-        allowed: ['target', 'targetVersion', 'rating', 'min', 'max'],
+        allowed: ['target', 'targetVersion', 'rating', 'min', 'max', ...CONTINUES],
         required: ['author', 'target', 'targetVersion', 'rating', 'min', 'max'],
     },
     tag: {
-        allowed: ['target', 'targetVersion', 'tag', 'image'],
+        allowed: ['target', 'targetVersion', 'tag', 'image', ...CONTINUES],
         required: ['author', 'target', 'targetVersion', 'tag'],
     },
     feed: {
-        allowed: ['title', 'content'],
+        allowed: ['title', 'content', ...CONTINUES],
         required: ['author', 'title', 'content'],
     },
 };
@@ -449,6 +452,18 @@ export async function build(): Promise<Vectors> {
     }
     await objectCase('post: grant is not a DID', memepool, 'schema', { ...post, grant: 'memepool' });
     await objectCase('post: grant is null', alice, 'schema', { ...post, grant: null });
+
+    // Any kind may continue an object, naming it and a version of it, as a
+    // response names its target.
+    const continued = { continues: alicePost.did, continuesVersion: versionId(alicePost) };
+    for (const kind of Object.keys(KINDS)) {
+        await objectCase(`${kind}: a continuation`, whole[kind].client, 'valid', { ...whole[kind].value, ...continued });
+    }
+    await objectCase('post: continues without continuesVersion', memepool, 'schema', { ...post, continues: alicePost.did });
+    await objectCase('post: continuesVersion without continues', memepool, 'schema', { ...post, continuesVersion: versionId(alicePost) });
+    await objectCase('post: continuesVersion is a DID', memepool, 'schema', { ...post, continues: alicePost.did, continuesVersion: alicePost.did });
+    await objectCase('post: continues is not a DID', memepool, 'schema', { ...post, ...continued, continues: 'post' });
+    await objectCase('tag: continues without continuesVersion', widget, 'schema', { ...tag, continues: alicePost.did });
 
     const publish = ({ did, operation }: Identity): Identity => ({ did, operation });
     return {

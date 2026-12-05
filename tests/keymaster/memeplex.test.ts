@@ -326,6 +326,28 @@ describe('changing an object', () => {
         await expect(agent.memeplexEdit(mine, { kind: 'post' })).rejects.toThrow('not a valid post: schema');
     });
 
+    it('keeps what a continuation continues in an edit that does not state it, and refuses a change to it', async () => {
+        const grant = await grantFor(agent);
+        await anchor();
+        const first = await alice.memeplexPublish({ kind: 'post', text: 'First.' }, { registry: REGISTRY });
+        const other = await alice.memeplexPublish({ kind: 'post', text: 'Other.' }, { registry: REGISTRY });
+        await anchor();
+        const version = (await alice.resolveDID(first)).didDocumentMetadata!.versionId!;
+        const otherVersion = (await alice.resolveDID(other)).didDocumentMetadata!.versionId!;
+        const continues = { continues: first, continuesVersion: version };
+        const own = await alice.memeplexPublish({ kind: 'post', text: 'Continued.', ...continues }, { registry: REGISTRY });
+        const granted = await agent.memeplexPublish({ kind: 'post', text: 'Continued by an agent.', ...continues }, { grant });
+
+        for (const [keymaster, did] of [[alice, own], [agent, granted]] as const) {
+            expect(await keymaster.memeplexEdit(did, { kind: 'post', text: 'Edited.' })).toBe(true);
+            expect(await memeplexOf(did)).toMatchObject({ text: 'Edited.', ...continues });
+            await expect(keymaster.memeplexEdit(did, { kind: 'post', text: 'Moved.', continues: first, continuesVersion: otherVersion }))
+                .rejects.toThrow('an edit cannot change an object\'s continuesVersion');
+            await expect(keymaster.memeplexEdit(did, { kind: 'post', text: 'Moved.', continues: other, continuesVersion: otherVersion }))
+                .rejects.toThrow('an edit cannot change an object\'s continues');
+        }
+    });
+
     it('hands an object to its author, who then changes it, and from the author\'s own key to a grant\'s client', async () => {
         const grant = await grantFor(agent);
         await anchor();

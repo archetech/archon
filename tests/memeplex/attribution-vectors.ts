@@ -30,6 +30,27 @@ export interface AttributionCase {
     };
 }
 
+// One object of a chain case: its versions and those of every grant they name.
+export interface ChainObject {
+    versions: ResolvedVersion[];
+    grants: ResolvedVersion[][];
+}
+
+// What a chain case expects of each object, by the index of objects in the
+// case. The publication of a chain gives the objects of the chain, and each
+// version as the object it is of and its outcome, or its reason when it is not
+// attributed. An object that is in no publication gives its state and, if it
+// names one it continues, why it is not part of that one's publication.
+export type ChainExpected =
+    | { state: Publication['state']; chain: number[]; versions: [number, string][]; current: number; memeplex: Record<string, unknown> }
+    | { state: Publication['state']; continuation?: string };
+
+export interface ChainCase {
+    name: string;
+    objects: ChainObject[];
+    expect: ChainExpected[];
+}
+
 type Operation = Record<string, unknown>;
 
 // The block that anchors an operation, and where in the block when a case
@@ -89,7 +110,7 @@ export class History {
     }
 }
 
-export async function build(): Promise<{ description: string; registry: string; cases: AttributionCase[] }> {
+export async function build(): Promise<{ description: string; registry: string; cases: AttributionCase[]; chains: ChainCase[] }> {
     const user = await agent(0x31);
     const client = await agent(0x32);
     const other = await agent(0x33);
@@ -921,10 +942,263 @@ export async function build(): Promise<{ description: string; registry: string; 
             { state: 'published', current: 0, versions: [attributed, not('identity')], memeplex: data.memeplex }, [again]);
     }
 
+    const chains = await buildChains({ user, client, other, second, everyone, grantData, target, versions: [version1, version2] });
+
     return {
         description: 'The versions of Memeplex v1 objects and of their grants, as a Gatekeeper resolves them, '
-            + 'and the publication derived from each pair. Written by tests/memeplex/attribution-vectors.ts.',
+            + 'and the publication derived from each pair; and sets of objects that continue one another, '
+            + 'with the publication each object belongs to. Written by tests/memeplex/attribution-vectors.ts.',
         registry: REGISTRY,
         cases,
+        chains,
     };
+}
+
+// Chains: an object that continues another, naming it and a version of it in
+// `continues` and `continuesVersion`. docs/plans/memeplex-1436.md,
+// "Continuing a publication".
+async function buildChains({ user, client, other, second, everyone, grantData, target, versions }: {
+    user: Signer; client: Signer; other: Signer; second: Signer; everyone: Signer[];
+    grantData: (more?: Operation, to?: Signer) => Operation; target: string; versions: string[];
+}): Promise<ChainCase[]> {
+    const cases: ChainCase[] = [];
+    const A = 'attributed';
+
+    // Each object with the grants its versions name.
+    type Member = [History, ...History[]];
+    const add = async (name: string, members: Member[], expect: ChainExpected[]) => {
+        cases.push({
+            name,
+            objects: await Promise.all(members.map(async ([object, ...grants]) => ({
+                versions: (await exported(everyone, object.steps)).history,
+                grants: await Promise.all(grants.map(async grant => (await exported(everyone, grant.steps)).history)),
+            }))),
+            expect,
+        });
+    };
+    // The publication of a chain, with each version as the object it is of and
+    // its outcome or reason. The version shown is the last attributed one.
+    const publication = (chain: number[], shown: [number, string][], memeplex: Operation, state: Publication['state'] = 'published'): ChainExpected =>
+        ({ state, chain, versions: shown, current: shown.map(([, outcome]) => outcome).lastIndexOf(A), memeplex });
+    const nothing = (continuation?: string): ChainExpected => ({ state: 'none', ...(continuation ? { continuation } : {}) });
+
+    const first = () => History.create(user, grantData(), 100);
+    const toSecond = (more: Operation = {}) => History.create(user, grantData(more, second), 100);
+    const by = (grant?: History, author: Signer = user) => ({ v: 1, author: author.did, ...(grant ? { grant: grant.did } : {}) });
+    const post = (grant?: History, text = 'First.', more: Operation = {}) => ({ memeplex: { ...by(grant), kind: 'post', text, ...more } });
+    // What an object continuing `of` at the version at `at` holds.
+    const continuing = async (data: Operation, of: History, at: number) =>
+        ({ memeplex: { ...data.memeplex as Operation, continues: of.did, continuesVersion: await cid(of.steps[at].operation) } });
+    const memeplexOf = (data: Operation) => data.memeplex as Operation;
+
+    {
+        const [grant, again] = [await first(), await toSecond()];
+        const object = await History.create(client, post(grant), 200);
+        const data = await continuing(post(again, 'Continued from another client.'), object, 0);
+        const continuation = await History.create(second, data, 300);
+        const both = publication([0, 1], [[0, A], [1, A]], memeplexOf(data));
+        await add('continued under another client\'s grant, with other content', [[object, grant], [continuation, again]], [both, both]);
+    }
+    {
+        const grant = await first();
+        const object = await History.create(client, post(grant), 200);
+        const data = await continuing(post(undefined, 'Continued under my own key.'), object, 0);
+        const continuation = await History.create(user, data, 300);
+        const both = publication([0, 1], [[0, A], [1, A]], memeplexOf(data));
+        await add('continued under the author\'s own key', [[object, grant], [continuation]], [both, both]);
+    }
+    for (const [kind, fields, again] of [
+        ['reply', { target, targetVersion: versions[0], text: 'A reply.' }, { target, targetVersion: versions[1], text: 'A reply, continued.' }],
+        ['tag', { target, targetVersion: versions[0], tag: 'archon' }, { target, targetVersion: versions[0], tag: 'memeplex' }],
+        ['post', { target, targetVersion: versions[0] }, { target, targetVersion: versions[1] }],
+    ] as [string, Operation, Operation][]) {
+        const [grant, to] = [await first(), await toSecond()];
+        const object = await History.create(client, { memeplex: { ...by(grant), kind, ...fields } }, 200);
+        const data = await continuing({ memeplex: { ...by(to), kind, ...again } }, object, 0);
+        const continuation = await History.create(second, data, 300);
+        const both = publication([0, 1], [[0, A], [1, A]], memeplexOf(data));
+        await add(`a ${kind === 'post' ? 'boost' : kind} continued, with the same target`, [[object, grant], [continuation, to]], [both, both]);
+    }
+    {
+        // The versions between the one continued and the continuation stay.
+        const grant = await first();
+        const object = await (await History.create(client, post(grant), 200)).update(client, { didDocumentData: post(grant, 'Second.') }, 300);
+        const data = await continuing(post(undefined, 'From the first.'), object, 0);
+        const continuation = await History.create(user, data, 400);
+        const both = publication([0, 1], [[0, A], [0, A], [1, A]], memeplexOf(data));
+        await add('an older version continued', [[object, grant], [continuation]], [both, both]);
+    }
+
+    // Continuations that do not count.
+    {
+        const grant = await first();
+        const data = post(grant);
+        const object = await History.create(client, data, 200);
+        const alone = publication([0], [[0, A]], memeplexOf(data));
+        const wrong: [string, History][] = [
+            ['continued by another author', await History.create(other,
+                await continuing({ memeplex: { ...by(undefined, other), kind: 'post', text: 'Not hers.' } }, object, 0), 300)],
+            ['continued as another kind', await History.create(user,
+                await continuing({ memeplex: { ...by(), kind: 'reply', target, targetVersion: versions[0], text: 'Now a reply.' } }, object, 0), 300)],
+            ['continued on another registry', await History.create(user, await continuing(post(), object, 0), 300, { registry: 'ZEC:mainnet' })],
+        ];
+        for (const [name, continuation] of wrong) {
+            await add(name, [[object, grant], [continuation]], [alone, nothing(name.includes('registry') ? 'registry' : 'identity')]);
+        }
+    }
+    {
+        const grant = await first();
+        const data = { memeplex: { ...by(grant), kind: 'reply', target, targetVersion: versions[0], text: 'A reply.' } };
+        const object = await History.create(client, data, 200);
+        const elsewhere = `did:cid:${await cid({ target: 2 })}`;
+        const continuation = await History.create(user,
+            await continuing({ memeplex: { ...by(), kind: 'reply', target: elsewhere, targetVersion: versions[0], text: 'A reply.' } }, object, 0), 300);
+        await add('continued with another target', [[object, grant], [continuation]], [publication([0], [[0, A]], memeplexOf(data)), nothing('identity')]);
+    }
+    {
+        // Signed after the version it names, and anchored before it.
+        const grant = await first();
+        const edited = post(grant, 'Second.');
+        const object = await (await History.create(client, post(grant), 200)).update(client, { didDocumentData: edited }, 400);
+        const continuation = await History.create(user, await continuing(post(), object, 1), 300);
+        await add('created before the version it names', [[object, grant], [continuation]],
+            [publication([0], [[0, A], [0, A]], memeplexOf(edited)), nothing('position')]);
+    }
+    {
+        const grant = await first();
+        const data = post(grant);
+        const object = await (await History.create(client, data, 200)).update(client, { didDocumentData: {} }, 300);
+        const continuation = await History.create(user, await continuing(post(), object, 1), 400);
+        await add('a version that is not attributed continued', [[object, grant], [continuation]],
+            [publication([0], [[0, A], [0, 'invalid']], memeplexOf(data)), nothing('version')]);
+    }
+    {
+        const grant = await first();
+        const data = post(grant);
+        const object = await (await History.create(client, data, 200)).delete(client, 300);
+        const continuation = await History.create(user, await continuing(post(), object, 1), 400);
+        await add('its deletion continued', [[object, grant], [continuation]],
+            [publication([0], [[0, A], [0, A]], memeplexOf(data), 'withdrawn'), nothing('version')]);
+    }
+    {
+        // Continuing a version before the deletion publishes it again.
+        const grant = await first();
+        const object = await (await History.create(client, post(grant), 200)).delete(client, 300);
+        const data = await continuing(post(undefined, 'Back.'), object, 0);
+        const continuation = await History.create(user, data, 400);
+        const both = publication([0, 1], [[0, A], [0, A], [1, A]], memeplexOf(data));
+        await add('continued after it was withdrawn', [[object, grant], [continuation]], [both, both]);
+    }
+    {
+        // A creation that is not attributed is no continuation, whatever it names.
+        const [grant, narrow] = [await first(), await toSecond({ actions: ['memeplex:tag'] })];
+        const data = post(grant);
+        const object = await History.create(client, data, 200);
+        const continuation = await History.create(second, await continuing(post(narrow), object, 0), 300);
+        const pending = await History.create(user, await continuing(post(), object, 0));
+        await add('continued under a grant whose scope does not allow it, and not anchored', [[object, grant], [continuation, narrow], [pending]],
+            [publication([0], [[0, A]], memeplexOf(data)), nothing(), { state: 'pending' }]);
+    }
+    {
+        const grant = await first();
+        const object = await History.create(client, post(grant), 200);
+        await add('the object it names not given', [[await History.create(user, await continuing(post(), object, 0), 300)]], [nothing('original')]);
+    }
+    {
+        const grant = await first();
+        const data = post(grant);
+        const object = await History.create(client, data, 200);
+        const stray = await History.create(other, await continuing({ memeplex: { ...by(undefined, other), kind: 'post', text: 'Not hers.' } }, object, 0), 300);
+        const after = await History.create(other, await continuing({ memeplex: { ...by(undefined, other), kind: 'post', text: 'Still not.' } }, stray, 0), 400);
+        await add('a continuation of an object that continues nothing', [[object, grant], [stray], [after]],
+            [publication([0], [[0, A]], memeplexOf(data)), nothing('identity'), nothing('original')]);
+    }
+
+    // One successor: the earliest, and final.
+    {
+        const grant = await first();
+        const object = await History.create(client, post(grant), 200);
+        const earlier = await continuing(post(undefined, 'Earlier.'), object, 0);
+        const later = await History.create(user, await continuing(post(undefined, 'Later.'), object, 0), 400);
+        const successor = await History.create(user, earlier, 300);
+        const chain = publication([0, 1], [[0, A], [1, A]], memeplexOf(earlier));
+        await add('two continuations of one object', [[object, grant], [successor], [later]], [chain, chain, nothing('not-successor')]);
+    }
+    {
+        const SOLANA = { registry: 'SOL:mainnet-beta' };
+        const at = (block: number, name: string) => ({ block, txid: `tx-${block}-${name}`, index: 0, batch: `did:cid:batch-${block}-${name}`, opidx: 0 });
+        const object = await History.create(user, post(), at(200, 'a'), SOLANA);
+        const one = await History.create(user, await continuing(post(undefined, 'One.'), object, 0), at(300, 'a'), SOLANA);
+        const two = await History.create(user, await continuing(post(undefined, 'Two.'), object, 0), at(300, 'b'), SOLANA);
+        const [low, high] = one.did < two.did ? [one, two] : [two, one];
+        const chain = publication([0, 1], [[0, A], [1, A]], memeplexOf(low.steps[0].operation.data as Operation));
+        await add('two continuations at the same position, of which the lower DID is the successor', [[object], [low], [high]],
+            [chain, chain, nothing('not-successor')]);
+    }
+    {
+        const grant = await first();
+        const object = await History.create(client, post(grant), 200);
+        const data = await continuing(post(undefined, 'Continued.'), object, 0);
+        const continuation = await History.create(user, data, 300);
+        await object.update(client, { didDocumentData: post(grant, 'Too late.') }, 400);
+        const both = publication([0, 1], [[0, A], [0, 'continued'], [1, A]], memeplexOf(data));
+        await add('edited after its successor was created', [[object, grant], [continuation]], [both, both]);
+    }
+    for (const [name, edit, made, kept] of [
+        ['edited in the batch of its successor\'s creation, before it', 0, 1, A],
+        ['edited in the batch of its successor\'s creation, after it', 1, 0, 'continued'],
+    ] as [string, number, number, string][]) {
+        const grant = await first();
+        const batch = (opidx: number) => ({ block: 300, txid: 'tx-300', index: 0, batch: 'did:cid:batch-300', opidx });
+        const object = await (await History.create(client, post(grant), 200)).update(client, { didDocumentData: post(grant, 'Second.') }, batch(edit));
+        const data = await continuing(post(undefined, 'Continued.'), object, 0);
+        const continuation = await History.create(user, data, batch(made));
+        const both = publication([0, 1], [[0, A], [0, kept], [1, A]], memeplexOf(data));
+        await add(name, [[object, grant], [continuation]], [both, both]);
+    }
+    {
+        const [grant, to] = [await first(), await toSecond()];
+        const object = await History.create(client, post(grant), 200);
+        const middle = await History.create(second, await continuing(post(to, 'Second.'), object, 0), 300);
+        const data = await continuing(post(undefined, 'Third.'), middle, 0);
+        const last = await History.create(user, data, 400);
+        const chain = publication([0, 1, 2], [[0, A], [1, A], [2, A]], memeplexOf(data));
+        await add('a chain of three', [[object, grant], [middle, to], [last]], [chain, chain, chain]);
+    }
+    {
+        const [grant, to] = [await first(), await toSecond()];
+        const object = await History.create(client, post(grant), 200);
+        const data = await continuing(post(to, 'Continued.'), object, 0);
+        const successor = await (await History.create(second, data, 300)).delete(second, 500);
+        const other = await History.create(user, await continuing(post(undefined, 'Not this one.'), object, 0), 400);
+        const chain = publication([0, 1], [[0, A], [1, A], [1, A]], memeplexOf(data), 'withdrawn');
+        await add('its successor withdrawn, and another continuation', [[object, grant], [successor, to], [other]],
+            [chain, chain, nothing('not-successor')]);
+    }
+    {
+        // The author revokes the grant of a client that continued the
+        // publication, and continues its head under their own key.
+        const grant = await first();
+        const to = await (await toSecond()).delete(user, 450);
+        const object = await History.create(client, post(grant), 200);
+        const taken = await History.create(second, await continuing(post(to, 'Taken.'), object, 0), 300);
+        await taken.update(second, { didDocumentData: await continuing(post(to, 'Taken, edited.'), object, 0) }, 400);
+        await taken.update(second, { didDocumentData: await continuing(post(to, 'After the revocation.'), object, 0) }, 500);
+        const data = await continuing(post(undefined, 'Mine again.'), taken, 1);
+        const recovered = await History.create(user, data, 600);
+        const chain = publication([0, 1, 2], [[0, A], [1, A], [1, A], [1, 'authority'], [2, A]], memeplexOf(data));
+        await add('continued by the author after revoking the grant of a client that continued it', [[object, grant], [taken, to], [recovered]],
+            [chain, chain, chain]);
+    }
+    {
+        const grant = await first();
+        const object = await (await History.create(client, post(grant), 200)).update(client, { didDocumentData: post(grant, 'Second.') }, 250);
+        const data = await continuing(post(undefined, 'Continued.'), object, 1);
+        const continuation = await History.create(user, data, 300);
+        await continuation.update(user, { didDocumentData: await continuing(post(undefined, 'Continued.'), object, 0) }, 400);
+        const both = publication([0, 1], [[0, A], [0, A], [1, A], [1, 'identity']], memeplexOf(data));
+        await add('a later version that changes the version it continues', [[object, grant], [continuation]], [both, both]);
+    }
+
+    return cases;
 }

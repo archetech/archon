@@ -477,3 +477,24 @@ def test_status_tells_a_gatekeeper_connection_that_is_not_drawbridge(bed):
     assert str(raised.value) == (
         "Memeplex indexer unavailable: the Gatekeeper connection is not Drawbridge, which serves the node's Memeplex indexer"
     )
+
+
+def test_an_edit_of_a_continuation_keeps_what_it_continues_and_refuses_a_change_to_it(bed):
+    grant = bed.grant_for(bed.agent)
+    bed.node.anchor()
+    first = run(bed.alice.memeplex_publish({"kind": "post", "text": "First."}, {"registry": REGISTRY}))
+    other = run(bed.alice.memeplex_publish({"kind": "post", "text": "Other."}, {"registry": REGISTRY}))
+    bed.node.anchor()
+    version = bed.resolved(first)["didDocumentMetadata"]["versionId"]
+    other_version = bed.resolved(other)["didDocumentMetadata"]["versionId"]
+    continues = {"continues": first, "continuesVersion": version}
+    own = run(bed.alice.memeplex_publish({"kind": "post", "text": "Continued.", **continues}, {"registry": REGISTRY}))
+    granted = run(bed.agent.memeplex_publish({"kind": "post", "text": "Continued by an agent.", **continues}, {"grant": grant}))
+
+    for keymaster, did in ((bed.alice, own), (bed.agent, granted)):
+        assert run(keymaster.memeplex_edit(did, {"kind": "post", "text": "Edited."})) is True
+        assert bed.memeplex_of(did) == {**bed.memeplex_of(did), "text": "Edited.", **continues}
+        with refuses("an edit cannot change an object's continuesVersion$"):
+            run(keymaster.memeplex_edit(did, {"kind": "post", "text": "Moved.", "continues": first, "continuesVersion": other_version}))
+        with refuses("an edit cannot change an object's continues$"):
+            run(keymaster.memeplex_edit(did, {"kind": "post", "text": "Moved.", "continues": other, "continuesVersion": other_version}))

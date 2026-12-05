@@ -204,7 +204,9 @@ type Read = (index: MemeplexIndex, params: Params, did: string) => Answer;
 
 // With `versionId`, the object as it was at that version, which is what a
 // response to it cites. A publication whose author is in `hides` answers 404,
-// as a blocked one does.
+// as a blocked one does. Any DID of a chain gives the chain's publication, which
+// names its objects (`chain`) and the one that holds the version shown (`head`),
+// and a `versionId` of any object in the chain.
 const publication: Read = (index, params, did) => {
     const error = listsError(params);
 
@@ -219,7 +221,11 @@ const publication: Read = (index, params, did) => {
     const found = params.versionId === undefined ? index.publication(did, hides) : index.revision(did, params.versionId, hides);
 
     if (!found) {
-        return { status: 404, body: { error: 'no attributed publication', reason: 'no-publication' } };
+        // An object that continues another and is not part of its
+        // publication says why, so that it is not taken for one still to come.
+        const continuation = index.unchained(did);
+
+        return { status: 404, body: { error: 'no attributed publication', reason: 'no-publication', ...(continuation ? { continuation } : {}) } };
     }
     if (found === 'no-revision') {
         return { status: 404, body: { error: 'no such attributed version in the history', reason: 'no-revision' } };
@@ -283,14 +289,20 @@ const tags: Read = (index, params, did) => {
     const hides = params.hides ?? NONE;
     // `grant` is the grant the object is held under at the version shown, which a
     // handover can change, and is absent from one its author holds under their own key.
-    const applied = new Map<string, { did?: string; author: string; grant?: string; version: string }[]>();
+    // A tag continued across objects is identified by its first object (`did`),
+    // and withdrawn through its head (`head`), which holds the version shown
+    // and is held under `grant`; `head` is given only for such a tag.
+    const applied = new Map<string, { did?: string; head?: string; author: string; grant?: string; version: string }[]>();
 
     for (const each of index.applied(did, hides)) {
         const tag: string = each.memeplex!.tag;
         const made = applied.get(tag) ?? [];
 
         // `version` is the version of the object the tag was put on.
-        made.push({ did: each.did, author: each.memeplex!.author, grant: each.memeplex!.grant, version: each.memeplex!.targetVersion });
+        made.push({
+            did: each.did, ...(each.head !== undefined ? { head: each.head } : {}),
+            author: each.memeplex!.author, grant: each.memeplex!.grant, version: each.memeplex!.targetVersion,
+        });
         applied.set(tag, made);
     }
 

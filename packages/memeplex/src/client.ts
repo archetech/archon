@@ -1,5 +1,7 @@
 import { attribute, namedGrants } from './attribution.js';
 import type { Publication } from './attribution.js';
+import { chains, continuesOf } from './chain.js';
+import type { Attributed } from './chain.js';
 import type { Label } from './index-core.js';
 import { PERMITTED_REGISTRIES, actionFor, readGrant } from './grant.js';
 import type { Grant, ResolvedVersion } from './grant.js';
@@ -12,7 +14,15 @@ import { validateObject } from './validate.js';
 // under it. docs/plans/memeplex-reference-1436.md, "Grant request flow". A client
 // whose identity is the author publishes under its own key instead, with no
 // grant (`publishOwn`, `editOwn`, `withdrawOwn`). Either can hand an object it
-// holds to the author or to another client of the author's (`handOver`).
+// holds to the author or to another client of the author's (`handOver`), and
+// either can continue a publication it does not hold (`continue`,
+// `continueOwn`), which makes a new object that the publication goes on in.
+//
+// A publication can be a chain of objects, each continuing the one before
+// ("Continuing a publication" in docs/plans/memeplex-1436.md). Edits,
+// withdrawals and handovers act on the object they are given and read only its
+// versions; what a chain shows is changed through its last object, its head,
+// which `head` finds. `continue` and `continueOwn` continue the head.
 //
 // Nothing here reaches a network itself. The Keymaster and Gatekeeper are handed
 // in, so the same code serves a client that holds them in-process and one that
@@ -197,9 +207,9 @@ export class MemeplexClient {
     // body, checks first, so that it does none of it for an object that would
     // be refused.
     async check(grant: UsableGrant, object: ObjectFields, did?: string): Promise<Record<string, unknown>> {
-        const memeplex = this.stated(grant, object);
-
         if (did === undefined) {
+            const memeplex = this.stated(grant, object);
+
             if (!allows(grant, object.kind)) {
                 throw new MemeplexClientError('invalid', `the grant does not allow a ${object.kind}`);
             }
@@ -208,6 +218,7 @@ export class MemeplexClient {
         }
 
         const held = await this.holding(did);
+        const memeplex = this.stated(grant, carried(held.created, object));
 
         fixed(held.created, memeplex);
         if (held.grant !== memeplex.grant) {
@@ -232,9 +243,15 @@ export class MemeplexClient {
     }
 
     // Replaces a published object with another version of it. An object's
-    // author, kind and target are fixed at its creation, and an edit keeps the
-    // grant the object is held under: a version that changes one is not
-    // attributed, and neither is anything after it, so such an edit is refused.
+    // author, kind, target and what it continues are fixed at its creation, and
+    // an edit keeps the grant the object is held under: a version that changes
+    // one is not attributed, and neither is anything after it, so such an edit
+    // is refused. An edit that does not state what the object continues keeps
+    // what its creation says.
+    //
+    // It changes the object `did`, not the head of a chain `did` is part of: a
+    // caller that changes a publication through any DID of its chain finds the
+    // head first (`head`, or the indexer's `head`).
     async edit(did: string, grant: UsableGrant, object: ObjectFields): Promise<void> {
         const memeplex = await this.check(grant, object, did);
 
@@ -245,6 +262,7 @@ export class MemeplexClient {
 
     // Withdraws an object this client holds under the grant. A deletion under
     // another grant is not attributed, and would leave the publication standing.
+    // Withdrawing the head of a chain withdraws the publication.
     async withdraw(did: string, grant: UsableGrant): Promise<void> {
         const held = await this.holding(did);
 
@@ -277,7 +295,7 @@ export class MemeplexClient {
     async checkOwn(object: ObjectFields, did?: string): Promise<Record<string, unknown>> {
         const author = await this.did();
         const held = did === undefined ? undefined : await this.ownHeld(did, author);
-        const memeplex = this.ownStated(author, object);
+        const memeplex = this.ownStated(author, held ? carried(held.created, object) : object);
 
         if (held) {
             fixed(held.created, memeplex);
@@ -428,6 +446,87 @@ export class MemeplexClient {
         return { ...held, created: memeplexOf(versions[0]) as Record<string, unknown>, latest, version: version! };
     }
 
+    // The DID of the head of the chain the object `did` is part of: the last
+    // object of its publication. An object that is part of no chain is its own
+    // head, and so is one that is part of no publication: one whose creation is
+    // not attributed yet, such as a continuation not yet anchored, or one that
+    // continues an object and does not count. Edits, withdrawals and handovers
+    // act on the DID they are given, so a caller that changes a publication
+    // through any DID of its chain finds the head here first, or from an
+    // indexer where it has one.
+    async head(did: string): Promise<string> {
+        return (await this.chainOf(did)).found.get(did)?.head ?? did;
+    }
+
+    // Each object given, with its versions and the publication the verifier
+    // reads from them and from the versions of every grant they name.
+    private async attributed(dids: string[]): Promise<Attributed[]> {
+        const found: Attributed[] = [];
+        const grants = new Map<string, ResolvedVersion[]>();
+
+        for (let start = 0; start < dids.length; start += BATCH) {
+            for (const versions of await this.gatekeeper.resolveVersions(dids.slice(start, start + BATCH))) {
+                const named = namedGrants(versions);
+                const unread = named.filter(grant => !grants.has(grant));
+
+                if (unread.length > 0) {
+                    (await this.gatekeeper.resolveVersions(unread)).forEach((history, index) => grants.set(unread[index], history));
+                }
+                found.push({ versions, publication: attribute(versions, named.map(grant => grants.get(grant)!)) });
+            }
+        }
+
+        return found;
+    }
+
+    // The evidence the publication of `did` is read from, and the publication
+    // the verifier gives each object of it. It is gathered from the node: back
+    // from `did` through the object each creation says it continues, to the
+    // first, and then on from each object of the chain to the objects whose
+    // creations name it, which the node's search finds by their current data.
+    // An object the search cannot find, because it is withdrawn or its latest
+    // version no longer names what it continues, is found only on the way back
+    // from `did`. A caller that has an indexer gives the head it reports.
+    private async chainOf(did: string): Promise<{ found: Map<string, Publication>; objects: Map<string, Attributed> }> {
+        const objects = new Map<string, Attributed>();
+        let first: string | undefined;
+
+        for (let at: string | undefined = did; at !== undefined && !objects.has(at);) {
+            const [object] = await this.attributed([at]);
+
+            if (!object || object.versions.length === 0) {
+                break;
+            }
+            objects.set(at, object);
+            first = at;
+            at = continuesOf(object.versions)?.did;
+        }
+
+        const expanded = new Set<string>();
+
+        for (;;) {
+            const found = chains([...objects.values()]);
+            const publication = first === undefined ? undefined : found.get(first);
+            const members = publication?.current === undefined ? [] : publication.chain ?? [first!];
+            const waiting = members.filter(member => !expanded.has(member));
+
+            if (waiting.length === 0) {
+                return { found, objects };
+            }
+            for (const member of waiting) {
+                expanded.add(member);
+
+                const named = (await this.gatekeeper.queryDocs({ 'memeplex.continues': { $in: [member] } })).filter(each => !objects.has(each));
+
+                for (const object of await this.attributed(named)) {
+                    if (object.publication.did !== undefined) {
+                        objects.set(object.publication.did, object);
+                    }
+                }
+            }
+        }
+    }
+
     // The objects by `author` that this client holds now, each with its
     // holder and the kind its latest version states, in the order the node
     // lists them. They are found by the node's search of each DID's current
@@ -464,20 +563,108 @@ export class MemeplexClient {
         return versions;
     }
 
-    // The versions of an object and the publication the verifier reads from
-    // them and from the versions of every grant they name.
-    private async evidence(did: string): Promise<{ versions: ResolvedVersion[]; publication: Publication }> {
-        const versions = await this.versions(did);
-        const named = namedGrants(versions);
-        const grants = named.length > 0 ? await this.gatekeeper.resolveVersions(named) : [];
-
-        return { versions, publication: attribute(versions, grants) };
+    // What an object is, as the verifier reads it from the Gatekeeper's
+    // evidence: the publication it is part of, from the versions of the objects
+    // of its chain and of those that continue them, and of each grant they name.
+    async publication(object: string): Promise<Publication> {
+        return (await this.chainOf(object)).found.get(object) ?? attribute([], []);
     }
 
-    // What an object is, as the verifier reads it from the Gatekeeper's
-    // evidence: the versions of the object and of each grant they name.
-    async publication(object: string): Promise<Publication> {
-        return (await this.evidence(object)).publication;
+    // Continues the publication `did` is part of, for the grant's user, under
+    // the grant: creates an object that names the head of the publication's
+    // chain and the last version of it that is attributed and is not its
+    // deletion, and holds that version with `changes` applied (a field given as
+    // undefined is removed). It needs nothing from whoever holds the head. The
+    // publication goes on in the new object once the chain anchors it, if no
+    // other continuation of the head was anchored before it. Returns its DID.
+    //
+    // The grant must be in force, made to this client by the publication's
+    // author, on the publication's registry, and allow the kind; the new object
+    // keeps the publication's author, kind and target. Nothing is stored or
+    // pinned: content the publication refers to is the caller's to keep.
+    async continue(did: string, grant: UsableGrant, changes: Partial<ObjectFields> = {}): Promise<string> {
+        const continued = await this.continuing(did, changes);
+        const [versions = []] = await this.gatekeeper.resolveVersions([grant.did]);
+        const read = readGrant(versions);
+        const [live] = liveGrants([{ did: grant.did, grant: read }]);
+
+        if (!live || read.status !== 'valid') {
+            throw new MemeplexClientError('invalid', `${grant.did} is not a grant in force`);
+        }
+        if (read.client !== await this.did()) {
+            throw new MemeplexClientError('invalid', `${grant.did} is not a grant to this client`);
+        }
+        if (read.user !== continued.author) {
+            throw new MemeplexClientError('invalid', `${grant.did} is not a grant from the publication's author`);
+        }
+        if (read.registry !== continued.registry) {
+            throw new MemeplexClientError('invalid', `${grant.did} is not on the publication's registry`);
+        }
+        if (!allows(live, continued.kind)) {
+            throw new MemeplexClientError('invalid', `the grant does not allow a ${continued.kind}`);
+        }
+
+        const memeplex = this.stated({ ...live, did: grant.did }, continued.fields);
+
+        return this.keymaster.createAsset({ memeplex }, { registry: read.registry, controller: this.identity });
+    }
+
+    // Continues the publication `did` is part of under the client's own key,
+    // as `continue` does under a grant. The client's identity must be the
+    // publication's author.
+    async continueOwn(did: string, changes: Partial<ObjectFields> = {}): Promise<string> {
+        const continued = await this.continuing(did, changes);
+        const author = await this.did();
+
+        if (continued.author !== author) {
+            throw new MemeplexClientError('invalid', `${did} is not a publication of this identity's`);
+        }
+
+        const memeplex = this.ownStated(author, continued.fields);
+
+        return this.keymaster.createAsset({ memeplex }, { registry: continued.registry, controller: this.identity });
+    }
+
+    // What a continuation of the publication `did` is part of holds, before
+    // the author and grant are stated: the version continued with `changes`
+    // applied, and what it continues.
+    private async continuing(did: string, changes: Partial<ObjectFields>): Promise<{
+        author: string; kind: string; registry: string; fields: ObjectFields;
+    }> {
+        const { found, objects } = await this.chainOf(did);
+        const publication = found.get(did);
+
+        if (publication?.current === undefined) {
+            throw new MemeplexClientError('invalid', `${did} is not part of a publication`);
+        }
+
+        const head = objects.get(publication.head ?? publication.did!)!;
+        const own = head.publication.versions;
+        let at = head.publication.current!;
+
+        // The head's last attributed version that is not its deletion: a
+        // withdrawn publication is continued from what it last said.
+        while (at > 0 && (own[at].outcome !== 'attributed' || own[at].type === 'delete')) {
+            at -= 1;
+        }
+
+        const shown = memeplexOf(head.versions[at]) as Record<string, unknown>;
+        const { v, grant, continues, continuesVersion, ...rest } = shown;
+        void v; void grant; void continues; void continuesVersion;
+        const fields = Object.fromEntries(Object.entries({ ...rest, ...changes }).filter(([, value]) => value !== undefined)) as ObjectFields;
+
+        for (const field of ['author', 'kind', 'target']) {
+            if (fields[field] !== shown[field]) {
+                throw new MemeplexClientError('invalid', `a continuation cannot change a publication's ${field}`);
+            }
+        }
+
+        return {
+            author: shown.author as string,
+            kind: shown.kind as string,
+            registry: head.versions[0].didDocumentRegistration!.registry!,
+            fields: { ...fields, continues: head.publication.did, continuesVersion: own[at].opid },
+        };
     }
 
     private stated(grant: UsableGrant, object: ObjectFields): Record<string, unknown> {
@@ -540,11 +727,20 @@ export function holderOf(versions: ResolvedVersion[]): Holder | undefined {
 
 // Refuses an edit that changes what is fixed at an object's creation.
 function fixed(created: Record<string, unknown>, memeplex: Record<string, unknown>): void {
-    for (const field of ['author', 'kind', 'target']) {
+    for (const field of ['author', 'kind', 'target', 'continues', 'continuesVersion']) {
         if (created[field] !== memeplex[field]) {
             throw new MemeplexClientError('invalid', `an edit cannot change an object's ${field}`);
         }
     }
+}
+
+// The fields of an edit, with what the object's creation says it continues
+// when the edit does not say: a caller edits a continuation as it edits any
+// object, without stating what it continues.
+function carried(created: Record<string, unknown>, object: ObjectFields): ObjectFields {
+    return created.continues !== undefined && object.continues === undefined && object.continuesVersion === undefined
+        ? { ...object, continues: created.continues, continuesVersion: created.continuesVersion }
+        : object;
 }
 
 // The grants among those found that a client may publish under: valid, not ended
@@ -602,7 +798,9 @@ export interface ReadLists {
 export interface AppliedTag {
     tag: string;
     authors: string[];
-    applied: { did?: string; author: string; grant?: string; version: string }[];
+    // `head` is given for a tag continued across objects: the object that
+    // holds the version shown, which is the one to withdraw.
+    applied: { did?: string; head?: string; author: string; grant?: string; version: string }[];
 }
 
 export interface IndexerClientOptions {

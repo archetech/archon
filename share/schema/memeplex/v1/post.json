@@ -12,6 +12,12 @@
         "grant": {
             "$ref": "#/$defs/did"
         },
+        "continues": {
+            "$ref": "#/$defs/did"
+        },
+        "continuesVersion": {
+            "$ref": "#/$defs/versionId"
+        },
         "kind": {
             "const": "post"
         },
@@ -64,6 +70,12 @@
         "author"
     ],
     "dependentRequired": {
+        "continues": [
+            "continuesVersion"
+        ],
+        "continuesVersion": [
+            "continues"
+        ],
         "target": [
             "targetVersion"
         ],

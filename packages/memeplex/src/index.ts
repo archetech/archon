@@ -5,6 +5,8 @@ export { PERMITTED_REGISTRIES, actionFor, authorityAt, positionOn, precedes, rea
 export type { Authority, Grant, GrantVersion, GrantVoidReason, Position, ResolvedVersion } from './grant.js';
 export { attribute, namedGrants } from './attribution.js';
 export type { Publication, Unattributed, Version, VersionOutcome } from './attribution.js';
+export { chains, continuesOf, successor } from './chain.js';
+export type { Attributed, Unchained } from './chain.js';
 export { coauthors, currentRatings, ratingValue } from './views.js';
 export type { Coauthor } from './views.js';
 export { ACTIVITY_KINDS, MemeplexIndex, TIMELINE_KINDS, isWordTag } from './index-core.js';

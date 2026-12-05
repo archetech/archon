@@ -314,12 +314,104 @@ end attribution for the versions after them:
   is not anchored leaves the handover pending.
 
 Only an asset's controller can transfer it, so a handover happens only while the
-holder can still sign: an author cannot take an object from a client.
+holder can still sign. An author who needs to change an object that a client holds
+and will not hand over [continues](#continuing-a-publication) it instead.
+
+A handover and a continuation both move a publication to another holder. A handover
+keeps the object's DID and needs the holder's signature. A continuation needs
+nothing from the holder and adds a DID to the publication. A client that can hand an
+object over should; a continuation is for when it cannot or will not.
+
+### Continuing a publication
+
+An author can continue a publication from a client that does not hold it, by
+creating a new object that names the original. The original and the continuation
+are then one publication. This is needed because a handover needs the holder:
+
+- the client that holds the object may be gone, with its key, or may refuse;
+- editing from another site then needs no request from one site to another, no
+  address for the holder, and no question of what authorizes the holder to act;
+- an object published under a grant that was made with a stolen key is withdrawn by
+  the author continuing it under their own key and withdrawing the continuation;
+- the content of a publication whose client closes is kept by the client that
+  continues it, which stores the content it copies.
+
+**Fields.** An object of any kind may carry `continues`, a DID, and
+`continuesVersion`, a `versionId` of that DID, both or neither. They are separate
+from `target` and `targetVersion`, which a response keeps for what it is about. An
+object with `continues` is a **continuation** of the object it names, its
+**original**.
+
+**A continuation counts** when all of these hold:
+
+1. Its creation is attributed by the [publication rule](#one-rule-for-publication)
+   in its own right: under a grant from its author that is in force and whose scope
+   allows its kind, or under the author's own key. It needs nothing else.
+2. The version of the original it names is in the original's attributed prefix,
+   and is a creation or an update, not a deletion.
+3. It has the same `author`, `kind` and `target` as the original. Its
+   `targetVersion` may differ, as an edit's may.
+4. It is on the original's registry, and its creation's position comes after that
+   version's (`≺`).
+
+A continuation's `continues` and `continuesVersion` are part of its identity: a
+later version that changes or removes them is not attributed, and ends its
+attribution as any other change of identity does.
+
+**One successor.** Of the continuations of an object that count, its **successor**
+is the one whose creation comes first by `≺`. Of two or more that no other comes
+before (equal ordinals, or ordinals in one block of which one lacks a part), the one
+with the lowest DID is the successor. Only the creations decide this, so the choice
+is final: a successor that is later withdrawn, or whose later versions are not
+attributed, stays the successor, and no other continuation takes its place.
+
+A continuation that counts but is not its original's successor publishes nothing.
+Neither does a continuation whose creation is attributed but that does not count,
+nor one whose original is not part of a publication. Each is reported with the
+reason, so that it is never shown as a copy of the publication.
+
+**A chain.** A successor can have a successor of its own, so a publication is a
+**chain** of objects `X0 → X1 → … → Xn`, each the successor of the one before.
+`X0` names no object it continues; `Xn`, the **head**, has no successor. The
+publication:
+
+- is identified by `X0`'s DID, and found by the DID of any object in the chain;
+- has as its history the attributed versions of `X0` before `X1`'s creation, then
+  those of `X1` before `X2`'s creation, and so on, then the head's attributed
+  versions;
+- shows the head's last attributed version, and is withdrawn when that is a
+  deletion;
+- was created when `X0` was created, which is the time every list and count uses.
+
+A version of an object that has a successor counts only if its position comes
+before the successor's creation (`≺`). One at the same position or unordered with
+it does not count, and neither do the attributed versions after it, so that two
+objects never both count at one position. A continuation may name any attributed
+version of its original, not only the latest; the versions of the original between
+that version and the continuation's creation stay in the history. Its first version
+may say anything its kind allows, and is the publication's next version.
+
+A response to any object of the chain is a response to the publication, and keeps
+the version it names. A new response names the head and its version. A block list or a reader's hidden list that names any object
+of the chain covers the publication.
+
+**Recovery.** An author can always take a publication back from a client: revoke
+the client's grant, which ends the attribution of the head's later versions, then
+continue the head's last attributed version under the author's own key or under a
+grant to another client. If that client continued the publication first, the
+author continues its continuation the same way.
+
+A continuation asks nothing of the original's holder, so the holder cannot prevent
+it, and it attributes nothing the author did not sign or grant: a continuation is
+attributed only as one of the author's own publications is.
 
 ### Reading the evidence
 
 Read every version of a DID from the Gatekeeper (`POST /api/v1/dids/versions`):
-an object's, and those of every grant its versions name.
+an object's, and those of every grant its versions name. For a publication that
+can be a chain, also read the versions of each object that continues one of its
+objects, and of the grants they name: a successor is chosen from every
+continuation that counts, so one left out could be the earliest.
 Each version is the document, data and registration as the Gatekeeper resolves
 them at that point of the accepted history, with the version's identity
 (`versionId`, the canonical CID of its operation) and where it was anchored. What
@@ -377,7 +469,10 @@ other. It does not follow `GET /api/v1/events`, which is ordered by event time,
 not arrival, so that what is new can sort anywhere in it. The Gatekeeper counts
 its changes from when it started, so after it restarts the indexer reads every
 DID again. Recheck dependent publications when their histories, grant histories
-or compared receipts change. Indexer caches confer no authority.
+or compared receipts change, and recheck a chain when the history of any object in
+it, or of any object that continues one, changes. A continuation can arrive before
+its original; it is part of no publication until the original arrives. Indexer
+caches confer no authority.
 
 A client reads publication state from an indexer it runs or chooses, as it reads
 histories from a Gatekeeper it trusts; it does not attribute every object itself.
@@ -403,7 +498,9 @@ a grant is a scope update, so its objects stay editable. A new grant permits new
 publications; republishing does not withdraw an old rating or coauthor confirmation.
 The client can still [hand](#handing-an-object-over) each object to the author, to
 another client of the author's whose grant is in force, or to a new grant the author
-makes to the same client, and the object is then editable again by its new holder. An object the author holds under their own key has
+makes to the same client, and the object is then editable again by its new holder.
+If the client cannot or will not, the author [continues](#continuing-a-publication)
+the publication from their own key or another client. An object the author holds under their own key has
 no grant to end, and stays the author's to edit, withdraw or hand to a client.
 
 To withdraw work first, have the client delete it and confirm that its anchor
@@ -434,9 +531,14 @@ Memeplex adds no recovery mechanism of its own.
   [handover](#handing-an-object-over) to the author or to a client the author has
   granted. A handover attributes no new content, and changes only who can edit and
   withdraw the object from then on.
+- **A holder that will not let go:** the author
+  [continues](#continuing-a-publication) the publication. A continuation counts only
+  when it is attributed as the author's own, on the original's registry, after the
+  version it names, so no one but the author or a client they granted can continue a
+  publication, and only one continuation of an object counts.
 - **An author's own key:** an object published under it has no grant to revoke.
   Whoever holds the author's key can edit or withdraw it, as they can act as the
-  author anywhere else.
+  author anywhere else, and can continue any of the author's publications.
 - **Untrusted rendering:** enforce safe formats and resource budgets before
   rendering; see [text formatting](memeplex-reference-1436.md#text-formatting).
 - **Spam:** batch anchoring alone is not a rate limit; services and indexers need

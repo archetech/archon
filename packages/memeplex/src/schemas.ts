@@ -15,6 +15,12 @@ export const schemas = {
             "grant": {
                 "$ref": "#/$defs/did"
             },
+            "continues": {
+                "$ref": "#/$defs/did"
+            },
+            "continuesVersion": {
+                "$ref": "#/$defs/versionId"
+            },
             "kind": {
                 "const": "post"
             },
@@ -67,6 +73,12 @@ export const schemas = {
             "author"
         ],
         "dependentRequired": {
+            "continues": [
+                "continuesVersion"
+            ],
+            "continuesVersion": [
+                "continues"
+            ],
             "target": [
                 "targetVersion"
             ],
@@ -187,6 +199,12 @@ export const schemas = {
             "grant": {
                 "$ref": "#/$defs/did"
             },
+            "continues": {
+                "$ref": "#/$defs/did"
+            },
+            "continuesVersion": {
+                "$ref": "#/$defs/versionId"
+            },
             "kind": {
                 "const": "paper"
             },
@@ -248,10 +266,22 @@ export const schemas = {
             "authors",
             "content"
         ],
+        "dependentRequired": {
+            "continues": [
+                "continuesVersion"
+            ],
+            "continuesVersion": [
+                "continues"
+            ]
+        },
         "$defs": {
             "did": {
                 "type": "string",
                 "pattern": "^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$"
+            },
+            "versionId": {
+                "type": "string",
+                "pattern": "^b[a-z2-7]{20,}$"
             },
             "cid": {
                 "type": "string",
@@ -359,6 +389,12 @@ export const schemas = {
             "grant": {
                 "$ref": "#/$defs/did"
             },
+            "continues": {
+                "$ref": "#/$defs/did"
+            },
+            "continuesVersion": {
+                "$ref": "#/$defs/versionId"
+            },
             "kind": {
                 "const": "reply"
             },
@@ -402,6 +438,14 @@ export const schemas = {
             "target",
             "targetVersion"
         ],
+        "dependentRequired": {
+            "continues": [
+                "continuesVersion"
+            ],
+            "continuesVersion": [
+                "continues"
+            ]
+        },
         "allOf": [
             {
                 "not": {
@@ -495,6 +539,12 @@ export const schemas = {
             "grant": {
                 "$ref": "#/$defs/did"
             },
+            "continues": {
+                "$ref": "#/$defs/did"
+            },
+            "continuesVersion": {
+                "$ref": "#/$defs/versionId"
+            },
             "kind": {
                 "const": "rating"
             },
@@ -544,6 +594,14 @@ export const schemas = {
             "min",
             "max"
         ],
+        "dependentRequired": {
+            "continues": [
+                "continuesVersion"
+            ],
+            "continuesVersion": [
+                "continues"
+            ]
+        },
         "$defs": {
             "did": {
                 "type": "string",
@@ -568,6 +626,12 @@ export const schemas = {
             },
             "grant": {
                 "$ref": "#/$defs/did"
+            },
+            "continues": {
+                "$ref": "#/$defs/did"
+            },
+            "continuesVersion": {
+                "$ref": "#/$defs/versionId"
             },
             "kind": {
                 "const": "tag"
@@ -610,6 +674,14 @@ export const schemas = {
             "targetVersion",
             "tag"
         ],
+        "dependentRequired": {
+            "continues": [
+                "continuesVersion"
+            ],
+            "continuesVersion": [
+                "continues"
+            ]
+        },
         "$defs": {
             "did": {
                 "type": "string",
@@ -638,6 +710,12 @@ export const schemas = {
             },
             "grant": {
                 "$ref": "#/$defs/did"
+            },
+            "continues": {
+                "$ref": "#/$defs/did"
+            },
+            "continuesVersion": {
+                "$ref": "#/$defs/versionId"
             },
             "kind": {
                 "const": "feed"
@@ -674,10 +752,22 @@ export const schemas = {
             "title",
             "content"
         ],
+        "dependentRequired": {
+            "continues": [
+                "continuesVersion"
+            ],
+            "continuesVersion": [
+                "continues"
+            ]
+        },
         "$defs": {
             "did": {
                 "type": "string",
                 "pattern": "^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$"
+            },
+            "versionId": {
+                "type": "string",
+                "pattern": "^b[a-z2-7]{20,}$"
             },
             "cid": {
                 "type": "string",

@@ -146,9 +146,18 @@ def holder_of(versions: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 def _fixed(created: dict[str, Any], memeplex: dict[str, Any]) -> None:
     """Refuses an edit that changes what is fixed at an object's creation."""
-    for field in ("author", "kind", "target"):
+    for field in ("author", "kind", "target", "continues", "continuesVersion"):
         if created.get(field, _ABSENT) != memeplex.get(field, _ABSENT):
             raise MemeplexClientError("invalid", f"an edit cannot change an object's {field}")
+
+
+def _carried(created: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
+    """The fields of an edit, with what the object's creation says it
+    continues when the edit does not say: a caller edits a continuation as it
+    edits any object, without stating what it continues."""
+    if "continues" in created and "continues" not in fields and "continuesVersion" not in fields:
+        return {**fields, "continues": created["continues"], "continuesVersion": created.get("continuesVersion")}
+    return fields
 
 
 class MemeplexClient:
@@ -230,14 +239,14 @@ class MemeplexClient:
     async def check(self, grant: dict[str, Any], fields: dict[str, Any], did: str | None = None) -> dict[str, Any]:
         """What ``publish`` would create for an object, or ``edit`` would write
         for the object ``did``, refusing what they refuse and writing nothing."""
-        memeplex = self._stated(grant, fields)
-
         if did is None:
+            memeplex = self._stated(grant, fields)
             if not allows(grant, fields["kind"]):
                 raise MemeplexClientError("invalid", f"the grant does not allow a {fields['kind']}")
             return memeplex
 
         held = await self._holding(did)
+        memeplex = self._stated(grant, _carried(held["created"], fields))
         _fixed(held["created"], memeplex)
         if held.get("grant", _ABSENT) != memeplex.get("grant", _ABSENT):
             raise MemeplexClientError("invalid", "an edit cannot change an object's grant")
@@ -279,7 +288,7 @@ class MemeplexClient:
         registry, and writing nothing."""
         author = await self.did()
         held = None if did is None else await self._own_held(did, author)
-        memeplex = self._own_stated(author, fields)
+        memeplex = self._own_stated(author, _carried(held["created"], fields) if held else fields)
         if held:
             _fixed(held["created"], memeplex)
         return memeplex
