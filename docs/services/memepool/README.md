@@ -62,6 +62,10 @@ through a published feed.
 | `GET /objects/:did/state` | Where an object of the user's that this service holds stands, at the head the indexer reports: `{ state, registry?, continuation? }`, with `pending` while it waits to be anchored and `none` when it never will be. `continuation: 'not-successor'` says the object is a continuation that never counts because another continuation of the same version came first |
 | `GET /moves` | What the service holds for the user and where it can move it: `{ held, destinations, unlisted? }`. Each publication is listed once, by its head, and only where the service holds the head. A continuation that will never count, because another continuation of the same version came first, is in `left` as `unpublished`. `held` counts those publications. Each destination is `{ to, objects, left }` with `to` either `own` (the user's own key) or a grant's DID: another client's (`client`, its DID; `site`, the address its DID document states, which nothing has confirmed; `registry`), or this service's grant in force (`here: true`, `registry`), offered on a registry where the service holds objects under a grant of the user's that is not in force. `objects` are the DIDs that would move there and `left` those that would not, as `{ did, reason }`. `unlisted: true` says the indexer could not list the user's other grants. With `?did=`, of that one object |
 | `POST /moves` | Moves objects the service holds for the user. The body is `{ to, dids }`: `own` or the DID of a grant of the user's in force, and 1 to 20 object DIDs. Returns `{ results: [{ did, moved, reason? }] }`, one for each DID, in order. `reason` is `registry` (on another chain than the grant), `feed` (a published feed, which moves only to this service's grant), `there` (held under that grant already), `not-held`, `unpublished` (never to be published), `unattributed` (its latest version will never be attributed, so a handover on top of it would not be either), `refused` or `failed`. `GET /moves` lists an object that would be refused for `unpublished` or `unattributed` in `left`, with that reason. `400` for a destination that is not a grant of the user's in force, and nothing is moved |
+| `POST /collections` | Publishes a collection. The body is `{ title, subtitle?, summary?, entries, relations? }`; the service builds the document `{ "collection": 1, entries }`, checks it with `readCollectionOrWhy` from `@didcid/memeplex` (`400` with the rule it breaks), stores it on the node (which pins it), and publishes a `collection` object referring to it under a grant of the user's that allows `memeplex:collection` (`403` without one). Returns `{ did, version }` |
+| `PUT /collections/:did` | Replaces one of the user's collections with a new document and fields, through any DID of its publication, as `PUT /objects/:did` changes a publication: under the grant it is held under, or, for one another site holds, by continuing it here. Returns `{ did, continued?, version }` |
+| `DELETE /collections/:did` | Withdraws one of the user's collections, as `DELETE /objects/:did` withdraws a publication. `400` for anything that is not a collection |
+| `GET /collections/:did/entries` | The entries of one of the user's collections as stored, read from the node by the content CID of the object a change would be made to: `{ did, entries }`. Only for the collection's author; `404` for anyone else, `502` when the document cannot be read or breaks a rule |
 | `GET /identities/:did` | What an identity says of itself: `{ did, name?, address? }`, with the address only when its domain confirms it |
 | `GET /addresses/:address` | The DID an address (`name@domain`) belongs to, as its domain says: `{ address, did }`, or 404 when the domain gives none, does not answer, or gives a DID on the site's block lists. Lets a user follow an author by address |
 | `POST /images` | Stores an image the user means to embed, sent as `application/octet-stream`, and makes an image asset of it; returns its `did`, `versionId`, `type`, `bytes`, `width` and `height` |
@@ -666,6 +670,47 @@ The pages:
   a DID or an embed (`v:<versionId>`), with the relation chosen. A link or a DID
   names the version the indexer shows now; an embed names its own. A publication
   states 16 relations at most.
+
+## Collections
+
+A [collection](../../plans/memeplex-1436.md#collections) is a title, an optional
+subtitle and summary, and a document of entries: members by DID (at their latest
+version or fixed at one) and headings with entries under them. The service builds
+and stores the document, as it does a published feed's, so a collection is
+published, edited and withdrawn only through `/collections`; `POST /objects` and
+`PUT /objects/:did` refuse one with `400`. A collection held by another site is
+edited by continuing it, as any publication is. The reads through a feed pass on
+the indexer's `contents` and `publishedIn` with the feed's moderation applied. An
+author's collections are read from the indexer's `/collections?author=`, and a
+collection is served at `p/<DID>` with its title and summary in the page's head.
+
+A member counts as published in a collection only when the collection lists it
+and the member states that it is `part-of` the collection.
+
+The pages:
+
+- show an open collection's title, subtitle, summary and author, and its contents
+  as a tree: headings as headings, members as links by the entry's title or the
+  member's (or its short DID), a member fixed at a version opened at that version,
+  one whose author has not marked it part of the collection marked as not
+  confirmed, and one that is not published as a short line. Responses work as on
+  any publication;
+- show on an open publication, in every version shown, each collection it is in
+  as "In <title>", with Previous and Next where it has neighbours;
+- list an author's collections on their Collections tab, `a/<DID>/collections`;
+- offer the user, where their grant allows `memeplex:collection`, "New collection"
+  on their own Collections tab, and Edit and Withdraw on their own collection. The
+  editor takes a title, subtitle, summary and relations, and entries: a member
+  added by a link, a DID or an embed, and headings; each can be renamed, removed,
+  moved up and down, indented and outdented within the depth limit, and a member
+  follows its latest version or is fixed at the version the indexer shows. The
+  document's limits are checked before anything is sent;
+- offer, for each of the user's own publications added in the editor, "Also mark
+  it as part of this collection", which edits that publication with a `part-of`
+  relation once the collection is saved, and say of anyone else's that it shows as
+  published in the collection only once its author marks it part of it;
+- offer "Add to collection…" in the menu of the user's own open publication, which
+  adds it to the end of a collection of theirs and marks it part of it.
 
 ## Labels
 

@@ -40,19 +40,28 @@ export interface CollectionDocument {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-// The entries of a list, as these rules read them, or undefined when one of
-// them breaks a rule. `count` holds how many entries have been read so far.
-function readEntries(list: unknown, depth: number, count: { entries: number }): CollectionEntry[] | undefined {
-    if (!Array.isArray(list) || depth > COLLECTION_DEPTH) {
-        return undefined;
+// The rule a document breaks, as thrown while it is read.
+class Broken extends Error { }
+
+// The entries of a list, as these rules read them. Throws Broken with the
+// rule one of them breaks. `count` holds how many entries have been read so far.
+function readEntries(list: unknown, depth: number, count: { entries: number }): CollectionEntry[] {
+    if (!Array.isArray(list)) {
+        throw new Broken('`entries` is a list');
+    }
+    if (depth > COLLECTION_DEPTH) {
+        throw new Broken(`entries are at most ${COLLECTION_DEPTH} deep`);
     }
 
     const entries: CollectionEntry[] = [];
 
     for (const value of list) {
         count.entries += 1;
-        if (!isRecord(value) || count.entries > COLLECTION_ENTRIES) {
-            return undefined;
+        if (!isRecord(value)) {
+            throw new Broken('each entry is an object');
+        }
+        if (count.entries > COLLECTION_ENTRIES) {
+            throw new Broken(`a collection has at most ${COLLECTION_ENTRIES} entries`);
         }
 
         const { did, version, title, entries: below } = value;
@@ -60,32 +69,35 @@ function readEntries(list: unknown, depth: number, count: { entries: number }): 
 
         if (did !== undefined) {
             if (typeof did !== 'string' || !DID.test(did)) {
-                return undefined;
+                throw new Broken('an entry\'s `did` is a DID');
             }
             entry.did = did;
         }
         if (version !== undefined) {
-            if (typeof version !== 'string' || !VERSION_ID.test(version) || did === undefined) {
-                return undefined;
+            if (typeof version !== 'string' || !VERSION_ID.test(version)) {
+                throw new Broken('an entry\'s `version` is a version ID');
+            }
+            if (did === undefined) {
+                throw new Broken('an entry with a `version` has a `did`');
             }
             entry.version = version;
         }
         if (title !== undefined) {
             if (typeof title !== 'string' || Array.from(title).length > TITLE_LENGTH) {
-                return undefined;
+                throw new Broken(`an entry's \`title\` is text of at most ${TITLE_LENGTH} characters`);
             }
             entry.title = title;
         }
         if (below !== undefined) {
             const read = readEntries(below, depth + 1, count);
 
-            if (read === undefined || read.length === 0) {
-                return undefined;
+            if (read.length === 0) {
+                throw new Broken('an entry\'s `entries` is not empty');
             }
             entry.entries = read;
         }
         if (did === undefined && (entry.title === undefined || entry.entries === undefined)) {
-            return undefined;
+            throw new Broken('a heading, an entry without a `did`, has a `title` and entries under it');
         }
         entries.push(entry);
     }
@@ -94,11 +106,11 @@ function readEntries(list: unknown, depth: number, count: { entries: number }): 
 }
 
 // A collection's document from its text, as these rules read it: only the
-// members they name are kept. Undefined when the text is longer than
-// COLLECTION_LIMIT bytes, is not JSON, or breaks a rule.
-export function readCollection(text: string): CollectionDocument | undefined {
+// members they name are kept. Otherwise the rule it breaks: the text is
+// longer than COLLECTION_LIMIT bytes, is not JSON, or breaks a rule.
+export function readCollectionOrWhy(text: string): CollectionDocument | { problem: string } {
     if (new TextEncoder().encode(text).length > COLLECTION_LIMIT) {
-        return undefined;
+        return { problem: `a collection's document is at most ${COLLECTION_LIMIT} bytes` };
     }
 
     let value: unknown;
@@ -107,15 +119,29 @@ export function readCollection(text: string): CollectionDocument | undefined {
         value = JSON.parse(text);
     }
     catch {
-        return undefined;
+        return { problem: 'a collection\'s document is JSON' };
     }
     if (!isRecord(value) || value.collection !== 1) {
-        return undefined;
+        return { problem: 'a collection\'s document is an object with `"collection": 1`' };
     }
 
-    const entries = readEntries(value.entries, 1, { entries: 0 });
+    try {
+        return { collection: 1, entries: readEntries(value.entries, 1, { entries: 0 }) };
+    }
+    catch (error) {
+        if (error instanceof Broken) {
+            return { problem: error.message };
+        }
+        throw error;
+    }
+}
 
-    return entries === undefined ? undefined : { collection: 1, entries };
+// A collection's document from its text, as these rules read it, or
+// undefined when it breaks one (`readCollectionOrWhy` says which).
+export function readCollection(text: string): CollectionDocument | undefined {
+    const read = readCollectionOrWhy(text);
+
+    return 'problem' in read ? undefined : read;
 }
 
 // The DIDs a collection's entries name, in reading order: each entry before

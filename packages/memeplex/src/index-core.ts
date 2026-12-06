@@ -118,7 +118,11 @@ export interface PublishedIn {
     did: string;
     title: string;
     previous?: string;
+    // The version of `previous` the collection's entry names, where it names one.
+    previousVersion?: string;
     next?: string;
+    // The version of `next` the collection's entry names, where it names one.
+    nextVersion?: string;
 }
 
 // Content on IPFS that the publications held refer to by CID, which whoever
@@ -941,12 +945,13 @@ export class MemeplexIndex {
         });
 
         return collections.sort(newestFirst).map(collection => {
-            // The confirmed members in reading order, each once.
-            const order = new Set<string>();
+            // The confirmed members in reading order, each once, with the
+            // version the entry where it is first listed names, if any.
+            const order = new Map<string, string | undefined>();
             const walk = (entries: ContentsEntry[]) => {
                 for (const entry of entries) {
-                    if (entry.confirmed) {
-                        order.add(entry.publication!.did!);
+                    if (entry.confirmed && !order.has(entry.publication!.did!)) {
+                        order.set(entry.publication!.did!, entry.version);
                     }
                     if (entry.entries) {
                         walk(entry.entries);
@@ -956,14 +961,19 @@ export class MemeplexIndex {
 
             walk(this.contents(collection.did!, hides) ?? []);
 
-            const members = [...order];
+            const members = [...order.keys()];
             const at = members.indexOf(member.did!);
+            const neighbour = (index: number, name: 'previous' | 'next') => {
+                const version = order.get(members[index]);
+
+                return { [name]: members[index], ...(version !== undefined ? { [`${name}Version`]: version } : {}) };
+            };
 
             return {
                 did: collection.did!,
                 title: collection.memeplex!.title,
-                ...(at > 0 ? { previous: members[at - 1] } : {}),
-                ...(at >= 0 && at < members.length - 1 ? { next: members[at + 1] } : {}),
+                ...(at > 0 ? neighbour(at - 1, 'previous') : {}),
+                ...(at >= 0 && at < members.length - 1 ? neighbour(at + 1, 'next') : {}),
             };
         });
     }

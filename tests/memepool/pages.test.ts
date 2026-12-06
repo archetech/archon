@@ -16,6 +16,7 @@ const ARTICLE = 'did:cid:bagaaieraarticle';
 const IMAGE = 'did:cid:bagaaieraimage';
 const REPLY = 'did:cid:bagaaierareply';
 const FEED = 'did:cid:bagaaierafeed';
+const BOOK = 'did:cid:bagaaierabook';
 
 // The page as the build makes it.
 const BUILT = `<!doctype html>
@@ -72,11 +73,17 @@ beforeEach(() => {
     owners = { bagaaierapostversionone: POST, bagaaierachartversionone: IMAGE };
     bodies = { bafybody: `# Heading\n\nThe *first* line of the [body](https://example.org), at length.\n\n![a chart](${IMAGE}?versionId=bafyversion)\n` };
     names = { [ALICE]: 'Alice A.' };
+    // A collection's document, which is no text to describe it by.
+    bodies.bafycontents = '{"collection":1,"entries":[{"title":"Should not be read","entries":[{"did":"did:cid:bagaaierapost"}]}]}';
     known = {
         [POST]: { state: 'published', memeplex: { kind: 'post', author: ALICE, text: 'Just **words**, and a [link](https://example.org).' } },
         [FEED]: {
             state: 'published',
             memeplex: { kind: 'feed', author: ALICE, title: 'Bitcoin researchers', content: { cid: 'bafylists', type: 'application/json', bytes: 100 } },
+        },
+        [BOOK]: {
+            state: 'published',
+            memeplex: { kind: 'collection', author: ALICE, title: 'A Living Book', summary: 'Chapters on anchoring, revised as they go.', content: { cid: 'bafycontents', type: 'application/json', bytes: 100 } },
         },
         [ARTICLE]: {
             state: 'published',
@@ -106,6 +113,19 @@ describe('the page at the address of a publication', () => {
         expect(tag(answer.text, 'og:url')).toBe(`https://node.example/memepool/p/${ARTICLE}`);
         expect(tag(answer.text, 'og:image')).toBe(`https://node.example/memepool/api/v1/images/${encodeURIComponent(IMAGE)}?versionId=bafyversion`);
         expect(tag(answer.text, 'twitter:card')).toBe('summary_large_image');
+    });
+
+    it('says what a collection is: its title and summary, and not its document', async () => {
+        const answer = (await request(app()).get(`/p/${BOOK}`)).text;
+
+        expect(tag(answer, 'og:title')).toBe('A Living Book');
+        expect(tag(answer, 'og:description')).toBe('Chapters on anchoring, revised as they go.');
+        expect(tag(answer, 'og:url')).toBe(`https://node.example/memepool/p/${BOOK}`);
+        expect(answer).not.toContain('Should not be read');
+
+        // Without a subtitle or summary, it is said to be a collection.
+        known[BOOK] = { state: 'published', memeplex: { ...known[BOOK].memeplex!, summary: undefined } };
+        expect(tag((await request(app()).get(`/p/${BOOK}`)).text, 'og:description')).toBe('A collection on Memepool.');
     });
 
     it('takes for its image the first thing the text embeds that is an image, and not a post it quotes or what is written as code', async () => {
@@ -328,8 +348,8 @@ describe('the page at the address of an author', () => {
         expect(tag(posts, 'twitter:card')).toBe('summary');
         expect(posts).toContain('src="../assets/index-abc.js"');
 
-        // An author's articles, papers and published feeds have addresses as their replies do.
-        for (const list of ['articles', 'papers', 'feeds']) {
+        // An author's articles, papers, published feeds and collections have addresses as their replies do.
+        for (const list of ['articles', 'papers', 'feeds', 'collections']) {
             const listed = (await request(app()).get(`/a/${ALICE}/${list}`)).text;
 
             expect([list, tag(listed, 'og:title')]).toStrictEqual([list, 'Alice A. on Memepool']);
@@ -356,7 +376,7 @@ describe('the page at the address of an author', () => {
     it('gives a listed author\'s page and the pages under it no name and no avatar', async () => {
         const listing = app({ publicURL: 'https://node.example/memepool', previews, blocked: did => did === ALICE });
 
-        for (const path of [`/a/${ALICE}`, `/a/${ALICE}/articles`, `/a/${ALICE}/papers`, `/a/${ALICE}/replies`, `/a/${ALICE}/feeds`]) {
+        for (const path of [`/a/${ALICE}`, `/a/${ALICE}/articles`, `/a/${ALICE}/papers`, `/a/${ALICE}/replies`, `/a/${ALICE}/feeds`, `/a/${ALICE}/collections`]) {
             const page = (await request(listing).get(path)).text;
 
             expect([path, tag(page, 'og:title'), tag(page, 'og:description')])

@@ -275,10 +275,11 @@ describe('where a publication is published', () => {
         const index = filled();
 
         // The confirmed members in reading order are one, two, essay, three.
-        expect(index.publishedIn(d.one)).toStrictEqual([{ did: d.book, title: 'The Book', next: d.two }]);
+        // Two is listed at its first version, which is given with it.
+        expect(index.publishedIn(d.one)).toStrictEqual([{ did: d.book, title: 'The Book', next: d.two, nextVersion: versionOf('two', 0) }]);
         expect(index.publishedIn(d.two)).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.one, next: d.essay }]);
         expect(index.publishedIn(d.twoNext)).toStrictEqual(index.publishedIn(d.two));
-        expect(index.publishedIn(d.essay)).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.two, next: d.three }]);
+        expect(index.publishedIn(d.essay)).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.two, previousVersion: versionOf('two', 0), next: d.three }]);
         expect(index.publishedIn(d.three)).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.essay }]);
     });
 
@@ -298,7 +299,7 @@ describe('where a publication is published', () => {
         const index = filled();
 
         expect(index.publishedIn(d.one, new Set([alice.did]))).toStrictEqual([]);
-        expect(index.publishedIn(d.three, new Set([bob.did]))).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.two }]);
+        expect(index.publishedIn(d.three, new Set([bob.did]))).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.two, previousVersion: versionOf('two', 0) }]);
         index.setBlocked([d.book]);
         expect(index.publishedIn(d.one)).toStrictEqual([]);
     });
@@ -366,7 +367,7 @@ describe('the indexer', () => {
 
         const hidden = await both(`/publications/${d.three}`, { hides: bob.did }, { hides: [bob.did] });
 
-        expect(hidden.body.publishedIn).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.two }]);
+        expect(hidden.body.publishedIn).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.two, previousVersion: versionOf('two', 0) }]);
     });
 
     it('labels each member of the contents as it labels the publication, and gives no contents at a version', async () => {
@@ -398,7 +399,7 @@ describe('the indexer', () => {
             const client = new IndexerClient(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
 
             expect((await client.collections(alice.did)).publications.map(each => each.did)).toStrictEqual([d.book]);
-            expect((await client.publication(d.one))!.publishedIn).toEqual([{ did: d.book, title: 'The Book', next: d.two }]);
+            expect((await client.publication(d.one))!.publishedIn).toEqual([{ did: d.book, title: 'The Book', next: d.two, nextVersion: versionOf('two', 0) }]);
         }
         finally {
             await new Promise(resolve => server.close(resolve));

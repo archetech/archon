@@ -11,7 +11,7 @@ export { coauthors, currentRatings, ratingValue } from './views.js';
 export type { Coauthor } from './views.js';
 export { ACTIVITY_KINDS, MemeplexIndex, TIMELINE_KINDS, isWordTag } from './index-core.js';
 export type { ContentsEntry, Hidden, Label, PublishedIn, RatingSummary, Related, Reply, Stated } from './index-core.js';
-export { COLLECTION_DEPTH, COLLECTION_ENTRIES, COLLECTION_LIMIT, entryDids, readCollection } from './collection.js';
+export { COLLECTION_DEPTH, COLLECTION_ENTRIES, COLLECTION_LIMIT, entryDids, readCollection, readCollectionOrWhy } from './collection.js';
 export type { CollectionDocument, CollectionEntry } from './collection.js';
 export type { AuthorResult } from './index-core.js';
 export { BODY_LIMIT, FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, queryWords } from './find.js';

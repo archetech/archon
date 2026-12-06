@@ -4,8 +4,8 @@ import type { Listing, Tab } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
-import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
+import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 import type { FindRoute } from './route';
@@ -442,7 +442,7 @@ function Collapsed({ publication, what, children }: { publication: Publication; 
 // What a publication is called on the line that collapses it.
 const whatIs = (object: NonNullable<Publication['memeplex']>) => (object.kind === 'reply'
     ? 'Reply'
-    : object.kind === 'paper' ? 'Paper' : typeof object.title === 'string' && object.title.trim() ? 'Article' : 'Post');
+    : object.kind === 'paper' ? 'Paper' : object.kind === 'collection' ? 'Collection' : typeof object.title === 'string' && object.title.trim() ? 'Article' : 'Post');
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -783,14 +783,16 @@ const continuingUndo = (what: string) =>
     `${what} is held by another site. Taking it back continues it here, under your grant to this site, and then withdraws it.`;
 
 // What a publication is, in what the user is told of it.
-const kindIn = (memeplex?: Publication['memeplex']) => (memeplex?.kind === 'reply'
-    ? 'reply'
-    : memeplex?.kind === 'paper' ? 'paper' : typeof memeplex?.title === 'string' ? 'article' : 'post');
+const kindIn = (memeplex?: Publication['memeplex']) => (memeplex?.kind === 'reply' || memeplex?.kind === 'paper' || memeplex?.kind === 'collection'
+    ? memeplex.kind
+    : typeof memeplex?.title === 'string' ? 'article' : 'post');
 
 // The action a grant's scope lists for the service to create an object of a
 // kind. A continuation is a creation, so changing a publication this site does
 // not hold needs it.
-const actionOf = (kind: unknown) => ({ post: 'memeplex:post', paper: 'memeplex:post', reply: 'memeplex:reply', tag: 'memeplex:tag' } as Record<string, string>)[String(kind)];
+const actionOf = (kind: unknown) => ({
+    post: 'memeplex:post', paper: 'memeplex:post', reply: 'memeplex:reply', tag: 'memeplex:tag', collection: 'memeplex:collection',
+} as Record<string, string>)[String(kind)];
 
 // What copies a text when it is chosen, and says how that went.
 const copying = (text: string, unable: string) => async () => {
@@ -811,6 +813,7 @@ const ACTIONS: Record<string, string> = {
     'memeplex:rate': 'Rate',
     'memeplex:tag': 'Tag and like',
     'memeplex:feed': 'Publish feeds',
+    'memeplex:collection': 'Publish collections',
 };
 
 // How long before a grant expires the reader is told that it is about to.
@@ -1099,16 +1102,18 @@ function Body({ object, full, embeds = true, source }: {
     object: NonNullable<Publication['memeplex']>; full?: Api; embeds?: boolean; source?: boolean;
 }) {
     const words = object.text ?? (typeof object.summary === 'string' ? object.summary : undefined);
-    const article = object.text === undefined && object.content !== undefined;
+    // A collection's content is the document of its entries, which is shown as its contents and is no text.
+    const collection = object.kind === 'collection';
+    const article = object.text === undefined && object.content !== undefined && !collection;
     const cid = (object.content as { cid?: unknown } | undefined)?.cid;
 
     return (
         <>
-            {/* A post's text is Markdown. An article's summary is a line about it, shown as it is. */}
-            {words && article && <p className="text summary">{words}</p>}
-            {words && !article && (source ? <pre className="source">{words}</pre> : <Markdown text={words} embeds={embeds} />)}
+            {/* A post's text is Markdown. An article's or a collection's summary is a line about it, shown as it is. */}
+            {words && (article || collection) && <p className="text summary">{words}</p>}
+            {words && !article && !collection && (source ? <pre className="source">{words}</pre> : <Markdown text={words} embeds={embeds} />)}
             {article && (full && typeof cid === 'string' ? <Article api={full} cid={cid} source={source} /> : <p className="muted">Open it to read the full text.</p>)}
-            {!words && !article && object.target && (
+            {!words && !article && !collection && object.target && (
                 <p className="muted">A boost of <span className="mono" title={object.target}>{short(object.target)}</span></p>
             )}
         </>
@@ -1493,10 +1498,12 @@ const blockItems = ({ me, hides, block }: Blocking, author: string) => (block &&
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, undo, full, answers, waiting, reader, past, unread }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
     // Offers to move the post to another holder, where it is the reader's.
     onMove?: () => void;
+    // Offers to add the publication, the reader's own, to one of their collections.
+    onCollect?: () => void;
     // Offers to write a publication that states a relation to the version
     // shown, where the reader can publish: a translation, a correction, one
     // that uses it, and a retraction of the reader's own.
@@ -1546,6 +1553,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, undo,
     const more = opened && publication.did ? [
         ...(onWithdraw ? [{ label: 'Withdraw', act: onWithdraw }] : []),
         ...(onMove ? [{ label: 'Move…', act: onMove }] : []),
+        ...(onCollect ? [{ label: 'Add to collection…', act: onCollect }] : []),
         { label: 'Copy link', act: copying(link, `Could not copy. The link is ${link}`) },
         ...(shownVersion(publication) && !waiting
             ? [{ label: 'Copy embed', act: copying(embedFor(publication), `Could not copy. The embed is ${embedFor(publication)}`) }]
@@ -1604,6 +1612,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, undo,
                     <Authors key={`${publication.did} ${shownVersion(publication)}`} publication={publication} api={full} reader={waiting ? undefined : reader} past={past} />
                 )}
                 <Body object={object} full={full} source={source && Boolean(more)} />
+                {object.kind === 'collection' && opened && <Contents publication={publication} past={past} />}
                 <OwnTags object={object} />
                 {object.kind === 'paper' && full && <Downloads object={object} api={full} />}
             </article>
@@ -1653,10 +1662,13 @@ const RELATION_WORDS: Record<Relation, string> = {
     'part-of': 'Part of',
 };
 
-// The relations a post or a paper states, as far as they have the shape the
-// schema gives them. Any other kind states none.
+// The kinds that state relations.
+const RELATING = ['post', 'paper', 'collection'];
+
+// The relations a post, a paper or a collection states, as far as they have the
+// shape the schema gives them. Any other kind states none.
 const relationsIn = (object: NonNullable<Publication['memeplex']> | undefined): RelationEntry[] =>
-    ((object?.kind === 'post' || object?.kind === 'paper') && Array.isArray(object.relations)
+    (object && RELATING.includes(object.kind) && Array.isArray(object.relations)
         ? object.relations.filter((each): each is RelationEntry => typeof each?.target === 'string' && typeof each?.targetVersion === 'string'
             && (RELATIONS as readonly unknown[]).includes(each?.relation))
         : []);
@@ -1677,6 +1689,40 @@ const nameOf = (did: string, found?: Publication) => {
 // however many relations name it, and while a read of it is out. A new `api`
 // reads anew, so that what its feed hides is applied.
 const Names = createContext<((did: string) => Promise<Publication | undefined>) | undefined>(undefined);
+
+// Runs `run` for at most `atOnce` arguments at a time; the others wait their turn.
+export function bounded<A, R>(run: (argument: A) => Promise<R>, atOnce: number): (argument: A) => Promise<R> {
+    let running = 0;
+    const waiting: (() => void)[] = [];
+    // A finished run hands its place to the next waiting, so that no new call takes it in between.
+    const take = () => (running < atOnce ? (running += 1, Promise.resolve()) : new Promise<void>(resolve => waiting.push(resolve)));
+    const give = () => {
+        const next = waiting.shift();
+
+        if (next) {
+            next();
+        }
+        else {
+            running -= 1;
+        }
+    };
+
+    return async argument => {
+        await take();
+        try {
+            return await run(argument);
+        }
+        finally {
+            give();
+        }
+    };
+}
+
+// The members a collection's contents give with their publications, by DID.
+const membersIn = (entries: ContentsEntry[] = []): Map<string, Publication> => new Map(entries.flatMap(entry => [
+    ...(entry.did && entry.publication ? [[entry.did, entry.publication] as const] : []),
+    ...membersIn(entry.entries),
+]));
 
 // A reader of publications by DID that asks once for each DID, and asks again
 // for one whose read failed.
@@ -1768,10 +1814,22 @@ function Stated({ object, open = false }: { object: NonNullable<Publication['mem
 }
 
 // A publication that another names, by its title, as a link to it.
-function PublicationLink({ did }: { did: string }) {
+// A link to a publication by its title. With `version`, following it shows that version.
+function PublicationLink({ did, version }: { did: string; version?: string }) {
     const now = useNow(did);
+    const showVersion = useContext(ShowsVersion);
 
-    return <a className="own" href={pathOf({ publication: did })} title={did}>{nameOf(did, now ?? undefined)}</a>;
+    return (
+        <a
+            className="own"
+            href={pathOf({ publication: did })}
+            title={did}
+            // The pages follow the link; the version to show is said first.
+            onClick={event => { if (version && plainClick(event)) { showVersion?.(did, version); } }}
+        >
+            {nameOf(did, now ?? undefined)}
+        </a>
+    );
 }
 
 // What the author of a publication stated about it in other publications of
@@ -1971,6 +2029,912 @@ const relationsField = (relations: RelationEntry[]) => {
 
     return relations.length > 0 ? { relations } : {};
 };
+
+// Collections (#2006): a collection holds a title, an optional subtitle and
+// summary, and a document of entries, each a member by DID or a heading with
+// entries under it. The Memepool service builds and stores the document; the
+// indexer reads it back and gives a collection its contents. A member is
+// published in a collection only where both say so: the collection lists it,
+// and it states that it is part of the collection (`part-of`).
+
+// The heading element for a heading in a collection's contents at a depth:
+// the collection's own title is an h3.
+const CONTENTS_HEADINGS = ['h4', 'h5', 'h6', 'h6'] as const;
+
+// A member in a collection's contents, by the entry's title or the member's,
+// as a link that opens the member at the version the entry fixes, where it
+// fixes one. A member that is not published, or that the reader's feed
+// leaves out, is a short line. One whose author has not said that it is part
+// of the collection is marked.
+function ContentsMember({ entry }: { entry: ContentsEntry & { did: string } }) {
+    const showVersion = useContext(ShowsVersion);
+    const named = entry.title?.trim();
+
+    if (!entry.publication) {
+        return <span className="muted absent" title={entry.did}>{named || short(entry.did)}: not published</span>;
+    }
+
+    const name = named || nameOf(entry.did, entry.publication);
+    const version = entry.version;
+
+    return (
+        <>
+            <a
+                className="own"
+                href={pathOf({ publication: entry.did })}
+                title={entry.did}
+                // The pages follow the link; the version to show is said first.
+                onClick={event => { if (version && plainClick(event)) { showVersion?.(entry.did, version); } }}
+            >
+                {name}
+            </a>
+            {version && <span className="muted"> (a fixed version)</span>}
+            {!entry.confirmed && <span className="muted unconfirmed"> (not confirmed: its author has not marked it part of this collection)</span>}
+        </>
+    );
+}
+
+function ContentsList({ entries, depth }: { entries: ContentsEntry[]; depth: number }) {
+    const Level = CONTENTS_HEADINGS[Math.min(depth, CONTENTS_HEADINGS.length) - 1];
+
+    return (
+        <ol>
+            {entries.map((entry, index) => (
+                <li key={`${index} ${entry.did ?? entry.title ?? ''}`} className={entry.did === undefined ? 'contents-heading' : 'contents-member'}>
+                    {entry.did === undefined ? <Level>{entry.title}</Level> : <ContentsMember entry={entry as ContentsEntry & { did: string }} />}
+                    {entry.entries && entry.entries.length > 0 && <ContentsList entries={entry.entries} depth={depth + 1} />}
+                </li>
+            ))}
+        </ol>
+    );
+}
+
+// The contents of a collection as the indexer gives them, which it does for
+// the latest version only, once it has read the collection's document.
+function Contents({ publication, past = false }: { publication: Publication; past?: boolean }) {
+    if (past) {
+        return <p className="muted">The contents are shown with the latest version.</p>;
+    }
+    if (publication.contents === undefined) {
+        return <p className="muted">The contents have not been read yet, or cannot be used.</p>;
+    }
+    if (publication.contents.length === 0) {
+        return <p className="muted">Nothing is listed in this collection yet.</p>;
+    }
+
+    return (
+        <nav className="contents" aria-label="Contents">
+            <ContentsList entries={publication.contents} depth={1} />
+        </nav>
+    );
+}
+
+// The collections a publication is published in, each as a link, with the
+// members on either side of it in reading order.
+function InCollections({ publishedIn }: { publishedIn?: PublishedIn[] }) {
+    if (!publishedIn || publishedIn.length === 0) {
+        return null;
+    }
+
+    return (
+        <>
+            {publishedIn.map(each => (
+                <p key={each.did} className="muted note in-collection">
+                    In <a className="own" href={pathOf({ publication: each.did })} title={each.did}>{each.title.trim() || short(each.did)}</a>
+                    {each.previous && <>{' · '}Previous: <PublicationLink did={each.previous} version={each.previousVersion} /></>}
+                    {each.next && <>{' · '}Next: <PublicationLink did={each.next} version={each.nextVersion} /></>}
+                </p>
+            ))}
+        </>
+    );
+}
+
+// One of an author's collections, as their Collections tab lists it: its
+// title, which opens it, its subtitle, and when it was published. Where an
+// edit of the reader's waits, it is shown as that edit left it.
+function CollectionItem({ publication, waiting = false }: { publication: Publication; waiting?: boolean }) {
+    const title = typeof publication.memeplex?.title === 'string' ? publication.memeplex.title.trim() : '';
+    const subtitle = typeof publication.memeplex?.subtitle === 'string' ? publication.memeplex.subtitle.trim() : '';
+
+    return (
+        <article className="card collection-item">
+            <a className="own" href={pathOf({ publication: publication.did! })}>{title || 'Untitled collection'}</a>{' '}
+            {when(publication) && <span className="muted" title={waiting ? `${WAITS}. Until it is, others see this as it was.` : undefined}>{when(publication)}</span>}
+            {subtitle && <p className="subtitle">{subtitle}</p>}
+        </article>
+    );
+}
+
+// An entry of a collection in the editor: a member by DID, fixed at
+// `version` where it is, or a heading. `key` names it while it is moved
+// around. `own` says that it was added here and is a publication of the
+// reader's that can state relations; `mark` that it is to state that it is
+// part of the collection once the collection is saved.
+interface Drafted {
+    key: number;
+    did?: string;
+    version?: string;
+    title: string;
+    entries: Drafted[];
+    own?: boolean;
+    mark?: boolean;
+    // Whether it was added here: what it takes to be published in the collection is said of it.
+    added?: boolean;
+}
+
+// A place in the tree of entries: the index in each list, from the top.
+type EntryPath = number[];
+
+// The entries with the list under the entry at `parent` changed: the top list where `parent` is empty.
+function changeUnder(list: Drafted[], parent: EntryPath, change: (siblings: Drafted[]) => Drafted[]): Drafted[] {
+    if (parent.length === 0) {
+        return change(list);
+    }
+
+    const [at, ...rest] = parent;
+
+    return list.map((entry, index) => (index === at ? { ...entry, entries: changeUnder(entry.entries, rest, change) } : entry));
+}
+
+const entryAt = (list: Drafted[], path: EntryPath): Drafted => path.slice(1).reduce((entry, at) => entry.entries[at], list[path[0]]);
+
+// How deep an entry's tree goes: 1 for an entry with nothing under it.
+const depthOf = (entry: Drafted): number => 1 + Math.max(0, ...entry.entries.map(depthOf));
+
+const countOf = (list: Drafted[]): number => list.reduce((count, entry) => count + 1 + countOf(entry.entries), 0);
+
+const everyEntry = (list: Drafted[]): Drafted[] => list.flatMap(entry => [entry, ...everyEntry(entry.entries)]);
+
+// The entries as the document lists them.
+const documentEntries = (list: Drafted[]): CollectionEntry[] => list.map(entry => ({
+    ...(entry.did ? { did: entry.did } : {}),
+    ...(entry.version ? { version: entry.version } : {}),
+    ...(entry.title.trim() ? { title: entry.title.trim() } : {}),
+    ...(entry.entries.length > 0 ? { entries: documentEntries(entry.entries) } : {}),
+}));
+
+// Why the entries could not be saved, as the service would refuse them, or
+// nothing where they can.
+export function collectionProblem(entries: CollectionEntry[]): string | undefined {
+    let count = 0;
+    const walk = (list: CollectionEntry[], depth: number): string | undefined => {
+        for (const entry of list) {
+            count += 1;
+            if (depth > COLLECTION_DEPTH) {
+                return `Entries can be at most ${COLLECTION_DEPTH} levels deep.`;
+            }
+            if (entry.did === undefined && !entry.title) {
+                return 'Each heading needs a title.';
+            }
+            if (entry.did === undefined && !entry.entries?.length) {
+                return `The heading "${entry.title}" needs at least one entry under it.`;
+            }
+            if (entry.title !== undefined && Array.from(entry.title).length > ENTRY_TITLE) {
+                return `A title in the contents is at most ${ENTRY_TITLE} characters.`;
+            }
+
+            const below = walk(entry.entries ?? [], depth + 1);
+
+            if (below) {
+                return below;
+            }
+        }
+
+        return undefined;
+    };
+    const found = walk(entries, 1);
+
+    if (found) {
+        return found;
+    }
+    if (count > COLLECTION_ENTRIES) {
+        return `A collection lists at most ${COLLECTION_ENTRIES} entries.`;
+    }
+    if (new TextEncoder().encode(JSON.stringify({ collection: 1, entries })).length > COLLECTION_BYTES) {
+        return 'The contents are too large to store.';
+    }
+
+    return undefined;
+}
+
+// The grants a site holds the reader's publications under: the one in force and the reader's others.
+const grantsOf = (me: Me) => new Set([...(me.grant ? [me.grant] : []), ...me.others ?? []]);
+
+// What the reader is told an object of theirs is called: its title at its last version, or its short DID.
+const calledAt = (did: string, memeplex?: NonNullable<Publication['memeplex']>) =>
+    (typeof memeplex?.title === 'string' && memeplex.title.trim() ? memeplex.title.trim() : short(did));
+
+// A publication of the reader's as a change to it finds it: the object the
+// service would change (`target`), which may be a continuation of it that
+// waits, made in any browser, its last version there, and whether changing it
+// continues it here, because this site does not hold it under one of the
+// reader's grants. Or why it cannot be changed.
+type Changing =
+    | { did: string; target: string; last: { versionId: string; memeplex: NonNullable<Publication['memeplex']> }; continues: boolean; name: string }
+    | { did: string; problem: string; name: string };
+
+async function changing(api: Api, me: Me, did: string): Promise<Changing> {
+    const target = await api.target(did).catch(() => undefined);
+
+    if (!target) {
+        return { did, name: short(did), problem: 'the site could not say which object a change to it would be made to' };
+    }
+
+    const last = await api.unanchored(target).catch(() => undefined);
+
+    if (!last || last.memeplex.author !== me.did) {
+        return { did, name: short(did), problem: 'it could not be read' };
+    }
+
+    return { did, target, last, continues: !grantsOf(me).has(String(last.memeplex.grant)), name: calledAt(did, last.memeplex) };
+}
+
+// What adding a publication to a collection writes: the collection's entries
+// with it added, at the object a change to the collection is made to, and the
+// publication as a change to it finds it; and what of the two it continues.
+interface Adding {
+    at: string;
+    entries: CollectionEntry[];
+    collection: { versionId: string; memeplex: NonNullable<Publication['memeplex']> };
+    member: Extract<Changing, { target: string }>;
+    title: string;
+    continuing: { name: string; grant: unknown }[];
+}
+
+// What the reader is asked before changes that continue publications of
+// theirs here: each by name, with who holds it.
+const continuingThese = (these: { name: string; grant: unknown }[], doing: string) => {
+    const held = these.map(each => `${each.name} is held ${heldBy(each.grant)}`).join('; ');
+    const one = these.length === 1;
+
+    return `${held}. ${doing} continues ${one ? 'it' : 'each of them'} here, under your grant to this site, `
+        + `and ${one ? 'it' : 'they'} can no longer be changed where ${one ? 'it is' : 'they are'} held.`;
+};
+
+// Makes a publication of the reader's state that it is part of a collection:
+// an edit of its last version at the object a change is made to, with the
+// relation added. A collection is edited with the entries the service stores
+// for it. Nothing is changed where it states that already.
+async function markPartOf(api: Api, me: Me, member: Extract<Changing, { target: string }>, collection: string, version: string): Promise<void> {
+    const object = member.last.memeplex;
+    const relations = relationsIn(object);
+
+    if (relations.some(each => each.relation === 'part-of' && each.target === collection)) {
+        return;
+    }
+    if (relations.length >= MAX_RELATIONS) {
+        throw new Error(`${member.name} states ${MAX_RELATIONS} relations already, so it was not marked part of the collection.`);
+    }
+
+    const stated = [...relations, { relation: 'part-of' as const, target: collection, targetVersion: version }];
+    let changed: string | void;
+
+    if (object.kind === 'collection') {
+        const { entries } = await api.collectionEntries(member.target);
+
+        changed = (await api.editCollection(member.target, {
+            title: typeof object.title === 'string' ? object.title : '',
+            ...(typeof object.subtitle === 'string' ? { subtitle: object.subtitle } : {}),
+            ...(typeof object.summary === 'string' ? { summary: object.summary } : {}),
+            entries,
+            relations: stated,
+        })).did;
+    }
+    else {
+        const { v: _v, author: _author, grant: _grant, ...rest } = object;
+
+        void _v; void _author; void _grant;
+        changed = await api.edit(member.target, { ...rest, relations: stated });
+    }
+
+    // Where the service continued it, the continuation is what waits.
+    if (changed && changed !== member.target) {
+        keepContinued(me.did, member.did, changed);
+    }
+}
+
+// Marks publications of the reader's part of a collection, and says in one
+// message what could not be marked.
+async function markAll(api: Api, me: Me, members: Changing[], collection: string, version: string | undefined): Promise<string> {
+    if (members.length === 0) {
+        return '';
+    }
+    if (!version) {
+        return 'The collection was saved, but its version is not known, so nothing was marked part of it.';
+    }
+
+    const failed = await inTurn(members, member => ('problem' in member
+        ? Promise.resolve(`${member.name}: ${member.problem}, so it was not marked part of the collection.`)
+        : markPartOf(api, me, member, collection, version).then(() => '', failure => message(failure))));
+
+    return failed.filter(Boolean).join(' ');
+}
+
+// The editor of a collection: its title, subtitle and summary, its
+// relations, and its entries, which are added by a link, a DID or an embed,
+// or as headings, and renamed, moved, indented, outdented and removed. A
+// member is shown at its latest version or fixed at the version the indexer
+// shows when that is chosen. The limits of the document are checked before
+// anything is sent.
+//
+// `editing` is the collection being changed, with its entries as the service
+// stores them; without it, a new collection is made. `onDone` is told the
+// collection's DID and title once it is saved, and anything that was not done.
+function CollectionEditor({ api, me, editing, continuing, onDone }: {
+    api: Api; me: Me;
+    editing?: { did: string; object: NonNullable<Publication['memeplex']>; entries: CollectionEntry[]; contents?: ContentsEntry[] };
+    // What the reader is asked before a collection held elsewhere is continued here.
+    continuing?: string;
+    onDone: (saved?: { did: string; title: string; version?: string }, problem?: string) => void;
+}) {
+    const keys = useRef(0);
+    const keyed = (entries: CollectionEntry[]): Drafted[] => entries.map(entry => ({
+        key: keys.current += 1,
+        ...(entry.did ? { did: entry.did } : {}),
+        ...(entry.version ? { version: entry.version } : {}),
+        title: entry.title ?? '',
+        entries: keyed(entry.entries ?? []),
+    }));
+    const object = editing?.object;
+    const [title, setTitle] = useState(typeof object?.title === 'string' ? object.title : '');
+    const [subtitle, setSubtitle] = useState(typeof object?.subtitle === 'string' ? object.subtitle : '');
+    const [summary, setSummary] = useState(typeof object?.summary === 'string' ? object.summary : '');
+    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsIn(object));
+    const [lookingUp, setLookingUp] = useState(false);
+    const [list, setList] = useState<Drafted[]>(() => keyed(editing?.entries ?? []));
+    // The members' publications where they are known: from the collection's contents, and as each is added.
+    // The rest are named through the shared reads, a few at a time, since a collection may list thousands.
+    const [known, setKnown] = useState(() => membersIn(editing?.contents));
+    const read = useContext(Names);
+    const naming = useMemo(() => read && bounded(read, 6), [read]);
+    const [written, setWritten] = useState('');
+    const [heading, setHeading] = useState('');
+    // Lookups under way: of a member being added, or of the version a member is fixed at.
+    const [finding, setFinding] = useState(0);
+    const [busy, setBusy] = useState(false);
+    const [problem, setProblem] = useState('');
+    const [asking, setAsking] = useState(false);
+    // The members to be marked, while the reader is asked whether to continue those held elsewhere.
+    const [marking, setMarking] = useState<Changing[] | undefined>(undefined);
+    const here = useRef(true);
+
+    useEffect(() => {
+        here.current = true;
+
+        return () => { here.current = false; };
+    }, []);
+
+    const full = countOf(list) >= COLLECTION_ENTRIES;
+    const change = (path: EntryPath, changed: (siblings: Drafted[], at: number) => Drafted[]) =>
+        setList(now => changeUnder(now, path.slice(0, -1), siblings => changed(siblings, path[path.length - 1])));
+    const set = (path: EntryPath, fields: Partial<Drafted>) => change(path, (siblings, at) => siblings.map((entry, index) => (index === at ? { ...entry, ...fields } : entry)));
+    const remove = (path: EntryPath) => change(path, (siblings, at) => siblings.filter((_, index) => index !== at));
+    const move = (path: EntryPath, step: number) => change(path, (siblings, at) => {
+        const moved = [...siblings];
+
+        [moved[at], moved[at + step]] = [moved[at + step], moved[at]];
+
+        return moved;
+    });
+    // Under the entry before it, as the last entry there.
+    const indent = (path: EntryPath) => change(path, (siblings, at) => siblings.flatMap((entry, index) => {
+        if (index === at) {
+            return [];
+        }
+
+        return index === at - 1 ? [{ ...entry, entries: [...entry.entries, siblings[at]] }] : [entry];
+    }));
+    // After the entry it is under, in the list that entry is in.
+    const outdent = (path: EntryPath) => setList(now => {
+        const parent = path.slice(0, -1);
+        const after = parent[parent.length - 1];
+        const entry = entryAt(now, path);
+        const without = changeUnder(now, parent, siblings => siblings.filter((_, index) => index !== path[path.length - 1]));
+
+        return changeUnder(without, parent.slice(0, -1), siblings => [...siblings.slice(0, after + 1), entry, ...siblings.slice(after + 1)]);
+    });
+
+    // Looks up what is written and adds it at the end: at its latest version
+    // for a link or a DID, and at the version an embed names.
+    const add = async () => {
+        setProblem('');
+
+        const named = relationTargetIn(written);
+
+        if (!named) {
+            setProblem('That is not a link to a publication, a DID or an embed.');
+            return;
+        }
+        setFinding(count => count + 1);
+        try {
+            const did = 'versionId' in named ? await api.owner(named.versionId) : named.did;
+            const found = did ? await api.publication(did) : undefined;
+
+            if (!here.current) {
+                return;
+            }
+            if (!did || found?.state !== 'published' || !found.memeplex) {
+                setProblem('Nothing published could be found there.');
+                return;
+            }
+            // A collection is not a member of itself, through any object of its chain.
+            if (editing && [did, found.did, found.head, ...found.chain ?? []].includes(editing.did)) {
+                setProblem('A collection cannot list itself.');
+                return;
+            }
+
+            const own = found.memeplex.author === me.did && RELATING.includes(found.memeplex.kind);
+            const stated = editing !== undefined && relationsIn(found.memeplex).some(each => each.relation === 'part-of' && each.target === editing.did);
+
+            setList(now => (countOf(now) >= COLLECTION_ENTRIES ? now : [...now, {
+                key: keys.current += 1,
+                did,
+                ...('versionId' in named ? { version: named.versionId } : {}),
+                title: '',
+                entries: [],
+                added: true,
+                ...(own ? { own: true, mark: !stated } : {}),
+            }]));
+            setKnown(had => new Map(had).set(did, found));
+            setWritten('');
+        }
+        catch (failure) {
+            if (here.current) {
+                setProblem(message(failure));
+            }
+        }
+        finally {
+            if (here.current) {
+                setFinding(count => count - 1);
+            }
+        }
+    };
+
+    // Fixes a member at the version the indexer shows, or lets it follow its latest.
+    const pin = async (path: EntryPath, entry: Drafted, fixed: boolean) => {
+        setProblem('');
+        if (!fixed) {
+            set(path, { version: undefined });
+            return;
+        }
+        setFinding(count => count + 1);
+        try {
+            const found = await api.publication(entry.did!);
+            const version = found?.state === 'published' ? shownVersion(found) : undefined;
+
+            if (!here.current) {
+                return;
+            }
+            if (!version) {
+                setProblem('The version the indexer shows could not be read, so the member follows its latest version.');
+                return;
+            }
+            // Found again by its key, since the entries may have moved meanwhile.
+            setList(now => {
+                const fix = (entries: Drafted[]): Drafted[] => entries.map(each => (each.key === entry.key
+                    ? { ...each, version }
+                    : { ...each, entries: fix(each.entries) }));
+
+                return fix(now);
+            });
+        }
+        catch (failure) {
+            if (here.current) {
+                setProblem(message(failure));
+            }
+        }
+        finally {
+            if (here.current) {
+                setFinding(count => count - 1);
+            }
+        }
+    };
+
+    // Saves the collection, then marks the members given part of it. `skipped`
+    // are members left unmarked because marking them would continue them.
+    const write = async (members: Changing[], skipped: Changing[] = []) => {
+        setMarking(undefined);
+        setBusy(true);
+        try {
+            const fields: CollectionFields = {
+                title: title.trim(),
+                ...(subtitle.trim() ? { subtitle: subtitle.trim() } : {}),
+                ...(summary.trim() ? { summary: summary.trim() } : {}),
+                entries: documentEntries(list),
+                ...relationsField(relations),
+            };
+            const made = editing ? await api.editCollection(editing.did, fields) : await api.publishCollection(fields);
+            // A part-of relation names the object just written and the version of it made.
+            const did = made.did ?? editing!.did;
+            const failed = [
+                await markAll(api, me, members, did, made.version),
+                ...skipped.map(each => `${each.name} was not marked part of the collection, since that would continue it here.`),
+            ].filter(Boolean).join(' ');
+
+            onDone({ did, title: fields.title, ...(made.version ? { version: made.version } : {}) }, failed || undefined);
+        }
+        catch (failure) {
+            if (here.current) {
+                setProblem(message(failure));
+                setBusy(false);
+            }
+        }
+    };
+
+    // Checks the collection, and finds how each member to be marked would be
+    // changed before anything is written. Where marking one would continue
+    // it here, the reader is asked first.
+    const save = async () => {
+        setAsking(false);
+
+        const refused = !title.trim() ? 'A collection needs a title.' : collectionProblem(documentEntries(list));
+
+        if (refused) {
+            setProblem(refused);
+            return;
+        }
+        setBusy(true);
+        setProblem('');
+
+        const marked = [...new Set(everyEntry(list).filter(each => each.mark && each.did).map(each => each.did!))];
+        const members = await inTurn(marked, did => changing(api, me, did));
+
+        if (!here.current) {
+            return;
+        }
+        if (members.some(each => 'continues' in each && each.continues)) {
+            setMarking(members);
+            return;
+        }
+        await write(members);
+    };
+    const continuingMembers = (marking ?? []).filter((each): each is Extract<Changing, { target: string }> => 'continues' in each && each.continues);
+
+    const rows = (entries: Drafted[], parent: EntryPath): ReactNode => (
+        <ol>
+            {entries.map((entry, index) => {
+                const path = [...parent, index];
+                const where = path.map(at => at + 1).join('.');
+                const depth = path.length;
+
+                return (
+                    <li key={entry.key} className="entry">
+                        {entry.did === undefined
+                            ? (
+                                <label className="inline">
+                                    Heading {where}{' '}
+                                    <input value={entry.title} disabled={busy} maxLength={ENTRY_TITLE} onChange={event => set(path, { title: event.target.value })} />
+                                </label>
+                            )
+                            : (
+                                <>
+                                    <span className="mono" title={entry.did}>{known.has(entry.did) ? nameOf(entry.did, known.get(entry.did)) : <EntryName did={entry.did} />}</span>{' '}
+                                    <label className="inline">
+                                        Title {where}{' '}
+                                        <input value={entry.title} disabled={busy} maxLength={ENTRY_TITLE} placeholder="Its own title" onChange={event => set(path, { title: event.target.value })} />
+                                    </label>{' '}
+                                    <select
+                                        aria-label={`Version of ${where}`}
+                                        value={entry.version ? 'fixed' : 'latest'}
+                                        disabled={busy || finding > 0}
+                                        onChange={event => pin(path, entry, event.target.value === 'fixed')}
+                                    >
+                                        <option value="latest">Latest version</option>
+                                        <option value="fixed">This version</option>
+                                    </select>
+                                </>
+                            )}{' '}
+                        <button type="button" className="quiet" disabled={busy || index === 0} aria-label={`Move ${where} up`} onClick={() => move(path, -1)}>Up</button>
+                        <button type="button" className="quiet" disabled={busy || index === entries.length - 1} aria-label={`Move ${where} down`} onClick={() => move(path, 1)}>Down</button>
+                        <button type="button" className="quiet" disabled={busy || index === 0 || depth + depthOf(entry) > COLLECTION_DEPTH} aria-label={`Indent ${where}`} onClick={() => indent(path)}>Indent</button>
+                        <button type="button" className="quiet" disabled={busy || depth === 1} aria-label={`Outdent ${where}`} onClick={() => outdent(path)}>Outdent</button>
+                        <button type="button" className="quiet" disabled={busy} aria-label={`Remove ${where}`} onClick={() => remove(path)}>Remove</button>
+                        {entry.own && (
+                            <label className="inline">
+                                <input type="checkbox" checked={Boolean(entry.mark)} disabled={busy} onChange={event => set(path, { mark: event.target.checked })} />
+                                Also mark it as part of this collection
+                            </label>
+                        )}
+                        {entry.added && !entry.own && (
+                            <p className="muted note">It shows as published in this collection only once its author marks it part of the collection.</p>
+                        )}
+                        {entry.entries.length > 0 && rows(entry.entries, path)}
+                    </li>
+                );
+            })}
+        </ol>
+    );
+
+    return (
+        <section className="composer collection-editor" aria-label={editing ? 'Edit collection' : 'New collection'}>
+            <label>
+                Title
+                <input value={title} disabled={busy} maxLength={300} onChange={event => setTitle(event.target.value)} />
+            </label>
+            <label>
+                Subtitle
+                <input value={subtitle} disabled={busy} maxLength={300} onChange={event => setSubtitle(event.target.value)} />
+            </label>
+            <label>
+                Summary
+                <textarea value={summary} disabled={busy} maxLength={5000} rows={2} onChange={event => setSummary(event.target.value)} />
+            </label>
+            <fieldset className="entries">
+                <legend>Contents</legend>
+                {list.length === 0 ? <p className="muted">Nothing is listed yet.</p> : <Names.Provider value={naming}>{rows(list, [])}</Names.Provider>}
+                <p className="adding">
+                    <label className="inline">
+                        Member
+                        <input value={written} disabled={busy || full} placeholder="A link, a DID or an embed" onChange={event => setWritten(event.target.value)} />
+                    </label>{' '}
+                    <button type="button" className="quiet" disabled={busy || full || !written.trim()} onClick={add}>Add</button>
+                </p>
+                <p className="adding">
+                    <label className="inline">
+                        Heading
+                        <input value={heading} disabled={busy || full} maxLength={ENTRY_TITLE} onChange={event => setHeading(event.target.value)} />
+                    </label>{' '}
+                    <button
+                        type="button"
+                        className="quiet"
+                        disabled={busy || full || !heading.trim()}
+                        onClick={() => {
+                            setList(now => [...now, { key: keys.current += 1, title: heading.trim(), entries: [] }]);
+                            setHeading('');
+                        }}
+                    >
+                        Add heading
+                    </button>
+                </p>
+                {full && <p className="muted">A collection lists {COLLECTION_ENTRIES} entries at most.</p>}
+            </fieldset>
+            <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />
+            {problem && <p role="alert" className="error">{problem}</p>}
+            {asking && continuing && <Ask label="Continue this collection here" onContinue={save} onCancel={() => setAsking(false)}>{continuing}</Ask>}
+            {marking && continuingMembers.length > 0 && (
+                <Ask
+                    label="Mark publications held elsewhere"
+                    onContinue={() => write(marking)}
+                    onCancel={() => write(marking.filter(each => !('continues' in each && each.continues)), continuingMembers)}
+                >
+                    {continuingThese(
+                        continuingMembers.map(each => ({ name: each.name, grant: each.last.memeplex.grant })),
+                        `Marking ${continuingMembers.length === 1 ? 'it' : 'them'} part of this collection`,
+                    )}
+                    {' '}Cancel saves the collection and leaves {continuingMembers.length === 1 ? 'it' : 'them'} unmarked.
+                </Ask>
+            )}
+            <button disabled={busy || finding > 0 || lookingUp || !title.trim()} onClick={() => (continuing ? setAsking(true) : save())}>{editing ? 'Save' : 'Publish'}</button>{' '}
+            <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
+        </section>
+    );
+}
+
+// The editor of one of the reader's collections, once the service has given
+// the entries it stores for it. What could not be marked part of the
+// collection after a save is said before the editor closes.
+function CollectionEdit({ api, me, publication, continuing, onDone }: {
+    api: Api; me: Me; publication: Publication; continuing?: string; onDone: (saved?: boolean, changed?: string) => void;
+}) {
+    const [stored, setStored] = useState<CollectionEntry[] | undefined>(undefined);
+    const [problem, setProblem] = useState('');
+    const [after, setAfter] = useState<{ changed?: string; problem: string } | undefined>(undefined);
+
+    useEffect(() => {
+        let current = true;
+
+        api.collectionEntries(publication.did!).then(
+            read => { if (current) setStored(read.entries); },
+            failure => { if (current) setProblem(message(failure)); },
+        );
+
+        return () => { current = false; };
+    }, [api, publication.did]);
+
+    if (after) {
+        return (
+            <div className="composer">
+                <p role="alert" className="error">{after.problem}</p>
+                <button className="quiet" onClick={() => onDone(true, after.changed)}>Close</button>
+            </div>
+        );
+    }
+    if (problem) {
+        return (
+            <div className="composer">
+                <p role="alert" className="error">{problem}</p>
+                <button className="quiet" onClick={() => onDone()}>Cancel</button>
+            </div>
+        );
+    }
+    if (stored === undefined) {
+        return <p className="muted">Reading the contents…</p>;
+    }
+
+    return (
+        <CollectionEditor
+            api={api}
+            me={me}
+            editing={{ did: publication.did!, object: publication.memeplex!, entries: stored, contents: publication.contents }}
+            continuing={continuing}
+            onDone={(saved, failed) => {
+                if (saved && failed) {
+                    setAfter({ changed: saved.did, problem: failed });
+                    return;
+                }
+                onDone(Boolean(saved), saved?.did);
+            }}
+        />
+    );
+}
+
+// A member in the editor, by its title as the indexer shows it, or its short DID.
+function EntryName({ did }: { did: string }) {
+    const now = useNow(did);
+
+    return <>{nameOf(did, now ?? undefined)}</>;
+}
+
+// Adds a publication of the reader's to one of their collections, at the
+// end, and has it state that it is part of the collection, in one step.
+function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; publication: Publication; onClose: () => void }) {
+    const [collections, setCollections] = useState<Publication[] | null>(null);
+    const [chosen, setChosen] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [said, setSaid] = useState('');
+    const [problem, setProblem] = useState('');
+    // What the add would write, while the reader is asked whether to continue what it would continue.
+    const [planned, setPlanned] = useState<Adding | undefined>(undefined);
+
+    useEffect(() => {
+        let current = true;
+
+        // Every page of them: a user may have more collections than one page holds.
+        const every = async () => {
+            const all: Publication[] = [];
+
+            for (;;) {
+                const page = await api.collectionsBy(me.did, all.length);
+
+                all.push(...page.publications);
+                if (page.publications.length === 0 || all.length >= page.total) {
+                    return all;
+                }
+            }
+        };
+
+        every().then(
+            all => {
+                if (current) {
+                    // A collection is not offered to be added to itself.
+                    const own = new Set([publication.did, publication.head, ...publication.chain ?? []]);
+                    const others = all.filter(each => each.did && !own.has(each.did) && !(each.chain ?? []).some(one => own.has(one)));
+
+                    setCollections(others);
+                    setChosen(others[0]?.did ?? '');
+                }
+            },
+            failure => { if (current) setProblem(message(failure)); },
+        );
+
+        return () => { current = false; };
+    }, [api, me.did, publication.did, publication.head, publication.chain]);
+
+    // Writes what was planned: the collection with the entry added, then the publication marked part of it.
+    const write = async (plan: Adding) => {
+        setPlanned(undefined);
+        setBusy(true);
+        try {
+            const object = plan.collection.memeplex;
+            const made = await api.editCollection(plan.at, {
+                title: typeof object.title === 'string' ? object.title : '',
+                ...(typeof object.subtitle === 'string' ? { subtitle: object.subtitle } : {}),
+                ...(typeof object.summary === 'string' ? { summary: object.summary } : {}),
+                entries: plan.entries,
+                ...relationsField(relationsIn(object)),
+            });
+
+            // Where the service continued the collection, the continuation is what waits.
+            if (made.did && made.did !== plan.at) {
+                keepContinued(me.did, chosen, made.did);
+            }
+
+            const failed = await markAll(api, me, [plan.member], made.did ?? plan.at, made.version);
+
+            if (failed) {
+                setProblem(failed);
+            }
+            else {
+                setSaid(`Added to ${plan.title}, and marked part of it. Both wait to be anchored.`);
+            }
+        }
+        catch (failure) {
+            setProblem(message(failure));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+
+    // Reads the collection and the publication as a change to each finds it,
+    // and writes nothing until both can be changed. Where either would be
+    // continued here, the reader is asked first.
+    const add = async () => {
+        setBusy(true);
+        setProblem('');
+        setSaid('');
+        try {
+            const { did: at, entries } = await api.collectionEntries(chosen);
+            // The collection's fields as the node has them, which an edit that waits may have changed.
+            const last = await api.unanchored(at);
+
+            if (last?.memeplex.kind !== 'collection') {
+                throw new Error('The collection could not be read.');
+            }
+
+            const member = await changing(api, me, publication.did!);
+
+            if ('problem' in member) {
+                throw new Error(`This publication cannot be marked part of the collection: ${member.problem}. Nothing was added.`);
+            }
+
+            const listed = entries.some(function within(entry): boolean {
+                return entry.did === publication.did || (entry.entries ?? []).some(within);
+            });
+            const added = listed ? entries : [...entries, { did: publication.did! }];
+            const refused = collectionProblem(added);
+
+            if (refused) {
+                throw new Error(refused);
+            }
+
+            const plan: Adding = {
+                at, entries: added, collection: last, member, title: calledAt(chosen, last.memeplex),
+                continuing: [
+                    ...(grantsOf(me).has(String(last.memeplex.grant)) ? [] : [{ name: calledAt(chosen, last.memeplex), grant: last.memeplex.grant }]),
+                    ...(member.continues ? [{ name: member.name, grant: member.last.memeplex.grant }] : []),
+                ],
+            };
+
+            if (plan.continuing.length > 0) {
+                setPlanned(plan);
+                setBusy(false);
+                return;
+            }
+            await write(plan);
+        }
+        catch (failure) {
+            setProblem(message(failure));
+            setBusy(false);
+        }
+    };
+
+    return (
+        <section className="card" aria-label="Add to collection">
+            {collections === null && !problem && <p className="muted">Loading your collections…</p>}
+            {collections?.length === 0 && <p className="muted">You have no published collections. Make one on the Collections tab of your page.</p>}
+            {collections && collections.length > 0 && (
+                <p>
+                    <label className="inline">
+                        Collection{' '}
+                        <select value={chosen} disabled={busy} onChange={event => setChosen(event.target.value)}>
+                            {collections.map(each => <option key={each.did} value={each.did}>{nameOf(each.did!, each)}</option>)}
+                        </select>
+                    </label>{' '}
+                    <button disabled={busy || !chosen || Boolean(said)} onClick={add}>Add</button>
+                </p>
+            )}
+            {said && <p role="status">{said}</p>}
+            {problem && <p role="alert" className="error">{problem}</p>}
+            {planned && (
+                <Ask label="Continue here" onContinue={() => write(planned)} onCancel={() => setPlanned(undefined)}>
+                    {continuingThese(planned.continuing, 'Adding this publication to the collection')} Cancel changes nothing.
+                </Ask>
+            )}
+            <button className="quiet" disabled={busy} onClick={onClose}>Close</button>
+        </section>
+    );
+}
 
 // The largest file of a paper the service stores.
 const FILE_BYTES = 10_000_000;
@@ -2756,6 +3720,8 @@ interface Waiting {
     verdict?: string;
     // Whether it is a paper, which is listed apart from an article.
     paper?: boolean;
+    // Whether it is a collection, which is listed with the author's collections.
+    collection?: boolean;
     // An article's title and subtitle, which are shown as they were written.
     title?: string;
     subtitle?: string;
@@ -2782,6 +3748,7 @@ function readWaiting(reader: string): Waiting[] {
                 ...(typeof each.text === 'string' ? { text: each.text } : {}),
                 ...(typeof each.verdict === 'string' ? { verdict: each.verdict } : {}),
                 ...(each.paper === true ? { paper: true } : {}),
+                ...(each.collection === true ? { collection: true } : {}),
                 ...(typeof each.title === 'string' ? { title: each.title } : {}),
                 ...(typeof each.subtitle === 'string' ? { subtitle: each.subtitle } : {}),
                 ...(typeof each.target === 'string' ? { target: each.target } : {}),
@@ -3991,12 +4958,18 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // changed there.
     const elsewhere = mine && !grants.has(String(root.memeplex?.grant)) && readContinued(me.did)[root.did!] === undefined;
     const [askingWithdrawal, setAskingWithdrawal] = useState(false);
+    // Whether the reader is choosing a collection of theirs to add the post to.
+    const [collecting, setCollecting] = useState(false);
+    // A publication of the reader's own that states relations can be added to a collection of theirs,
+    // except while a move of it waits, since marking it would change it.
+    const collectable = root.memeplex?.author === me.did && root.state === 'published' && !gone && me.grant !== undefined
+        && RELATING.includes(String(root.memeplex?.kind)) && !movingTo;
     const [withdrawing, setWithdrawing] = useState(false);
     const [withdrawError, setWithdrawError] = useState('');
 
     const withdrawNow = async () => {
         try {
-            const changed = await api.withdraw(root.did!);
+            const changed = root.memeplex?.kind === 'collection' ? await api.withdrawCollection(root.did!) : await api.withdraw(root.did!);
 
             if (changed && changed !== (root.head ?? root.did)) {
                 keepContinued(me.did, root.did!, changed);
@@ -4055,6 +5028,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     <Post publication={asGone(then)} full={api} past opened onRelate={relating && (relation => relating(relation, then))} />
                     {/* What the author stated about the publication is of the publication, whichever version is shown. */}
                     {(then.related ?? root.related) && <AuthorRelated related={(then.related ?? root.related)!} />}
+                    <InCollections publishedIn={then.publishedIn ?? root.publishedIn} />
                 </>
             )}
             {/* The latest is put out of sight while an earlier version is looked at, and
@@ -4078,9 +5052,12 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         // this site holds it, under which grant, is asked of the service when chosen.
                         onMove={root.memeplex?.author === me.did && root.state === 'published' && !gone && !movingTo ? () => setMoveShown(true) : undefined}
                         onRelate={relating && (relation => relating(relation, root))}
+                        onCollect={collectable ? () => setCollecting(true) : undefined}
                     />
                     {root.related && <AuthorRelated related={root.related} />}
+                    <InCollections publishedIn={root.publishedIn} />
                 </Reads.Provider>
+                {collecting && collectable && <AddToCollection api={api} me={me} publication={root} onClose={() => setCollecting(false)} />}
                 {askingWithdrawal && (
                     <Ask label="Withdraw this publication" busy={withdrawing} onContinue={withdrawAsked} onCancel={() => setAskingWithdrawal(false)}>
                         {continuingWithdrawal(kindIn(root.memeplex), root.memeplex?.grant)}
@@ -4103,7 +5080,26 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 )}
                 {/* An editor is of one version. When another is shown it starts again from that one,
                     so that what is saved was written against what the reader saw. */}
-                {editing && mine && !gone && (
+                {editing && mine && !gone && root.memeplex?.kind === 'collection' && (
+                    <CollectionEdit
+                        key={lastId ?? versionKey(root)}
+                        api={api}
+                        me={me}
+                        publication={current}
+                        continuing={elsewhere ? continuingEdit(kindIn(root.memeplex), root.memeplex?.grant) : undefined}
+                        onDone={(saved, changed) => {
+                            setEditing(false);
+                            if (changed && changed !== (root.head ?? root.did)) {
+                                keepContinued(me.did, root.did!, changed);
+                            }
+                            if (saved) {
+                                setEdited(versionKey(root));
+                                load();
+                            }
+                        }}
+                    />
+                )}
+                {editing && mine && !gone && root.memeplex?.kind !== 'collection' && (
                     <Edit
                         key={lastId ?? versionKey(root)}
                         api={api}
@@ -4426,7 +5422,7 @@ function RelatedList({ api, me, target, shown, onBack }: {
 // afterwards has nothing to change: the next reader starts with nothing of the
 // last one's.
 // What each list of an author's is called.
-const HEADINGS: Record<Listing, string> = { posts: 'Posts', articles: 'Articles', papers: 'Papers', replies: 'Replies', feeds: 'Feeds' };
+const HEADINGS: Record<Listing, string> = { posts: 'Posts', articles: 'Articles', papers: 'Papers', replies: 'Replies', feeds: 'Feeds', collections: 'Collections' };
 
 // What the indexer's timeline is asked for to list posts, articles, papers or
 // replies: the kinds, and for posts and articles whether they have a title.
@@ -7484,7 +8480,7 @@ const gist = (words: string | undefined) => {
 };
 
 function waitingWhat(each: Waiting): string {
-    const kind = each.target ? (each.verdict !== undefined ? 'Review' : 'Reply') : each.paper ? 'Paper' : each.title !== undefined ? 'Article' : 'Post';
+    const kind = each.target ? (each.verdict !== undefined ? 'Review' : 'Reply') : each.paper ? 'Paper' : each.collection ? 'Collection' : each.title !== undefined ? 'Article' : 'Post';
     const words = gist(each.title ?? each.text);
 
     return [kind, words && `: ${words}`, each.failed && ' (not published)'].filter(Boolean).join('');
@@ -7948,6 +8944,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const dismiss = useCallback((did: string) => setWaiting(current => current.filter(each => each.did !== did)), []);
     // Whether the reader is writing an article, which has a form of its own.
     const [writing, setWriting] = useState<false | 'article' | 'paper'>(false);
+    // Whether the reader is making a collection, on their own Collections tab.
+    const [collecting, setCollecting] = useState(false);
     // What the composer was opened with from a publication's menu: the
     // relation to the version shown, and, for a retraction, that its text is
     // the reason. `n` counts the times, so that each opens a new composer.
@@ -8067,12 +9065,14 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         }
 
         try {
-            // An author's published feeds are listed by the indexer, and no feed applies to them.
+            // An author's published feeds and collections are listed by the indexer, and no feed applies to them.
             // An author's posts, articles, papers and replies are each listed
             // apart, as a timeline's posts, articles and papers are.
             const page: { total: number; publications: Publication[]; read?: number } = author && listing === 'feeds'
                 ? await base.feedsBy(author, older?.from ?? 0)
-                : await api.timeline(authors, older?.from ?? 0, ...kindsOf(listing));
+                : author && listing === 'collections'
+                    ? await base.collectionsBy(author, older?.from ?? 0)
+                    : await api.timeline(authors, older?.from ?? 0, ...kindsOf(listing));
 
             if (mine !== reads.current) {
                 return;
@@ -8736,7 +9736,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Where the reader's own things are listed apart, each waits in its own
     // list: a paper among the papers, an article, which has a title, among the
     // articles, and a post among the posts.
-    const belongs = (each: Waiting): Listing => (each.target ? 'replies' : each.paper ? 'papers' : each.title !== undefined ? 'articles' : 'posts');
+    const belongs = (each: Waiting): Listing => (each.target ? 'replies' : each.paper ? 'papers' : each.collection ? 'collections' : each.title !== undefined ? 'articles' : 'posts');
     const pending = author && author !== me.did ? [] : waiting.filter(each => belongs(each) === listing);
     const currentHides = feeds.doc?.hides;
     const blocking = useMemo<Blocking>(() => ({
@@ -9369,7 +10369,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 </p>
                                 <Tabs
                                     label="What of this author's is listed"
-                                    tabs={[['posts', 'Posts'], ['articles', 'Articles'], ['papers', 'Papers'], ['replies', 'Replies'], ['feeds', 'Feeds']]}
+                                    tabs={[['posts', 'Posts'], ['articles', 'Articles'], ['papers', 'Papers'], ['replies', 'Replies'], ['feeds', 'Feeds'], ['collections', 'Collections']]}
                                     selected={listing}
                                     onSelect={list}
                                     panel="author-list"
@@ -9445,6 +10445,24 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             <h2>{author ? HEADINGS[listing] : freshCount ? `Timeline (${freshCount} new)` : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
                             {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
+                            {author === me.did && listing === 'collections' && may(me, 'memeplex:collection') && !collecting && (
+                                <p><button className="quiet" onClick={() => setCollecting(true)}>New collection</button></p>
+                            )}
+                            {author === me.did && listing === 'collections' && may(me, 'memeplex:collection') && collecting && (
+                                <CollectionEditor
+                                    api={api}
+                                    me={me}
+                                    onDone={(made, failed) => {
+                                        setCollecting(false);
+                                        if (made) {
+                                            setWaiting(current => [...current, { did: made.did, title: made.title, collection: true }]);
+                                        }
+                                        if (failed) {
+                                            setTold(current => [...current, failed]);
+                                        }
+                                    }}
+                                />
+                            )}
                             {timeline === null && <p className="muted">Loading…</p>}
                             {listed?.length === 0 && pending.length === 0 && boosts.length === 0 && blockers.length === 0 && <p className="muted">Nothing here yet.</p>}
                             <Reads.Provider value={refreshes}>{boosts.map(each => (
@@ -9457,20 +10475,28 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     // A boost being moved is not this site's to take back.
                                     onWithdraw={moving.where.has(each.did) ? undefined : () => unboost(each.did, each.target)}
                                 />
-                            ))}{listing === 'feeds' && author ? listed?.map(each => <FeedItem key={each.did} publication={each} />) : listed?.map(each => (
-                                <Post
-                                    key={each.did}
-                                    publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
-                                    waiting={Boolean(each.did && edits[each.did])}
-                                    unread={!author && fresh.dids.has(each.did ?? '')}
-                                    answers
-                                    // A listed reply is opened in its thread, at the reply.
-                                    onOpen={opened => (opened.did === each.did ? opening(each, true) : setOpen(opened))}
-                                    undo={heldHere(each) && each.memeplex && boosted(each.memeplex)
-                                        ? () => unboost(each.did!, boosted(each.memeplex!)!.did)
-                                        : undefined}
-                                />
-                            ))}</Reads.Provider>
+                            ))}{listing === 'feeds' && author ? listed?.map(each => <FeedItem key={each.did} publication={each} />) : listing === 'collections' && author
+                                ? listed?.map(each => (
+                                    <CollectionItem
+                                        key={each.did}
+                                        publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                                        waiting={Boolean(each.did && edits[each.did])}
+                                    />
+                                ))
+                                : listed?.map(each => (
+                                    <Post
+                                        key={each.did}
+                                        publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                                        waiting={Boolean(each.did && edits[each.did])}
+                                        unread={!author && fresh.dids.has(each.did ?? '')}
+                                        answers
+                                        // A listed reply is opened in its thread, at the reply.
+                                        onOpen={opened => (opened.did === each.did ? opening(each, true) : setOpen(opened))}
+                                        undo={heldHere(each) && each.memeplex && boosted(each.memeplex)
+                                            ? () => unboost(each.did!, boosted(each.memeplex!)!.did)
+                                            : undefined}
+                                    />
+                                ))}</Reads.Provider>
                             {timeline && fetched < total && blockers.length === 0 && (
                                 <button className="quiet" onClick={() => loadTimeline({ shown: timeline, from: fetched })}>Older</button>
                             )}

@@ -1204,7 +1204,8 @@ the collection. A blocked or hidden member is left out, and its entry stays as
 a heading only when entries are under it. `/publications/:did` of any
 publication gives `publishedIn`: each collection it is published in, by the
 rule above, with its `title`, and the confirmed members before and after it in
-reading order (`previous`, `next`). `/collections?author=` lists an author's
+reading order (`previous`, `next`), each with the version its entry names, where
+it names one (`previousVersion`, `nextVersion`). `/collections?author=` lists an author's
 published collections.
 
 ### Moderation

@@ -22,7 +22,67 @@ export interface Publication {
     // In a list of what states a relation to a publication: the relations
     // this one states to it.
     stated?: { relation: Relation; targetVersion: string }[];
+    // On a publication read by itself: the collections it is published in,
+    // which list it and which it states it is part of.
+    publishedIn?: PublishedIn[];
+    // On a collection read at its latest version, once the indexer has read
+    // its document: its entries, each member with its publication.
+    contents?: ContentsEntry[];
 }
+
+// A collection a publication is published in, by its DID and title, with the
+// members on either side of the publication in reading order.
+export interface PublishedIn {
+    did: string;
+    title: string;
+    previous?: string;
+    // The version of `previous` its entry fixes, where it fixes one.
+    previousVersion?: string;
+    next?: string;
+    // The version of `next` its entry fixes, where it fixes one.
+    nextVersion?: string;
+}
+
+// One entry of a collection's contents as the indexer gives it: a heading,
+// with no `did`, or a member, with its publication where it is published (at
+// the entry's `version`, where it names one), and `confirmed` where the member
+// states that it is part of the collection.
+export interface ContentsEntry {
+    did?: string;
+    version?: string;
+    title?: string;
+    publication?: Publication;
+    confirmed?: true;
+    entries?: ContentsEntry[];
+}
+
+// One entry of a collection's document, as the Memepool service stores it and
+// is sent it: a member by DID, at `version` where it is fixed at one, or a
+// heading, with a `title` and entries under it.
+export interface CollectionEntry {
+    did?: string;
+    version?: string;
+    title?: string;
+    entries?: CollectionEntry[];
+}
+
+// What a collection says: its title, subtitle and summary, its entries, and
+// the relations it states, such as being part of a periodical.
+export interface CollectionFields {
+    title: string;
+    subtitle?: string;
+    summary?: string;
+    entries: CollectionEntry[];
+    relations?: RelationEntry[];
+}
+
+// The rules a collection's document follows, which the service checks:
+// entries at most this deep, this many in all, a title of at most this many
+// characters, and a document of at most this many bytes.
+export const COLLECTION_DEPTH = 4;
+export const COLLECTION_ENTRIES = 2000;
+export const ENTRY_TITLE = 300;
+export const COLLECTION_BYTES = 1_000_000;
 
 // What a post or a paper can state about one version of another object
 // (`relations`): docs/plans/memeplex-1436.md, "Relations".
@@ -440,6 +500,20 @@ export interface Api {
     published(did: string): Promise<PublishedFeed | undefined>;
     // One page of the feeds an author has published, newest first.
     feedsBy(author: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
+    // One page of the collections an author has published, newest first.
+    collectionsBy(author: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
+    // Publishes a collection, which the service builds the document of, and
+    // gives its DID and the version made.
+    publishCollection(collection: CollectionFields): Promise<{ did: string; version?: string }>;
+    // Replaces one of the reader's collections, through any DID of it, as
+    // `edit` replaces a publication, and gives the object changed and the
+    // version made.
+    editCollection(did: string, collection: CollectionFields): Promise<{ did?: string; version?: string }>;
+    // Withdraws one of the reader's collections, as `withdraw` withdraws a publication.
+    withdrawCollection(did: string): Promise<string | void>;
+    // The entries of one of the reader's collections as the service stores
+    // them, at the object that a change would be made to, which is named.
+    collectionEntries(did: string): Promise<{ did: string; entries: CollectionEntry[] }>;
     // The user's preferences as the service keeps them.
     preferences(): Promise<Preferences>;
     // Merges changed preferences into the user's stored ones, a key given as
@@ -859,6 +933,19 @@ export function createApi(
 
             return json(await call(bases.memeplex, `/feeds?${query}`));
         },
+        collectionsBy: async (author, offset = 0) => json(await call(bases.memeplex, `/collections?${paging([['author', author]], offset)}`)),
+        async publishCollection(collection) {
+            const { did, version } = await json(await post('/collections', collection));
+
+            return { did, ...(typeof version === 'string' ? { version } : {}) };
+        },
+        async editCollection(did, collection) {
+            const answer = await json(await post(`/collections/${encodeURIComponent(did)}`, collection, 'PUT')) as { version?: unknown };
+
+            return { did: changedIn(answer), ...(typeof answer?.version === 'string' ? { version: answer.version } : {}) };
+        },
+        withdrawCollection: async did => changedIn(await json(await post(`/collections/${encodeURIComponent(did)}`, undefined, 'DELETE'))),
+        collectionEntries: async did => json(await call(bases.memepool, `/collections/${encodeURIComponent(did)}/entries`)),
         preferences: async () => json(await call(bases.memepool, '/settings/preferences')),
         setPreferences: async changes => json(await post('/settings/preferences', changes, 'PUT')),
         async removeSettings() {

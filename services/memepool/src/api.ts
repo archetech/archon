@@ -8,7 +8,7 @@ import { pageRoutes } from './pages.js';
 import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
-import { PERMITTED_REGISTRIES, actionFor, attribute, namedGrants, readGrant } from '@didcid/memeplex';
+import { COLLECTION_LIMIT, PERMITTED_REGISTRIES, actionFor, attribute, namedGrants, readCollectionOrWhy, readGrant } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { siteOf } from '@didcid/keymaster/grant';
 import { MemeplexClientError, allows, holderOf, liveGrants } from '@didcid/memeplex/client';
@@ -219,6 +219,8 @@ const ADDRESS = /^[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 // JSON string, in which one byte can be written as six (`\u000a`), beside the
 // object's other fields.
 const OBJECT_REQUEST_LIMIT = BODY_LIMIT * 6 + 256 * 1024;
+// The largest request that publishes or changes a collection.
+const COLLECTION_REQUEST_LIMIT = COLLECTION_LIMIT * 2 + 256 * 1024;
 // What stands for the reference to a body while the object is checked, before
 // the body is stored.
 const UNSTORED = 'bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -439,6 +441,9 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // read by its own routes, once the user is signed in.
     const small = express.json({ limit: '256kb' });
     const large = express.json({ limit: OBJECT_REQUEST_LIMIT });
+    // A collection's entries are its document, which may be COLLECTION_LIMIT
+    // bytes, and a title in it can be written with escapes.
+    const collection = express.json({ limit: COLLECTION_REQUEST_LIMIT });
     const under = (req: Request, path: string) => req.path === path || req.path.startsWith(`${path}/`);
 
     router.use((req, res, next) => {
@@ -448,7 +453,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             next();
             return;
         }
-        (under(req, '/objects') ? large : small)(req, res, next);
+        (under(req, '/objects') ? large : under(req, '/collections') ? collection : small)(req, res, next);
     });
 
     router.get('/ready', (_req, res) => {
@@ -1087,7 +1092,19 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         return { ...stated, content: { cid: await content.add(body), type: 'text/markdown', bytes } };
     };
 
-    router.post('/objects', publishing(async (req, grant) => ({ did: await client.publish(grant, await stating(req, undefined, stated => client.check(grant, stated))) })));
+    // A collection's document is built and stored by its own routes
+    // (`/collections`), as a feed's is, so it is not published or edited here.
+    const notHere = (kind: unknown) => {
+        if (kind === 'collection') {
+            throw new FeedRefusal(400, 'a collection is published and edited through /collections, which stores its document');
+        }
+    };
+
+    router.post('/objects', publishing(async (req, grant) => {
+        notHere(fields(req).kind);
+
+        return { did: await client.publish(grant, await stating(req, undefined, stated => client.check(grant, stated))) };
+    }));
 
     // The head of the publication `did` is part of, and the version of it the
     // publication shows, from the indexer: where a change to the publication is
@@ -1297,6 +1314,14 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         return { continued: continued.memeplex, options };
     };
 
+    // An edit replaces the fields of an object, as `client.edit` does, and a
+    // continuation starts from the fields of the version it continues: each
+    // field of `continued` that the edit leaves out is removed.
+    const replacingIn = (continued: Record<string, any>) => (stated: ObjectFields) => ({
+        ...Object.fromEntries(Object.keys(continued).filter(field => !CARRIED.includes(field)).map(field => [field, undefined])),
+        ...stated,
+    }) as ObjectFields;
+
     // What a change answers with: the object changed, and `continued` where it
     // is not the head the indexer or the node knows of the publication, which
     // is a continuation of it, made now or before, that the user waits on.
@@ -1356,6 +1381,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // continuation's first version, and the answer names the continuation
     // (`continued`). Both are the user's change to wait on.
     router.put('/objects/:did', changeRoute(async (user, req) => {
+        notHere(fields(req).kind);
+
         const target = await targetOf(user, String(req.params.did));
 
         if (target.here) {
@@ -1367,19 +1394,17 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
             const kept = await heldHere(target.did).catch(() => undefined);
 
+            notHere(kept?.kind);
             await client.edit(target.did, grant, await stating(req, kept, stated => client.check(grant, stated, target.did)));
 
             return changed(target);
         }
 
         const { continued, options: at } = await continuing(user, target.did, target.version);
-        // An edit replaces the fields of the object, as `client.edit` does,
-        // and a continuation starts from the fields of the version it
-        // continues: each field the edit leaves out is removed.
-        const replacing = (stated: ObjectFields) => ({
-            ...Object.fromEntries(Object.keys(continued).filter(field => !CARRIED.includes(field)).map(field => [field, undefined])),
-            ...stated,
-        }) as ObjectFields;
+
+        notHere(continued.kind);
+
+        const replacing = replacingIn(continued);
         const stated = await stating(req, continued, async () => undefined, async checked => {
             await keep(continued, (await client.checkContinuation(target.did, at, replacing(checked))).memeplex);
         });
@@ -2127,10 +2152,17 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // it needs a grant whose scope allows the publication's kind. Nothing is
     // stored for a continuation that is withdrawn: content that can no longer
     // be read does not keep a user from withdrawing what refers to it.
-    router.delete('/objects/:did', changeRoute(async (user, req) => {
-        const target = await targetOf(user, String(req.params.did));
+    //
+    // With `kind`, only an object of that kind is withdrawn.
+    const withdrawing = async (user: string, did: string, kind?: string) => {
+        const target = await targetOf(user, did);
+        const notA = () => new FeedRefusal(400, `that is not a ${kind}`);
 
         if (target.here) {
+            if (kind !== undefined && (await heldHere(target.did))?.kind !== kind) {
+                throw notA();
+            }
+
             const grant = await grantFor(user, undefined, target.did);
 
             if (grant instanceof FeedRefusal) {
@@ -2141,13 +2173,193 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             return changed(target);
         }
 
-        const { options: at } = await continuing(user, target.did, target.version);
+        const { continued, options: at } = await continuing(user, target.did, target.version);
+
+        if (kind !== undefined && continued.kind !== kind) {
+            throw notA();
+        }
+
         const made = await client.continueAt(target.did, at);
 
         await client.withdraw(made, at.grant);
 
         return { did: made, continued: true };
+    };
+
+    router.delete('/objects/:did', changeRoute(async (user, req) => withdrawing(user, String(req.params.did))));
+
+    // Collections. The service builds a collection's document from the
+    // entries it is sent, checks it with the rules an indexer reads it by,
+    // stores it on the node, which pins it, as an article's body is, and
+    // publishes or edits the `collection` object that refers to it. The
+    // indexer reads the document back and gives the collection its contents.
+
+    // The fields of a collection in a request, and its document as it is
+    // stored: the entries as the rules read them, with any member the rules do
+    // not name left out. A document that breaks a rule is refused with the rule.
+    const collectionIn = (req: Request): { stated: ObjectFields; document: string } => {
+        const { title, subtitle, summary, entries, relations } = fields(req);
+        const read = readCollectionOrWhy(JSON.stringify({ collection: 1, entries }));
+
+        if (typeof title !== 'string') {
+            throw new FeedRefusal(400, '`title` is the collection\'s title');
+        }
+        if ('problem' in read) {
+            throw new FeedRefusal(400, read.problem);
+        }
+        if (!content) {
+            throw new FeedRefusal(501, 'this service stores no content, so it publishes no collection');
+        }
+
+        return {
+            stated: {
+                kind: 'collection',
+                title,
+                ...(subtitle !== undefined ? { subtitle } : {}),
+                ...(summary !== undefined ? { summary } : {}),
+                ...(relations !== undefined ? { relations } : {}),
+            } as ObjectFields,
+            document: JSON.stringify(read),
+        };
+    };
+
+    // The object refers to its document by CID, as an article refers to its
+    // body. Until the document is stored (`storing`), a stand-in takes the
+    // CID's place, so that the object is checked before anything is stored.
+    const referring = (stated: ObjectFields, document: string, cid = UNSTORED): ObjectFields =>
+        ({ ...stated, content: { cid, type: 'application/json', bytes: Buffer.byteLength(document, 'utf8') } }) as ObjectFields;
+    const storing = async (stated: ObjectFields, document: string) => referring(stated, document, await content!.add(document));
+
+    // The version an object's last operation made, which a publication that
+    // states it is part of the collection names.
+    // The version just written, where the node can say. The write is made by
+    // then, so a failed read gives no version rather than failing the request,
+    // whose answer names the object written.
+    const lastVersion = async (did: string) => (await client.versions(did).catch(() => [])).at(-1)?.didDocumentMetadata?.versionId;
+
+    // Publishes a collection under the user's grant whose scope allows one.
+    // The answer is its DID and the version just made.
+    router.post('/collections', changeRoute(async (user, req) => {
+        const { stated, document } = collectionIn(req);
+        const grant = await grantFor(user, 'collection');
+
+        if (grant instanceof FeedRefusal) {
+            throw grant;
+        }
+        await client.check(grant, referring(stated, document));
+
+        const did = await client.publish(grant, await storing(stated, document));
+
+        return { did, version: await lastVersion(did) };
     }));
+
+    // Edits a collection of the user's through any DID of it, with a new
+    // document, as `PUT /objects/:did` edits any other publication: the object
+    // the service holds is edited under the grant it is held under, or the
+    // head held elsewhere is continued here. The answer names the object
+    // changed, and the version just made.
+    router.put('/collections/:did', changeRoute(async (user, req) => {
+        const { stated, document } = collectionIn(req);
+        const target = await targetOf(user, String(req.params.did));
+        const notCollection = () => new FeedRefusal(400, 'that is not a collection');
+
+        if (target.here) {
+            if ((await heldHere(target.did))?.kind !== 'collection') {
+                throw notCollection();
+            }
+
+            const grant = await grantFor(user, 'collection', target.did);
+
+            if (grant instanceof FeedRefusal) {
+                throw grant;
+            }
+            await client.check(grant, referring(stated, document), target.did);
+            await client.edit(target.did, grant, await storing(stated, document));
+
+            return { ...changed(target), version: await lastVersion(target.did) };
+        }
+
+        const { continued, options: at } = await continuing(user, target.did, target.version);
+
+        if (continued.kind !== 'collection') {
+            throw notCollection();
+        }
+
+        const replacing = replacingIn(continued);
+
+        await client.checkContinuation(target.did, at, replacing(referring(stated, document)));
+
+        const made = await client.continueAt(target.did, at, replacing(await storing(stated, document)));
+
+        return { did: made, continued: true, version: await lastVersion(made) };
+    }));
+
+    // Withdraws a collection of the user's, as `DELETE /objects/:did` withdraws
+    // any other publication.
+    router.delete('/collections/:did', changeRoute(async (user, req) => withdrawing(user, String(req.params.did), 'collection')));
+
+    // The entries of a collection of the user's as its document stores them,
+    // for the user to edit: of the object that a change would be made to,
+    // at its last version, read from the node by the CID it refers to.
+    // Only its author reads them here; anyone reads its contents, with each
+    // member as it is published, from the indexer.
+    router.get('/collections/:did/entries', async (req: Request, res: Response) => {
+        const { user } = req as Signed;
+        const did = String(req.params.did);
+        const none = () => { res.status(404).json({ error: 'no collection of yours with that DID' }); };
+
+        if (!isDid(did)) {
+            none();
+            return;
+        }
+
+        // The entries are those of the object a change would be made to, which
+        // may be a continuation that waits. Where that cannot be found, no
+        // entries are given: an edit made from another object's would drop
+        // what the continuation holds.
+        let at: string;
+
+        try {
+            at = (await targetOf(user, did)).did;
+        }
+        catch (error) {
+            const refusal = refusalOf(error);
+
+            if (refusal?.status === 404) {
+                none();
+            }
+            else if (refusal) {
+                res.status(refusal.status).json({ error: refusal.message });
+            }
+            else {
+                res.status(502).json({ error: 'the object a change would be made to could not be found' });
+            }
+            return;
+        }
+
+        try {
+            const latest = (await client.versions(at)).at(-1);
+            const object = latest && !latest.didDocumentMetadata?.deactivated ? memeplexOf(latest as never) : undefined;
+            const cid = object?.content?.cid;
+
+            if (object?.kind !== 'collection' || object.author !== user || typeof cid !== 'string') {
+                none();
+                return;
+            }
+
+            const text = content?.text ? await content.text(cid) : null;
+            const read = text === null ? undefined : readCollectionOrWhy(text);
+
+            if (!read || 'problem' in read) {
+                res.status(502).json({ error: read ? `the collection's document breaks a rule: ${read.problem}` : 'the collection\'s document could not be read from the node' });
+                return;
+            }
+            res.json({ did: at, entries: read.entries });
+        }
+        catch {
+            res.status(502).json({ error: 'the node could not be read' });
+        }
+    });
 
     // Whether an object the service published is still there to change: an
     // object withdrawn some other way is published again as a new one. A
