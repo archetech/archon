@@ -10571,8 +10571,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Where the reader's own things are listed apart, each waits in its own
     // list: a paper among the papers, an article, which has a title, among the
     // articles, and a post among the posts.
+    //
+    // `waiting` is held in the order it was published; the newest is shown at
+    // the top, as the anchored timeline below shows its newest first.
     const belongs = (each: Waiting): Listing => (each.target ? 'replies' : each.paper ? 'papers' : each.collection ? 'collections' : each.title !== undefined ? 'articles' : 'posts');
-    const pending = author && author !== me.did ? [] : waiting.filter(each => belongs(each) === listing);
+    const pending = author && author !== me.did ? [] : waiting.filter(each => belongs(each) === listing).reverse();
     const currentHides = feeds.doc?.hides;
     const blocking = useMemo<Blocking>(() => ({
         me: me.did,

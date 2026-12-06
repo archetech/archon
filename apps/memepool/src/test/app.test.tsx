@@ -999,6 +999,23 @@ describe('reading and publishing', () => {
         expect(screen.getByText('Every post is a DID.')).toBeTruthy();
     });
 
+    it('shows the newest post waiting to be anchored above the older ones', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await screen.findByLabelText('Post'), 'First post.');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await screen.findByText('First post.');
+        await user.type(screen.getByLabelText('Post'), 'Second post.');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await screen.findByText('Second post.');
+
+        // The anchored timeline shows its newest first, so the waiting posts do too.
+        const texts = screen.getAllByText(/First post\.|Second post\./).map(each => each.textContent);
+        expect(texts.indexOf('Second post.')).toBeLessThan(texts.indexOf('First post.'));
+    });
+
     it('says why a post was refused and keeps what was written', async () => {
         const { api } = services({ me: granted });
         vi.mocked(api.publish).mockRejectedValue(new ApiError(400, 'not a valid post: schema'));
