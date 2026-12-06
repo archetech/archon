@@ -5,6 +5,8 @@ import {
     BatchMetadata,
     BlockId,
     BlockInfo,
+    DataStreamAnswer,
+    DataStreamRequest,
     GatekeeperClientOptions,
     GatekeeperInterface,
     GatekeeperEvent,
@@ -544,6 +546,59 @@ export default class GatekeeperClient implements GatekeeperInterface {
             }
             throwError(error);
         }
+    }
+
+    // Reads a stored file, or the range of it that `request.range` names, and
+    // returns the Gatekeeper's status and headers with the body unread, so
+    // that a proxy can pass a partial answer on as it came. Any status other
+    // than 200, 206 or 416 throws, as `getDataStream` does.
+    async streamData(cid: string, request: DataStreamRequest = {}): Promise<DataStreamAnswer> {
+        const headers: Record<string, string> = { 'Accept-Encoding': 'identity' };
+
+        if (request.range !== undefined) {
+            headers.Range = request.range;
+        }
+        if (request.ifRange !== undefined) {
+            headers['If-Range'] = request.ifRange;
+        }
+
+        const params: Record<string, string> = {};
+
+        if (request.type !== undefined) {
+            params.type = request.type;
+        }
+        if (request.filename !== undefined) {
+            params.filename = request.filename;
+        }
+
+        let response: any;
+        try {
+            response = await this.axios.request({
+                method: request.method ?? 'GET',
+                url: `${this.API}/ipfs/stream/${segment(cid)}`,
+                params,
+                headers,
+                responseType: 'stream',
+                decompress: false,
+                validateStatus: status => status === 200 || status === 206 || status === 416,
+            });
+        } catch (error: any) {
+            error?.response?.data?.destroy?.();
+            if (error?.response?.status) {
+                throw new Error(`HTTP ${error.response.status}`);
+            }
+            throwError(error);
+        }
+
+        const answered: Record<string, string> = {};
+
+        for (const [name, value] of Object.entries(response.headers ?? {})) {
+            if (typeof value === 'string' || typeof value === 'number') {
+                answered[name.toLowerCase()] = String(value);
+            }
+        }
+
+        return { status: response.status, headers: answered, body: response.data };
     }
 
     async getBlock(registry: string, block?: BlockId): Promise<BlockInfo | null> {

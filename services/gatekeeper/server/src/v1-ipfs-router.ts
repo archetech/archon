@@ -14,6 +14,50 @@ export function sizeOf(size: string): number {
     return Number(found[1]) * ({ mb: 1024 * 1024, kb: 1024, b: 1 }[(found[2] ?? 'b').toLowerCase()] ?? 1);
 }
 
+// The bytes a `Range` header asks for, from `start` to `end` inclusive.
+export type ByteRange = { start: number; end: number } | 'unsatisfiable';
+
+// Reads a `Range` header against a file of `size` bytes (RFC 9110, section
+// 14). Only a single range of bytes is served: a header that is malformed,
+// names another unit or asks for several ranges is ignored, which RFC 9110
+// allows, and the whole file is sent. A position of more than 15 digits is
+// taken as malformed, as the read limit is, so that both ports compare the
+// same integers. The Rust port reads the header by the same rules
+// (`byte_range` in `api.rs`).
+export function byteRange(header: string | undefined, size: number): ByteRange | undefined {
+    if (header === undefined) {
+        return undefined;
+    }
+
+    const found = /^bytes=([0-9]{0,15})-([0-9]{0,15})$/i.exec(header.trim());
+
+    if (!found || (found[1] === '' && found[2] === '')) {
+        return undefined;
+    }
+
+    const last = found[2] === '' ? undefined : Number(found[2]);
+
+    if (found[1] === '') {
+        // A suffix: the last `last` bytes, or the whole file if it is shorter.
+        if (last === 0 || size === 0) {
+            return 'unsatisfiable';
+        }
+
+        return { start: Math.max(0, size - last!), end: size - 1 };
+    }
+
+    const first = Number(found[1]);
+
+    if (last !== undefined && last < first) {
+        return undefined;
+    }
+    if (first >= size) {
+        return 'unsatisfiable';
+    }
+
+    return { start: first, end: Math.min(last ?? size - 1, size - 1) };
+}
+
 export function createIpfsRouter(options: CreateV1RouterOptions): express.Router {
     const { gatekeeper, config } = options;
     const router = express.Router();
@@ -411,14 +455,42 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      *         schema:
      *           type: string
      *         description: Optional download filename for the Content-Disposition header.
+     *       - in: header
+     *         name: Range
+     *         required: false
+     *         schema:
+     *           type: string
+     *           example: bytes=0-1023
+     *         description: >
+     *           A single range of bytes (RFC 9110): `bytes=first-last`, `bytes=first-`
+     *           or `bytes=-suffix`. A malformed header, another unit or several ranges
+     *           are ignored, and the whole file is sent. `If-Range` is ignored, since a
+     *           CID's bytes never change. Every answer has `Accept-Ranges: bytes`, and
+     *           a HEAD request is answered with the headers of the GET.
      *     responses:
      *       200:
-     *         description: The streamed data.
+     *         description: >
+     *           The whole file. `Content-Length` is its size where the node can
+     *           measure it.
      *         content:
      *           application/octet-stream:
      *             schema:
      *               type: string
      *               format: binary
+     *       206:
+     *         description: >
+     *           The range asked for, with `Content-Range: bytes first-last/size`. A
+     *           range that ends past the file ends at its last byte. Only those bytes
+     *           are read from IPFS.
+     *         content:
+     *           application/octet-stream:
+     *             schema:
+     *               type: string
+     *               format: binary
+     *       416:
+     *         description: >
+     *           The range starts at or past the end of the file, or is `bytes=-0`.
+     *           `Content-Range` gives the size, with `*` in place of the range.
      *       500:
      *         description: Internal Server Error.
      *         content:
@@ -427,6 +499,33 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      *               type: string
      */
     router.get('/ipfs/stream/:cid', async (req, res) => {
+        const cid = req.params.cid;
+
+        // A CID's bytes never change, so a range read on one request fits
+        // every other: `If-Range` is ignored and the range is served.
+        res.setHeader('Accept-Ranges', 'bytes');
+
+        // The size is known only for a file the node can find. Without it, a
+        // range cannot be served, and the file is read as a whole, so that a
+        // CID the node cannot read is answered alike with or without `Range`.
+        let size: number | undefined;
+
+        try {
+            size = await gatekeeper.getDataSize(cid);
+        } catch {
+            size = undefined;
+        }
+
+        const range = size === undefined ? undefined : byteRange(req.get('range'), size);
+
+        if (range === 'unsatisfiable') {
+            res.status(416);
+            res.setHeader('Content-Range', `bytes */${size}`);
+            res.setHeader('Content-Length', '0');
+            res.end();
+            return;
+        }
+
         try {
             const contentType = (req.query.type as string) || 'application/octet-stream';
             const filename = req.query.filename as string;
@@ -434,11 +533,37 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
                 res.attachment(filename);
             }
             res.setHeader('Content-Type', contentType);
-            for await (const chunk of gatekeeper.getDataStream(req.params.cid)) {
+
+            if (range !== undefined) {
+                res.status(206);
+                res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
+                res.setHeader('Content-Length', String(range.end - range.start + 1));
+            } else if (size !== undefined) {
+                res.setHeader('Content-Length', String(size));
+            }
+
+            // A HEAD request is answered with the headers alone, without
+            // reading what can be measured.
+            if (req.method === 'HEAD' && size !== undefined) {
+                res.end();
+                return;
+            }
+
+            const part = range === undefined ? undefined : { offset: range.start, length: range.end - range.start + 1 };
+
+            for await (const chunk of gatekeeper.getDataStream(cid, part)) {
                 res.write(chunk);
             }
             res.end();
         } catch (error: any) {
+            // Once the headers are sent, the status cannot change; the
+            // connection is closed so that the client sees a short body.
+            if (res.headersSent) {
+                res.destroy();
+                return;
+            }
+            res.removeHeader('Content-Length');
+            res.removeHeader('Content-Range');
             res.status(500).send(error.toString());
         }
     });

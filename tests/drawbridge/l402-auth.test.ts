@@ -289,6 +289,20 @@ describe('Drawbridge L402 mediator integration', () => {
         expect(onAdminBypass).not.toHaveBeenCalled();
     });
 
+    it('skips L402 for a HEAD request on a read-only prefix, as for a GET', async () => {
+        const store = createMockStore();
+        const middleware = createL402Middleware(createOptions(store));
+        const next = jest.fn<any>();
+
+        for (const method of ['GET', 'HEAD']) {
+            const req = { method, path: '/api/v1/ipfs/stream/bafkexample', headers: {} } as any;
+            await middleware(req, createMockResponse() as any, next);
+        }
+
+        expect(next).toHaveBeenCalledTimes(2);
+        expect(mockCreateL402Invoice).not.toHaveBeenCalled();
+    });
+
     it('skips L402 when subscription auth already succeeded', async () => {
         const store = createMockStore();
         const middleware = createL402Middleware(createOptions(store));

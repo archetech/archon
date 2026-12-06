@@ -93,11 +93,31 @@ async function request(baseUrl, fixture) {
         }
     }
 
+    // Header names are lower case; a header the response lacks is null.
+    const named = {};
+    for (const name of Object.keys(fixture.expectedHeaders || {})) {
+        named[name] = response.headers.get(name);
+    }
+
     return {
         status: response.status,
         headers: contentType,
+        named,
         body,
     };
+}
+
+// Each port must send the headers a flow names with the values it gives, or
+// without them where the value is null.
+function assertHeaders(label, expected, ts, rust) {
+    for (const [name, value] of Object.entries(expected || {})) {
+        if (ts.named[name] !== value) {
+            throw new Error(`${label}: TypeScript header ${name} ${JSON.stringify(ts.named[name])} != expected ${JSON.stringify(value)}`);
+        }
+        if (rust.named[name] !== value) {
+            throw new Error(`${label}: Rust header ${name} ${JSON.stringify(rust.named[name])} != expected ${JSON.stringify(value)}`);
+        }
+    }
 }
 
 async function resetServiceState(baseUrl) {
@@ -253,6 +273,7 @@ async function runApiFlows() {
         }
 
         assertEqual(`${flow.name} status`, ts.status, rust.status);
+        assertHeaders(flow.name, flow.expectedHeaders, ts, rust);
 
         const compareMode = flow.compareMode || 'json';
         const leftBody =

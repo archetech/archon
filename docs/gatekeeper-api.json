@@ -2402,11 +2402,21 @@
               "type": "string"
             },
             "description": "Optional download filename for the Content-Disposition header."
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "bytes=0-1023"
+            },
+            "description": "A single range of bytes (RFC 9110): `bytes=first-last`, `bytes=first-` or `bytes=-suffix`. A malformed header, another unit or several ranges are ignored, and the whole file is sent. `If-Range` is ignored, since a CID's bytes never change. Every answer has `Accept-Ranges: bytes`, and a HEAD request is answered with the headers of the GET.\n"
           }
         ],
         "responses": {
           "200": {
-            "description": "The streamed data.",
+            "description": "The whole file. `Content-Length` is its size where the node can measure it.\n",
             "content": {
               "application/octet-stream": {
                 "schema": {
@@ -2415,6 +2425,20 @@
                 }
               }
             }
+          },
+          "206": {
+            "description": "The range asked for, with `Content-Range: bytes first-last/size`. A range that ends past the file ends at its last byte. Only those bytes are read from IPFS.\n",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range starts at or past the end of the file, or is `bytes=-0`. `Content-Range` gives the size, with `*` in place of the range.\n"
           },
           "500": {
             "description": "Internal Server Error.",

@@ -439,6 +439,179 @@
     "compareMode": "json"
   },
   {
+    "name": "ipfs-stream-fetch",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "expectedStatus": 200,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "27",
+      "content-range": null,
+      "content-type": "application/octet-stream"
+    }
+  },
+  {
+    "name": "ipfs-stream-range",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "bytes=0-4"
+    },
+    "expectedStatus": 206,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "5",
+      "content-range": "bytes 0-4/27",
+      "content-type": "application/octet-stream"
+    }
+  },
+  {
+    "name": "ipfs-stream-range-from",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "bytes=20-"
+    },
+    "expectedStatus": 206,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "7",
+      "content-range": "bytes 20-26/27",
+      "content-type": "application/octet-stream"
+    }
+  },
+  {
+    "name": "ipfs-stream-range-suffix",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "bytes=-4"
+    },
+    "expectedStatus": 206,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "4",
+      "content-range": "bytes 23-26/27",
+      "content-type": "application/octet-stream"
+    }
+  },
+  {
+    "name": "ipfs-stream-range-past-end",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "bytes=10-1000"
+    },
+    "expectedStatus": 206,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "17",
+      "content-range": "bytes 10-26/27",
+      "content-type": "application/octet-stream"
+    }
+  },
+  {
+    "name": "ipfs-stream-range-unsatisfiable",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "bytes=27-"
+    },
+    "expectedStatus": 416,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "0",
+      "content-range": "bytes */27",
+      "content-type": null
+    }
+  },
+  {
+    "name": "ipfs-stream-range-empty-suffix",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "bytes=-0"
+    },
+    "expectedStatus": 416,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "0",
+      "content-range": "bytes */27",
+      "content-type": null
+    }
+  },
+  {
+    "name": "ipfs-stream-range-several",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "bytes=0-1,3-4"
+    },
+    "expectedStatus": 200,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "27",
+      "content-range": null,
+      "content-type": "application/octet-stream"
+    }
+  },
+  {
+    "name": "ipfs-stream-range-other-unit",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "items=0-4"
+    },
+    "expectedStatus": 200,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "27",
+      "content-range": null,
+      "content-type": "application/octet-stream"
+    }
+  },
+  {
+    "name": "ipfs-stream-range-malformed",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "bytes=4-0"
+    },
+    "expectedStatus": 200,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "27",
+      "content-range": null,
+      "content-type": "application/octet-stream"
+    }
+  },
+  {
+    "name": "ipfs-stream-range-head",
+    "method": "HEAD",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}",
+    "headers": {
+      "range": "bytes=0-4"
+    },
+    "expectedStatus": 206,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "accept-ranges": "bytes",
+      "content-length": "5",
+      "content-range": "bytes 0-4/27",
+      "content-type": "application/octet-stream"
+    }
+  },
+  {
     "name": "did-resolve-fallback-resolver",
     "method": "GET",
     "path": "/api/v1/did/did:example:phase6-fallback",

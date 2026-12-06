@@ -17,7 +17,8 @@ use std::{
 
 use anyhow::{bail, Context, Result};
 use axum::{
-    extract::{Multipart, Query},
+    body::Body,
+    extract::{Multipart, Query, RawQuery},
     http::StatusCode,
     response::IntoResponse,
     routing::post,
@@ -198,19 +199,51 @@ pub async fn respawn_service(
     Ok(service)
 }
 
-// Stands in for Kubo's block API, which the Gatekeeper uses to store the
-// operations it accepts. `block/put` keeps the bytes under their CID with the
-// json codec and SHA-256, and `block/get` returns them. Returns the base URL.
+// Stands in for the parts of Kubo's API that the Gatekeeper uses. `block/put`
+// keeps the bytes of an operation under their CID with the json codec and
+// SHA-256, and `block/get` returns them. `add` keeps a file under its CID with
+// the raw codec, `files/stat` reports its size, and `cat` returns it, or the
+// part that `offset` and `length` name, in pieces of a few bytes so that a
+// read spans several of them. Returns the base URL.
 pub async fn spawn_ipfs() -> Result<String> {
-    Ok(spawn_counting_ipfs().await?.0)
+    Ok(spawn_ipfs_stand_in().await?.0)
 }
 
 // The same stand-in, with the number of `block/put` requests it has received.
 pub async fn spawn_counting_ipfs() -> Result<(String, Arc<AtomicUsize>)> {
+    let (url, puts, _) = spawn_ipfs_stand_in().await?;
+    Ok((url, puts))
+}
+
+// The same stand-in, with the query string of each `cat` request it has
+// received.
+pub async fn spawn_recording_ipfs() -> Result<(String, Arc<Mutex<Vec<String>>>)> {
+    let (url, _, cats) = spawn_ipfs_stand_in().await?;
+    Ok((url, cats))
+}
+
+// The size of the pieces `cat` sends.
+pub const IPFS_CAT_PIECE: usize = 4;
+
+fn ipfs_error(message: &str) -> axum::response::Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "Message": message, "Code": 0, "Type": "error" })),
+    )
+        .into_response()
+}
+
+async fn spawn_ipfs_stand_in() -> Result<(String, Arc<AtomicUsize>, Arc<Mutex<Vec<String>>>)> {
     let blocks: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
     let stored = blocks.clone();
+    let read = blocks.clone();
+    let added = blocks.clone();
+    let measured = blocks.clone();
+    let catted = blocks.clone();
     let puts = Arc::new(AtomicUsize::new(0));
     let counted = puts.clone();
+    let cats = Arc::new(Mutex::new(Vec::new()));
+    let recorded = cats.clone();
     let app = Router::new()
         .route(
             "/block/put",
@@ -234,7 +267,7 @@ pub async fn spawn_counting_ipfs() -> Result<(String, Arc<AtomicUsize>)> {
             post(move |Query(query): Query<HashMap<String, String>>| {
                 let body = query
                     .get("arg")
-                    .and_then(|cid| blocks.lock().unwrap().get(cid).cloned());
+                    .and_then(|cid| read.lock().unwrap().get(cid).cloned());
                 async move {
                     match body {
                         Some(body) => (StatusCode::OK, body).into_response(),
@@ -242,13 +275,81 @@ pub async fn spawn_counting_ipfs() -> Result<(String, Arc<AtomicUsize>)> {
                     }
                 }
             }),
+        )
+        .route(
+            "/add",
+            post(move |mut multipart: Multipart| {
+                let added = added.clone();
+                async move {
+                    let mut bytes = Vec::new();
+                    while let Ok(Some(field)) = multipart.next_field().await {
+                        bytes.extend_from_slice(&field.bytes().await.unwrap_or_default());
+                    }
+                    let cid = Cid::new_v1(0x55, Code::Sha2_256.digest(&bytes)).to_string();
+                    let size = bytes.len();
+                    added.lock().unwrap().insert(cid.clone(), bytes);
+                    Json(json!({ "Name": cid, "Hash": cid, "Size": size.to_string() }))
+                }
+            }),
+        )
+        .route(
+            "/files/stat",
+            post(move |Query(query): Query<HashMap<String, String>>| {
+                let size = query
+                    .get("arg")
+                    .and_then(|path| path.strip_prefix("/ipfs/"))
+                    .and_then(|cid| measured.lock().unwrap().get(cid).map(Vec::len));
+                async move {
+                    match size {
+                        Some(size) => Json(json!({
+                            "Hash": query["arg"].trim_start_matches("/ipfs/"),
+                            "Size": size,
+                            "CumulativeSize": size,
+                            "Blocks": 0,
+                            "Type": "file",
+                        }))
+                        .into_response(),
+                        None => ipfs_error("block was not found locally (offline)"),
+                    }
+                }
+            }),
+        )
+        .route(
+            "/cat",
+            post(
+                move |Query(query): Query<HashMap<String, String>>, RawQuery(raw): RawQuery| {
+                    recorded.lock().unwrap().push(raw.unwrap_or_default());
+                    let body = query
+                        .get("arg")
+                        .and_then(|cid| catted.lock().unwrap().get(cid).cloned());
+                    async move {
+                        let Some(body) = body else {
+                            return ipfs_error("block was not found locally (offline)");
+                        };
+                        let offset = query
+                            .get("offset")
+                            .and_then(|value| value.parse::<usize>().ok())
+                            .unwrap_or(0)
+                            .min(body.len());
+                        let end = query
+                            .get("length")
+                            .and_then(|value| value.parse::<usize>().ok())
+                            .map_or(body.len(), |length| (offset + length).min(body.len()));
+                        let pieces: Vec<Result<Vec<u8>, std::io::Error>> = body[offset..end]
+                            .chunks(IPFS_CAT_PIECE)
+                            .map(|piece| Ok(piece.to_vec()))
+                            .collect();
+                        Body::from_stream(futures_util::stream::iter(pieces)).into_response()
+                    }
+                },
+            ),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .context("failed to bind IPFS stand-in")?;
     let url = format!("http://{}", listener.local_addr()?);
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    Ok((url, puts))
+    Ok((url, puts, cats))
 }
 
 pub fn deterministic_vectors() -> Value {
