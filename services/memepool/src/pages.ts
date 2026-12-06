@@ -177,7 +177,7 @@ const FEED = 'Who a feed follows, whose labels it uses, and which labels hide a 
 // What the search page and the page of a tag say of themselves. Neither says
 // what was searched for or which tag it is.
 const SEARCH = 'Search the posts, articles and papers published here, and the authors who wrote them.';
-const TAGGED = 'Posts, articles and papers whose authors gave them a tag.';
+const TAGGED = 'Posts, articles and papers with a tag, from their authors or from labellers the reader trusts.';
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '');
 

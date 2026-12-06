@@ -568,7 +568,8 @@ The pages:
   shortened DID, linked to their page, with a note that a name is only what an
   author calls themselves. Following is done from the author's page, not from
   the result;
-- list the publications whose own tags include a tag at `t/<tag>`, and link
+- list the publications whose own tags include a tag at `t/<tag>`, and those
+  to which one of the labellers read with applied the tag as a label, and link
   each tag a publication's author gave it there;
 - read through the user's current feed, so that the feed's hidden authors are
   left out and its labels collapse what they mark, as on the timeline. A

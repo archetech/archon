@@ -405,8 +405,9 @@ export interface Api {
     // then is. `leaving` sends it so that it is still sent as the page closes.
     addSeen(added: Partial<SeenState>, leaving?: boolean): Promise<SeenState>;
     // One page of the posts and papers that have a word beginning with each
-    // word of `q` in the title, subtitle, summary, text or own tags of their
-    // version shown; of those whose own tags include `tag`; and of everything
+    // word of `q` in the title, subtitle, summary, text, own tags or body of
+    // their version shown; of those whose own tags include `tag`, or to which
+    // a labeller read with applied it as a label; and of everything
     // published, each newest first by creation, as a timeline is. They are read as the
     // timeline is, through the feed or with the labellers.
     search(q: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;

@@ -13,6 +13,8 @@ export interface IndexerStatus {
     dids: number;
     /** Objects with an attributed version. */
     publications: number;
+    /** Bodies of articles and papers that publications refer to, read for search, and that could not be read. */
+    bodies?: { referenced: number; read: number; failed: number };
     lastPoll?: string;
     /** When every DID the node has was last read. */
     lastRebuild?: string;
@@ -341,7 +343,7 @@ const search: Read = (index, params) => {
 };
 
 const tagged: Read = (index, params) => (typeof params.tag === 'string' && isTag(params.tag)
-    ? finding(index, params, kinds => index.tagged(params.tag!, kinds, params.titled ?? undefined, params.hides ?? NONE))
+    ? finding(index, params, kinds => index.tagged(params.tag!, kinds, params.titled ?? undefined, params.hides ?? NONE, params.labellers ?? NONE))
     : refused('expected tag as 1 to 64 characters'));
 
 const recent: Read = (index, params) => finding(index, params, kinds => index.recent(kinds, params.titled ?? undefined, params.hides ?? NONE));
