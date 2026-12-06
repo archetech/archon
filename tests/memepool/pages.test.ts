@@ -17,6 +17,7 @@ const IMAGE = 'did:cid:bagaaieraimage';
 const REPLY = 'did:cid:bagaaierareply';
 const FEED = 'did:cid:bagaaierafeed';
 const BOOK = 'did:cid:bagaaierabook';
+const DATA = 'did:cid:bagaaieradata';
 
 // The page as the build makes it.
 const BUILT = `<!doctype html>
@@ -145,6 +146,28 @@ describe('the page at the address of a publication', () => {
 
         // Where none of them is an image, the page names none.
         bodies.bafybody = `![a post](${POST}?versionId=bafypost)`;
+        expect(tag((await request(app()).get(`/p/${ARTICLE}`)).text, 'og:image')).toBeUndefined();
+    });
+
+    it('finds a file the text embeds, and takes no image from it', async () => {
+        owners.bagaaieradataversionone = DATA;
+        bodies.bafybody = [
+            'The data behind this article:',
+            '![counts.csv](v:bagaaieradataversionone)',
+            `![raw.parquet](${DATA}?versionId=bafyraw)`,
+            `![the chart](${IMAGE}?versionId=bafychart)`,
+        ].join('\n\n');
+
+        expect(embedsIn(bodies.bafybody)).toStrictEqual([{ version: 'bagaaieradataversionone' }, { did: DATA, version: 'bafyraw' }, { did: IMAGE, version: 'bafychart' }]);
+
+        const answer = (await request(app()).get(`/p/${ARTICLE}`)).text;
+
+        // Each file is asked about as an image, and is none.
+        expect(checked).toStrictEqual([`${DATA} bagaaieradataversionone`, `${DATA} bafyraw`, `${IMAGE} bafychart`]);
+        expect(tag(answer, 'og:image')).toBe(`https://node.example/memepool/api/v1/images/${encodeURIComponent(IMAGE)}?versionId=bafychart`);
+
+        // Files alone give no image.
+        bodies.bafybody = `![raw.parquet](${DATA}?versionId=bafyraw)`;
         expect(tag((await request(app()).get(`/p/${ARTICLE}`)).text, 'og:image')).toBeUndefined();
     });
 

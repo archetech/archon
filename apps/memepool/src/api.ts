@@ -461,6 +461,14 @@ export interface Api {
     // Has the service store an image and make an asset of it, and gives the
     // asset's DID and the version to embed it at.
     upload(image: Blob): Promise<{ did: string; versionId: string }>;
+    // Has the service store a file to embed and make a file asset of it,
+    // under the name and type given, and gives the asset's DID and the version
+    // to embed it at, with what the service stored as its name and type.
+    attach(file: Blob, filename: string, type: string): Promise<AttachedFile>;
+    // What a file asset embedded in text is at a version, as the service
+    // describes it, or nothing where the DID at that version is no file asset
+    // the service describes, such as an image asset.
+    fileAsset(did: string, versionId: string): Promise<EmbeddedFile | undefined>;
     // Has the service store a paper's PDF or its source, and gives the
     // reference a paper of the reader's then carries.
     file(kind: 'pdf' | 'source', file: Blob): Promise<FileRef>;
@@ -561,6 +569,23 @@ export interface Coauthor {
 // A file a paper refers to: where it is on IPFS, what it is and how large.
 export interface FileRef {
     cid: string;
+    type: string;
+    bytes: number;
+}
+
+// A file asset embedded in text: its name and type, which are its owner's
+// claims, its size and where it is on IPFS.
+export interface EmbeddedFile extends FileRef {
+    filename: string;
+}
+
+// What the service answers when it has stored a file to embed: the asset's
+// DID and the version to embed, with the name and type it stored. It gives no
+// CID, so it is no file to download.
+export interface AttachedFile {
+    did: string;
+    versionId: string;
+    filename: string;
     type: string;
     bytes: number;
 }
@@ -696,6 +721,30 @@ export function createApi(
             });
 
             return json(response);
+        },
+        async attach(file, filename, type) {
+            const response = await fetcher(`${bases.memepool}/api/v1/file-assets?${new URLSearchParams({ filename, type })}`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: file,
+            });
+
+            return json(response);
+        },
+        async fileAsset(did, versionId) {
+            const response = await call(bases.memepool, `/file-assets/${encodeURIComponent(did)}?${new URLSearchParams({ versionId })}`);
+
+            if (response.status === 404) {
+                return undefined;
+            }
+
+            const file = await json(response) as { filename?: unknown; type?: unknown; bytes?: unknown; cid?: unknown };
+
+            return typeof file.filename === 'string' && typeof file.type === 'string' && typeof file.bytes === 'number'
+                && typeof file.cid === 'string' && /^[A-Za-z0-9]{1,128}$/.test(file.cid)
+                ? { filename: file.filename, type: file.type, bytes: file.bytes, cid: file.cid }
+                : undefined;
         },
         async file(kind, file) {
             const response = await fetcher(`${bases.memepool}/api/v1/files?kind=${kind}`, {

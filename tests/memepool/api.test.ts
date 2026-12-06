@@ -10,7 +10,7 @@ import MemoryClient from '@didcid/ipfs/memory';
 import type { Operation } from '@didcid/gatekeeper/types';
 import { MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
-import { AVATAR_LIMIT, BODY_LIMIT, FILE_LIMIT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp } from '../../services/memepool/src/api.ts';
+import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_LIMIT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile } from '../../services/memepool/src/api.ts';
 
 // The Memepool service: a Memeplex client whose key the service holds. Users
 // sign in with a wallet, grant the service, and publish through it. The
@@ -1930,6 +1930,170 @@ describe('storing an image', () => {
     }, 120_000);
 });
 
+// A file a user means to embed, such as the data behind a publication, is
+// stored by the service as a file asset.
+describe('storing a file to embed', () => {
+    const CSV = Buffer.from('year,count\n2025,3\n2026,5\n');
+    const send = (by: { post: (path: string) => request.Test }, bytes: Buffer, query: Record<string, string> = { filename: 'counts.csv', type: 'text/csv' }, type = 'application/octet-stream') =>
+        by.post('/api/v1/file-assets').query(query).set('Content-Type', type).send(bytes);
+    const describedAt = (did: string, versionId: string) => request(app).get(`/api/v1/file-assets/${encodeURIComponent(did)}`).query({ versionId });
+
+    it('makes a file asset of what a user who has granted it sends, owned by the service on hyperswarm, and describes it to anyone', async () => {
+        const { agent } = await granted(alice);
+        const made = await send(agent, CSV);
+
+        expect(made.status).toBe(200);
+        expect(made.body).toStrictEqual({ did: expect.any(String), versionId: expect.any(String), filename: 'counts.csv', type: 'text/csv', bytes: CSV.length });
+
+        const asset = await gatekeeper.resolveDID(made.body.did);
+        const file = (asset.didDocumentData as { file: { cid: string } }).file;
+
+        expect(asset.didDocument?.controller).toBe(serviceDid);
+        expect(asset.didDocumentRegistration?.registry).toBe('hyperswarm');
+        expect(asset.didDocumentMetadata?.versionId).toBe(made.body.versionId);
+        expect(asset.didDocumentData).toStrictEqual({ file: { cid: file.cid, filename: 'counts.csv', type: 'text/csv', bytes: CSV.length } });
+        expect(Buffer.compare((await gatekeeper.getData(file.cid))!, CSV)).toBe(0);
+
+        // Read without signing in, as an embedded image is.
+        const described = await describedAt(made.body.did, made.body.versionId);
+
+        expect(described.status).toBe(200);
+        expect(described.body).toStrictEqual({ filename: 'counts.csv', type: 'text/csv', bytes: CSV.length, cid: file.cid });
+    }, 120_000);
+
+    it('takes a name that is one path segment of printable characters, and refuses any other', async () => {
+        const { agent } = await granted(alice);
+        const made = jest.spyOn(service, 'createFileStream');
+
+        expect((await send(agent, CSV, { filename: '  données été.csv ' })).body.filename).toBe('données été.csv');
+
+        made.mockClear();
+        for (const filename of ['', '   ', '..', '.', 'a/b.csv', 'a\\b.csv', '../up.csv', 'line\nbreak.csv', 'tab\there', 'nul\u0000.csv',
+            'gpj.\u202eexe', 'zero\u200bwidth', 'x'.repeat(201)]) {
+            const refused = await send(agent, CSV, { filename });
+
+            expect([filename, refused.status]).toStrictEqual([filename, 400]);
+            expect(refused.body.error).toMatch(/one path segment of printable characters/);
+        }
+        // No name at all.
+        expect((await send(agent, CSV, {})).status).toBe(400);
+        expect(made).not.toHaveBeenCalled();
+        made.mockRestore();
+
+        expect((await send(agent, CSV, { filename: 'x'.repeat(200) })).status).toBe(200);
+    }, 120_000);
+
+    it('stores a type that is a media type as given, in lower case, and any other as application/octet-stream', async () => {
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, images, files, imagesPerHour: 100,
+        });
+        const { agent } = await granted(alice);
+        const sending = (type?: string) => send(agent, CSV, type === undefined ? { filename: 'f.bin' } : { filename: 'f.bin', type });
+
+        for (const [given, stored] of [
+            ['text/csv', 'text/csv'],
+            ['Application/VND.Apache.Parquet', 'application/vnd.apache.parquet'],
+            ['application/x-hdf5', 'application/x-hdf5'],
+            [' image/png ', 'image/png'],
+            [undefined, 'application/octet-stream'],
+            ['', 'application/octet-stream'],
+            ['text', 'application/octet-stream'],
+            ['text/csv; charset=utf-8', 'application/octet-stream'],
+            ['text/html<script>', 'application/octet-stream'],
+            ['a/b/c', 'application/octet-stream'],
+            ['/csv', 'application/octet-stream'],
+        ] as const) {
+            const made = await sending(given);
+
+            expect([given, made.status, made.body.type]).toStrictEqual([given, 200, stored]);
+            expect(((await gatekeeper.resolveDID(made.body.did)).didDocumentData as { file: { type: string } }).file.type).toBe(stored);
+        }
+    }, 120_000);
+
+    it('stores nothing sent as anything but bytes, nothing empty, and nothing larger than a file may be', async () => {
+        const { agent } = await granted(alice);
+        const made = jest.spyOn(service, 'createFileStream');
+
+        expect((await send(agent, Buffer.alloc(0))).status).toBe(400);
+        expect((await send(agent, CSV, undefined, 'text/csv')).status).toBe(400);
+        expect((await send(agent, Buffer.alloc(FILE_LIMIT + 1, 1))).status).toBe(413);
+        expect(made).not.toHaveBeenCalled();
+        made.mockRestore();
+    }, 120_000);
+
+    it('is for a user who has granted it, and counts a file with their images and a paper\'s files in the hour', async () => {
+        expect((await send(request(app), CSV)).status).toBe(401);
+        expect((await send(await signIn(bob), CSV)).status).toBe(403);
+
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60 * 60_000 * 3, challengeLifetime: 60_000, now: () => clock, content, images, files, imagesPerHour: 3,
+        });
+        const { agent } = await granted(alice);
+        const image = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 0, g: 128, b: 0 } } }).png().toBuffer();
+
+        expect((await agent.post('/api/v1/images').set('Content-Type', 'application/octet-stream').send(image)).status).toBe(200);
+        expect((await agent.post('/api/v1/files').query({ kind: 'pdf' }).set('Content-Type', 'application/octet-stream').send(Buffer.from('%PDF-1.7 a paper'))).status).toBe(200);
+        expect((await send(agent, CSV)).status).toBe(200);
+        const fourth = await send(agent, CSV);
+
+        expect(fourth.status).toBe(429);
+        expect(fourth.body.error).toMatch(/within the hour/);
+        // And an image after it.
+        expect((await agent.post('/api/v1/images').set('Content-Type', 'application/octet-stream').send(image)).status).toBe(429);
+
+        clock += 61 * 60_000;
+        expect((await send(agent, CSV)).status).toBe(200);
+    }, 120_000);
+
+    it('describes a file asset at a version, and nothing that is not one', async () => {
+        const bytes = Buffer.from('anything');
+        const file = await alice.createFile(bytes, { registry: 'hyperswarm', filename: 'notes.txt' });
+        const versionOf = async (did: string) => (await gatekeeper.resolveDID(did)).didDocumentMetadata!.versionId!;
+        const first = await versionOf(file);
+
+        expect((await describedAt(file, first)).body).toMatchObject({ filename: 'notes.txt', bytes: bytes.length });
+
+        // A later version describes what it holds, and the first still what it held.
+        await alice.updateFile(file, Buffer.from('more than that'), { filename: 'notes-2.txt' });
+        expect((await describedAt(file, await versionOf(file))).body).toMatchObject({ filename: 'notes-2.txt', bytes: 14 });
+        expect((await describedAt(file, first)).body).toMatchObject({ filename: 'notes.txt', bytes: bytes.length });
+
+        // A name or type another client stored that this service would not take is given as it would store it.
+        const odd = await alice.createAsset({ file: { cid: await gatekeeper.addData(bytes), filename: '../x\u202e.sh', type: 'text/html; charset=x', bytes: 8 } }, { registry: 'hyperswarm' });
+        expect((await describedAt(odd, await versionOf(odd))).body).toMatchObject({ filename: 'file', type: 'application/octet-stream' });
+
+        // An image asset is shown as the image, and is no file asset.
+        const image = await alice.createImage(await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer(), { registry: 'hyperswarm' });
+        expect((await describedAt(image, await versionOf(image))).status).toBe(404);
+
+        // Nor is an identity, an asset that holds no file, or one whose file has no CID or size.
+        expect((await describedAt(aliceDid, await versionOf(aliceDid))).status).toBe(404);
+        for (const data of [{ note: 'no file' }, { file: { filename: 'a', bytes: 1 } }, { file: { cid: '../x', filename: 'a', bytes: 1 } }, { file: { cid: 'bafyx', filename: 'a', bytes: -1 } }]) {
+            const asset = await alice.createAsset(data, { registry: 'hyperswarm' });
+
+            expect([data, (await describedAt(asset, await versionOf(asset))).status]).toStrictEqual([data, 404]);
+        }
+
+        // Without a version, nothing is described.
+        expect((await request(app).get(`/api/v1/file-assets/${encodeURIComponent(file)}`)).status).toBe(404);
+        expect((await describedAt(file, 'bafynosuchversion')).status).toBe(404);
+    }, 120_000);
+
+    // A link preview takes its image from an image asset alone.
+    it('makes no image asset, even of an image sent as a file', async () => {
+        const { agent } = await granted(alice);
+        const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer();
+        const made = await send(agent, png, { filename: 'chart.png', type: 'image/png' });
+
+        expect(made.body.type).toBe('image/png');
+        expect(imageFile(await gatekeeper.resolveDID(made.body.did, { versionId: made.body.versionId }), EMBEDDED)).toBeNull();
+        expect((await request(app).get(`/api/v1/images/${encodeURIComponent(made.body.did)}`).query({ versionId: made.body.versionId })).status).toBe(404);
+        expect((await describedAt(made.body.did, made.body.versionId)).body).toMatchObject({ filename: 'chart.png', type: 'image/png' });
+    }, 120_000);
+});
+
 // A paper's PDF and its source are stored by the service, for the paper that will refer to them.
 describe('a paper\'s files', () => {
     // As a PDF is: its opening, and bytes after it that are no text.
@@ -2253,7 +2417,7 @@ describe('an author\'s name and address', () => {
         const cid = await gatekeeper.addJSON({ didDocument: { id: aliceDid }, didDocumentData: { name: 'Not Alice' } });
         const resolved = jest.spyOn(service, 'resolveDID');
 
-        for (const path of ['identities', 'avatars', 'images']) {
+        for (const path of ['identities', 'avatars', 'images', 'file-assets']) {
             for (const did of [`did:cid:x/../../ipfs/json/${cid}`, 'did:cid:x/..', 'did:cid:x?y=1', 'did:cid:x#y', 'did:cid:', 'did::x', 'DID:cid:x']) {
                 const answer = await request(app).get(`/api/v1/${path}/${encodeURIComponent(did)}`).query({ versionId: 'bafyversion' });
 
@@ -2434,9 +2598,10 @@ describe('block lists', () => {
             await agent.delete(`/api/v1/objects/${published}`),
             await agent.post('/api/v1/images').set('Content-Type', 'application/octet-stream').send(await picture()),
             await agent.post('/api/v1/files').query({ kind: 'pdf' }).set('Content-Type', 'application/octet-stream').send(Buffer.from('%PDF-1.7 a paper')),
+            await agent.post('/api/v1/file-assets').query({ filename: 'data.csv', type: 'text/csv' }).set('Content-Type', 'application/octet-stream').send(Buffer.from('a,b\n1,2\n')),
         ];
 
-        expect(refused.map(each => [each.status, each.body.error])).toStrictEqual(Array(5).fill([403, 'this site does not publish for you']));
+        expect(refused.map(each => [each.status, each.body.error])).toStrictEqual(Array(6).fill([403, 'this site does not publish for you']));
         expect((await agent.get('/api/v1/me')).body.did).toBe(aliceDid);
 
         blockedDids.delete(aliceDid);
@@ -2471,6 +2636,16 @@ describe('block lists', () => {
         expect((await embedded()).status).toBe(404);
         expect((await avatar()).status).toBe(404);
         expect((await request(app).get(`/api/v1/identities/${encodeURIComponent(aliceDid)}`)).status).toBe(200);
+    }, 120_000);
+
+    it('answers 404 for a listed file asset', async () => {
+        const file = await alice.createFile(Buffer.from('a,b\n1,2\n'), { registry: 'hyperswarm', filename: 'data.csv' });
+        const versionId = (await gatekeeper.resolveDID(file)).didDocumentMetadata!.versionId!;
+        const described = () => request(app).get(`/api/v1/file-assets/${encodeURIComponent(file)}`).query({ versionId });
+
+        expect((await described()).status).toBe(200);
+        blockedDids.add(file);
+        expect((await described()).status).toBe(404);
     }, 120_000);
 });
 

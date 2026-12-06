@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import Markdown, { EMBED_LIMIT, Embeds, embedOf, safeUrl } from '../Markdown';
+import Markdown, { EMBED_LIMIT, Embeds, embedOf, embedsShown, safeUrl } from '../Markdown';
 import type { Embedding } from '../Markdown';
+import type { EmbeddedFile } from '../api';
 
 // Text as Memeplex says a client shows it: docs/plans/memeplex-reference-1436.md,
 // "Text formatting". What is written here is by strangers.
@@ -376,5 +377,107 @@ describe('an embed', () => {
             expect(looked).toHaveLength(EMBED_LIMIT);
             expect(screen.getByText(`image ${EMBED_LIMIT + 2}`)).toBeTruthy();
         });
+    });
+});
+
+// A file asset embedded in text, such as the data behind a publication, is
+// offered as a download and never read or shown.
+describe('an embedded file', () => {
+    const POST = 'did:cid:bagaaierapostpostpostpost';
+    const DATA = 'did:cid:bagaaieradatadatadata';
+    const IMAGE = 'did:cid:bagaaieraimageimageimage';
+    const SHORT = 'bagaaieradataversionshort';
+    const CSV: EmbeddedFile = { filename: 'counts.csv', type: 'text/csv', bytes: 2_500_000, cid: 'bafycsv' };
+    const embedding = (files: Record<string, EmbeddedFile | Error>, objects: Record<string, unknown> = {}) => {
+        const asked: string[] = [];
+        const value: Embedding = {
+            object: async (did, version) => objects[`${did} ${version}`],
+            image: (did, version) => `/images/${did}?versionId=${version}`,
+            card: object => <blockquote>{String((object as { text: string }).text)}</blockquote>,
+            owner: async version => (version === SHORT ? DATA : undefined),
+            file: async (did, version) => {
+                asked.push(`${did} ${version}`);
+                const found = files[`${did} ${version}`];
+
+                if (found instanceof Error) {
+                    throw found;
+                }
+
+                return found;
+            },
+            download: file => `/node/ipfs/stream/${file.cid}?filename=${encodeURIComponent(file.filename)}`,
+        };
+
+        return { value, asked };
+    };
+    const shownWith = (text: string, value: Embedding) => render(<Embeds.Provider value={value}><Markdown text={text} /></Embeds.Provider>).container;
+
+    it('is a card with its name, type and size, and a link that downloads it under its name, and loads nothing', async () => {
+        const { value, asked } = embedding({ [`${DATA} bafyv1`]: CSV });
+        const page = shownWith(`The data:\n\n![the counts](${DATA}?versionId=bafyv1)\n\nAfter.`, value);
+        const link = await screen.findByRole('link', { name: 'Download counts.csv' });
+        const card = link.closest('.embed.card') as HTMLElement;
+
+        expect(card).not.toBeNull();
+        expect(card.textContent).toContain('counts.csv');
+        expect(card.textContent).toContain('text/csv');
+        expect(card.textContent).toContain('2.5 MB');
+        expect(link.textContent).toBe('Download');
+        expect(link.getAttribute('href')).toBe('/node/ipfs/stream/bafycsv?filename=counts.csv');
+        expect(link.getAttribute('download')).toBe('counts.csv');
+        expect(asked).toStrictEqual([`${DATA} bafyv1`]);
+        // Nothing of the file is loaded: no image, frame or object is made of it.
+        expect(page.querySelector('img, iframe, object, embed, video, audio')).toBeNull();
+    });
+
+    it('is found from its version alone, at the DID the node gives for it', async () => {
+        const { value, asked } = embedding({ [`${DATA} ${SHORT}`]: CSV });
+
+        shownWith(`![counts.csv](v:${SHORT})`, value);
+        expect(await screen.findByRole('link', { name: 'Download counts.csv' })).toBeTruthy();
+        expect(asked).toStrictEqual([`${DATA} ${SHORT}`]);
+    });
+
+    it('shows its name and type as text, whatever they hold', async () => {
+        const odd: EmbeddedFile = { filename: '<b>bold</b> **not** [x](https://example.org).csv', type: 'text/<i>html</i>', bytes: 10, cid: 'bafyodd' };
+        const { value } = embedding({ [`${DATA} bafyv1`]: odd });
+        const page = shownWith(`![data](${DATA}?versionId=bafyv1)`, value);
+
+        await screen.findByRole('link', { name: `Download ${odd.filename}` });
+        expect(page.textContent).toContain(odd.filename);
+        expect(page.textContent).toContain(odd.type);
+        expect(page.querySelector('b, i, strong')).toBeNull();
+        expect(page.querySelectorAll('a')).toHaveLength(1);
+    });
+
+    it('leaves an image asset shown as the image, and an object as its card', async () => {
+        const { value, asked } = embedding({}, { [`${POST} bafyv1`]: { text: 'What was said.' } });
+        const page = shownWith(`![a chart](${IMAGE}?versionId=bafyv1)\n\n![a post](${POST}?versionId=bafyv1)`, value);
+
+        await waitFor(() => expect(page.querySelector('img')).not.toBeNull());
+        expect(page.querySelector('img')!.getAttribute('src')).toBe(`/images/${IMAGE}?versionId=bafyv1`);
+        expect((await screen.findByText('What was said.')).closest('.embed.card')).not.toBeNull();
+        // An object is no file, and is not asked about as one.
+        expect(asked).toStrictEqual([`${IMAGE} bafyv1`]);
+        expect(screen.queryByRole('link', { name: /^Download/ })).toBeNull();
+    });
+
+    it('says what is neither an object, an image nor a file cannot be shown, and so where the file cannot be asked about', async () => {
+        const { value } = embedding({ [`${DATA} bafyv1`]: new Error('the service did not answer') });
+        const page = shownWith(`![something](${POST}?versionId=bafyv2)\n\n![data](${DATA}?versionId=bafyv1)`, value);
+
+        await waitFor(() => expect(page.querySelectorAll('img')).toHaveLength(2));
+        page.querySelectorAll('img').forEach(image => fireEvent.error(image));
+        expect(page.querySelectorAll('.embed.muted')).toHaveLength(2);
+        expect(page.textContent).toContain('something: this cannot be shown.');
+        expect(page.textContent).toContain('data: this cannot be shown.');
+        expect(screen.queryByRole('link', { name: /^Download/ })).toBeNull();
+    });
+
+    it('lists the embeds a text shows as what they are, in order, and none in code, a heading or past the limit', () => {
+        expect(embedsShown(`![a](${DATA}?versionId=bafyv1)\n\nWords ![b](v:${SHORT}) more.\n\n\`![c](${DATA}?versionId=bafycode)\`\n\n# ![d](${DATA}?versionId=bafyheading)\n\n![e][ref]\n\n[ref]: ${DATA}?versionId=bafyref`))
+            .toStrictEqual([{ did: DATA, version: 'bafyv1' }, { version: SHORT }, { did: DATA, version: 'bafyref' }]);
+        expect(embedsShown(Array.from({ length: EMBED_LIMIT + 2 }, (_, index) => `![x](${DATA}?versionId=bafy${index})`).join('\n\n'))).toHaveLength(EMBED_LIMIT);
+        expect(embedsShown('No embeds, $1 and $2.')).toStrictEqual([]);
     });
 });
