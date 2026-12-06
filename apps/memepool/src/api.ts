@@ -464,7 +464,7 @@ export interface Api {
     // Has the service store a file to embed and make a file asset of it,
     // under the name and type given, and gives the asset's DID and the version
     // to embed it at, with what the service stored as its name and type.
-    attach(file: Blob, filename: string, type: string): Promise<{ did: string; versionId: string } & EmbeddedFile>;
+    attach(file: Blob, filename: string, type: string): Promise<AttachedFile>;
     // What a file asset embedded in text is at a version, as the service
     // describes it, or nothing where the DID at that version is no file asset
     // the service describes, such as an image asset.
@@ -577,6 +577,17 @@ export interface FileRef {
 // claims, its size and where it is on IPFS.
 export interface EmbeddedFile extends FileRef {
     filename: string;
+}
+
+// What the service answers when it has stored a file to embed: the asset's
+// DID and the version to embed, with the name and type it stored. It gives no
+// CID, so it is no file to download.
+export interface AttachedFile {
+    did: string;
+    versionId: string;
+    filename: string;
+    type: string;
+    bytes: number;
 }
 
 // An author found by name: the name it gives itself, which is a claim and

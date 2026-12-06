@@ -1177,13 +1177,15 @@ function Article({ api, cid, source, marking }: { api: Api; cid: string; source?
 // each, as the embed itself has. An embed that is no file asset is left out.
 function EmbeddedFiles({ text }: { text: string }) {
     const embeds = useContext(Embeds);
-    const [files, setFiles] = useState<EmbeddedFile[]>([]);
+    // The files found, with the text they were found in: a list found for
+    // an earlier text is not shown under a later one.
+    const [files, setFiles] = useState<{ of: string; files: EmbeddedFile[] }>({ of: text, files: [] });
 
     useEffect(() => {
         const { file, owner, download } = embeds ?? {};
 
         if (!file || !download) {
-            setFiles([]);
+            setFiles({ of: text, files: [] });
             return;
         }
 
@@ -1203,14 +1205,16 @@ function EmbeddedFiles({ text }: { text: string }) {
                 }
             }
             if (current) {
-                setFiles([...listed.values()]);
+                setFiles({ of: text, files: [...listed.values()] });
             }
         });
 
         return () => { current = false; };
     }, [embeds, text]);
 
-    if (files.length === 0 || !embeds?.download) {
+    const shown = files.of === text ? files.files : [];
+
+    if (shown.length === 0 || !embeds?.download) {
         return null;
     }
 
@@ -1218,7 +1222,7 @@ function EmbeddedFiles({ text }: { text: string }) {
         <section className="files" aria-label="Files">
             <h4>Files</h4>
             <ul>
-                {files.map(each => <li key={`${each.cid} ${each.filename}`}><FileCard file={each} href={embeds.download!(each)} /></li>)}
+                {shown.map(each => <li key={`${each.cid} ${each.filename}`}><FileCard file={each} href={embeds.download!(each)} /></li>)}
             </ul>
         </section>
     );

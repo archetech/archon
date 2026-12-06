@@ -295,7 +295,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         state: vi.fn(async (did: string) => state.states[did]),
         target: vi.fn(async (did: string): Promise<string | undefined> => state.targets[did]),
         upload: vi.fn(async () => ({ did: 'did:cid:bagaaieraimage', versionId: 'bagaaieraimagestoredversion' })),
-        attach: vi.fn(async (file: Blob, filename: string, type: string) => ({ did: 'did:cid:bagaaierafile', versionId: 'bagaaierafilestoredversion', filename, type: type || 'application/octet-stream', bytes: file.size, cid: 'bafyfile' })),
+        attach: vi.fn(async (file: Blob, filename: string, type: string) => ({ did: 'did:cid:bagaaierafile', versionId: 'bagaaierafilestoredversion', filename, type: type || 'application/octet-stream', bytes: file.size })),
         fileAsset: vi.fn(async (did: string, version: string) => state.fileAssets[`${did} ${version}`]),
         file: vi.fn(async (kind: 'pdf' | 'source', file: Blob) => ({ cid: `bafy${kind}`, type: kind === 'pdf' ? 'application/pdf' : 'application/x-tex', bytes: file.size })),
         download: (file: { cid: string }, name: string) => `/api/v1/ipfs/stream/${file.cid}?filename=${encodeURIComponent(name)}`,
@@ -5227,6 +5227,35 @@ describe('a file embedded in what is written', () => {
         expect(api.fileAsset).not.toHaveBeenCalledWith(DATA, 'bafycode');
     });
 
+    it('lists no file of an earlier text under the text that replaced it, while that text\'s files are looked up', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, `Before.\n\n![counts.csv](${DATA}?versionId=${SHORT})`)] });
+        withFiles(state);
+        state.known['did:cid:1'] = state.timeline[0];
+        window.history.replaceState(null, '', '/p/did:cid:1');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const files = await screen.findByRole('region', { name: 'Files' });
+        await waitFor(() => expect(within(files).getAllByRole('link').map(link => link.getAttribute('aria-label'))).toStrictEqual(['Download counts.csv']));
+
+        // The post is edited to embed another file, which takes a while to look up.
+        const looking: ((file: EmbeddedFile) => void)[] = [];
+        const answered = vi.mocked(api.fileAsset).getMockImplementation()!;
+        vi.mocked(api.fileAsset).mockImplementation((did, version) => (did === RAW ? new Promise(resolve => { looking.push(resolve); }) : answered(did, version)));
+        state.known['did:cid:1'] = post('did:cid:1', ALICE, `After.\n\n![raw.parquet](${RAW}?versionId=bafyraw)`);
+        state.timeline = [state.known['did:cid:1']];
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+        await screen.findByText('After.');
+        await waitFor(() => expect(looking.length).toBeGreaterThan(0));
+        expect(screen.queryByRole('link', { name: 'Download counts.csv' })).toBeNull();
+        expect(screen.queryByRole('region', { name: 'Files' })).toBeNull();
+
+        looking.forEach(resolve => resolve(PARQUET));
+        const listed = await screen.findByRole('region', { name: 'Files' });
+        await waitFor(() => expect(within(listed).getAllByRole('link').map(link => link.getAttribute('aria-label'))).toStrictEqual(['Download raw.parquet']));
+    });
+
     it('is listed after the body of an open article', async () => {
         const article: Publication = { ...post('did:cid:1', ALICE, ''), memeplex: { kind: 'post', author: ALICE, title: 'A dataset', content: { cid: 'bafkreibody', type: 'text/markdown', bytes: TEXT.length } } };
         const { api, state } = services({ me: granted, timeline: [article] });
@@ -9777,7 +9806,7 @@ describe('the services\' client', () => {
     });
 
     it('sends a file to embed to the service as bytes, with its name and type in the query', async () => {
-        const stored = { did: 'did:cid:file', versionId: 'bafyv1', filename: 'counts & totals.csv', type: 'text/csv', bytes: 4, cid: 'bafyfile' };
+        const stored = { did: 'did:cid:file', versionId: 'bafyv1', filename: 'counts & totals.csv', type: 'text/csv', bytes: 4 };
         const { api, asked } = answering({ [`POST /memepool/api/v1/file-assets?filename=counts+%26+totals.csv&type=text%2Fcsv`]: { status: 200, body: stored } });
         const file = new Blob([new Uint8Array(4)], { type: 'text/csv' });
 
