@@ -2883,6 +2883,36 @@ describe('collections', () => {
         expect(await client.publication(published.body.did)).toMatchObject({ state: 'published' });
     }, 120_000);
 
+    it('names the collection it made when the new version cannot be read back, so that a retry does not make a second', async () => {
+        const { agent } = await granted(alice);
+        const made: string[] = [];
+        const publish = client.publish.bind(client);
+        const versions = client.versions.bind(client);
+        const publishing = jest.spyOn(client, 'publish').mockImplementation(async (...args: Parameters<MemeplexClient['publish']>) => {
+            const did = await publish(...args);
+
+            made.push(did);
+            return did;
+        });
+        const reading = jest.spyOn(client, 'versions').mockImplementation(async (did: string) => {
+            if (made.includes(did)) {
+                throw new Error('the node did not answer');
+            }
+            return versions(did);
+        });
+
+        try {
+            const published = await agent.post('/api/v1/collections').send({ title: 'A book', entries: [] });
+
+            expect(published.status).toBe(200);
+            expect(published.body).toStrictEqual({ did: made[0] });
+        }
+        finally {
+            publishing.mockRestore();
+            reading.mockRestore();
+        }
+    }, 120_000);
+
     it('refuses a document that breaks a rule, with the rule, and creates and stores nothing', async () => {
         const { agent } = await granted(alice);
         const queued = (await gatekeeper.getQueue(REGISTRY)).length;

@@ -2232,7 +2232,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // The version an object's last operation made, which a publication that
     // states it is part of the collection names.
-    const lastVersion = async (did: string) => (await client.versions(did)).at(-1)?.didDocumentMetadata?.versionId;
+    // The version just written, where the node can say. The write is made by
+    // then, so a failed read gives no version rather than failing the request,
+    // whose answer names the object written.
+    const lastVersion = async (did: string) => (await client.versions(did).catch(() => [])).at(-1)?.didDocumentMetadata?.versionId;
 
     // Publishes a collection under the user's grant whose scope allows one.
     // The answer is its DID and the version just made.
