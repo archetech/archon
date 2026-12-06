@@ -1689,7 +1689,11 @@ export function namesOf(read: (did: string) => Promise<Publication | undefined>)
         if (!found) {
             found = read(did);
             asked.set(did, found);
-            found.catch(() => asked.delete(did));
+            // One not found, or not read, is asked about again: it may be found later.
+            found.then(
+                value => { if (value === undefined) asked.delete(did); },
+                () => asked.delete(did),
+            );
         }
 
         return found;
@@ -4346,7 +4350,12 @@ function RelatedList({ api, me, target, shown, onBack }: {
         const mine = reads.current += 1;
         const current = () => mine === reads.current;
 
+        // What another feed listed is not shown, or paged on from, while this one is read.
         setMore(false);
+        setList(null);
+        setFetched(0);
+        setTotal(0);
+        setError('');
         api.relations(target.did!).then(
             answer => {
                 if (current()) {

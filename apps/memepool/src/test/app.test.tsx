@@ -13787,6 +13787,27 @@ describe('relations between publications', () => {
         expect(list().queryByRole('button', { name: 'More' })).toBeNull();
     });
 
+    it('shows nothing another feed listed while the related list is read through a new one', async () => {
+        const each = (letter: string) => stating(`did:cid:bagaaierarel${letter}`, CAROL, `Relation ${letter}.`, [{ relation: 'uses', target: ORIGINAL, targetVersion: 'o2' }]);
+        const { api, state } = reading([]);
+
+        state.me = undefined;
+        vi.mocked(api.relations).mockImplementation(async () => ({ total: 4, publications: [each('a'), each('b')] }));
+        go(`p/${ORIGINAL}/related`);
+        const { rerender } = render(<App api={api} />);
+        const list = () => within(document.querySelector<HTMLElement>('.related-list')!);
+
+        await waitFor(() => expect(list().getByText('Relation b.')).toBeTruthy());
+
+        // Another api, as a changed feed gives, whose first page cannot be read.
+        const other: Api = { ...api, relations: vi.fn(async () => { throw new Error('no answer'); }) };
+        rerender(<App api={other} />);
+        await waitFor(() => expect(list().getByText('no answer')).toBeTruthy());
+
+        expect(list().queryByText('Relation a.')).toBeNull();
+        expect(list().queryByRole('button', { name: 'More' })).toBeNull();
+    });
+
     it('reads what relations name once for each DID, however many relations name it', async () => {
         const TARGET = 'did:cid:bagaaierasharedtarget';
         const { api, state } = reading([]);
@@ -13800,6 +13821,17 @@ describe('relations between publications', () => {
 
         await waitFor(() => expect(lines()).toStrictEqual(Array(3).fill('Uses an earlier version of Shared data')));
         expect(vi.mocked(api.publication).mock.calls.filter(([did]) => did === TARGET)).toHaveLength(1);
+    });
+
+    it('reads again a DID that was not found', async () => {
+        let found = false;
+        const read = vi.fn(async (did: string) => (found ? post(did, BOB, 'Found.') : undefined));
+        const named = namesOf(read);
+
+        expect(await named('did:cid:x')).toBeUndefined();
+        found = true;
+        expect((await named('did:cid:x'))?.did).toBe('did:cid:x');
+        expect(read).toHaveBeenCalledTimes(2);
     });
 
     it('shares a read of a DID while it is out, and reads again one that failed', async () => {
