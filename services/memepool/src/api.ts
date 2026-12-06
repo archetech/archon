@@ -2313,8 +2313,31 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             return;
         }
 
+        // The entries are those of the object a change would be made to, which
+        // may be a continuation that waits. Where that cannot be found, no
+        // entries are given: an edit made from another object's would drop
+        // what the continuation holds.
+        let at: string;
+
         try {
-            const at = (await targetOf(user, did).catch(() => undefined))?.did ?? did;
+            at = (await targetOf(user, did)).did;
+        }
+        catch (error) {
+            const refusal = refusalOf(error);
+
+            if (refusal?.status === 404) {
+                none();
+            }
+            else if (refusal) {
+                res.status(refusal.status).json({ error: refusal.message });
+            }
+            else {
+                res.status(502).json({ error: 'the object a change would be made to could not be found' });
+            }
+            return;
+        }
+
+        try {
             const latest = (await client.versions(at)).at(-1);
             const object = latest && !latest.didDocumentMetadata?.deactivated ? memeplexOf(latest as never) : undefined;
             const cid = object?.content?.cid;

@@ -2968,6 +2968,20 @@ describe('collections', () => {
         expect(await objectOf(did)).toMatchObject({ title: 'A book' });
     }, 120_000);
 
+    it('gives no entries where the object a change would be made to cannot be found, rather than those of the object asked for', async () => {
+        const { agent } = await granted(alice);
+        const { did } = (await agent.post('/api/v1/collections').send({ title: 'A book', entries: [{ did: aliceDid }] })).body;
+        const failing = jest.spyOn(client, 'grantsFrom').mockRejectedValue(new Error('the node did not answer'));
+
+        try {
+            expect(await agent.get(`/api/v1/collections/${did}/entries`)).toMatchObject({ status: 502, body: { error: 'the object a change would be made to could not be found' } });
+        }
+        finally {
+            failing.mockRestore();
+        }
+        expect((await agent.get(`/api/v1/collections/${did}/entries`)).body).toStrictEqual({ did, entries: [{ did: aliceDid }] });
+    }, 120_000);
+
     it('edits a collection with a new document, gives its author the entries as stored, and withdraws it', async () => {
         const { agent } = await granted(alice);
         const { agent: other } = await granted(bob);

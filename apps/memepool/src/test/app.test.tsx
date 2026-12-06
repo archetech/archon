@@ -14572,4 +14572,21 @@ describe('collections', () => {
         await within(adding).findByRole('option', { name: 'Shelf' });
         expect(within(adding).getAllByRole('option').map(each => each.textContent)).toStrictEqual(['Shelf']);
     });
+
+    it('offers nothing to save where the service cannot give the entries a change would be made from', async () => {
+        const { api, state } = reading();
+
+        state.known[BOOK] = under(book(ALICE), 'did:cid:grant');
+        vi.mocked(api.collectionEntries).mockRejectedValue(new ApiError(502, 'the object a change would be made to could not be found'));
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+
+        expect((await screen.findByRole('alert')).textContent).toBe('the object a change would be made to could not be found');
+        expect(screen.queryByRole('region', { name: 'Edit collection' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    });
 });
