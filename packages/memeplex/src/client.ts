@@ -518,7 +518,7 @@ export class MemeplexClient {
             for (const member of waiting) {
                 expanded.add(member);
 
-                const named = (await this.gatekeeper.queryDocs({ 'memeplex.continues': { $in: [member] } })).filter(each => !objects.has(each));
+                const named = (await this.continuationsOf(member)).filter(each => !objects.has(each));
 
                 for (const object of await this.attributed(named)) {
                     if (object.publication.did !== undefined) {
@@ -527,6 +527,13 @@ export class MemeplexClient {
                 }
             }
         }
+    }
+
+    // The objects whose current data says they continue the object `did`, as
+    // the node's search finds them: anchored or not, and whether or not they
+    // count. A withdrawn one is not found.
+    async continuationsOf(did: string): Promise<string[]> {
+        return this.gatekeeper.queryDocs({ 'memeplex.continues': { $in: [did] } });
     }
 
     // The objects by `author` that this client holds now, each with its

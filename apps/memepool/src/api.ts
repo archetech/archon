@@ -8,6 +8,11 @@ export interface Publication {
     versions: { opid?: string; type: string; outcome: string; position?: { block: number; time: string } }[];
     current?: number;
     memeplex?: { kind: string; author: string; text?: string; title?: string; target?: string; [field: string]: unknown };
+    // For a publication continued across objects: the DIDs of its objects,
+    // first to last, and the last, which holds the version shown and is where
+    // it is changed.
+    chain?: string[];
+    head?: string;
     // The word tags the labellers in effect applied to the version shown, when
     // the indexer was asked with labellers.
     labels?: Label[];
@@ -32,7 +37,9 @@ export interface Responses {
     boosts: Publication[];
     // `applied` is each object that applies the tag, which its author
     // withdraws to take the tag away, and the version of the object it was put on.
-    tags: { tag: string; authors: string[]; applied?: { did: string; author: string; grant?: string; version?: string }[] }[];
+    // A tag continued across objects is named by its first object (`did`) and
+    // withdrawn through its head (`head`), which is held under `grant`.
+    tags: { tag: string; authors: string[]; applied?: { did: string; head?: string; author: string; grant?: string; version?: string }[] }[];
 }
 
 // Who is signed in: with a grant to publish under, or with the link that asks
@@ -285,13 +292,19 @@ export interface Api {
     login(body?: { response?: string; confirm?: string }): Promise<{ waiting?: true; answered?: string; did?: string }>;
     logout(): Promise<void>;
     publish(object: Record<string, unknown>): Promise<string>;
-    // Replaces one of the reader's objects with another version of it.
-    edit(did: string, object: Record<string, unknown>): Promise<void>;
-    withdraw(did: string): Promise<void>;
+    // Replaces one of the reader's publications with another version of it,
+    // through any DID of it. Where another site, or the reader's own key,
+    // holds it, the service continues it under the reader's grant to this
+    // site. The DID of the object changed is given: where it is not the
+    // publication's head, it is a continuation, which is what then waits.
+    edit(did: string, object: Record<string, unknown>): Promise<string | void>;
+    // Withdraws one of the reader's publications, as `edit` changes it.
+    withdraw(did: string): Promise<string | void>;
     // Where an object the reader published through the service stands, and the
     // chain it is on: 'pending' while it waits to be anchored, 'none' when it
-    // never will be. Nothing when the service cannot say.
-    state(did: string): Promise<{ state: Publication['state']; registry?: string } | undefined>;
+    // never will be. A continuation that will not count says why (`continuation`).
+    // Nothing when the service cannot say.
+    state(did: string): Promise<{ state: Publication['state']; registry?: string; continuation?: string } | undefined>;
     // What the service holds for the user, and where it can move it; with
     // `did`, of that one object.
     moves(did?: string): Promise<Moves>;
@@ -543,12 +556,8 @@ export function createApi(
             await json(await post('/logout'));
         },
         publish: async object => (await json(await post('/objects', object))).did,
-        async edit(did, object) {
-            await json(await post(`/objects/${encodeURIComponent(did)}`, object, 'PUT'));
-        },
-        async withdraw(did) {
-            await json(await post(`/objects/${encodeURIComponent(did)}`, undefined, 'DELETE'));
-        },
+        edit: async (did, object) => changedIn(await json(await post(`/objects/${encodeURIComponent(did)}`, object, 'PUT'))),
+        withdraw: async did => changedIn(await json(await post(`/objects/${encodeURIComponent(did)}`, undefined, 'DELETE'))),
         moves: async did => json(await call(bases.memepool, did ? `/moves?${new URLSearchParams({ did })}` : '/moves')),
         move: async (to, dids) => (await json(await post('/moves', { to, dids }))).results,
         async upload(image) {
@@ -834,6 +843,13 @@ export function createApi(
         authors: async (q, offset = 0) => json(await call(reader, `/authors?${reading(paging([['q', q]], offset))}`)),
     };
 }
+
+// The object the service changed, as its answer to a change names it.
+const changedIn = (answer: unknown): string | undefined => {
+    const { did } = (answer ?? {}) as { did?: unknown };
+
+    return typeof did === 'string' ? did : undefined;
+};
 
 // A query with these parameters, and the offset where it is past the start.
 const paging = (entries: [string, string][], offset: number) => new URLSearchParams([...entries, ...(offset > 0 ? [['offset', String(offset)]] : [])]);

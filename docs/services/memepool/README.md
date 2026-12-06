@@ -56,10 +56,10 @@ through a published feed.
 | `POST /logout` | Ends the session |
 | `GET /me` | The DID signed in, with `admin: true` for one of the site's admins, with its `grant` and `registry`, any `others` in force, the `actions` those grants allow between them when every one of them is narrowed, and each grant in force as `held` (its `did`, its `registry`, its own `actions` and `expiresAt` where it has them, and as `narrowed` the actions an earlier anchored scope of it allowed and it no longer does, where there are any); or with the grant `link` to show and any grants still `pending`; or, on a node with no registry a grant may be on, with `unavailable` saying so in place of a link. With no grant in force, `ended` names the reader's grant that ended last, as `{ did, registry, how, at }`, where `how` is `expired` (at its expiry) or `ended` (at the block of the anchored version, not a scope update, that ended it); a grant deleted in the wallet is not found, and is not named |
 | `POST /objects` | Publishes an object. Takes its fields, with `kind`, and for an article its `body`; returns its `did` |
-| `PUT /objects/:did` | Replaces one of the user's objects with another version |
-| `DELETE /objects/:did` | Withdraws one of the user's objects |
-| `GET /objects/:did/state` | Where an object of the user's that this service holds stands: `{ state, registry? }`, with `pending` while it waits to be anchored and `none` when it never will be |
-| `GET /moves` | What the service holds for the user and where it can move it: `{ held, destinations, unlisted? }`. `held` counts the objects it holds for the user. Each destination is `{ to, objects, left }` with `to` either `own` (the user's own key) or a grant's DID: another client's (`client`, its DID; `site`, the address its DID document states, which nothing has confirmed; `registry`), or this service's grant in force (`here: true`, `registry`), offered on a registry where the service holds objects under a grant of the user's that is not in force. `objects` are the DIDs that would move there and `left` those that would not, as `{ did, reason }`. `unlisted: true` says the indexer could not list the user's other grants. With `?did=`, of that one object |
+| `PUT /objects/:did` | Replaces one of the user's publications, named by any DID of its chain, with another version. Returns `{ did }`, the object changed, with `continued: true` where it is not the publication's head: a continuation the service made now or before. See [Changing a publication another client holds](#changing-a-publication-another-client-holds) |
+| `DELETE /objects/:did` | Withdraws one of the user's publications, as `PUT` changes it. Returns `{ did }`, as `PUT` does |
+| `GET /objects/:did/state` | Where an object of the user's that this service holds stands, at the head the indexer reports: `{ state, registry?, continuation? }`, with `pending` while it waits to be anchored and `none` when it never will be. `continuation: 'not-successor'` says the object is a continuation that never counts because another continuation of the same version came first |
+| `GET /moves` | What the service holds for the user and where it can move it: `{ held, destinations, unlisted? }`. Each publication is listed once, by its head, and only where the service holds the head. `held` counts those publications. Each destination is `{ to, objects, left }` with `to` either `own` (the user's own key) or a grant's DID: another client's (`client`, its DID; `site`, the address its DID document states, which nothing has confirmed; `registry`), or this service's grant in force (`here: true`, `registry`), offered on a registry where the service holds objects under a grant of the user's that is not in force. `objects` are the DIDs that would move there and `left` those that would not, as `{ did, reason }`. `unlisted: true` says the indexer could not list the user's other grants. With `?did=`, of that one object |
 | `POST /moves` | Moves objects the service holds for the user. The body is `{ to, dids }`: `own` or the DID of a grant of the user's in force, and 1 to 20 object DIDs. Returns `{ results: [{ did, moved, reason? }] }`, one for each DID, in order. `reason` is `registry` (on another chain than the grant), `feed` (a published feed, which moves only to this service's grant), `there` (held under that grant already), `not-held`, `unpublished` (never to be published), `unattributed` (its latest version will never be attributed, so a handover on top of it would not be either), `refused` or `failed`. `GET /moves` lists an object that would be refused for `unpublished` or `unattributed` in `left`, with that reason. `400` for a destination that is not a grant of the user's in force, and nothing is moved |
 | `GET /identities/:did` | What an identity says of itself: `{ did, name?, address? }`, with the address only when its domain confirms it |
 | `GET /addresses/:address` | The DID an address (`name@domain`) belongs to, as its domain says: `{ address, did }`, or 404 when the domain gives none, does not answer, or gives a DID on the site's block lists. Lets a user follow an author by address |
@@ -99,6 +99,44 @@ before any deletion has the service's DID as its controller and names such a gra
 and the object's `author` is the user. That includes an object another client of
 the user's [handed](../../plans/memeplex-1436.md#handing-an-object-over) to the
 service, and leaves out one the service handed to the author or to another client.
+
+### Changing a publication another client holds
+
+A user edits and withdraws their publications here wherever they are held. The
+service finds a publication's head from the indexer's `/publications/:did`, or
+with `MemeplexClient.head` when the indexer does not answer, and refuses one the
+indexer shows withdrawn. A head the service holds for the user under a grant in
+force is changed as it is. Any other head, held by another client, under the
+user's own key, or here under a grant of the user's that has ended, is continued:
+the service creates an object that continues the head at its current version,
+under a grant from the user to this service on the head's registry. A continuation
+is a creation, so the grant's scope must allow the kind, for a withdrawal too.
+
+- **An edit** is the continuation's content, and replaces the object's fields as an
+  edit of an object held here does: a field the request leaves out, such as a
+  cleared subtitle, is left out of the continuation. Before creating it, the
+  service stores each `content`, `pdf` and `source` reference that the edit keeps:
+  it reads it from the node by CID, with the node's download limit, and adds it
+  again. A reference the edit replaces is not read. A reference that cannot be
+  read fails with `502` and nothing is created.
+- **A withdrawal** creates the continuation with the head's content unchanged and
+  then withdraws it. It stores nothing.
+- **A response** (a boost, a like, a thumb, a tag or a reply) is changed the same way,
+  through the head the indexer reports for it.
+
+A continuation the service made that waits to be anchored is found on the node
+(`MemeplexClient.continuationsOf`) and changed in place, so a second edit does not
+make a second continuation. It is changed only when its creation names the head and
+the version the head shows, it has the head's author, kind and target, and the
+verifier does not report it as one that never counts; another object that names
+the head is left as it is. These changes go through the same per-user queue as
+moves. Where another client continues the same version first, the service's
+continuation never counts, and `GET /objects/:did/state` says so with
+`continuation: 'not-successor'`.
+
+The pages ask before every change that continues a publication: the dialog says it
+will be continued here, under the user's grant to this site, and that the other
+site can no longer change it. Only Continue sends the change.
 
 ### Names and addresses
 
