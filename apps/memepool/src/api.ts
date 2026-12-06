@@ -295,7 +295,8 @@ export interface Api {
     // Replaces one of the reader's publications with another version of it,
     // through any DID of it. Where another site, or the reader's own key,
     // holds it, the service continues it under the reader's grant to this
-    // site: the DID of the continuation is given, which is what then waits.
+    // site. The DID of the object changed is given: where it is not the
+    // publication's head, it is a continuation, which is what then waits.
     edit(did: string, object: Record<string, unknown>): Promise<string | void>;
     // Withdraws one of the reader's publications, as `edit` changes it.
     withdraw(did: string): Promise<string | void>;
@@ -555,8 +556,8 @@ export function createApi(
             await json(await post('/logout'));
         },
         publish: async object => (await json(await post('/objects', object))).did,
-        edit: async (did, object) => continuedIn(await json(await post(`/objects/${encodeURIComponent(did)}`, object, 'PUT'))),
-        withdraw: async did => continuedIn(await json(await post(`/objects/${encodeURIComponent(did)}`, undefined, 'DELETE'))),
+        edit: async (did, object) => changedIn(await json(await post(`/objects/${encodeURIComponent(did)}`, object, 'PUT'))),
+        withdraw: async did => changedIn(await json(await post(`/objects/${encodeURIComponent(did)}`, undefined, 'DELETE'))),
         moves: async did => json(await call(bases.memepool, did ? `/moves?${new URLSearchParams({ did })}` : '/moves')),
         move: async (to, dids) => (await json(await post('/moves', { to, dids }))).results,
         async upload(image) {
@@ -843,11 +844,11 @@ export function createApi(
     };
 }
 
-// The continuation the service made, where its answer to a change says it made one.
-const continuedIn = (answer: unknown): string | undefined => {
-    const { did, continued } = (answer ?? {}) as { did?: unknown; continued?: unknown };
+// The object the service changed, as its answer to a change names it.
+const changedIn = (answer: unknown): string | undefined => {
+    const { did } = (answer ?? {}) as { did?: unknown };
 
-    return continued === true && typeof did === 'string' ? did : undefined;
+    return typeof did === 'string' ? did : undefined;
 };
 
 // A query with these parameters, and the offset where it is past the start.

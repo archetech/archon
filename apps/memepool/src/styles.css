@@ -76,6 +76,23 @@ h1 a.home { color: inherit; text-decoration: none; }
     margin-bottom: 0.75rem;
 }
 
+/* A question asked before something is done, over the page, which is inert while it is shown. */
+.asking {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgb(0 0 0 / 0.4);
+}
+
+.asking .ask {
+    max-width: 32rem;
+    margin: 0;
+}
+
 /* The reply a thread was opened at: outlined, and the outline fades after a few seconds. */
 .marked > .post, .marked > .collapsed { outline: 2px solid var(--accent); outline-offset: 2px; animation: marked 2s ease-in 2s forwards; }
 @keyframes marked { to { outline-color: transparent; } }

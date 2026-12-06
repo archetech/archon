@@ -1842,7 +1842,7 @@ describe('responding to a post', () => {
                 { tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', head: 'did:cid:l1head', author: ALICE, grant: 'did:cid:another' }] },
                 { tag: '👍', authors: [ALICE], applied: [{ did: 'did:cid:u1', author: ALICE, grant: 'did:cid:another' }] },
             ];
-            const { api, user } = await responded(elsewhere);
+            const { api, state, user } = await responded(elsewhere);
 
             vi.mocked(api.withdraw).mockResolvedValue('did:cid:continued');
             await user.click(await screen.findByRole('button', { name: named('Unlike') }));
@@ -1864,6 +1864,13 @@ describe('responding to a post', () => {
             // It waits by the tag's first DID, and is asked about at the continuation.
             expect(JSON.parse(localStorage.getItem(`memepool.responding.${ALICE}`)!)).toContainEqual(expect.objectContaining({ did: 'did:cid:l1', withdrawn: true, via: 'did:cid:continued' }));
 
+            // Another site continued the like first, so the continuation withdraws nothing, and the user is told.
+            state.states['did:cid:continued'] = { state: 'none', registry: 'BTC:mainnet' };
+            await user.click(screen.getByRole('button', { name: 'Refresh counts' }));
+            expect(await screen.findByText('Your like was not taken back: another site continued it first.')).toBeTruthy();
+            expect(api.state).toHaveBeenCalledWith('did:cid:continued');
+            await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.responding.${ALICE}`)!)).toStrictEqual([]));
+
             await user.click(screen.getByRole('button', { name: 'Undo boost' }));
             expect((await screen.findByRole('alertdialog', { name: 'Take this back' })).textContent).toContain('Your boost is held by another site.');
             expect(api.withdraw).toHaveBeenCalledTimes(1);
@@ -1879,26 +1886,21 @@ describe('responding to a post', () => {
             expect(screen.queryByRole('alertdialog')).toBeNull();
         });
 
-        it('tells the reader where a response taken back by continuing it was not taken back, because another site continued it first', async () => {
+        // Away from the post, the withdrawal is asked about where it waits, at the continuation too.
+        it('tells the reader away from the post where a response taken back by continuing it was not taken back', async () => {
             localStorage.setItem(`memepool.responding.${ALICE}`, JSON.stringify([
                 { target: root.did, did: 'did:cid:l1', withdrawn: true, what: 'Your like', tag: '❤️', via: 'did:cid:continued' },
             ]));
-            const elsewhere = made();
-
-            elsewhere.tags = [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:l1', author: ALICE, grant: 'did:cid:another' }] }];
             localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
             const { api, state } = services({ me: granted, timeline: [root] });
 
-            state.responses = elsewhere;
             state.known['did:cid:l1'] = under(post('did:cid:l1', ALICE, ''), 'did:cid:another');
             state.states['did:cid:continued'] = { state: 'none', registry: 'BTC:mainnet' };
             render(<App api={api} />);
-            await userEvent.setup().click(await toOpen());
 
             expect(await screen.findByText('Your like was not taken back: another site continued it first.')).toBeTruthy();
             expect(api.state).toHaveBeenCalledWith('did:cid:continued');
             await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.responding.${ALICE}`)!)).toStrictEqual([]));
-            expect(screen.getByText(/❤️ 1/)).toBeTruthy();
         });
 
         it('says why a response could not be taken back, and offers it once more', async () => {
@@ -5519,6 +5521,113 @@ describe('a publication another site holds', () => {
         expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({ 'did:cid:1': CONTINUED });
         expect(window.location.pathname).toBe('/p/did:cid:1');
         expect(api.unanchored).toHaveBeenCalledWith(CONTINUED);
+    });
+
+    it('keeps the focus in the question, with the page behind it inert, and gives it back to what opened it', async () => {
+        const { api, user } = await opened();
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await user.type(screen.getByLabelText('Edit'), ' More.');
+        const save = screen.getByRole('button', { name: 'Save' });
+
+        await user.click(save);
+        const asking = await screen.findByRole('alertdialog', { name: 'Continue this publication here' });
+        const [go, cancel] = within(asking).getAllByRole('button');
+
+        expect(document.activeElement).toBe(go);
+        // The page behind it cannot be reached.
+        expect(save.closest('[inert]')).not.toBeNull();
+        expect(asking.closest('[inert]')).toBeNull();
+        // Tab and Shift+Tab go round its buttons.
+        await user.tab();
+        expect(document.activeElement).toBe(cancel);
+        await user.tab();
+        expect(document.activeElement).toBe(go);
+        await user.tab({ shift: true });
+        expect(document.activeElement).toBe(cancel);
+        // Escape, after Tab, cancels, and the focus is back on Save.
+        await user.keyboard('{Escape}');
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+        expect(api.edit).not.toHaveBeenCalled();
+        expect(save.closest('[inert]')).toBeNull();
+        expect(document.activeElement).toBe(save);
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('Held elsewhere. More.');
+    });
+
+    it('gives the focus back to the menu that asked to withdraw', async () => {
+        const { api, user } = await opened();
+
+        await choose(user, 'Withdraw');
+        await screen.findByRole('alertdialog', { name: 'Withdraw this publication' });
+        await user.tab();
+        await user.keyboard('{Escape}');
+
+        expect(screen.queryByRole('alertdialog')).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More' }));
+        expect(api.withdraw).not.toHaveBeenCalled();
+    });
+
+    it('reads a pending edit at the head the indexer gives when the post is read, not at the post as it was opened', async () => {
+        const publication = theirs();
+        const made = services({ me: granted, timeline: [publication] });
+
+        // The indexer has since read the publication continued, at a head another tab of the user's made.
+        made.state.known[publication.did!] = { ...under(publication, 'did:cid:grant'), chain: [publication.did!, CONTINUED], head: CONTINUED };
+        made.state.unanchored[CONTINUED] = {
+            versionId: 'op-continued-edit',
+            memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', text: 'Edited at the head.' } as NonNullable<Publication['memeplex']>,
+        };
+        render(<App api={made.api} />);
+        await userEvent.setup().click(await toOpen());
+
+        expect(await screen.findByText('Edited at the head.')).toBeTruthy();
+        expect(made.api.unanchored).toHaveBeenCalledWith(CONTINUED);
+    });
+
+    it('lets the continuation go once the indexer shows it in the publication, though the service no longer answers for it', async () => {
+        localStorage.setItem(`memepool.continued.${ALICE}`, JSON.stringify({ 'did:cid:1': CONTINUED }));
+        // Another site has since continued the continuation: the service asks at the head, which is not its own.
+        const publication = { ...theirs(), chain: ['did:cid:1', CONTINUED, 'did:cid:later'], head: 'did:cid:later' };
+        const made = services({ me: granted, timeline: [publication] });
+
+        made.state.known[publication.did!] = publication;
+        render(<App api={made.api} />);
+
+        await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({}));
+        expect(made.api.state).toHaveBeenCalledWith(CONTINUED);
+    });
+
+    it('waits on the object the service changed wherever it is not the head, and on nothing where it is', async () => {
+        // The service changed its own continuation, made before, which it does not call new.
+        const elsewhere = await opened();
+
+        vi.mocked(elsewhere.api.edit).mockResolvedValue(CONTINUED);
+        await elsewhere.user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await elsewhere.user.type(screen.getByLabelText('Edit'), ' More.');
+        await elsewhere.user.click(screen.getByRole('button', { name: 'Save' }));
+        await elsewhere.user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({ 'did:cid:1': CONTINUED }));
+        cleanup();
+        localStorage.clear();
+        window.history.replaceState(null, '', '/');
+
+        const here = await opened(under(post('did:cid:1', ALICE, 'Held here.'), 'did:cid:grant'));
+
+        vi.mocked(here.api.edit).mockResolvedValue('did:cid:1');
+        await here.user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await here.user.type(screen.getByLabelText('Edit'), ' More.');
+        await here.user.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(here.api.edit).toHaveBeenCalledTimes(1));
+        expect(localStorage.getItem(`memepool.continued.${ALICE}`)).toBeNull();
+    });
+
+    it('reads the object a change names from the service, whether or not it calls it new', async () => {
+        const answers = [{ did: CONTINUED }, { did: CONTINUED, continued: true }, true];
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, (async () => new Response(JSON.stringify(answers.shift()), { status: 200 })) as unknown as typeof fetch);
+
+        expect(await api.edit('did:cid:1', { kind: 'post', text: 'A.' })).toBe(CONTINUED);
+        expect(await api.withdraw('did:cid:1')).toBe(CONTINUED);
+        expect(await api.withdraw('did:cid:1')).toBeUndefined();
     });
 
     it('saves an edit of a post held here with no question', async () => {

@@ -225,6 +225,9 @@ const UNSTORED = 'bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 // content by its CID.
 const BODY_KINDS = ['post', 'paper'];
 const REFERENCES = ['content', 'pdf', 'source'];
+// The fields of an object that a continuation takes from the version it
+// continues whatever an edit says: who and what it is, and what it continues.
+const CARRIED = ['v', 'author', 'grant', 'kind', 'target', 'continues', 'continuesVersion'];
 // How many answers sent to the callback are verified at once.
 const MAX_VERIFYING = 8;
 // How many objects one request moves. Each is an update the node signs and
@@ -1032,7 +1035,9 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     //
     // `kept` is the object whose references may be kept, and `check` refuses
     // what would be refused, before a body is stored. `before` runs once the
-    // request is checked and before a body is stored.
+    // request is checked and before a body is stored. Both are given the
+    // object with a stand-in for the reference to a body that is still to be
+    // stored, so that neither takes it for a reference kept from before.
     const stating = async (
         req: Request,
         held: Record<string, any> | undefined,
@@ -1073,8 +1078,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             throw new MemeplexClientError('invalid', `a body may be ${BODY_LIMIT} bytes, and this is ${bytes}`);
         }
 
-        await check({ ...stated, content: { cid: UNSTORED, type: 'text/markdown', bytes } });
-        await before(stated);
+        const unstored = { ...stated, content: { cid: UNSTORED, type: 'text/markdown', bytes } };
+
+        await check(unstored);
+        await before(unstored);
 
         return { ...stated, content: { cid: await content.add(body), type: 'text/markdown', bytes } };
     };
@@ -1134,7 +1141,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // made and that waits is not known to be the successor until it is
     // anchored; if it is, the one the service makes does not count, and
     // `/objects/:did/state` says so.
-    const targetOf = async (user: string, did: string): Promise<{ did: string; here: boolean; version?: string }> => {
+    //
+    // `head` is the head the indexer or the node knows, where the publication
+    // has one; a change to any other object is reported to the user as a
+    // continuation to wait on.
+    const targetOf = async (user: string, did: string): Promise<{ did: string; here: boolean; version?: string; head?: string }> => {
         const head = await headOf(did);
         const live = new Set(liveGrants(await client.grantsFrom(user), new Date(now())).map(each => each.did));
 
@@ -1150,12 +1161,35 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             throw new FeedRefusal(400, 'this publication is withdrawn');
         }
         for (const each of await client.continuationsOf(head.did)) {
-            if (await holdsFor(user, each, live)) {
-                return { did: each, here: true };
+            if (await holdsFor(user, each, live) && await waitingOn(each, head)) {
+                return { did: each, here: true, head: head.did };
             }
         }
 
-        return await holdsFor(user, head.did, live) ? { did: head.did, here: true } : { did: head.did, here: false, version: head.version };
+        return await holdsFor(user, head.did, live)
+            ? { did: head.did, here: true, head: head.did }
+            : { did: head.did, here: false, version: head.version, head: head.did };
+    };
+
+    // Whether the object `did`, which says it continues the head, is a
+    // continuation of it that can still count: its creation names the head
+    // and the version the head shows, keeps the head's author, kind and
+    // target, and the verifier does not report it as one that never will.
+    // Any other is a different object, and a change to it would change
+    // nothing of the publication.
+    const waitingOn = async (did: string, head: { did: string; version?: string }): Promise<boolean> => {
+        const created = memeplexOf((await client.versions(did).catch(() => []))[0] as never);
+        const shown = (await continuedOf(head.did, head.version).catch(() => undefined))?.memeplex;
+
+        if (!created || !shown || created.continues !== head.did
+            || (head.version !== undefined && created.continuesVersion !== head.version)
+            || ['author', 'kind', 'target'].some(field => created[field] !== shown[field])) {
+            return false;
+        }
+
+        const { state, continuation } = await client.publication(did).catch(() => ({ state: 'none', continuation: undefined }));
+
+        return continuation === undefined && (state === 'pending' || state === 'published');
     };
 
     // The fields of the version of `did` a continuation continues: `version`,
@@ -1222,6 +1256,12 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         return { continued: continued.memeplex, options };
     };
 
+    // What a change answers with: the object changed, and `continued` where it
+    // is not the head the indexer or the node knows of the publication, which
+    // is a continuation of it, made now or before, that the user waits on.
+    const changed = (target: { did: string; head?: string }) =>
+        ({ did: target.did, ...(target.head !== undefined && target.did !== target.head ? { continued: true } : {}) });
+
     // The answer to a request that changes an object, and its refusals.
     const changeRoute = (act: (user: string, req: Request) => Promise<unknown>) =>
         async (req: Request, res: Response) => {
@@ -1260,15 +1300,22 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
             await client.edit(target.did, grant, await stating(req, kept, stated => client.check(grant, stated, target.did)));
 
-            return { did: target.did };
+            return changed(target);
         }
 
         const { continued, options: at } = await continuing(user, target.did, target.version);
+        // An edit replaces the fields of the object, as `client.edit` does,
+        // and a continuation starts from the fields of the version it
+        // continues: each field the edit leaves out is removed.
+        const replacing = (stated: ObjectFields) => ({
+            ...Object.fromEntries(Object.keys(continued).filter(field => !CARRIED.includes(field)).map(field => [field, undefined])),
+            ...stated,
+        }) as ObjectFields;
         const stated = await stating(req, continued, async () => undefined, async checked => {
-            await keep(continued, (await client.checkContinuation(target.did, at, checked)).memeplex);
+            await keep(continued, (await client.checkContinuation(target.did, at, replacing(checked))).memeplex);
         });
 
-        return { did: await client.continueAt(target.did, at, stated), continued: true };
+        return { did: await client.continueAt(target.did, at, replacing(stated)), continued: true };
     }));
 
     // The body of an article the service published, which is content it
@@ -1392,6 +1439,30 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         return held;
     };
 
+    // The heads of the publications that objects held for a user are part of,
+    // each once, as `heldFor` reads them: an object a continuation has
+    // superseded is replaced by its head, and left out where the service does
+    // not hold the head for the user, since a move is made at the head.
+    const headsOf = async (user: string, held: HeldObject[]): Promise<HeldObject[]> => {
+        const found = new Map<string, HeldObject>();
+
+        for (const object of held) {
+            const head = (await headOf(object.did))?.did ?? object.did;
+
+            if (found.has(head)) {
+                continue;
+            }
+
+            const [atHead] = head === object.did ? [object] : await heldFor(user, head).catch(() => []);
+
+            if (atHead) {
+                found.set(head, atHead);
+            }
+        }
+
+        return [...found.values()];
+    };
+
     // Why an object cannot move to a destination, or nothing when it can. A
     // published feed is named by a private feed in a vault this service owns,
     // which is the only way it is edited or withdrawn, so it moves only to
@@ -1475,8 +1546,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
 
         try {
-            // An object of a chain is moved at the chain's head.
-            const held = await heldFor(user, only === undefined ? undefined : (await headOf(only))?.did ?? only);
+            // An object of a chain is moved at the chain's head, so each
+            // publication is listed once, by its head, and only where the
+            // service holds the head for the user.
+            const held = only === undefined ? await headsOf(user, await heldFor(user)) : await heldFor(user, (await headOf(only))?.did ?? only);
             const { destinations, unlisted, live } = await destinationsFor(user, held);
             const inForce = new Set(live.map(grant => grant.did));
 
@@ -1983,7 +2056,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             }
             await client.withdraw(target.did, grant);
 
-            return { did: target.did };
+            return changed(target);
         }
 
         const { options: at } = await continuing(user, target.did, target.version);

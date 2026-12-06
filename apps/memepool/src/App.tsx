@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { linkTo, pathOf, routeOf, TABS } from './route';
 import type { Listing, Tab } from './route';
 import type { MouseEvent, ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { FeedChanged, FeedConflict, MOVE_LIMIT, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Reply, Responses, Seen, SeenState } from './api';
@@ -708,29 +709,64 @@ function Menu({ items }: { items: { label: string; act: () => Promise<string | v
 // Asks before something is done that changes more than the user may expect:
 // says what will happen, and does it only on Continue. Cancel, or Escape,
 // leaves everything as it was.
+//
+// It is a modal dialog: it is shown over the page, which is inert while it is
+// open, Tab and Shift+Tab move between its buttons and not out of it, and
+// when it closes the focus goes back to what had it when it opened, which is
+// what opened it.
 function Ask({ label, children, busy = false, onContinue, onCancel }: {
     label: string; children: ReactNode; busy?: boolean; onContinue: () => void; onCancel: () => void;
 }) {
-    const first = useRef<HTMLButtonElement>(null);
+    const box = useRef<HTMLDivElement>(null);
+    const [host] = useState(() => document.createElement('div'));
+    const [opener] = useState(() => document.activeElement);
 
-    useEffect(() => { first.current?.focus(); }, []);
+    useLayoutEffect(() => {
+        document.body.appendChild(host);
 
-    return (
-        <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-label={label}
-            className="card ask"
-            onKeyDown={event => {
-                if (event.key === 'Escape' && !busy) {
-                    onCancel();
-                }
-            }}
-        >
-            <p>{children}</p>
-            <button ref={first} disabled={busy} onClick={onContinue}>Continue</button>{' '}
-            <button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button>
-        </div>
+        const quieted = [...document.body.children].filter(each => each !== host && !each.hasAttribute('inert'));
+
+        quieted.forEach(each => each.setAttribute('inert', ''));
+        box.current?.querySelector('button')?.focus();
+
+        return () => {
+            quieted.forEach(each => each.removeAttribute('inert'));
+            host.remove();
+
+            if (opener instanceof HTMLElement && opener.isConnected) {
+                opener.focus();
+            }
+        };
+    }, [host, opener]);
+
+    return createPortal(
+        <div className="asking">
+            <div
+                ref={box}
+                role="alertdialog"
+                aria-modal="true"
+                aria-label={label}
+                className="card ask"
+                onKeyDown={event => {
+                    if (event.key === 'Escape' && !busy) {
+                        event.preventDefault();
+                        onCancel();
+                    }
+                    if (event.key === 'Tab') {
+                        const buttons = [...box.current!.querySelectorAll('button')].filter(each => !each.disabled);
+                        const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+
+                        event.preventDefault();
+                        buttons[(at + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+                    }
+                }}
+            >
+                <p>{children}</p>
+                <button disabled={busy} onClick={onContinue}>Continue</button>{' '}
+                <button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button>
+            </div>
+        </div>,
+        host,
     );
 }
 
@@ -2942,7 +2978,10 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
 
         return send(dids.map(taken), async () => {
             for (const did of dids) {
-                const via = await api.withdraw(heads.get(did)?.head ?? did);
+                const at = heads.get(did)?.head ?? did;
+                const changed = await api.withdraw(at);
+                // Another object than the head is a continuation, which is what the withdrawal waits on.
+                const via = changed && changed !== at ? changed : undefined;
 
                 change(now => [...now.filter(each => each.did !== did), { ...taken(did), ...(via ? { via } : {}) }]);
             }
@@ -3247,8 +3286,8 @@ function Edit({ api, publication, continuing, onDone }: {
                 <FirstFields date={first} original={original} disabled={busy} onDate={setFirst} onOriginal={setOriginal} />
                 {error && <p role="alert" className="error">{error}</p>}
                 {ask}
-                <button disabled={busy || asking || storing || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
-                <button className="quiet" disabled={busy || asking} onClick={() => onDone()}>Cancel</button>
+                <button disabled={busy || storing || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
+                <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
             </div>
         );
     }
@@ -3258,8 +3297,8 @@ function Edit({ api, publication, continuing, onDone }: {
             <Draft label="Edit" value={text} onChange={setText} disabled={busy} rows={3} published={text.trim()} onStoring={setStoring} />
             {error && <p role="alert" className="error">{error}</p>}
             {ask}
-            <button disabled={busy || asking || storing || !text.trim() || text.trim() === object.text} onClick={saving}>Save</button>{' '}
-            <button className="quiet" disabled={busy || asking} onClick={() => onDone()}>Cancel</button>
+            <button disabled={busy || storing || !text.trim() || text.trim() === object.text} onClick={saving}>Save</button>{' '}
+            <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
         </div>
     );
 }
@@ -3354,10 +3393,11 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             // since the edit was made, and only the node still knows of it.
             const own = (each: Publication) => each.did !== undefined && each.memeplex?.author === me.did && each.state === 'published';
             const last = (each: Publication) => lastOf(api, me.did, each);
-            const [thread, latest, mineLast] = await Promise.all([
+            // The last version is read at the head the indexer gives now: the
+            // publication may have been continued since it was opened.
+            const [thread, [latest, mineLast]] = await Promise.all([
                 api.thread(opened.did!),
-                api.publication(opened.did!),
-                own(opened) ? last(opened) : undefined,
+                api.publication(opened.did!).then(async found => [found, own(found ?? opened) ? await last(found ?? opened) : undefined] as const),
             ]);
 
             // The reader's own replies are read apart, each for itself, so
@@ -3500,10 +3540,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
     const withdrawNow = async () => {
         try {
-            const continuation = await api.withdraw(root.did!);
+            const changed = await api.withdraw(root.did!);
 
-            if (continuation) {
-                keepContinued(me.did, root.did!, continuation);
+            if (changed && changed !== (root.head ?? root.did)) {
+                keepContinued(me.did, root.did!, changed);
             }
             onWithdrawn();
 
@@ -3603,10 +3643,11 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         api={api}
                         publication={current}
                         continuing={elsewhere ? continuingEdit(kindIn(root.memeplex), root.memeplex?.grant) : undefined}
-                        onDone={(saved, continuation) => {
+                        onDone={(saved, changed) => {
                             setEditing(false);
-                            if (continuation) {
-                                keepContinued(me.did, root.did!, continuation);
+                            // Another object than the head is a continuation, made now or before, which is what the edit waits on.
+                            if (changed && changed !== (root.head ?? root.did)) {
+                                keepContinued(me.did, root.did!, changed);
                             }
                             if (saved) {
                                 setEdited(versionKey(root));
@@ -8282,11 +8323,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // One that was anchored and not attributed is put away as well, and what
     // it would have withdrawn is shown again: the reader is told.
     const withdrawnHeld = open ? '' : [...taken].join(' ');
-    const tookBackHeld = open ? '[]' : JSON.stringify(pendings.filter(each => each.withdrawn).map(each => [each.did, each.what ?? '']));
+    const tookBackHeld = open ? '[]' : JSON.stringify(pendings.filter(each => each.withdrawn).map(each => [each.did, each.what ?? '', each.via ?? '']));
 
     useEffect(() => {
         const posts = withdrawnHeld ? withdrawnHeld.split(' ') : [];
-        const responses = JSON.parse(tookBackHeld) as [string, string][];
+        const responses = JSON.parse(tookBackHeld) as [string, string, string][];
 
         if (posts.length === 0 && responses.length === 0) {
             return undefined;
@@ -8299,9 +8340,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         //
         // A withdrawal made by continuing a publication held elsewhere is asked
         // about at the continuation, which withdraws nothing when it never
-        // counts: another site continued the publication first.
-        const stands = async (did: string): Promise<{ ended?: 'refused' | 'lost' | 'done'; read?: Publication }> => {
-            const via = readContinued(me.did)[did];
+        // counts: another site continued the publication first. A post's
+        // continuation is kept by its first DID, and a response's with it (`via`).
+        const stands = async (did: string, kept?: string): Promise<{ ended?: 'refused' | 'lost' | 'done'; read?: Publication }> => {
+            const via = kept || readContinued(me.did)[did];
             const said = await api.state(via ?? did).catch(() => undefined);
             const read = await api.publication(did).catch(() => undefined);
             const last = read?.versions[read.versions.length - 1];
@@ -8320,7 +8362,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             ? 'Your reply'
             : read?.memeplex?.kind === 'paper' ? 'Your paper' : typeof read?.memeplex?.title === 'string' ? 'Your article' : 'Your post');
 
-        Promise.all([Promise.all(posts.map(stands)), Promise.all(responses.map(([did]) => stands(did)))]).then(([postsStand, responsesStand]) => {
+        Promise.all([Promise.all(posts.map(did => stands(did))), Promise.all(responses.map(([did, , via]) => stands(did, via)))]).then(([postsStand, responsesStand]) => {
             const endedPosts = posts.filter((_, at) => postsStand[at].ended);
             const endedResponses = responses.filter((_, at) => responsesStand[at].ended).map(([did]) => did);
 
@@ -8334,7 +8376,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             ]);
             const refused = [
                 ...posts.filter((_, at) => postsStand[at].ended === 'refused' || postsStand[at].ended === 'lost'),
-                ...responses.filter((_, at) => responsesStand[at].ended === 'refused').map(([did]) => did),
+                ...responses.filter((_, at) => responsesStand[at].ended === 'refused' || responsesStand[at].ended === 'lost').map(([did]) => did),
             ];
 
             endedPosts.forEach(did => keepContinued(me.did, did));
@@ -8353,7 +8395,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                     : postsStand[at].ended === 'lost' ? [`${what(postsStand[at].read)} was not withdrawn: another site continued it first.`] : [])),
                 ...responses.flatMap(([, made], at) => (responsesStand[at].ended === 'refused'
                     ? [`${made || 'What you took back'} was not taken back: its withdrawal was not anchored under a grant in force.`]
-                    : [])),
+                    : responsesStand[at].ended === 'lost' ? [`${made || 'What you took back'} was not taken back: another site continued it first.`] : [])),
             ]);
         });
 
@@ -8381,7 +8423,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 return 'lost' as const;
             }
 
-            const read = said?.state === 'published' || said?.state === 'withdrawn' ? await api.publication(did).catch(() => undefined) : undefined;
+            // The state is asked at the head, which may have moved on past the
+            // continuation, so whether it is part of the publication is read
+            // whatever the state says.
+            const read = await api.publication(did).catch(() => undefined);
 
             return read && (read.head === continuation || read.chain?.includes(continuation)) ? 'done' as const : undefined;
         })).then(answers => {
