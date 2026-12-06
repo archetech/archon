@@ -2536,7 +2536,9 @@ pub(crate) async fn ipfs_get_stream(
     // the node cannot read is answered alike with or without `Range`. A CID's
     // bytes never change, so `If-Range` is ignored and the range is served.
     let size = ipfs_file_size(&state, &cid).await;
-    let range = size.and_then(|size| {
+    // RFC 9110 (section 14.2) applies `Range` to GET alone, so a HEAD request
+    // is answered with the headers of the whole file.
+    let range = size.filter(|_| method == Method::GET).and_then(|size| {
         let mut values = headers.get_all(header::RANGE).iter();
         let value = match (values.next(), values.next()) {
             (Some(value), None) => value.to_str().ok(),

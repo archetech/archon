@@ -465,8 +465,9 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      *           A single range of bytes (RFC 9110): `bytes=first-last`, `bytes=first-`
      *           or `bytes=-suffix`. A malformed header, another unit or several ranges
      *           are ignored, and the whole file is sent. `If-Range` is ignored, since a
-     *           CID's bytes never change. Every answer has `Accept-Ranges: bytes`, and
-     *           a HEAD request is answered with the headers of the GET.
+     *           CID's bytes never change. Every answer has `Accept-Ranges: bytes`. A
+     *           HEAD request ignores `Range`, as RFC 9110 requires, and is answered
+     *           with the headers of a GET of the whole file.
      *     responses:
      *       200:
      *         description: >
@@ -516,7 +517,9 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
             size = undefined;
         }
 
-        const range = size === undefined ? undefined : byteRange(req.get('range'), size);
+        // RFC 9110 (section 14.2) applies `Range` to GET alone, so a HEAD
+        // request is answered with the headers of the whole file.
+        const range = size === undefined || req.method !== 'GET' ? undefined : byteRange(req.get('range'), size);
 
         if (range === 'unsatisfiable') {
             res.status(416);

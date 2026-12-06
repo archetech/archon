@@ -217,7 +217,7 @@ async fn ignores_a_range_it_does_not_serve() -> Result<()> {
 }
 
 #[tokio::test]
-async fn answers_head_with_the_headers_alone() -> Result<()> {
+async fn answers_head_with_the_whole_files_headers_whatever_range_says() -> Result<()> {
     let setup = setup().await?;
 
     let whole = ask(&setup, Method::HEAD, &setup.cid, "", None).await?;
@@ -226,11 +226,23 @@ async fn answers_head_with_the_headers_alone() -> Result<()> {
     assert_eq!(whole.header(header::ACCEPT_RANGES), Some("bytes"));
     assert!(whole.body.is_empty());
 
-    let part = ask(&setup, Method::HEAD, &setup.cid, "", Some("bytes=10-19")).await?;
-    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
-    assert_eq!(part.header(header::CONTENT_LENGTH), Some("10"));
-    assert_eq!(part.header(header::CONTENT_RANGE), Some("bytes 10-19/100"));
-    assert!(part.body.is_empty());
+    // RFC 9110 applies `Range` to GET alone.
+    for range in ["bytes=10-19", "bytes=100-"] {
+        let ranged = ask(&setup, Method::HEAD, &setup.cid, "", Some(range)).await?;
+        assert_eq!(ranged.status, StatusCode::OK, "{range}");
+        assert_eq!(
+            ranged.header(header::CONTENT_LENGTH),
+            Some("100"),
+            "{range}"
+        );
+        assert_eq!(
+            ranged.header(header::ACCEPT_RANGES),
+            Some("bytes"),
+            "{range}"
+        );
+        assert_eq!(ranged.header(header::CONTENT_RANGE), None, "{range}");
+        assert!(ranged.body.is_empty(), "{range}");
+    }
 
     assert!(cats(&setup).is_empty());
     Ok(())

@@ -2411,7 +2411,7 @@
               "type": "string",
               "example": "bytes=0-1023"
             },
-            "description": "A single range of bytes (RFC 9110): `bytes=first-last`, `bytes=first-` or `bytes=-suffix`. A malformed header, another unit or several ranges are ignored, and the whole file is sent. `If-Range` is ignored, since a CID's bytes never change. Every answer has `Accept-Ranges: bytes`, and a HEAD request is answered with the headers of the GET.\n"
+            "description": "A single range of bytes (RFC 9110): `bytes=first-last`, `bytes=first-` or `bytes=-suffix`. A malformed header, another unit or several ranges are ignored, and the whole file is sent. `If-Range` is ignored, since a CID's bytes never change. Every answer has `Accept-Ranges: bytes`. A HEAD request ignores `Range`, as RFC 9110 requires, and is answered with the headers of a GET of the whole file.\n"
           }
         ],
         "responses": {

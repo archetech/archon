@@ -145,17 +145,18 @@ describe('GET /api/v1/ipfs/stream/:cid through Drawbridge', () => {
 
     it('passes HEAD on as HEAD', async () => {
         answer = {
-            status: 206,
-            headers: { 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes 0-3/100', 'Content-Length': '4' },
+            status: 200,
+            headers: { 'Accept-Ranges': 'bytes', 'Content-Length': '100' },
             body: '',
         };
 
         const response = await request(app).head(`/api/v1/ipfs/stream/${CID}`).set('Range', 'bytes=0-3');
 
         expect(asked[0].method).toBe('HEAD');
-        expect(response.status).toBe(206);
-        expect(response.headers['content-length']).toBe('4');
-        expect(response.headers['content-range']).toBe('bytes 0-3/100');
+        expect(response.status).toBe(200);
+        expect(response.headers['content-length']).toBe('100');
+        expect(response.headers['accept-ranges']).toBe('bytes');
+        expect(response.headers['content-range']).toBeUndefined();
     });
 
     it('answers 502 when the Gatekeeper fails', async () => {

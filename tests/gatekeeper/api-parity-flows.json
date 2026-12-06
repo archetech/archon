@@ -602,12 +602,12 @@
     "headers": {
       "range": "bytes=0-4"
     },
-    "expectedStatus": 206,
+    "expectedStatus": 200,
     "compareMode": "text",
     "expectedHeaders": {
       "accept-ranges": "bytes",
-      "content-length": "5",
-      "content-range": "bytes 0-4/27",
+      "content-length": "27",
+      "content-range": null,
       "content-type": "application/octet-stream"
     }
   },

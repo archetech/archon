@@ -150,16 +150,20 @@ describe('GET /api/v1/ipfs/stream/:cid', () => {
         expect(response.body).toStrictEqual(content.subarray(0, 4));
     });
 
-    it('answers HEAD with the headers alone', async () => {
+    it('answers HEAD with the whole file\'s headers alone, whatever Range says', async () => {
         const whole = await get(`/api/v1/ipfs/stream/${cid}`, undefined, 'head');
         expect(whole.status).toBe(200);
         expect(whole.headers['content-length']).toBe('100');
         expect(whole.headers['accept-ranges']).toBe('bytes');
 
-        const part = await get(`/api/v1/ipfs/stream/${cid}`, 'bytes=10-19', 'head');
-        expect(part.status).toBe(206);
-        expect(part.headers['content-length']).toBe('10');
-        expect(part.headers['content-range']).toBe('bytes 10-19/100');
+        // RFC 9110 applies Range to GET alone.
+        for (const range of ['bytes=10-19', 'bytes=100-']) {
+            const ranged = await get(`/api/v1/ipfs/stream/${cid}`, range, 'head');
+            expect(ranged.status).toBe(200);
+            expect(ranged.headers['content-length']).toBe('100');
+            expect(ranged.headers['accept-ranges']).toBe('bytes');
+            expect(ranged.headers['content-range']).toBeUndefined();
+        }
 
         expect(ipfs.reads).toStrictEqual([]);
     });

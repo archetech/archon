@@ -213,7 +213,7 @@ each route's contract.
 | `POST/GET` | `/api/v1/ipfs/json[/:cid]` |
 | `POST/GET` | `/api/v1/ipfs/text[/:cid]` |
 | `POST/GET` | `/api/v1/ipfs/data[/:cid]` |
-| `POST/GET` | `/api/v1/ipfs/stream[/:cid]` (true streaming both directions; no body buffering). The GET passes `Range`, `If-Range`, `type` and `filename` to the Gatekeeper and passes back its status (`200`, `206` or `416`) and its `Accept-Ranges`, `Content-Range`, `Content-Length`, `Content-Type` and `Content-Disposition` unchanged; `HEAD` is passed on as `HEAD`. |
+| `POST/GET` | `/api/v1/ipfs/stream[/:cid]` (true streaming both directions; no body buffering). The GET passes `Range`, `If-Range`, `type` and `filename` to the Gatekeeper and passes back its status (`200`, `206` or `416`) and its `Accept-Ranges`, `Content-Range`, `Content-Length`, `Content-Type` and `Content-Disposition` unchanged; `HEAD` is passed on as `HEAD`, and the Gatekeeper answers it with the whole file's headers. |
 | `GET` | `/api/v1/block/:registry/latest` |
 | `GET` | `/api/v1/block/:registry/:blockId` |
 | `GET` | `/api/v1/search?q=` |
