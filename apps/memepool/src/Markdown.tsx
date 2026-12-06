@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { recordingType } from './api';
 import type { EmbeddedFile } from './api';
 
 // Text as Memeplex says a client shows it: docs/plans/memeplex-reference-1436.md,
@@ -27,8 +28,10 @@ import type { EmbeddedFile } from './api';
 // An object is shown as a card, with what that version said. An image asset is
 // shown as the image, which the pages' own service serves. A file asset is
 // shown as a card with its name, type and size, and a link that downloads it;
-// nothing in the file is read or shown. Anything else, and a DID with no
-// version, is shown by its words.
+// nothing in the file is read or shown. A file asset of a type of audio or
+// video in `RECORDING_TYPES` is a recording, whose card also has a Play button:
+// nothing of it is read until the reader presses Play. Anything else, and a
+// DID with no version, is shown by its words.
 //
 // Math is written as it is in Pandoc, Jupyter and GitHub: between single
 // dollars in a line, between double dollars set apart, and in a fenced block
@@ -83,6 +86,10 @@ export interface Embedding {
     file?: (did: string, version: string) => Promise<EmbeddedFile | undefined>;
     // Where a file asset is downloaded from, under its name.
     download?: (file: EmbeddedFile) => string;
+    // Where a file asset that is a recording is played from, and nothing for
+    // one whose type the pages do not play. Without it, every file is a
+    // download.
+    play?: (file: EmbeddedFile) => string | undefined;
     // The card for an object that `object` gave.
     card: (object: unknown) => ReactNode;
     // Counts the reads of what the text is shown in. An embed is read anew at
@@ -698,17 +705,94 @@ function PassageMark(props: Record<string, unknown> & { children?: ReactNode }) 
 // A size in bytes, as a reader reads one.
 export const sized = (bytes: number) => (bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`);
 
+// The recording that plays on the page, so that pressing Play on another
+// pauses it: two recordings do not play over each other.
+let playing: HTMLMediaElement | undefined;
+
+const playOnly = (element: HTMLMediaElement) => {
+    if (playing && playing !== element) {
+        playing.pause();
+    }
+    playing = element;
+};
+
+// Pauses the recording that plays, if any. A view that hides what it was
+// shown in, without unmounting it, calls this, since the reader can no longer
+// reach its controls.
+export function pausePlaying() {
+    playing?.pause();
+    playing = undefined;
+}
+
 // A file asset, as a card: its name, its type and its size, which are what its
 // owner says of it and are shown as text, and a link that downloads it under
 // its name. Nothing is read from the file until the reader follows the link,
 // and then the browser saves it and shows none of it.
-export function FileCard({ file, href }: { file: EmbeddedFile; href: string }) {
+//
+// A recording, a file whose type `play` gives an address for, also has a Play
+// button. The audio or video element is made only when it is pressed, with its
+// source then, so nothing of the file is read before.
+export function FileCard({ file, href, play }: { file: EmbeddedFile; href: string; play?: (file: EmbeddedFile) => string | undefined }) {
+    const type = recordingType(file.type);
+    const playable = type !== undefined && play !== undefined;
+    const [source, setSource] = useState<string | undefined>(undefined);
+    const [failed, setFailed] = useState(false);
+    const media = useRef<HTMLMediaElement | null>(null);
+
+    useEffect(() => {
+        const element = media.current;
+
+        if (!source || !element) {
+            return;
+        }
+        playOnly(element);
+        try {
+            // A browser may refuse to start it; the controls are there to start it with.
+            Promise.resolve(element.play()).catch(() => undefined);
+        }
+        catch {
+            // As above.
+        }
+
+        // An element that is put away stops: a browser keeps playing a
+        // detached element, which then has no controls.
+        return () => {
+            element.pause();
+            if (playing === element) {
+                playing = undefined;
+            }
+        };
+    }, [source]);
+
+    const start = () => {
+        const address = play?.(file);
+
+        if (address) {
+            setSource(address);
+        }
+    };
+    const shared = {
+        src: source,
+        // A click on the controls is not a click on the publication the card is in, which would open it.
+        onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
+        controls: true,
+        preload: 'none',
+        'aria-label': file.filename,
+        onPlay: (event: { currentTarget: HTMLMediaElement }) => playOnly(event.currentTarget),
+        onError: () => setFailed(true),
+    };
+
     return (
         <div className="file-card">
             <span className="file-name">{file.filename}</span>
             <span className="muted"> {file.type} · {sized(file.bytes)}</span>
             {' '}
+            {playable && !source && <button type="button" onClick={start} aria-label={`Play ${file.filename}`}>Play</button>}
+            {source && !failed && (type!.startsWith('video/')
+                ? <video {...shared} ref={element => { media.current = element; }} playsInline />
+                : <audio {...shared} ref={element => { media.current = element; }} />)}
             <a href={href} download={file.filename} aria-label={`Download ${file.filename}`}>Download</a>
+            {failed && <span className="muted"> This recording cannot be played here.</span>}
         </div>
     );
 }
@@ -766,7 +850,7 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
         return <div className="embed card">{embeds.card(held.found)}</div>;
     }
     if (held.file && embeds.download) {
-        return <div className="embed card"><FileCard file={held.file} href={embeds.download(held.file)} /></div>;
+        return <div className="embed card"><FileCard file={held.file} href={embeds.download(held.file)} play={embeds.play} /></div>;
     }
     // Neither an object this reader can see nor an image: a post whose author
     // the feed blocks is one of these. A short-form embed whose version the

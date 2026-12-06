@@ -262,6 +262,20 @@ asset as a card with its name, type and size and a Download link to the node's
 read until the reader follows the link, and nothing in it is shown. An open
 publication lists the files its text embeds after the text, under "Files".
 
+A file asset whose type is one of `audio/mpeg`, `audio/mp4`, `audio/aac`,
+`audio/ogg`, `audio/opus`, `audio/webm`, `audio/wav`, `video/mp4` and `video/webm`
+is a recording. Its card also has a Play button, in the text and under "Files".
+Nothing of the file is read before the reader presses Play: the audio or video
+element is made only then, with its source, which is the node's
+`GET /api/v1/ipfs/stream/:cid` with `type` set to that type from the list and no
+`filename`, so that the node sends it inline with that type and no
+`Content-Disposition`. The element has the browser's own controls. Pressing Play
+on another recording pauses the one that plays. Where the browser cannot play the
+file, the card says so and keeps the Download link. A recording in a publication
+that a label collapses, or that a block list or a feed's `hides` leaves out, is
+not rendered, so nothing of it is read. A file of any other type is a download
+only. The publication's text is the recording's transcript.
+
 ### Embedded images
 
 Text may embed an image asset at a version, `![words](did:cid:…?versionId=…)` or

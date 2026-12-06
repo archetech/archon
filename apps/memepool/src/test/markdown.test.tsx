@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import Markdown, { EMBED_LIMIT, Embeds, embedOf, embedsShown, safeUrl } from '../Markdown';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import Markdown, { EMBED_LIMIT, Embeds, embedOf, embedsShown, pausePlaying, safeUrl } from '../Markdown';
 import type { Embedding } from '../Markdown';
 import type { EmbeddedFile } from '../api';
 
@@ -479,5 +479,155 @@ describe('an embedded file', () => {
             .toStrictEqual([{ did: DATA, version: 'bafyv1' }, { version: SHORT }, { did: DATA, version: 'bafyref' }]);
         expect(embedsShown(Array.from({ length: EMBED_LIMIT + 2 }, (_, index) => `![x](${DATA}?versionId=bafy${index})`).join('\n\n'))).toHaveLength(EMBED_LIMIT);
         expect(embedsShown('No embeds, $1 and $2.')).toStrictEqual([]);
+    });
+});
+
+// A file asset of a type of audio or video that the pages play is a recording:
+// its card has a Play button, and nothing of it is read until that is pressed.
+describe('an embedded recording', () => {
+    const DATA = 'did:cid:bagaaieradatadatadata';
+    const OTHER = 'did:cid:bagaaieraotherotherother';
+    const TALK: EmbeddedFile = { filename: 'talk.mp3', type: 'audio/mpeg', bytes: 4_200_000, cid: 'bafyaudio' };
+    const CLIP: EmbeddedFile = { filename: 'clip.webm', type: 'video/webm', bytes: 8_000_000, cid: 'bafyvideo' };
+    // What the card is given to play from. It names any type, so that what is
+    // played is decided by the card.
+    const embedding = (files: Record<string, EmbeddedFile>): Embedding => ({
+        object: async () => undefined,
+        image: (did, version) => `/images/${did}?versionId=${version}`,
+        card: () => null,
+        file: async (did, version) => files[`${did} ${version}`],
+        download: file => `/node/ipfs/stream/${file.cid}?filename=${encodeURIComponent(file.filename)}`,
+        play: file => `/node/ipfs/stream/${file.cid}?type=${encodeURIComponent(file.type)}`,
+    });
+    const shownWith = (text: string, value: Embedding) => render(<Embeds.Provider value={value}><Markdown text={text} /></Embeds.Provider>).container;
+    let played: HTMLMediaElement[];
+    let paused: HTMLMediaElement[];
+
+    // jsdom plays nothing.
+    beforeEach(() => {
+        played = [];
+        paused = [];
+        vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) { played.push(this); return Promise.resolve(); });
+        vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) { paused.push(this); });
+    });
+    // What is still shown is put away while the stubs are in place.
+    afterEach(() => {
+        cleanup();
+        vi.restoreAllMocks();
+    });
+
+    it('is a card with its name, type, size, Play and Download, and has no audio element until Play, which makes one and starts it', async () => {
+        const page = shownWith(`![the talk](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: TALK }));
+        const play = await screen.findByRole('button', { name: 'Play talk.mp3' });
+        const card = play.closest('.embed.card') as HTMLElement;
+
+        expect(card.textContent).toContain('talk.mp3');
+        expect(card.textContent).toContain('audio/mpeg');
+        expect(card.textContent).toContain('4.2 MB');
+        expect(screen.getByRole('link', { name: 'Download talk.mp3' }).getAttribute('href')).toBe('/node/ipfs/stream/bafyaudio?filename=talk.mp3');
+        expect(page.querySelector('audio, video, img, iframe, object, embed')).toBeNull();
+
+        fireEvent.click(play);
+
+        const audio = page.querySelector('audio')!;
+        expect(audio).not.toBeNull();
+        expect(audio.getAttribute('src')).toBe('/node/ipfs/stream/bafyaudio?type=audio%2Fmpeg');
+        expect(audio.hasAttribute('controls')).toBe(true);
+        expect(audio.getAttribute('preload')).toBe('none');
+        expect(audio.hasAttribute('autoplay')).toBe(false);
+        expect(audio.hasAttribute('crossorigin')).toBe(false);
+        expect(audio.querySelector('track, source')).toBeNull();
+        expect(page.querySelector('video')).toBeNull();
+        expect(played).toStrictEqual([audio]);
+        expect(screen.queryByRole('button', { name: 'Play talk.mp3' })).toBeNull();
+        expect(screen.getByRole('link', { name: 'Download talk.mp3' })).toBeTruthy();
+    });
+
+    it('plays a video in a video element, inline and with no autoplay', async () => {
+        const page = shownWith(`![the clip](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: CLIP }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play clip.webm' }));
+
+        const video = page.querySelector('video')!;
+        expect(video.getAttribute('src')).toBe('/node/ipfs/stream/bafyvideo?type=video%2Fwebm');
+        expect(video.hasAttribute('controls')).toBe(true);
+        expect(video.hasAttribute('playsinline')).toBe(true);
+        expect(video.hasAttribute('autoplay')).toBe(false);
+        expect(video.hasAttribute('crossorigin')).toBe(false);
+        expect(page.querySelector('audio')).toBeNull();
+        expect(played).toStrictEqual([video]);
+    });
+
+    it('shows the controls where the browser refuses to start it', async () => {
+        vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(() => Promise.reject(new DOMException('not allowed', 'NotAllowedError')));
+        const page = shownWith(`![the talk](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: TALK }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+        await Promise.resolve();
+        expect(page.querySelector('audio[controls]')).not.toBeNull();
+        expect(page.textContent).not.toContain('cannot be played');
+    });
+
+    it.each([
+        ['video/x-matroska'],
+        ['audio/x-foo'],
+        ['text/html'],
+        ['audio/mpeg; codecs=mp3'],
+        ['image/svg+xml'],
+    ])('leaves a file of type %s a download card', async type => {
+        const page = shownWith(`![the file](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: { ...TALK, type } }));
+
+        await screen.findByRole('link', { name: 'Download talk.mp3' });
+        expect(screen.queryByRole('button', { name: /^Play/ })).toBeNull();
+        expect(page.querySelector('audio, video')).toBeNull();
+    });
+
+    it('pauses the recording that plays when Play is pressed on another', async () => {
+        const page = shownWith(`![one](${DATA}?versionId=bafyv1)\n\n![two](${OTHER}?versionId=bafyv2)`, embedding({ [`${DATA} bafyv1`]: TALK, [`${OTHER} bafyv2`]: CLIP }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+        const audio = page.querySelector('audio')!;
+        expect(paused).toStrictEqual([]);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play clip.webm' }));
+        const video = page.querySelector('video')!;
+        expect(played).toStrictEqual([audio, video]);
+        expect(paused).toStrictEqual([audio]);
+
+        // Started again from its own controls, the first pauses the second.
+        fireEvent.play(audio);
+        expect(paused).toStrictEqual([audio, video]);
+    });
+
+    it('stops a recording whose card is put away', async () => {
+        const view = render(<Embeds.Provider value={embedding({ [`${DATA} bafyv1`]: TALK })}><Markdown text={`![the talk](${DATA}?versionId=bafyv1)`} /></Embeds.Provider>);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+        const audio = view.container.querySelector('audio')!;
+
+        view.unmount();
+        expect(paused).toStrictEqual([audio]);
+    });
+
+    it('pauses the recording that plays when asked to, and then nothing', async () => {
+        const page = shownWith(`![the talk](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: TALK }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+        pausePlaying();
+        expect(paused).toStrictEqual([page.querySelector('audio')]);
+        pausePlaying();
+        expect(paused).toHaveLength(1);
+    });
+
+    it('says a recording that cannot be played cannot be played here, and keeps Download', async () => {
+        const page = shownWith(`![the talk](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: TALK }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+        fireEvent.error(page.querySelector('audio')!);
+
+        expect(page.textContent).toContain('This recording cannot be played here.');
+        expect(screen.getByRole('link', { name: 'Download talk.mp3' })).toBeTruthy();
+        expect(page.querySelector('audio')).toBeNull();
+        expect(screen.queryByRole('button', { name: /^Play/ })).toBeNull();
     });
 });
