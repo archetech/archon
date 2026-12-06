@@ -5301,7 +5301,9 @@ describe('a file embedded in what is written', () => {
             vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) { played.push(this); return Promise.resolve(); });
             vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
         });
+        // What is still shown is put away while the stubs are in place.
         afterEach(() => {
+            cleanup();
             vi.restoreAllMocks();
             document.head.querySelectorAll('meta[name="memepool:labellers"]').forEach(tag => tag.remove());
         });
@@ -5331,6 +5333,56 @@ describe('a file embedded in what is written', () => {
             expect(audio.getAttribute('src')).toBe('/api/v1/ipfs/stream/bafytalk?type=audio%2Fmpeg');
             expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledTimes(1);
             expect(vi.mocked(HTMLMediaElement.prototype.pause).mock.contexts).toStrictEqual([video]);
+        });
+
+        it('plays in a listed post without opening the post', async () => {
+            const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, TALKING)] });
+            recordings(state);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await user.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+            const audio = document.querySelector('article audio')!;
+
+            await user.click(audio);
+            expect(window.location.pathname).toBe('/');
+            expect(document.querySelector('article audio')).toBe(audio);
+        });
+
+        it('stops when the open post shows an earlier version or its list of boosts in place of the thread', async () => {
+            const block = (n: number) => ({ block: n, time: `2026-11-2${n}T12:00:00Z` });
+            const edited: Publication = {
+                ...post('did:cid:1', ALICE, TALKING),
+                current: 1,
+                versions: [{ opid: 'v1', type: 'create', outcome: 'attributed', position: block(1) }, { opid: 'v2', type: 'update', outcome: 'attributed', position: block(2) }],
+            };
+            const { api, state } = services({ me: granted, timeline: [edited] });
+            recordings(state);
+            state.known['did:cid:1'] = edited;
+            state.revisions['did:cid:1 v1'] = { ...edited, current: 0, memeplex: { kind: 'post', author: ALICE, text: 'As it was first.' } };
+            state.responses = { boosts: [{ ...post('did:cid:b1', BOB, ''), memeplex: { kind: 'post', author: BOB, target: 'did:cid:1', targetVersion: 'v2' } }], tags: [] };
+            window.history.replaceState(null, '', '/p/did:cid:1');
+            render(<App api={api} />);
+            const user = userEvent.setup();
+            const pause = vi.mocked(HTMLMediaElement.prototype.pause);
+            const playTalk = async () => {
+                const files = await screen.findByRole('region', { name: 'Files' });
+                await user.click(await within(files).findByRole('button', { name: 'Play talk.mp3' }));
+                return files.querySelector('audio')!;
+            };
+
+            const audio = await playTalk();
+            await user.selectOptions(screen.getByLabelText('Version'), 'v1');
+            expect(await screen.findByText('As it was first.')).toBeTruthy();
+            expect(pause.mock.contexts).toStrictEqual([audio]);
+
+            await user.click(screen.getByRole('button', { name: 'Latest version' }));
+            await user.click(audio);
+            fireEvent.play(audio);
+            pause.mockClear();
+            await user.click(await screen.findByRole('link', { name: '1 boost' }));
+            await screen.findByRole('heading', { name: 'Boosts' });
+            expect(pause.mock.contexts).toStrictEqual([audio]);
         });
 
         it('in a publication a label collapses, reads nothing until Show, and then nothing of the file until Play', async () => {

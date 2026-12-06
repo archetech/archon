@@ -716,6 +716,14 @@ const playOnly = (element: HTMLMediaElement) => {
     playing = element;
 };
 
+// Pauses the recording that plays, if any. A view that hides what it was
+// shown in, without unmounting it, calls this, since the reader can no longer
+// reach its controls.
+export function pausePlaying() {
+    playing?.pause();
+    playing = undefined;
+}
+
 // A file asset, as a card: its name, its type and its size, which are what its
 // owner says of it and are shown as text, and a link that downloads it under
 // its name. Nothing is read from the file until the reader follows the link,
@@ -746,7 +754,10 @@ export function FileCard({ file, href, play }: { file: EmbeddedFile; href: strin
             // As above.
         }
 
+        // An element that is put away stops: a browser keeps playing a
+        // detached element, which then has no controls.
         return () => {
+            element.pause();
             if (playing === element) {
                 playing = undefined;
             }
@@ -762,6 +773,8 @@ export function FileCard({ file, href, play }: { file: EmbeddedFile; href: strin
     };
     const shared = {
         src: source,
+        // A click on the controls is not a click on the publication the card is in, which would open it.
+        onClick: (event: { stopPropagation: () => void }) => event.stopPropagation(),
         controls: true,
         preload: 'none',
         'aria-label': file.filename,

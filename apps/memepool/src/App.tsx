@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
-import Markdown, { Embeds, FileCard, embedsShown, sized } from './Markdown';
+import Markdown, { Embeds, FileCard, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
 import type { Passage, PassageRange } from './passage';
@@ -5334,6 +5334,13 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const looking = at !== null && at !== latest ? at : null;
     const then = looking && earlier?.of === looking ? earlier.found : undefined;
 
+    // The latest version is hidden while an earlier one is shown, so a recording in it stops.
+    useEffect(() => {
+        if (looking) {
+            pausePlaying();
+        }
+    }, [looking]);
+
     // A link that names a version of the post shows that version, or the latest where it is the one shown.
     useEffect(() => {
         // The version is kept even where it is the latest now, so that a later version read afterwards does not replace it.
@@ -9781,6 +9788,14 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // The publication whose list of what states a relation to it is shown in place of its thread.
     const [relatedOf, setRelatedOf] = useState<{ of: string; shown?: Publication } | null>(null);
     const listingRelated = relatedOf !== null && relatedOf.of === open?.did ? relatedOf : null;
+    const listingInstead = Boolean(listingBoosts || listingRelated);
+
+    // The thread is hidden while one of those lists is shown, so a recording in it stops.
+    useEffect(() => {
+        if (listingInstead) {
+            pausePlaying();
+        }
+    }, [listingInstead]);
     // The version of the open publication that a link asked to show. A link
     // says it (`askedVersion`) before the pages follow it, and the version is
     // kept for the publication the address then opens.
@@ -11077,7 +11092,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         )}
                         {/* The thread is hidden, not unmounted, while a list of boosts or of
                             related publications is shown, so that what the user was writing in it is kept. */}
-                        <div hidden={Boolean(listingBoosts || listingRelated)}>
+                        <div hidden={listingInstead}>
                             <Thread
                                 key={open.did}
                                 api={api}

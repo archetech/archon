@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import Markdown, { EMBED_LIMIT, Embeds, embedOf, embedsShown, safeUrl } from '../Markdown';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import Markdown, { EMBED_LIMIT, Embeds, embedOf, embedsShown, pausePlaying, safeUrl } from '../Markdown';
 import type { Embedding } from '../Markdown';
 import type { EmbeddedFile } from '../api';
 
@@ -510,7 +510,9 @@ describe('an embedded recording', () => {
         vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) { played.push(this); return Promise.resolve(); });
         vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) { paused.push(this); });
     });
+    // What is still shown is put away while the stubs are in place.
     afterEach(() => {
+        cleanup();
         vi.restoreAllMocks();
     });
 
@@ -595,6 +597,26 @@ describe('an embedded recording', () => {
         // Started again from its own controls, the first pauses the second.
         fireEvent.play(audio);
         expect(paused).toStrictEqual([audio, video]);
+    });
+
+    it('stops a recording whose card is put away', async () => {
+        const view = render(<Embeds.Provider value={embedding({ [`${DATA} bafyv1`]: TALK })}><Markdown text={`![the talk](${DATA}?versionId=bafyv1)`} /></Embeds.Provider>);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+        const audio = view.container.querySelector('audio')!;
+
+        view.unmount();
+        expect(paused).toStrictEqual([audio]);
+    });
+
+    it('pauses the recording that plays when asked to, and then nothing', async () => {
+        const page = shownWith(`![the talk](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: TALK }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+        pausePlaying();
+        expect(paused).toStrictEqual([page.querySelector('audio')]);
+        pausePlaying();
+        expect(paused).toHaveLength(1);
     });
 
     it('says a recording that cannot be played cannot be played here, and keeps Download', async () => {
