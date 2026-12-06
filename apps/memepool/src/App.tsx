@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { linkTo, pathOf, routeOf, TABS } from './route';
 import type { Listing, Tab } from './route';
 import type { MouseEvent, ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { FeedChanged, FeedConflict, MOVE_LIMIT, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Reply, Responses, Seen, SeenState } from './api';
@@ -704,6 +705,92 @@ function Menu({ items }: { items: { label: string; act: () => Promise<string | v
         </span>
     );
 }
+
+// Asks before something is done that changes more than the user may expect:
+// says what will happen, and does it only on Continue. Cancel, or Escape,
+// leaves everything as it was.
+//
+// It is a modal dialog: it is shown over the page, which is inert while it is
+// open, Tab and Shift+Tab move between its buttons and not out of it, and
+// when it closes the focus goes back to what had it when it opened, which is
+// what opened it.
+function Ask({ label, children, busy = false, onContinue, onCancel }: {
+    label: string; children: ReactNode; busy?: boolean; onContinue: () => void; onCancel: () => void;
+}) {
+    const box = useRef<HTMLDivElement>(null);
+    const [host] = useState(() => document.createElement('div'));
+    const [opener] = useState(() => document.activeElement);
+
+    useLayoutEffect(() => {
+        document.body.appendChild(host);
+
+        const quieted = [...document.body.children].filter(each => each !== host && !each.hasAttribute('inert'));
+
+        quieted.forEach(each => each.setAttribute('inert', ''));
+        box.current?.querySelector('button')?.focus();
+
+        return () => {
+            quieted.forEach(each => each.removeAttribute('inert'));
+            host.remove();
+
+            if (opener instanceof HTMLElement && opener.isConnected) {
+                opener.focus();
+            }
+        };
+    }, [host, opener]);
+
+    return createPortal(
+        <div className="asking">
+            <div
+                ref={box}
+                role="alertdialog"
+                aria-modal="true"
+                aria-label={label}
+                className="card ask"
+                onKeyDown={event => {
+                    if (event.key === 'Escape' && !busy) {
+                        event.preventDefault();
+                        onCancel();
+                    }
+                    if (event.key === 'Tab') {
+                        const buttons = [...box.current!.querySelectorAll('button')].filter(each => !each.disabled);
+                        const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+
+                        event.preventDefault();
+                        buttons[(at + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+                    }
+                }}
+            >
+                <p>{children}</p>
+                <button disabled={busy} onClick={onContinue}>Continue</button>{' '}
+                <button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button>
+            </div>
+        </div>,
+        host,
+    );
+}
+
+// What the user is told before a publication of theirs that this site does not
+// hold under their grant in force is continued here: who holds it, by the grant
+// its head names (none for the user's own key), and what continuing does.
+const heldBy = (grant: unknown) => (grant === undefined ? 'under your own key' : 'by another site');
+const noLonger = (grant: unknown) => (grant === undefined ? 'it can no longer be changed under your own key' : 'the other site can no longer change it');
+const continuingEdit = (what: string, grant: unknown) =>
+    `This ${what} is held ${heldBy(grant)}. Saving continues it here, under your grant to this site, and ${noLonger(grant)}.`;
+const continuingWithdrawal = (what: string, grant: unknown) =>
+    `This ${what} is held ${heldBy(grant)}. Withdrawing continues it here, under your grant to this site, and then withdraws it.`;
+const continuingUndo = (what: string) =>
+    `${what} is held by another site. Taking it back continues it here, under your grant to this site, and then withdraws it.`;
+
+// What a publication is, in what the user is told of it.
+const kindIn = (memeplex?: Publication['memeplex']) => (memeplex?.kind === 'reply'
+    ? 'reply'
+    : memeplex?.kind === 'paper' ? 'paper' : typeof memeplex?.title === 'string' ? 'article' : 'post');
+
+// The action a grant's scope lists for the service to create an object of a
+// kind. A continuation is a creation, so changing a publication this site does
+// not hold needs it.
+const actionOf = (kind: unknown) => ({ post: 'memeplex:post', paper: 'memeplex:post', reply: 'memeplex:reply', tag: 'memeplex:tag' } as Record<string, string>)[String(kind)];
 
 // What copies a text when it is chosen, and says how that went.
 const copying = (text: string, unable: string) => async () => {
@@ -2423,6 +2510,9 @@ interface Pending {
     what?: string;
     boost?: true;
     tag?: string;
+    // Where it is taken back by continuing it: the continuation the service
+    // made and withdrew, which is what is asked about.
+    via?: string;
 }
 
 const PENDING = 'memepool.responding.';
@@ -2445,6 +2535,7 @@ function pendingIn(stored: string | null): Pending[] {
                 ...(typeof each.what === 'string' ? { what: each.what } : {}),
                 ...(each.boost === true ? { boost: true as const } : {}),
                 ...(typeof each.tag === 'string' ? { tag: each.tag } : {}),
+                ...(typeof each.via === 'string' ? { via: each.via } : {}),
             }))
             : [];
     }
@@ -2470,6 +2561,45 @@ function withdrawnIn(stored: string | null): string[] {
         return [];
     }
 }
+
+// The continuations the service made of the reader's publications that another
+// site, or the reader's own key, held, by the publication's first DID. A
+// continuation waits until the indexer shows it as the publication's head, and
+// what the node has of it is what an edit that waits says. One the service
+// says will never count is put away, and the reader told.
+const CONTINUED = 'memepool.continued.';
+
+function readContinued(reader: string): Record<string, string> {
+    try {
+        const read = JSON.parse(localStorage.getItem(CONTINUED + reader) ?? '{}');
+
+        return read && typeof read === 'object' && !Array.isArray(read)
+            ? Object.fromEntries(Object.entries(read).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+            : {};
+    }
+    catch {
+        return {};
+    }
+}
+
+// Keeps the continuation made of a publication, or, with none, puts it away.
+function keepContinued(reader: string, did: string, continuation?: string): void {
+    try {
+        const { [did]: _had, ...others } = readContinued(reader);
+
+        void _had;
+        localStorage.setItem(CONTINUED + reader, JSON.stringify(continuation ? { ...others, [did]: continuation } : others));
+    }
+    catch {
+        // A browser that keeps nothing shows the edit as waiting until the page is read anew.
+    }
+}
+
+// The node's last version of a publication of the reader's: that of the
+// continuation the service made of it where one waits, or else that of the
+// publication's head, which is where it is changed.
+const lastOf = (api: Api, reader: string, publication: Publication) =>
+    api.unanchored(readContinued(reader)[publication.did!] ?? publication.head ?? publication.did!).catch(() => undefined);
 
 function readWithdrawn(reader: string): string[] {
     try {
@@ -2675,14 +2805,18 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
         // A withdrawal is a version of an object made before. The service
         // gives no identity of it, so it is the object's last version that the
         // indexer says was attributed or not.
-        Promise.all(asked.map(async (each): Promise<'refused' | 'done' | undefined> => {
-            const said = await api.state(each.did).catch(() => undefined);
+        Promise.all(asked.map(async (each): Promise<'refused' | 'lost' | 'done' | undefined> => {
+            const said = await api.state(each.via ?? each.did).catch(() => undefined);
             const never = said?.state === 'none' || said?.state === 'unsupported';
             const read = each.withdrawn ? await api.publication(each.did).catch(() => undefined) : undefined;
             const last = read?.versions[read.versions.length - 1];
 
             if (last?.outcome === 'unattributed' && last.type === 'delete') {
                 return 'refused';
+            }
+            // A continuation that never counts withdraws nothing: another site continued it first.
+            if (each.withdrawn && each.via && never) {
+                return read?.state === 'withdrawn' ? 'done' : 'lost';
             }
             if (!each.withdrawn) {
                 return never ? 'refused' : undefined;
@@ -2697,16 +2831,18 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
             }
 
             // What the reader took back or made anew meanwhile is not theirs to be told of.
-            const told = ended.filter(each => answers[asked.indexOf(each)] === 'refused'
+            const told = ended.filter(each => ['refused', 'lost'].includes(String(answers[asked.indexOf(each)]))
                 && waiting.current.some(now => now.did === each.did && Boolean(now.withdrawn) === Boolean(each.withdrawn)));
 
             // A withdrawal the indexer shows stays so for as long as the page is open.
             settle(ended.filter(each => each.withdrawn && answers[asked.indexOf(each)] === 'done').map(each => each.did));
             change(now => now.filter(each => !ended.some(gone => gone.did === each.did && Boolean(gone.withdrawn) === Boolean(each.withdrawn))));
             if (told.length > 0) {
-                setUnpublished(said => [...said, ...told.map(each => (each.withdrawn
-                    ? `${each.what ?? 'What you took back'} was not taken back: its withdrawal was not anchored under a grant in force.`
-                    : `${each.what ?? 'What you made of this'} was not published: it was not anchored under a grant in force.`))]);
+                setUnpublished(said => [...said, ...told.map(each => (answers[asked.indexOf(each)] === 'lost'
+                    ? `${each.what ?? 'What you took back'} was not taken back: another site continued it first.`
+                    : each.withdrawn
+                        ? `${each.what ?? 'What you took back'} was not taken back: its withdrawal was not anchored under a grant in force.`
+                        : `${each.what ?? 'What you made of this'} was not published: it was not anchored under a grant in force.`))]);
             }
         });
 
@@ -2781,12 +2917,30 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
     // A boost has no words of its own. A post of the reader's that quotes
     // this one is among what the indexer lists, and is not undone as a boost:
     // it is their writing.
+    //
+    // One held elsewhere, by another site or under the reader's own key, is
+    // taken back by continuing it here, which needs a grant that allows its
+    // kind, and the reader is asked first.
+    const ours = (grant: unknown, action: string) => (typeof grant === 'string' && grants.has(grant)) || may(me, action);
     const boosts = all?.boosts
         .filter(each => byMe(each) && each.did && each.memeplex && boosted(each.memeplex)
-            && grants.has(String(each.memeplex.grant)) && !withdrawn.dids.has(each.did) && !moving.where.has(each.did) && !stale.has(each.did)) ?? [];
+            && ours(each.memeplex.grant, 'memeplex:post') && !withdrawn.dids.has(each.did) && !moving.where.has(each.did) && !stale.has(each.did)) ?? [];
     const own = (each: Responses['tags'][number]) => each.applied
-        ?.filter(made => made.author === me.did && made.grant !== undefined && grants.has(made.grant) && !withdrawn.dids.has(made.did) && !moving.where.has(made.did) && !stale.has(made.did))
+        ?.filter(made => made.author === me.did && ours(made.grant, 'memeplex:tag') && !withdrawn.dids.has(made.did) && !moving.where.has(made.did) && !stale.has(made.did))
         .map(made => made.did) ?? [];
+    // Where each of the reader's responses is changed, by its first DID: its
+    // head, and the grant the head is held under.
+    const heads = new Map<string, { head: string; grant: unknown }>([
+        ...(all?.boosts ?? []).map(each => [each.did!, { head: each.head ?? each.did!, grant: each.memeplex?.grant }] as const),
+        ...(all?.tags ?? []).flatMap(each => each.applied ?? []).map(made => [made.did, { head: made.head ?? made.did, grant: made.grant }] as const),
+    ]);
+    const heldElsewhere = (did: string) => {
+        const held = heads.get(did);
+
+        return held !== undefined && !(typeof held.grant === 'string' && grants.has(held.grant));
+    };
+    // What the reader is being asked about before taking back responses held elsewhere.
+    const [askingUndo, setAskingUndo] = useState<{ dids: string[]; what: string; tag?: string } | null>(null);
     // Each tag the reader has put on this, with the objects that apply it, read once.
     const mineByTag = new Map(all?.tags.map(each => [each.tag, own(each)] as const).filter(([, dids]) => dids.length > 0));
     const tagged = (value: string) => mineByTag.get(value) ?? [];
@@ -2806,7 +2960,8 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
     //
     // A tag's withdrawal keeps the tag and the version it was put on, so that
     // a coauthor's confirmation taken back is not shown as one.
-    const undo = (dids: string[], what: string, tag?: string) => {
+    // `asked` says the reader was asked, where any of them is held elsewhere.
+    const undo = (dids: string[], what: string, tag?: string, asked = false) => {
         const taken = (did: string): Pending => {
             const version = here.find(each => each.did === did && !each.withdrawn)?.version
                 ?? read?.tags.find(each => each.tag === tag)?.applied?.find(made => made.did === did)?.version;
@@ -2814,10 +2969,21 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
             return { target: target.did!, did, withdrawn: true, what, ...(tag !== undefined ? { tag } : {}), ...(tag !== undefined && version ? { version } : {}) };
         };
 
+        if (dids.some(heldElsewhere) && !asked) {
+            setAskingUndo({ dids, what, ...(tag !== undefined ? { tag } : {}) });
+
+            return Promise.resolve(false);
+        }
+        setAskingUndo(null);
+
         return send(dids.map(taken), async () => {
             for (const did of dids) {
-                await api.withdraw(did);
-                change(now => [...now.filter(each => each.did !== did), taken(did)]);
+                const at = heads.get(did)?.head ?? did;
+                const changed = await api.withdraw(at);
+                // Another object than the head is a continuation, which is what the withdrawal waits on.
+                const via = changed && changed !== at ? changed : undefined;
+
+                change(now => [...now.filter(each => each.did !== did), { ...taken(did), ...(via ? { via } : {}) }]);
             }
         });
     };
@@ -2907,6 +3073,11 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
                     })}
                 </p>
             )}
+            {askingUndo && (
+                <Ask label="Take this back" busy={busy} onContinue={() => undo(askingUndo.dids, askingUndo.what, askingUndo.tag, true)} onCancel={() => setAskingUndo(null)}>
+                    {continuingUndo(askingUndo.what)}
+                </Ask>
+            )}
             {error && <p role="alert" className="error">{error}</p>}
             {unpublished.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
             {acting && (
@@ -2980,8 +3151,12 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
 
 // The reader's own post or reply, being rewritten. Its kind and what it answers
 // stay as they are: an edit that changed them would not be the same object.
-function Edit({ api, publication, onDone }: {
-    api: Api; publication: Publication; onDone: (saved?: boolean) => void;
+//
+// `continuing` is what the reader is told where saving continues the
+// publication here, which is asked each time before it is saved. `onDone` is
+// given the continuation the service made, where it made one.
+function Edit({ api, publication, continuing, onDone }: {
+    api: Api; publication: Publication; continuing?: string; onDone: (saved?: boolean, continuation?: string | void) => void;
 }) {
     // The version the editor opened on. What is saved is an edit of that version,
     // whatever a later read shows.
@@ -3006,6 +3181,8 @@ function Edit({ api, publication, onDone }: {
     // Whether an image is being stored for what is written.
     const [storing, setStoring] = useState(false);
     const [error, setError] = useState('');
+    // Whether the reader is being asked before the edit continues the publication.
+    const [asking, setAsking] = useState(false);
 
     useEffect(() => {
         if (!article) {
@@ -3035,6 +3212,7 @@ function Edit({ api, publication, onDone }: {
     }, [api, article, publication.did]);
 
     const save = async () => {
+        setAsking(false);
         setBusy(true);
         setError('');
         try {
@@ -3042,8 +3220,7 @@ function Edit({ api, publication, onDone }: {
 
             void _v; void _author; void _grant;
             if (!article) {
-                await api.edit(publication.did!, { ...fields, text: text.trim() });
-                onDone(true);
+                onDone(true, await api.edit(publication.did!, { ...fields, text: text.trim() }));
                 return;
             }
 
@@ -3052,7 +3229,7 @@ function Edit({ api, publication, onDone }: {
             const { content, summary: _summary, subtitle: _subtitle, firstPublished: _first, original: _original, ...rest } = fields;
 
             void _summary; void _subtitle; void _first; void _original;
-            await api.edit(publication.did!, {
+            const continuation = await api.edit(publication.did!, {
                 ...rest,
                 title: title.trim(),
                 ...(subtitle.trim() ? { subtitle: subtitle.trim() } : {}),
@@ -3062,13 +3239,18 @@ function Edit({ api, publication, onDone }: {
                 ...(original.trim() ? { original: original.trim() } : {}),
                 ...(body === held ? { content } : { body }),
             });
-            onDone(true);
+            onDone(true, continuation);
         }
         catch (failure) {
             setError(message(failure));
             setBusy(false);
         }
     };
+    // Save asks first where saving continues the publication; the text stays as it is if the reader cancels.
+    const saving = () => (continuing ? setAsking(true) : save());
+    const ask = asking && continuing && (
+        <Ask label="Continue this publication here" onContinue={save} onCancel={() => setAsking(false)}>{continuing}</Ask>
+    );
 
     if (article) {
         const unchanged = title.trim() === object.title && body === held
@@ -3103,7 +3285,8 @@ function Edit({ api, publication, onDone }: {
                 />
                 <FirstFields date={first} original={original} disabled={busy} onDate={setFirst} onOriginal={setOriginal} />
                 {error && <p role="alert" className="error">{error}</p>}
-                <button disabled={busy || storing || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={save}>Save</button>{' '}
+                {ask}
+                <button disabled={busy || storing || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
                 <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
             </div>
         );
@@ -3113,14 +3296,18 @@ function Edit({ api, publication, onDone }: {
         <div className="composer">
             <Draft label="Edit" value={text} onChange={setText} disabled={busy} rows={3} published={text.trim()} onStoring={setStoring} />
             {error && <p role="alert" className="error">{error}</p>}
-            <button disabled={busy || storing || !text.trim() || text.trim() === object.text} onClick={save}>Save</button>{' '}
+            {ask}
+            <button disabled={busy || storing || !text.trim() || text.trim() === object.text} onClick={saving}>Save</button>{' '}
             <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
         </div>
     );
 }
 
-function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, marked, onlyAtFirst = false }: {
+function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, marked, onlyAtFirst = false, reread = 0 }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
+    // Changes when what the reader has waiting may have changed elsewhere, such
+    // as a continuation of theirs put away: the thread is read again in place.
+    reread?: number;
     // The reply the thread was opened at, which is marked and scrolled to.
     marked?: string;
     // Whether the latest version opens showing only the responses to it, as the user prefers.
@@ -3208,11 +3395,32 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             // indexer while an edit waits. The page may have been read anew
             // since the edit was made, and only the node still knows of it.
             const own = (each: Publication) => each.did !== undefined && each.memeplex?.author === me.did && each.state === 'published';
-            const last = (each: Publication) => api.unanchored(each.did!).catch(() => undefined);
-            const [thread, latest, mineLast] = await Promise.all([
+            const last = (each: Publication) => lastOf(api, me.did, each);
+            // The last version is read at the head the indexer gives now: the
+            // publication may have been continued since it was opened. The
+            // service is asked first whether a change would go to a
+            // continuation of it that waits, which another browser may have
+            // made, so that the edit there is the one shown and edited.
+            const mine = async (found?: Publication) => {
+                const shown = found ?? opened;
+
+                if (!own(shown)) {
+                    return undefined;
+                }
+
+                const target = await api.target(shown.did!).catch(() => undefined);
+
+                // The service's answer replaces what this browser kept: a
+                // continuation it no longer changes is put away.
+                if (target) {
+                    keepContinued(me.did, shown.did!, target !== (shown.head ?? shown.did) ? target : undefined);
+                }
+
+                return last(shown);
+            };
+            const [thread, [latest, mineLast]] = await Promise.all([
                 api.thread(opened.did!),
-                api.publication(opened.did!),
-                own(opened) ? last(opened) : undefined,
+                api.publication(opened.did!).then(async found => [found, await mine(found)] as const),
             ]);
 
             // The reader's own replies are read apart, each for itself, so
@@ -3259,6 +3467,17 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
         return () => { reads.current += 1; };
     }, [load]);
+
+    // Read again in place, so that drafts are kept, when the reader's own
+    // pending edits may have changed.
+    const readAt = useRef(reread);
+
+    useEffect(() => {
+        if (reread !== readAt.current) {
+            readAt.current = reread;
+            load();
+        }
+    }, [reread, load]);
 
     // A reply the indexer shows is a publication, and no longer waits.
     const shown = new Set(replies?.map(each => each.publication.did));
@@ -3344,9 +3563,22 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const current: Publication = waits ? { ...root, memeplex: waits } : root;
     const asGone = (publication: Publication): Publication => (gone ? { ...publication, state: 'withdrawn' } : publication);
 
-    const withdraw = async () => {
+    // Where the reader's post is not held here under their grant in force, a
+    // change to it continues it here, which the reader is asked about first.
+    // One the service has continued already, and whose continuation waits, is
+    // changed there.
+    const elsewhere = mine && !grants.has(String(root.memeplex?.grant)) && readContinued(me.did)[root.did!] === undefined;
+    const [askingWithdrawal, setAskingWithdrawal] = useState(false);
+    const [withdrawing, setWithdrawing] = useState(false);
+    const [withdrawError, setWithdrawError] = useState('');
+
+    const withdrawNow = async () => {
         try {
-            await api.withdraw(root.did!);
+            const changed = await api.withdraw(root.did!);
+
+            if (changed && changed !== (root.head ?? root.did)) {
+                keepContinued(me.did, root.did!, changed);
+            }
             onWithdrawn();
 
             return undefined;
@@ -3354,6 +3586,24 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         catch (failure) {
             return message(failure);
         }
+    };
+    const withdraw = async () => {
+        if (!elsewhere) {
+            return withdrawNow();
+        }
+        setWithdrawError('');
+        setAskingWithdrawal(true);
+
+        return undefined;
+    };
+    const withdrawAsked = async () => {
+        setWithdrawing(true);
+
+        const failed = await withdrawNow();
+
+        setWithdrawing(false);
+        setAskingWithdrawal(false);
+        setWithdrawError(failed ?? '');
     };
 
     // The latest version, with all that is made of it; or an earlier one: the
@@ -3399,6 +3649,15 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         onMove={root.memeplex?.author === me.did && root.state === 'published' && !gone && !movingTo ? () => setMoveShown(true) : undefined}
                     />
                 </Reads.Provider>
+                {askingWithdrawal && (
+                    <Ask label="Withdraw this publication" busy={withdrawing} onContinue={withdrawAsked} onCancel={() => setAskingWithdrawal(false)}>
+                        {continuingWithdrawal(kindIn(root.memeplex), root.memeplex?.grant)}
+                    </Ask>
+                )}
+                {withdrawError && <p role="alert" className="error">{withdrawError}</p>}
+                {elsewhere && !gone && !movingTo && (
+                    <p className="muted note">This {kindIn(root.memeplex)} is held {heldBy(root.memeplex?.grant)}. Changing it here continues it under your grant to this site.</p>
+                )}
                 {movingTo && <p className="muted note" title={WAITS}>Moving to {movingTo}.</p>}
                 {moveShown && !movingTo && !gone && (
                     <section className="card" aria-label="Move this publication">
@@ -3412,7 +3671,25 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 )}
                 {/* An editor is of one version. When another is shown it starts again from that one,
                     so that what is saved was written against what the reader saw. */}
-                {editing && mine && !gone && <Edit key={lastId ?? versionKey(root)} api={api} publication={current} onDone={saved => { setEditing(false); if (saved) { setEdited(versionKey(root)); load(); } }} />}
+                {editing && mine && !gone && (
+                    <Edit
+                        key={lastId ?? versionKey(root)}
+                        api={api}
+                        publication={current}
+                        continuing={elsewhere ? continuingEdit(kindIn(root.memeplex), root.memeplex?.grant) : undefined}
+                        onDone={(saved, changed) => {
+                            setEditing(false);
+                            // Another object than the head is a continuation, made now or before, which is what the edit waits on.
+                            if (changed && changed !== (root.head ?? root.did)) {
+                                keepContinued(me.did, root.did!, changed);
+                            }
+                            if (saved) {
+                                setEdited(versionKey(root));
+                                load();
+                            }
+                        }}
+                    />
+                )}
             </div>
             {/* Below whichever version of the post is shown, at the head of the responses it filters. */}
             {(revisions.length > 1 || looking) && (
@@ -3488,7 +3765,7 @@ function LabelledQuote({ api, me, publication, onOpen }: {
         (read ? read.now(publication.did!) : Promise.resolve(publication)).then(
             async found => {
                 const mine = found?.memeplex && found.memeplex.author === me.did;
-                const pending = mine ? awaited(found, await api.unanchored(found.did!).catch(() => undefined)) : undefined;
+                const pending = mine ? awaited(found, await lastOf(api, me.did, found)) : undefined;
 
                 if (current) {
                     setEdit(pending ?? undefined);
@@ -3545,14 +3822,14 @@ function BoostList({ api, me, target, shown, version, onBack }: {
         let current = true;
 
         if (own) {
-            api.unanchored(target.did!).then(
+            lastOf(api, me.did, target).then(
                 last => { if (current) setEdit(awaited(target, last) ?? undefined); },
                 () => undefined,
             );
         }
 
         return () => { current = false; };
-    }, [api, own, target]);
+    }, [api, me.did, own, target]);
 
     useEffect(() => {
         let current = true;
@@ -4435,7 +4712,7 @@ function Notifications({ api, me, seen, onShown }: {
                     return { publication };
                 }
 
-                const edit = awaited(publication, await api.unanchored(did).catch(() => undefined));
+                const edit = awaited(publication, await lastOf(api, me.did, publication));
 
                 return { publication, name: snippetOf({ ...publication, memeplex: edit ?? publication.memeplex }) };
             })();
@@ -4443,7 +4720,7 @@ function Notifications({ api, me, seen, onShown }: {
         }
 
         return found;
-    }, [api, read]);
+    }, [api, me.did, read]);
 
     const load = useCallback(async (older?: { shown: Publication[]; from: number }) => {
         const mine = loads.current += 1;
@@ -5225,7 +5502,7 @@ function useOwnEdits(api: Api, reader: string, timeline: Publication[] | null, r
 
         show();
         inTurn(own.filter(post => !found.has(`${post.did} ${versionKey(post)}`)), async post => {
-            found.set(`${post.did} ${versionKey(post)}`, awaited(post, await api.unanchored(post.did!).catch(() => undefined)) ?? null);
+            found.set(`${post.did} ${versionKey(post)}`, awaited(post, await lastOf(api, reader, post)) ?? null);
             // Each as it is read: one the node is slow to give keeps no other from showing.
             show();
         });
@@ -6294,7 +6571,7 @@ function applyTheme(theme: Theme): void {
 
 // Removes everything this browser keeps for a user.
 function forgetIn(reader: string): void {
-    for (const key of [WAITING, PENDING, WITHDRAWN, MOVED, SEEN, SEEN_TIMELINE, LABELLERS]) {
+    for (const key of [WAITING, PENDING, WITHDRAWN, CONTINUED, MOVED, SEEN, SEEN_TIMELINE, LABELLERS]) {
         try {
             localStorage.removeItem(key + reader);
         }
@@ -7809,9 +8086,16 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
     // One the reader has withdrawn is theirs to change no more, though the
     // indexer shows it until that is anchored.
-    const changeable = (each: Publication) =>
-        each.memeplex?.author === me.did && each.state === 'published' && grants.has(String(each.memeplex.grant)) && !taken.has(each.did ?? '') && !settled.has(each.did ?? '')
+    const ownNow = (each: Publication) =>
+        each.memeplex?.author === me.did && each.state === 'published' && !taken.has(each.did ?? '') && !settled.has(each.did ?? '')
         && !moving.where.has(each.did ?? '');
+    const heldHere = (each: Publication) => ownNow(each) && grants.has(String(each.memeplex?.grant));
+    // A publication of the reader's that another site, or their own key,
+    // holds is changed by continuing it here, which is a creation: the
+    // reader's grant has to allow its kind. A published feed is changed from
+    // its feed's page.
+    const changeable = (each: Publication) => heldHere(each)
+        || (ownNow(each) && actionOf(each.memeplex?.kind) !== undefined && may(me, actionOf(each.memeplex?.kind)));
 
     // The boosts of the reader's that the service is being asked to withdraw,
     // which are out of the list from when the reader asks.
@@ -8074,11 +8358,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // One that was anchored and not attributed is put away as well, and what
     // it would have withdrawn is shown again: the reader is told.
     const withdrawnHeld = open ? '' : [...taken].join(' ');
-    const tookBackHeld = open ? '[]' : JSON.stringify(pendings.filter(each => each.withdrawn).map(each => [each.did, each.what ?? '']));
+    const tookBackHeld = open ? '[]' : JSON.stringify(pendings.filter(each => each.withdrawn).map(each => [each.did, each.what ?? '', each.via ?? '']));
 
     useEffect(() => {
         const posts = withdrawnHeld ? withdrawnHeld.split(' ') : [];
-        const responses = JSON.parse(tookBackHeld) as [string, string][];
+        const responses = JSON.parse(tookBackHeld) as [string, string, string][];
 
         if (posts.length === 0 && responses.length === 0) {
             return undefined;
@@ -8088,22 +8372,32 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         // A withdrawal is a version of an object made before. The service
         // gives no identity of it, so it is the object's last version that the
         // indexer says was attributed or not.
-        const stands = async (did: string) => {
-            const said = await api.state(did).catch(() => undefined);
+        //
+        // A withdrawal made by continuing a publication held elsewhere is asked
+        // about at the continuation, which withdraws nothing when it never
+        // counts: another site continued the publication first. A post's
+        // continuation is kept by its first DID, and a response's with it (`via`).
+        const stands = async (did: string, kept?: string): Promise<{ ended?: 'refused' | 'lost' | 'done'; read?: Publication }> => {
+            const via = kept || readContinued(me.did)[did];
+            const said = await api.state(via ?? did).catch(() => undefined);
             const read = await api.publication(did).catch(() => undefined);
             const last = read?.versions[read.versions.length - 1];
+            const never = said?.state === 'none' || said?.state === 'unsupported';
 
             if (last?.outcome === 'unattributed' && last.type === 'delete') {
-                return { ended: 'refused' as const, read };
+                return { ended: 'refused', read };
+            }
+            if (via && never && read?.state !== 'withdrawn') {
+                return { ended: 'lost', read };
             }
 
-            return { ended: said?.state === 'none' || said?.state === 'unsupported' || read?.state === 'withdrawn' ? 'done' as const : undefined, read };
+            return { ended: never || read?.state === 'withdrawn' ? 'done' : undefined, read };
         };
         const what = (read?: Publication) => (read?.memeplex?.kind === 'reply'
             ? 'Your reply'
             : read?.memeplex?.kind === 'paper' ? 'Your paper' : typeof read?.memeplex?.title === 'string' ? 'Your article' : 'Your post');
 
-        Promise.all([Promise.all(posts.map(stands)), Promise.all(responses.map(([did]) => stands(did)))]).then(([postsStand, responsesStand]) => {
+        Promise.all([Promise.all(posts.map(did => stands(did))), Promise.all(responses.map(([did, , via]) => stands(did, via)))]).then(([postsStand, responsesStand]) => {
             const endedPosts = posts.filter((_, at) => postsStand[at].ended);
             const endedResponses = responses.filter((_, at) => responsesStand[at].ended).map(([did]) => did);
 
@@ -8116,9 +8410,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 ...responses.filter((_, at) => responsesStand[at].ended === 'done').map(([did]) => did),
             ]);
             const refused = [
-                ...posts.filter((_, at) => postsStand[at].ended === 'refused'),
-                ...responses.filter((_, at) => responsesStand[at].ended === 'refused').map(([did]) => did),
+                ...posts.filter((_, at) => postsStand[at].ended === 'refused' || postsStand[at].ended === 'lost'),
+                ...responses.filter((_, at) => responsesStand[at].ended === 'refused' || responsesStand[at].ended === 'lost').map(([did]) => did),
             ];
+
+            endedPosts.forEach(did => keepContinued(me.did, did));
 
             setSettled(had => (refused.some(did => had.has(did)) ? new Set([...had].filter(did => !refused.includes(did))) : had));
             if (endedPosts.length > 0) {
@@ -8131,15 +8427,65 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 ...said,
                 ...posts.flatMap((_, at) => (postsStand[at].ended === 'refused'
                     ? [`${what(postsStand[at].read)} was not withdrawn: its withdrawal was not anchored under a grant in force.`]
-                    : [])),
+                    : postsStand[at].ended === 'lost' ? [`${what(postsStand[at].read)} was not withdrawn: another site continued it first.`] : [])),
                 ...responses.flatMap(([, made], at) => (responsesStand[at].ended === 'refused'
                     ? [`${made || 'What you took back'} was not taken back: its withdrawal was not anchored under a grant in force.`]
-                    : [])),
+                    : responsesStand[at].ended === 'lost' ? [`${made || 'What you took back'} was not taken back: another site continued it first.`] : [])),
             ]);
         });
 
         return () => { current = false; };
-    }, [api, withdrawnHeld, tookBackHeld, refreshes, change, keepTaken, settle]);
+    }, [api, me.did, withdrawnHeld, tookBackHeld, refreshes, change, keepTaken, settle]);
+
+    // How many continuations of the reader's have been put away, which an open
+    // thread reads its pending edit again for.
+    const [putAway, setPutAway] = useState(0);
+
+    // Each continuation the service made to edit a publication of the reader's
+    // waits until the indexer shows it as the publication's head. One the
+    // service says will never count is put away, and the reader told: another
+    // site continued the publication first, and the publication is shown as
+    // that site left it. Withdrawals are asked about above.
+    useEffect(() => {
+        const asked = Object.entries(readContinued(me.did)).filter(([did]) => !taken.has(did));
+
+        if (asked.length === 0) {
+            return undefined;
+        }
+
+        let current = true;
+
+        Promise.all(asked.map(async ([did, continuation]) => {
+            const said = await api.state(continuation).catch(() => undefined);
+
+            if (said?.state === 'none' || said?.state === 'unsupported') {
+                return 'lost' as const;
+            }
+
+            // The state is asked at the head, which may have moved on past the
+            // continuation, so whether it is part of the publication is read
+            // whatever the state says.
+            const read = await api.publication(did).catch(() => undefined);
+
+            return read && (read.head === continuation || read.chain?.includes(continuation)) ? 'done' as const : undefined;
+        })).then(answers => {
+            if (!current) {
+                return;
+            }
+            asked.forEach(([did], at) => {
+                if (answers[at]) {
+                    keepContinued(me.did, did);
+                }
+            });
+            if (answers.includes('lost')) {
+                setTold(said => [...said, ...answers.filter(each => each === 'lost').map(() => 'Your edit was not published: another site continued this publication first.')]);
+                setRefreshes(count => count + 1);
+                setPutAway(count => count + 1);
+            }
+        });
+
+        return () => { current = false; };
+    }, [api, me.did, taken, refreshes]);
 
     const embedding = useMemo<Embedding>(() => ({
         object: api.revision,
@@ -8286,6 +8632,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
                 {guide ? <WalletGuide /> : nowhere ? null : open ? (
                     <>
+                        {/* What the reader is told of their own changes, such as an edit another site
+                            continued first, is shown with an open post as with the timeline. */}
+                        {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                         {/* Keyed by the publication, so that one post's boosts are never shown under another. */}
                         {listingBoosts && (
                             <BoostList key={open.did} api={api} me={me} target={open} shown={listingBoosts.shown} version={listingBoosts.version} onBack={() => setBoostsOf(null)} />
@@ -8316,6 +8665,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 marked={marked?.reply}
                                 onlyAtFirst={preferences.onlyThisVersion === true}
                                 onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
+                                reread={putAway}
                             />
                         </div>
                     </>
@@ -8495,7 +8845,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     answers
                                     // A listed reply is opened in its thread, at the reply.
                                     onOpen={opened => (opened.did === each.did ? opening(each, true) : setOpen(opened))}
-                                    undo={changeable(each) && each.memeplex && boosted(each.memeplex)
+                                    undo={heldHere(each) && each.memeplex && boosted(each.memeplex)
                                         ? () => unboost(each.did!, boosted(each.memeplex!)!.did)
                                         : undefined}
                                 />

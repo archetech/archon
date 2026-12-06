@@ -36,6 +36,7 @@ describe('metrics route labels', () => {
         ['/memeplex/api/v1/grants/did:cid:bagaaiera', '/memeplex/:other'],
         ['/memepool/api/v1/objects/did:cid:bagaaiera', '/memepool/api/v1/objects/:did'],
         ['/memepool/api/v1/objects/did:cid:bagaaiera/state', '/memepool/api/v1/objects/:did/state'],
+        ['/memepool/api/v1/objects/did:cid:bagaaiera/target', '/memepool/api/v1/objects/:did/target'],
         ['/memepool/api/v1/avatars/did:cid:bagaaiera', '/memepool/api/v1/avatars/:did'],
         ['/memepool/api/v1/identities/did:cid:bagaaiera', '/memepool/api/v1/identities/:did'],
         ['/memepool/api/v1/addresses/alice%40example.org', '/memepool/api/v1/addresses/:address'],

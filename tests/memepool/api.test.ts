@@ -648,10 +648,39 @@ describe('a user with more than one grant', () => {
         await anchor();
         expect(await client.publication(late)).toMatchObject({ state: 'published' });
 
-        // A deletion under another grant than the object's would not be attributed.
-        expect((await agent.delete(`/api/v1/objects/${early}`)).status).toBe(400);
-        expect((await agent.put(`/api/v1/objects/${early}`).send({ kind: 'post', text: 'Edited.' })).status).toBe(400);
-        expect((await agent.delete(`/api/v1/objects/${late}`)).status).toBe(200);
+        // A change under another grant than the object's would not be
+        // attributed, so an object held under a grant that ended is continued
+        // under the grant in force, and the continuation is changed from then on.
+        const edited = await agent.put(`/api/v1/objects/${early}`).send({ kind: 'post', text: 'Edited.' });
+
+        expect(edited.body).toStrictEqual({ did: expect.any(String), continued: true });
+        expect(await objectOf(edited.body.did)).toMatchObject({ grant: second, continues: early, text: 'Edited.' });
+        // The continuation is not the publication's head until it is anchored, so the user waits on it.
+        expect((await agent.delete(`/api/v1/objects/${early}`)).body).toStrictEqual({ did: edited.body.did, continued: true });
+        expect(await objectOf(early)).toMatchObject({ grant: first, text: 'Under the first.' });
+        expect((await agent.delete(`/api/v1/objects/${late}`)).body).toStrictEqual({ did: late });
+    }, 120_000);
+
+    it('lists a publication to move once, by its head, and not the object a continuation superseded', async () => {
+        const { agent, grantDid: first } = await granted(alice);
+        const { did: early } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Under the first.' })).body;
+        await anchor();
+        const second = await alice.createAsset({ memeplexGrant: { v: 1, client: serviceDid } }, { registry: REGISTRY });
+        await anchor();
+        expect(await alice.revokeDID(first)).toBe(true);
+        await anchor();
+
+        const { did: made } = (await agent.put(`/api/v1/objects/${early}`).send({ kind: 'post', text: 'Edited.' })).body;
+        await anchor();
+        expect(await client.publication(early)).toMatchObject({ state: 'published', head: made });
+
+        // The service holds both objects for the user, and the publication is one, at its head.
+        const moves = (await agent.get('/api/v1/moves')).body;
+
+        expect(moves.held).toBe(1);
+        expect(moves.destinations).toContainEqual({ to: 'own', objects: [made], left: [] });
+        expect(moves.destinations.flatMap((each: { objects: string[] }) => each.objects)).not.toContain(early);
+        expect(second).toBeDefined();
     }, 120_000);
 });
 
@@ -850,11 +879,11 @@ describe('publishing', () => {
         await anchor();
         expect(await client.publication(did)).toMatchObject({ state: 'published', memeplex: { author: aliceDid, grant: grantDid, text: 'Every post is a DID.' } });
 
-        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Edited.' })).body).toBe(true);
+        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Edited.' })).body).toStrictEqual({ did });
         await anchor();
         expect(await client.publication(did)).toMatchObject({ state: 'published', current: 1, memeplex: { text: 'Edited.' } });
 
-        expect((await agent.delete(`/api/v1/objects/${did}`)).body).toBe(true);
+        expect((await agent.delete(`/api/v1/objects/${did}`)).body).toStrictEqual({ did });
         await anchor();
         expect((await client.publication(did)).state).toBe('withdrawn');
     }, 120_000);
@@ -943,24 +972,29 @@ describe('publishing', () => {
 
         expect((await other.delete(`/api/v1/objects/${did}`)).status).toBe(400);
         expect((await other.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Bob\'s now.' })).status).toBe(400);
-        expect((await other.delete('/api/v1/objects/did:cid:bagaaieranothing')).status).toBe(400);
+        expect((await other.delete('/api/v1/objects/did:cid:bagaaieranothing')).status).toBe(404);
         expect((await agent.delete(`/api/v1/objects/${did}`)).status).toBe(200);
     }, 120_000);
 
     // What a user publishes under their own key, with no grant, is theirs and
-    // not the service's to change.
-    it('does not edit, withdraw or report on what the user published under their own key', async () => {
-        const { agent } = await granted(alice);
+    // not the service's to change: the service continues it instead.
+    it('continues what the user published under their own key, and leaves the object itself as it is', async () => {
+        const { agent, grantDid } = await granted(alice);
         const own = await alice.createAsset({ memeplex: { v: 1, kind: 'post', author: aliceDid, text: 'My own.' } }, { registry: REGISTRY });
         await anchor();
-        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
 
-        expect((await client.publication(own)).state).toBe('published');
-        expect((await agent.put(`/api/v1/objects/${own}`).send({ kind: 'post', text: 'Edited by the service.' })).status).toBe(400);
-        expect((await agent.delete(`/api/v1/objects/${own}`)).status).toBe(400);
         expect((await agent.get(`/api/v1/objects/${encodeURIComponent(own)}/state`)).status).toBe(404);
-        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+
+        const edited = await agent.put(`/api/v1/objects/${own}`).send({ kind: 'post', text: 'Edited here.' });
+
+        expect(edited.body).toStrictEqual({ did: expect.any(String), continued: true });
         expect(await objectOf(own)).toStrictEqual({ v: 1, kind: 'post', author: aliceDid, text: 'My own.' });
+        expect(await objectOf(edited.body.did)).toStrictEqual({
+            v: 1, kind: 'post', author: aliceDid, grant: grantDid, text: 'Edited here.', continues: own, continuesVersion: (await client.publication(own)).versions[0].opid,
+        });
+        await anchor();
+        expect(await client.publication(own)).toMatchObject({ state: 'published', chain: [own, edited.body.did], head: edited.body.did, memeplex: { text: 'Edited here.' } });
+        expect((await agent.get(`/api/v1/objects/${encodeURIComponent(own)}/state`)).body).toStrictEqual({ state: 'published', registry: REGISTRY });
     }, 120_000);
 
     // The service changes what it holds now under one of the user's grants to
@@ -980,7 +1014,6 @@ describe('publishing', () => {
         const article = await reader.publish(usableGrant, { kind: 'post', title: 'Elsewhere', content: unstored });
         await anchor();
 
-        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Not yet.' })).status).toBe(400);
         expect((await stateOf(post)).status).toBe(404);
 
         await reader.handOver(post, grantDid);
@@ -1005,20 +1038,407 @@ describe('publishing', () => {
         expect((await stateOf(post)).body).toStrictEqual({ state: 'withdrawn', registry: REGISTRY });
     }, 120_000);
 
-    it('does not edit, withdraw or report on an object it handed to its author', async () => {
+    it('does not change or report on an object it handed to its author, and withdraws the publication by continuing it', async () => {
         const { agent } = await granted(alice);
         const { did } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Handed on.' })).body;
         await anchor();
 
         await client.handOver(did);
         await anchor();
-        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
 
         expect(await client.publication(did)).toMatchObject({ state: 'published', current: 1 });
-        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Edited by the service.' })).status).toBe(400);
-        expect((await agent.delete(`/api/v1/objects/${did}`)).status).toBe(400);
         expect((await agent.get(`/api/v1/objects/${encodeURIComponent(did)}/state`)).status).toBe(404);
+
+        const withdrawn = await agent.delete(`/api/v1/objects/${did}`);
+
+        expect(withdrawn.body).toStrictEqual({ did: expect.any(String), continued: true });
+        expect((await gatekeeper.resolveDID(did)).didDocumentMetadata?.deactivated).toBeFalsy();
+        expect((await gatekeeper.resolveDID(withdrawn.body.did)).didDocumentMetadata?.deactivated).toBe(true);
+        await anchor();
+        expect(await client.publication(withdrawn.body.did)).toMatchObject({ state: 'withdrawn', did, head: withdrawn.body.did });
+    }, 120_000);
+});
+
+// A user edits and withdraws a publication of theirs that another client, or
+// their own key, holds: the service continues its head here, under the user's
+// grant to it. docs/plans/memeplex-1436.md, "Continuing a publication".
+describe('a publication another site holds', () => {
+    let reader: MemeplexClient;
+    // The CIDs the service read from the node to store again.
+    let read: string[];
+    // Whether the indexer answers.
+    let offline: boolean;
+
+    // The indexer, from an index filled with every DID the node has, as the
+    // indexer fills one.
+    const indexed = async () => {
+        const index = new MemeplexIndex();
+        const dids = await gatekeeper.getDIDs() as string[];
+        const histories = await gatekeeper.resolveVersions(dids);
+
+        dids.forEach((did, at) => index.put(did, histories[at] as never));
+
+        return index;
+    };
+
+    beforeEach(async () => {
+        read = [];
+        offline = false;
+        const { keymaster: readerKeymaster } = await keymasterFor('reader');
+
+        reader = new MemeplexClient({ keymaster: readerKeymaster, gatekeeper, identity: 'reader' });
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock,
+            content: { ...content, text: async (cid: string) => { read.push(cid); return gatekeeper.getText(cid).catch(() => null); } },
+            files: { ...files, data: async (cid: string) => { read.push(cid); return gatekeeper.getData(cid).catch(() => null); } },
+            indexer: {
+                publication: async (did: string) => {
+                    if (offline) {
+                        throw new Error('the indexer did not answer');
+                    }
+
+                    return (await indexed()).publication(did);
+                },
+            },
+        });
+    });
+
+    // Alice signed in to the service with a grant to it, and a grant of hers
+    // to the reader, another client, both anchored.
+    async function readerHolds() {
+        const { agent, grantDid } = await granted(alice);
+        const { link } = await reader.requestGrant({ name: 'Reader', registries: [REGISTRY] });
+        const readerGrant = await grant(alice, link);
+
+        await anchor();
+
+        return { agent, grantDid, theirs: { did: readerGrant, user: aliceDid, registry: REGISTRY } };
+    }
+
+    const stateOf = async (agent: ReturnType<typeof browser>, did: string) => (await agent.get(`/api/v1/objects/${encodeURIComponent(did)}/state`)).body;
+
+    it('continues a publication the other client holds to edit it, and edits the continuation from then on', async () => {
+        const { agent, grantDid, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+        const version = (await client.publication(post)).versions[0].opid;
+        const target = async () => (await agent.get(`/api/v1/objects/${post}/target`)).body;
+
+        expect(await target()).toStrictEqual({ did: post });
+
+        const edited = await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' });
+
+        expect(edited.body).toStrictEqual({ did: expect.any(String), continued: true });
+        const made = edited.body.did;
+
+        // Any browser of the user's learns that a change is made to the continuation, which waits.
+        expect(await target()).toStrictEqual({ did: made, continued: true });
+
+        expect(await objectOf(made)).toStrictEqual({
+            v: 1, kind: 'post', author: aliceDid, grant: grantDid, text: 'Edited here.', continues: post, continuesVersion: version,
+        });
+        expect(await stateOf(agent, made)).toStrictEqual({ state: 'pending', registry: REGISTRY });
+
+        // A second edit while the first waits is made to the continuation, which
+        // the indexer does not show yet, and not to another continuation.
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited again.' })).body).toStrictEqual({ did: made, continued: true });
+        expect(await client.continuationsOf(post)).toStrictEqual([made]);
+        await anchor();
+
+        // The indexer and the verifier read one publication, whose head is the continuation.
+        expect((await indexed()).publication(post)).toMatchObject({ state: 'published', did: post, chain: [post, made], head: made, memeplex: { text: 'Edited again.' } });
+        expect(await client.publication(made)).toMatchObject({ state: 'published', did: post, head: made });
+        expect(await stateOf(agent, post)).toStrictEqual({ state: 'published', registry: REGISTRY });
+        expect(await objectOf(post)).toMatchObject({ grant: theirs.did, text: 'From the reader.' });
+
+        // The service holds the head now, and changes and moves it through any DID of the publication.
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited a third time.' })).body).toStrictEqual({ did: made });
+        expect((await agent.get('/api/v1/moves').query({ did: post })).body).toStrictEqual({ held: 1, destinations: [{ to: 'own', objects: [made], left: [] }] });
+    }, 120_000);
+
+    it('acts on a publication it holds as it is, with no continuation', async () => {
+        const { agent } = await readerHolds();
+        const { did } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Held here.' })).body;
+        await anchor();
+
+        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Edited.' })).body).toStrictEqual({ did });
+        expect((await agent.delete(`/api/v1/objects/${did}`)).body).toStrictEqual({ did });
+        expect(await client.continuationsOf(did)).toStrictEqual([]);
+        await anchor();
+        expect((await indexed()).publication(did)).toMatchObject({ state: 'withdrawn' });
+    }, 120_000);
+
+    it('withdraws a publication the other client holds by continuing it and withdrawing the continuation', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+
+        const withdrawn = await agent.delete(`/api/v1/objects/${post}`);
+
+        expect(withdrawn.body).toStrictEqual({ did: expect.any(String), continued: true });
+        expect(await objectOf(withdrawn.body.did).catch(() => undefined)).toBeUndefined();
+        expect((await gatekeeper.resolveDID(post)).didDocumentMetadata?.deactivated).toBeFalsy();
+        await anchor();
+
+        expect((await indexed()).publication(post)).toMatchObject({ state: 'withdrawn', head: withdrawn.body.did });
+        expect(await stateOf(agent, post)).toStrictEqual({ state: 'withdrawn', registry: REGISTRY });
+        expect((await agent.delete(`/api/v1/objects/${post}`)).status).toBe(400);
+    }, 120_000);
+
+    it('withdraws a response through its head', async () => {
+        const { agent, theirs } = await readerHolds();
+        const { did: post } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'A post.' })).body;
+        await anchor();
+        const targetVersion = (await client.publication(post)).versions[0].opid;
+        const { did: tag } = (await agent.post('/api/v1/objects').send({ kind: 'tag', target: post, targetVersion, tag: 'good' })).body;
+        await anchor();
+        // The reader continues the tag, so the head of the tag is the reader's.
+        const head = await reader.continue(tag, theirs);
+        await anchor();
+        expect((await indexed()).publication(tag)).toMatchObject({ head });
+
+        const withdrawn = await agent.delete(`/api/v1/objects/${head}`);
+
+        expect(withdrawn.body).toStrictEqual({ did: expect.any(String), continued: true });
+        expect((await gatekeeper.resolveDID(withdrawn.body.did)).didDocumentData).toStrictEqual({});
+        // The service's own object of the tag is not the head, and is left as it is.
+        expect((await gatekeeper.resolveDID(tag)).didDocumentMetadata?.deactivated).toBeFalsy();
+        await anchor();
+
+        const index = await indexed();
+
+        expect(index.publication(tag)).toMatchObject({ state: 'withdrawn', chain: [tag, head, withdrawn.body.did] });
+        expect([...index.tags(post)]).toStrictEqual([]);
+    }, 120_000);
+
+    it('stores the content a continuation keeps before creating it, and creates nothing when that cannot be read', async () => {
+        const { agent, theirs } = await readerHolds();
+        const body = { cid: await gatekeeper.addText('The reader stored this.'), type: 'text/markdown', bytes: 23 };
+        const pdf = { cid: await gatekeeper.addData(Buffer.from('%PDF-1.4 the reader stored this')), type: 'application/pdf', bytes: 31 };
+        const article = await reader.publish(theirs, { kind: 'post', title: 'Elsewhere', content: body });
+        const paper = await reader.publish(theirs, { kind: 'paper', title: 'A paper', summary: 'About it.', authors: [aliceDid], content: body, pdf });
+        const lost = { cid: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', type: 'text/markdown', bytes: 10 };
+        const unreadable = await reader.publish(theirs, { kind: 'post', title: 'Lost', content: lost });
+        await anchor();
+        const storedBefore = stored;
+
+        const edited = await agent.put(`/api/v1/objects/${article}`).send({ kind: 'post', title: 'Retitled', content: body });
+
+        expect(edited.body).toMatchObject({ continued: true });
+        expect(read).toStrictEqual([body.cid]);
+        expect(stored).toBe(storedBefore + 1);
+        expect(await objectOf(edited.body.did)).toMatchObject({ title: 'Retitled', content: body, continues: article });
+
+        read = [];
+        const revised = await agent.put(`/api/v1/objects/${paper}`).send({ kind: 'paper', title: 'A paper, revised', summary: 'About it.', authors: [aliceDid], content: body, pdf });
+
+        expect(revised.body).toMatchObject({ continued: true });
+        expect(read.sort()).toStrictEqual([body.cid, pdf.cid].sort());
+
+        // A reference the continued version does not have is not one the service stored.
+        const other = { cid: await gatekeeper.addText('stored by nobody here'), type: 'text/markdown', bytes: 21 };
+        expect((await agent.put(`/api/v1/objects/${unreadable}`).send({ kind: 'post', title: 'Retitled', content: other })).status).toBe(400);
+
+        // What the node cannot give is not stored, and nothing is created.
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+        const refused = await agent.put(`/api/v1/objects/${unreadable}`).send({ kind: 'post', title: 'Retitled', content: lost });
+
+        expect(refused.status).toBe(502);
+        expect(refused.body.error).toMatch(/could not be read from the node/);
         expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+        expect(await client.continuationsOf(unreadable)).toStrictEqual([]);
+
+        // An edit that replaces the body does not read the content it replaces.
+        read = [];
+        const rewritten = await agent.put(`/api/v1/objects/${unreadable}`).send({ kind: 'post', title: 'Rewritten', body: 'New text.' });
+
+        expect(rewritten.status).toBe(200);
+        expect(read).toStrictEqual([]);
+        expect(await objectOf(rewritten.body.did)).toMatchObject({ title: 'Rewritten', content: { cid: expect.not.stringMatching(lost.cid) }, continues: unreadable });
+
+        // A withdrawal stores nothing, so what cannot be read does not keep it from being withdrawn.
+        read = [];
+        expect((await agent.delete(`/api/v1/objects/${unreadable}`)).body).toMatchObject({ continued: true });
+        expect(read).toStrictEqual([]);
+    }, 120_000);
+
+    it('reports a continuation that another client\'s continuation was anchored before as never to be published', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+
+        // The reader continues it first, and the indexer does not show that yet.
+        const first = await reader.continue(post, theirs, { text: 'The reader\'s edit.' });
+        const ours = (await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' })).body.did;
+
+        expect(ours).not.toBe(first);
+        await anchor();
+
+        expect(await stateOf(agent, ours)).toStrictEqual({ state: 'none', registry: REGISTRY, continuation: 'not-successor' });
+        expect((await indexed()).publication(post)).toMatchObject({ head: first, memeplex: { text: 'The reader\'s edit.' } });
+    }, 120_000);
+
+    it('refuses a user with no grant in force that allows the kind, and creates nothing', async () => {
+        const agent = await signIn(alice);
+        const narrowed = await grant(alice, (await agent.get('/api/v1/me')).body.link, { actions: ['memeplex:tag'] });
+        const { link } = await reader.requestGrant({ name: 'Reader', registries: [REGISTRY] });
+        const theirs = { did: await grant(alice, link), user: aliceDid, registry: REGISTRY };
+        await anchor();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        // A continuation is a creation: a withdrawal needs a grant that allows the kind, as an edit does.
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' }))).toMatchObject({ status: 403, body: { error: 'your grant does not allow a post' } });
+        expect((await agent.delete(`/api/v1/objects/${post}`))).toMatchObject({ status: 403, body: { error: 'your grant does not allow a post' } });
+
+        await alice.revokeDID(narrowed);
+        await anchor();
+        const after = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        expect((await agent.delete(`/api/v1/objects/${post}`)).status).toBe(403);
+        expect(queued).toBe(0);
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(after);
+        expect(await client.continuationsOf(post)).toStrictEqual([]);
+    }, 120_000);
+
+    it('makes one continuation of two edits sent at once, and the second edits it', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+
+        const answers = await Promise.all(['One.', 'Two.'].map(text => agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text })));
+        const [made] = await client.continuationsOf(post);
+
+        expect(answers.map(answer => answer.body)).toStrictEqual([{ did: made, continued: true }, { did: made, continued: true }]);
+        expect(await client.continuationsOf(post)).toHaveLength(1);
+        expect(await objectOf(made)).toMatchObject({ text: 'Two.' });
+    }, 120_000);
+
+    it('leaves the fields an edit leaves out out of the continuation, as an edit of an object held here does', async () => {
+        const { agent, theirs } = await readerHolds();
+        const body = { cid: await gatekeeper.addText('The reader stored this.'), type: 'text/markdown', bytes: 23 };
+        const article = await reader.publish(theirs, {
+            kind: 'post', title: 'Elsewhere', subtitle: 'A subtitle.', summary: 'A summary.', firstPublished: '2019-03-12', original: 'https://example.org/on-dids', content: body,
+        });
+        await anchor();
+
+        const edited = await agent.put(`/api/v1/objects/${article}`).send({ kind: 'post', title: 'Elsewhere', content: body });
+
+        expect(edited.body).toMatchObject({ continued: true });
+        expect(await objectOf(edited.body.did)).toStrictEqual({
+            v: 1, kind: 'post', author: aliceDid, grant: expect.any(String), title: 'Elsewhere', content: body,
+            continues: article, continuesVersion: expect.any(String),
+        });
+    }, 120_000);
+
+    it('continues the last attributed version of the head when the indexer does not answer, and not a later one its holder wrote', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'Attributed.' });
+        await anchor();
+        const version = (await client.publication(post)).versions[0].opid;
+
+        // The reader's grant ends, and the reader edits all the same: that version is not attributed.
+        expect(await alice.revokeDID(theirs.did)).toBe(true);
+        await anchor();
+        await reader.edit(post, theirs, { kind: 'post', text: 'Not attributed.' });
+        await anchor();
+        expect((await client.publication(post)).memeplex).toMatchObject({ text: 'Attributed.' });
+
+        offline = true;
+        const edited = await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' });
+
+        expect(edited.body).toMatchObject({ continued: true });
+        expect(await objectOf(edited.body.did)).toMatchObject({ continues: post, continuesVersion: version, text: 'Edited here.' });
+    }, 120_000);
+
+    it('refuses to continue a feed another client holds, which is changed only through the feed it was published from', async () => {
+        const { agent, theirs } = await readerHolds();
+        const document = { cid: await gatekeeper.addText('{"feed":1}'), type: 'application/json', bytes: 10 };
+        const feed = await reader.publish(theirs, { kind: 'feed', title: 'Their feed', content: document });
+        await anchor();
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        for (const answer of [
+            await agent.put(`/api/v1/objects/${feed}`).send({ kind: 'feed', title: 'Renamed', content: document }),
+            await agent.delete(`/api/v1/objects/${feed}`),
+        ]) {
+            expect(answer).toMatchObject({ status: 400, body: { error: 'a feed is changed only through the feed it was published from, so one held elsewhere is not continued here' } });
+        }
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+        expect(await client.continuationsOf(feed)).toStrictEqual([]);
+    }, 120_000);
+
+    it('lists a continuation that will never count as one that cannot move, and does not move it', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+        await reader.continue(post, theirs, { text: 'The reader\'s edit.' });
+        const ours = (await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' })).body.did;
+
+        // While both wait, the service's continuation may still count, and may move.
+        expect((await agent.get('/api/v1/moves').query({ did: ours })).body.destinations).toContainEqual({ to: 'own', objects: [ours], left: [] });
+        await anchor();
+        expect(await stateOf(agent, ours)).toMatchObject({ state: 'none', continuation: 'not-successor' });
+
+        const own = { to: 'own', objects: [], left: [{ did: ours, reason: 'unpublished' }] };
+
+        expect((await agent.get('/api/v1/moves')).body.destinations).toContainEqual(own);
+        expect((await agent.get('/api/v1/moves').query({ did: ours })).body.destinations).toContainEqual(own);
+        expect((await agent.post('/api/v1/moves').send({ to: 'own', dids: [ours] })).body).toStrictEqual({ results: [{ did: ours, moved: false, reason: 'unpublished' }] });
+        expect(await objectOf(ours)).toMatchObject({ grant: expect.any(String) });
+    }, 120_000);
+
+    it('continues nothing whose creation is not attributed when the indexer does not answer, and still edits what the service holds that waits', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'Not anchored yet.' });
+        const { did: own } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Mine, not anchored yet.' })).body;
+
+        offline = true;
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' }))).toMatchObject({ status: 404 });
+        expect((await agent.delete(`/api/v1/objects/${post}`))).toMatchObject({ status: 404 });
+        expect(await client.continuationsOf(post)).toStrictEqual([]);
+
+        expect((await agent.put(`/api/v1/objects/${own}`).send({ kind: 'post', text: 'Edited.' })).body).toStrictEqual({ did: own });
+        expect(await objectOf(own)).toMatchObject({ text: 'Edited.' });
+    }, 120_000);
+
+    it('edits the continuation that waits after the other site edits the publication again, and makes no second one', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+
+        const made = (await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' })).body.did;
+
+        // The reader edits the post, and only that edit is anchored: the continuation still waits.
+        await reader.edit(post, theirs, { kind: 'post', text: 'Edited at the reader.' });
+        await anchor(operation => (operation as { did?: string }).did === post);
+        expect((await indexed()).publication(post)).toMatchObject({ memeplex: { text: 'Edited at the reader.' } });
+        expect((await indexed()).publication(post)?.head).toBeUndefined();
+
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here again.' })).body).toStrictEqual({ did: made, continued: true });
+        expect(await client.continuationsOf(post)).toStrictEqual([made]);
+        await anchor();
+        expect((await indexed()).publication(post)).toMatchObject({ head: made, memeplex: { text: 'Edited here again.' } });
+    }, 120_000);
+
+    it('changes only a continuation of the head that can still count, and never another object that names it', async () => {
+        const { agent, grantDid, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+        const version = (await client.publication(post)).versions[0].opid!;
+        // An object the service holds for Alice that says it continues the post, and is a tag.
+        const stray = await client.publish({ did: grantDid, user: aliceDid, registry: REGISTRY } as never, {
+            kind: 'tag', target: post, targetVersion: version, tag: 'stray', continues: post, continuesVersion: version,
+        });
+
+        const withdrawn = await agent.delete(`/api/v1/objects/${post}`);
+
+        expect(withdrawn.body).toStrictEqual({ did: expect.any(String), continued: true });
+        expect(withdrawn.body.did).not.toBe(stray);
+        expect(await objectOf(stray)).toMatchObject({ kind: 'tag', tag: 'stray' });
+        expect((await gatekeeper.resolveDID(stray)).didDocumentMetadata?.deactivated).toBeFalsy();
     }, 120_000);
 });
 
@@ -2011,9 +2431,7 @@ describe('moving what the service holds for a user', () => {
             expect((await gatekeeper.resolveDID(did)).didDocument!.controller).toBe(aliceDid);
         }
 
-        // The service does not hold them: it does not change or report on them.
-        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' })).status).toBe(400);
-        expect((await agent.delete(`/api/v1/objects/${tag}`)).status).toBe(400);
+        // The service does not hold them: it does not report on them.
         expect((await agent.get(`/api/v1/objects/${encodeURIComponent(post)}/state`)).status).toBe(404);
         expect((await moves(agent)).body).toStrictEqual({ held: 0, destinations: [{ to: 'own', objects: [], left: [] }] });
     }, 120_000);
@@ -2036,7 +2454,8 @@ describe('moving what the service holds for a user', () => {
         await reader.edit(post, { did: readerGrant, user: aliceDid, registry: REGISTRY }, { kind: 'post', text: 'Edited by the reader.' });
         await anchor();
         expect(await client.publication(post)).toMatchObject({ state: 'published', current: 2, memeplex: { text: 'Edited by the reader.' } });
-        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' })).status).toBe(400);
+        // An edit here continues it, since the reader holds it.
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' })).body).toMatchObject({ continued: true });
     }, 120_000);
 
     it('moves to another client only what is on that client\'s registry', async () => {
@@ -2152,7 +2571,7 @@ describe('moving what the service holds for a user', () => {
         });
     }, 120_000);
 
-    it('makes an edit wait for a move of the same user\'s object, which then refuses it instead of the move undoing it', async () => {
+    it('makes an edit wait for a move of the same user\'s object, which then continues it instead of the move undoing it', async () => {
         const { agent } = await granted(alice);
         const [post] = await postsBy(agent, 1);
         await anchor();
@@ -2184,7 +2603,9 @@ describe('moving what the service holds for a user', () => {
 
         expect((await moving).body).toStrictEqual({ results: [{ did: post, moved: true }] });
         update.mockRestore();
-        expect(edit.status).toBe(400);
+        // The edit, made after the move, finds the post held by its author and continues it.
+        expect(edit.body).toMatchObject({ continued: true });
+        expect(await objectOf(edit.body.did)).toMatchObject({ continues: post, text: 'Edited.' });
         const latest = await gatekeeper.resolveDID(post);
 
         expect(latest.didDocument!.controller).toBe(aliceDid);
@@ -2223,7 +2644,6 @@ describe('moving what the service holds for a user', () => {
         const [later] = await postsBy(agent, 1);
         await anchor();
 
-        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' })).status).toBe(400);
         const listed = (await moves(agent)).body.destinations;
 
         expect(listed).toHaveLength(2);

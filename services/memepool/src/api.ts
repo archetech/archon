@@ -39,15 +39,33 @@ export interface LoginKeymaster {
 }
 
 // Where the service keeps the content of what it publishes: its node's IPFS,
-// which pins what is added to it. `add` gives the CID of a text. Reading one
-// back is the node's to do, for whoever asks it.
+// which pins what is added to it. `add` gives the CID of a text. `text` reads
+// a text by its CID, with the node's download limit, or gives nothing when the
+// node cannot: the service reads only content that another client stored for
+// a publication it continues, to store it again here.
 export interface ContentStore {
     add(text: string): Promise<string>;
+    text?(cid: string): Promise<string | null>;
 }
 
 // Where the service stores a file, which gives the CID it is stored under.
+// `data` reads one by its CID, as `ContentStore.text` reads a text.
 export interface FileStore {
     add(data: Buffer): Promise<string>;
+    data?(cid: string): Promise<Buffer | null>;
+}
+
+// What the indexer says of a publication: its first DID, the object that
+// holds the version shown (`head`, for a chain of more than one), where it
+// stands, and its versions. Nothing when the indexer has no attributed
+// publication with that DID.
+export interface IndexedPublication {
+    did?: string;
+    head?: string;
+    state: string;
+    // In a chain, each version names the object it is of (`did`).
+    versions: { opid?: string; type: string; outcome?: string; did?: string }[];
+    current?: number;
 }
 
 // Where the service reads an image from: its node's IPFS. `get` gives the bytes
@@ -136,6 +154,10 @@ export interface MemepoolOptions {
     // holds for them to their own key or to this site's grant, and to no
     // other site.
     grants?: { grantsBy(user: string): Promise<FoundGrant[]> };
+    // Where the head of a publication is found: the indexer, which gives the
+    // object a change to the publication is made to. Without it, or when it
+    // does not answer, the head is found from the node (`MemeplexClient.head`).
+    indexer?: { publication(did: string): Promise<IndexedPublication | undefined> };
     // The site's admins and what their page reads and changes. Without it the
     // site has no admins.
     admin?: AdminOptions;
@@ -204,6 +226,9 @@ const UNSTORED = 'bafkreiaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 // content by its CID.
 const BODY_KINDS = ['post', 'paper'];
 const REFERENCES = ['content', 'pdf', 'source'];
+// The fields of an object that a continuation takes from the version it
+// continues whatever an edit says: who and what it is, and what it continues.
+const CARRIED = ['v', 'author', 'grant', 'kind', 'target', 'continues', 'continuesVersion'];
 // How many answers sent to the callback are verified at once.
 const MAX_VERIFYING = 8;
 // How many objects one request moves. Each is an update the node signs and
@@ -873,12 +898,16 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // object (`of`) goes under the grant the object is held under now, which
     // is the only one it counts under. A new object goes under the earliest
     // grant whose scope allows its kind: under another it would be created
-    // and never attributed.
-    const grantFor = async (user: string, kind: unknown, of?: string): Promise<UsableGrant | FeedRefusal> => {
-        const live = liveGrants(await client.grantsFrom(user), new Date(now())).filter(reachable(await registriesNow()));
+    // and never attributed. A continuation is a new object on the registry of
+    // the object it continues, so it goes under the earliest such grant on
+    // that registry (`registry`).
+    const grantFor = async (user: string, kind: unknown, of?: string, registry?: string): Promise<UsableGrant | FeedRefusal> => {
+        const live = liveGrants(await client.grantsFrom(user), new Date(now()))
+            .filter(reachable(await registriesNow()))
+            .filter(each => registry === undefined || each.registry === registry);
 
         if (live.length === 0) {
-            return new FeedRefusal(403, 'no grant to publish under');
+            return new FeedRefusal(403, registry === undefined ? 'no grant to publish under' : `no grant to publish under on ${registry}`);
         }
         if (of) {
             const under = await client.grantOf(of);
@@ -933,21 +962,17 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     };
 
     // A creation changes no object that exists, so it waits for nothing.
-    const publishing = (act: (req: Signed, grant: UsableGrant) => Promise<unknown>, of?: (req: Request) => string) =>
+    const publishing = (act: (req: Signed, grant: UsableGrant) => Promise<unknown>) =>
         async (req: Request, res: Response) => {
             try {
                 const { user } = req as Signed;
-                const work = async () => {
-                    const grant = await grantFor(user, fields(req).kind, of?.(req));
+                const grant = await grantFor(user, fields(req).kind);
 
-                    if (grant instanceof FeedRefusal) {
-                        throw grant;
-                    }
+                if (grant instanceof FeedRefusal) {
+                    throw grant;
+                }
 
-                    return act(req as Signed, grant);
-                };
-
-                res.json(await (of ? inTurn(user, work) : work()));
+                res.json(await act(req as Signed, grant));
             }
             catch (error) {
                 const refusal = refusalOf(error);
@@ -1008,9 +1033,19 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     //
     // A body is stored only for an object that would be published: what is
     // stored is pinned, and nothing unpins it.
-    const stating = async (req: Request, grant: UsableGrant, did?: string): Promise<ObjectFields> => {
+    //
+    // `kept` is the object whose references may be kept, and `check` refuses
+    // what would be refused, before a body is stored. `before` runs once the
+    // request is checked and before a body is stored. Both are given the
+    // object with a stand-in for the reference to a body that is still to be
+    // stored, so that neither takes it for a reference kept from before.
+    const stating = async (
+        req: Request,
+        held: Record<string, any> | undefined,
+        check: (stated: ObjectFields) => Promise<unknown>,
+        before: (stated: ObjectFields) => Promise<unknown> = async () => undefined,
+    ): Promise<ObjectFields> => {
         const { body, ...stated } = fields(req) as ObjectFields & { body?: unknown };
-        const held = did ? await heldHere(did).catch(() => undefined) : undefined;
 
         for (const reference of REFERENCES) {
             // A paper's PDF and source are stored apart from it, by the one
@@ -1025,6 +1060,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             }
         }
         if (body === undefined) {
+            await before(stated);
             return stated;
         }
         if (!content) {
@@ -1043,19 +1079,313 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             throw new MemeplexClientError('invalid', `a body may be ${BODY_LIMIT} bytes, and this is ${bytes}`);
         }
 
-        await client.check(grant, { ...stated, content: { cid: UNSTORED, type: 'text/markdown', bytes } }, did);
+        const unstored = { ...stated, content: { cid: UNSTORED, type: 'text/markdown', bytes } };
+
+        await check(unstored);
+        await before(unstored);
 
         return { ...stated, content: { cid: await content.add(body), type: 'text/markdown', bytes } };
     };
 
-    router.post('/objects', publishing(async (req, grant) => ({ did: await client.publish(grant, await stating(req, grant)) })));
+    router.post('/objects', publishing(async (req, grant) => ({ did: await client.publish(grant, await stating(req, undefined, stated => client.check(grant, stated))) })));
 
-    router.put('/objects/:did', publishing(async (req, grant) => {
-        const did = String(req.params.did);
+    // The head of the publication `did` is part of, and the version of it the
+    // publication shows, from the indexer: where a change to the publication is
+    // made. `attributed` lists every attributed version of the head that is
+    // not a deletion. Undefined when the indexer has no attributed publication
+    // with that DID. Where there is no indexer, or it does not answer, the
+    // client library reads the same from the node, and an object whose
+    // creation is not attributed is no publication either.
+    const headOf = async (did: string): Promise<{ did: string; version?: string; state?: string; attributed?: string[] } | undefined> => {
+        // The attributed versions of the head that are not deletions. In a
+        // chain each version names the object it is of.
+        const attributedOf = (versions: { opid?: string; type: string; outcome?: string; did?: string }[], head: string) => versions
+            .filter(each => each.outcome === 'attributed' && each.type !== 'delete' && (each.did === undefined || each.did === head))
+            .flatMap(each => (each.opid ? [each.opid] : []));
 
-        await client.edit(did, grant, await stating(req, grant, did));
-        return true;
-    }, req => String(req.params.did)));
+        if (options.indexer) {
+            try {
+                const found = await options.indexer.publication(did);
+
+                if (!found) {
+                    return undefined;
+                }
+
+                // The version shown, or for a withdrawn publication what it last said.
+                let at = found.current ?? found.versions.length - 1;
+
+                while (at > 0 && found.versions[at]?.type === 'delete') {
+                    at -= 1;
+                }
+
+                const head = found.head ?? found.did ?? did;
+
+                return { did: head, version: found.versions[at]?.opid, state: found.state, attributed: attributedOf(found.versions, head) };
+            }
+            catch {
+                // The indexer did not answer: the node is asked instead.
+            }
+        }
+
+        // The verifier reads the publication from the node: its head, and the
+        // head's last attributed version that is not a deletion, which is
+        // what a continuation continues. A later version the head's holder
+        // wrote that is not attributed is not continued.
+        const read = await client.publication(did).catch(() => undefined);
+
+        if (read?.current === undefined) {
+            return undefined;
+        }
+
+        let at = read.current;
+
+        while (at > 0 && (read.versions[at].outcome !== 'attributed' || read.versions[at].type === 'delete')) {
+            at -= 1;
+        }
+
+        const head = read.head ?? read.did ?? did;
+
+        return { did: head, version: read.versions[at].opid, state: read.state, attributed: attributedOf(read.versions, head) };
+    };
+
+    // Whether the service holds an object for a user under one of their
+    // grants to it that is in force: what it can edit and withdraw as it is.
+    const holdsFor = async (user: string, did: string, live: Set<string>): Promise<boolean> => {
+        const versions = await client.versions(did).catch(() => []);
+        const holder = holderOf(versions);
+
+        return holder !== undefined && holder.author === user && holder.controller === await client.did()
+            && holder.grant !== undefined && live.has(holder.grant) && !versions.at(-1)?.didDocumentMetadata?.deactivated;
+    };
+
+    // What a change to the publication `did` is made to: the object this
+    // service holds for the user (`here`), or the head of a publication held
+    // elsewhere, which is continued here (`version` is the version continued,
+    // where the indexer says which).
+    //
+    // The indexer shows only what is anchored. A continuation the service made
+    // of the head and that waits to be anchored is the head as far as this
+    // user's changes go, so a second change is made to it and not to a second
+    // continuation, which could not count. A continuation that another client
+    // made and that waits is not known to be the successor until it is
+    // anchored; if it is, the one the service makes does not count, and
+    // `/objects/:did/state` says so.
+    //
+    // `head` is the head the indexer or the node knows, where the publication
+    // has one; a change to any other object is reported to the user as a
+    // continuation to wait on.
+    const targetOf = async (user: string, did: string): Promise<{ did: string; here: boolean; version?: string; head?: string }> => {
+        const head = await headOf(did);
+        const live = new Set(liveGrants(await client.grantsFrom(user), new Date(now())).map(each => each.did));
+
+        if (!head) {
+            // Nothing the indexer shows: an object of the user's that waits to
+            // be anchored, which only its holder can change.
+            if (await holdsFor(user, did, live)) {
+                return { did, here: true };
+            }
+            throw new FeedRefusal(404, 'no publication with that DID');
+        }
+        if (head.state === 'withdrawn') {
+            throw new FeedRefusal(400, 'this publication is withdrawn');
+        }
+        for (const each of await client.continuationsOf(head.did)) {
+            if (await holdsFor(user, each, live) && await waitingOn(each, head)) {
+                return { did: each, here: true, head: head.did };
+            }
+        }
+
+        return await holdsFor(user, head.did, live)
+            ? { did: head.did, here: true, head: head.did }
+            : { did: head.did, here: false, version: head.version, head: head.did };
+    };
+
+    // Whether the object `did`, which says it continues the head, is a
+    // continuation of it that can still count: its creation names the head
+    // and one of its attributed versions that is not a deletion (the head may
+    // have been edited since, at the site that holds it), keeps the head's
+    // author, kind and target, and the verifier does not report it as one
+    // that never will.
+    // Any other is a different object, and a change to it would change
+    // nothing of the publication.
+    const waitingOn = async (did: string, head: { did: string; version?: string; attributed?: string[] }): Promise<boolean> => {
+        const created = memeplexOf((await client.versions(did).catch(() => []))[0] as never);
+        const shown = (await continuedOf(head.did, head.version).catch(() => undefined))?.memeplex;
+
+        if (!created || !shown || created.continues !== head.did
+            || (head.attributed !== undefined
+                ? !head.attributed.includes(created.continuesVersion)
+                : head.version !== undefined && created.continuesVersion !== head.version)
+            || ['author', 'kind', 'target'].some(field => created[field] !== shown[field])) {
+            return false;
+        }
+
+        const { state, continuation } = await client.publication(did).catch(() => ({ state: 'none', continuation: undefined }));
+
+        return continuation === undefined && (state === 'pending' || state === 'published');
+    };
+
+    // The fields of the version of `did` a continuation continues: `version`,
+    // or its latest version that is not a deletion.
+    const continuedOf = async (did: string, version?: string): Promise<{ memeplex: Record<string, any>; registry?: string }> => {
+        const versions = await client.versions(did).catch(() => []);
+        const at = versions.filter(each => (version === undefined ? !each.didDocumentMetadata?.deactivated : each.didDocumentMetadata?.versionId === version)).at(-1);
+        const memeplex = at && !at.didDocumentMetadata?.deactivated ? memeplexOf(at as never) : undefined;
+
+        if (!memeplex) {
+            throw new MemeplexClientError('invalid', `${did} is not a published object`);
+        }
+
+        return { memeplex, registry: versions[0]?.didDocumentRegistration?.registry };
+    };
+
+    // Stores on the node what a continuation refers to and the continued
+    // version referred to before it: the content another client stored, which
+    // the client that publishes an object pins. Each is read from the node by
+    // its CID, with the node's download limit, and added again, which pins it
+    // here; it must come back under the same CID. One that cannot be read
+    // refuses the continuation before anything is created.
+    const keep = async (continued: Record<string, any>, made: Record<string, unknown>): Promise<void> => {
+        for (const reference of REFERENCES) {
+            if (made[reference] === undefined || !sameReference(made[reference], continued[reference])) {
+                continue;
+            }
+
+            const cid = (made[reference] as { cid?: unknown }).cid;
+            let stored: string | undefined;
+
+            if (typeof cid === 'string') {
+                if (reference === 'content' && content?.text) {
+                    const text = await content.text(cid).catch(() => null);
+
+                    stored = text === null ? undefined : await content.add(text);
+                }
+                else if (reference !== 'content' && options.files?.data) {
+                    const data = await options.files.data(cid).catch(() => null);
+
+                    stored = data === null ? undefined : await options.files.add(data);
+                }
+            }
+            if (stored !== cid) {
+                throw new FeedRefusal(502, `what \`${reference}\` refers to could not be read from the node and stored here, so the publication was not continued`);
+            }
+        }
+    };
+
+    // The grant a continuation of the head `did` is made under: in force, on
+    // the head's registry, and allowing its kind, since a continuation is a
+    // creation. With the version continued and the client's DID, as
+    // `continueAt` takes it.
+    //
+    // A feed is not continued: it is published, edited and withdrawn only
+    // through the user's private feed that names it (`/feeds/:did/publish`),
+    // and a continuation would be an object that no private feed names.
+    const continuing = async (user: string, did: string, version: string | undefined) => {
+        const continued = await continuedOf(did, version);
+
+        if (continued.memeplex.kind === 'feed') {
+            throw new FeedRefusal(400, 'a feed is changed only through the feed it was published from, so one held elsewhere is not continued here');
+        }
+        const grant = await grantFor(user, continued.memeplex.kind, undefined, continued.registry);
+
+        if (grant instanceof FeedRefusal) {
+            throw grant;
+        }
+
+        const options = { ...(version ? { version } : {}), grant: { ...grant, client: await client.did() } };
+
+        return { continued: continued.memeplex, options };
+    };
+
+    // What a change answers with: the object changed, and `continued` where it
+    // is not the head the indexer or the node knows of the publication, which
+    // is a continuation of it, made now or before, that the user waits on.
+    const changed = (target: { did: string; head?: string }) =>
+        ({ did: target.did, ...(target.head !== undefined && target.did !== target.head ? { continued: true } : {}) });
+
+    // The answer to a request that changes an object, and its refusals.
+    const changeRoute = (act: (user: string, req: Request) => Promise<unknown>) =>
+        async (req: Request, res: Response) => {
+            const { user } = req as Signed;
+
+            try {
+                res.json(await inTurn(user, () => act(user, req)));
+            }
+            catch (error) {
+                const refusal = refusalOf(error);
+
+                if (!refusal) {
+                    throw error;
+                }
+                res.status(refusal.status).json({ error: refusal.message });
+            }
+        };
+
+    // The object a change to the publication `did` would be made to now, as
+    // `PUT` and `DELETE` answer: `{ did }`, with `continued` where it is not
+    // the head the indexer or the node knows. Where the service has a
+    // continuation of the head that waits to be anchored, that is the one, so
+    // a page in any browser can read the edit that waits there before the
+    // user writes another on top of it. Nothing is written.
+    router.get('/objects/:did/target', async (req: Request, res: Response) => {
+        const { user } = req as Signed;
+
+        if (!isDid(String(req.params.did))) {
+            res.status(404).json({ error: 'no publication with that DID' });
+            return;
+        }
+
+        try {
+            res.json(changed(await targetOf(user, String(req.params.did))));
+        }
+        catch (error) {
+            const refusal = refusalOf(error);
+
+            if (!refusal) {
+                res.status(502).json({ error: 'the node could not be read' });
+                return;
+            }
+            res.status(refusal.status).json({ error: refusal.message });
+        }
+    });
+
+    // Edits a publication of the user's through any DID of it. Where the
+    // service holds the object it is made to, the edit is a new version of it,
+    // which names the object (`did`). Otherwise the head is continued here,
+    // under the user's grant to the service, with the edit as the
+    // continuation's first version, and the answer names the continuation
+    // (`continued`). Both are the user's change to wait on.
+    router.put('/objects/:did', changeRoute(async (user, req) => {
+        const target = await targetOf(user, String(req.params.did));
+
+        if (target.here) {
+            const grant = await grantFor(user, fields(req).kind, target.did);
+
+            if (grant instanceof FeedRefusal) {
+                throw grant;
+            }
+
+            const kept = await heldHere(target.did).catch(() => undefined);
+
+            await client.edit(target.did, grant, await stating(req, kept, stated => client.check(grant, stated, target.did)));
+
+            return changed(target);
+        }
+
+        const { continued, options: at } = await continuing(user, target.did, target.version);
+        // An edit replaces the fields of the object, as `client.edit` does,
+        // and a continuation starts from the fields of the version it
+        // continues: each field the edit leaves out is removed.
+        const replacing = (stated: ObjectFields) => ({
+            ...Object.fromEntries(Object.keys(continued).filter(field => !CARRIED.includes(field)).map(field => [field, undefined])),
+            ...stated,
+        }) as ObjectFields;
+        const stated = await stating(req, continued, async () => undefined, async checked => {
+            await keep(continued, (await client.checkContinuation(target.did, at, replacing(checked))).memeplex);
+        });
+
+        return { did: await client.continueAt(target.did, at, replacing(stated)), continued: true };
+    }));
 
     // The body of an article the service published, which is content it
     // stored. It reads no other: a reference in an object someone else made
@@ -1069,18 +1399,22 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // It is for the object's author, and of an object the service holds now
     // under one of that author's grants to it: the author is the one its
     // creation names, since nothing later can change it, and the holder is the
-    // controller and grant of its last version before any deletion.
+    // controller and grant of its last version before any deletion. A DID of
+    // a publication that is a chain is asked about at the chain's head, as the
+    // indexer reports it. A continuation the service made that does not count,
+    // such as one another client's continuation was anchored before, is
+    // `none`, with why (`continuation`).
     router.get('/objects/:did/state', async (req: Request, res: Response) => {
         const { user } = req as Signed;
         const none = () => { res.status(404).json({ error: 'no object of yours that this service published' }); };
-        const did = String(req.params.did);
 
-        if (!isDid(did)) {
+        if (!isDid(String(req.params.did))) {
             none();
             return;
         }
 
         try {
+            const did = (await headOf(String(req.params.did)))?.did ?? String(req.params.did);
             const own = await client.did();
             const held = holderOf(await client.versions(did));
             const grant = held?.grant === undefined ? undefined : readGrant(await client.versions(held.grant));
@@ -1091,10 +1425,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                 return;
             }
 
-            const { state } = await client.publication(did);
+            const { state, continuation } = await client.publication(did);
 
             // The chain it waits on is the one it was created on, which is its grant's.
-            res.json({ state, ...(held.registry === undefined ? {} : { registry: held.registry }) });
+            res.json({ state, ...(held.registry === undefined ? {} : { registry: held.registry }), ...(continuation ? { continuation } : {}) });
         }
         catch {
             none();
@@ -1164,14 +1498,51 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             const named = await Promise.all(namedGrants(versions).map(grantVersions));
             const { state, versions: outcomes } = attribute(versions, named);
             const last = outcomes.at(-1)?.outcome;
-            const stuck = state === 'none' || state === 'unsupported' || state === 'withdrawn' ? 'unpublished'
+            let stuck: MoveRefusal | undefined = state === 'none' || state === 'unsupported' || state === 'withdrawn' ? 'unpublished'
                 : last === 'unattributed' || last === 'unsupported' ? 'unattributed'
                     : undefined;
+
+            // A continuation counts only as part of the publication it
+            // continues, which the verifier reads from the whole chain: one
+            // that never will, such as one that another continuation of the
+            // same version was anchored before, is never published, though
+            // its own versions are attributed. One that waits stays as it is.
+            if (!stuck && typeof (versions[0]?.didDocumentData as { memeplex?: { continues?: unknown } } | undefined)?.memeplex?.continues === 'string') {
+                const chained = await client.publication(did);
+
+                if (chained.continuation !== undefined || chained.state === 'none' || chained.state === 'unsupported') {
+                    stuck = 'unpublished';
+                }
+            }
 
             held.push({ did, kind, registry: holder.registry, grant: holder.grant, ...(stuck ? { stuck } : {}) });
         }
 
         return held;
+    };
+
+    // The heads of the publications that objects held for a user are part of,
+    // each once, as `heldFor` reads them: an object a continuation has
+    // superseded is replaced by its head, and left out where the service does
+    // not hold the head for the user, since a move is made at the head.
+    const headsOf = async (user: string, held: HeldObject[]): Promise<HeldObject[]> => {
+        const found = new Map<string, HeldObject>();
+
+        for (const object of held) {
+            const head = (await headOf(object.did))?.did ?? object.did;
+
+            if (found.has(head)) {
+                continue;
+            }
+
+            const [atHead] = head === object.did ? [object] : await heldFor(user, head).catch(() => []);
+
+            if (atHead) {
+                found.set(head, atHead);
+            }
+        }
+
+        return [...found.values()];
     };
 
     // Why an object cannot move to a destination, or nothing when it can. A
@@ -1257,7 +1628,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
 
         try {
-            const held = await heldFor(user, only);
+            // An object of a chain is moved at the chain's head, so each
+            // publication is listed once, by its head, and only where the
+            // service holds the head for the user.
+            const held = only === undefined ? await headsOf(user, await heldFor(user)) : await heldFor(user, (await headOf(only))?.did ?? only);
             const { destinations, unlisted, live } = await destinationsFor(user, held);
             const inForce = new Set(live.map(grant => grant.did));
 
@@ -1330,7 +1704,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
             for (const did of dids as string[]) {
                 try {
-                    const [object] = await heldFor(user, did);
+                    const head = (await headOf(did))?.did ?? did;
+                    const [object] = await heldFor(user, head);
                     const reason = object ? blockedMove(object, destination) : 'not-held';
 
                     if (reason) {
@@ -1338,7 +1713,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                         continue;
                     }
 
-                    await client.handOver(did, to === 'own' ? undefined : to as string);
+                    await client.handOver(head, to === 'own' ? undefined : to as string);
                     moved.push({ did, moved: true });
                 }
                 catch (error) {
@@ -1745,10 +2120,34 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
     });
 
-    router.delete('/objects/:did', publishing(async (req, grant) => {
-        await client.withdraw(String(req.params.did), grant);
-        return true;
-    }, req => String(req.params.did)));
+    // Withdraws a publication of the user's through any DID of it, as an edit
+    // is made: the object the service holds is withdrawn, or the head is
+    // continued here and the continuation withdrawn at once, which withdraws
+    // the publication once both are anchored. A continuation is a creation, so
+    // it needs a grant whose scope allows the publication's kind. Nothing is
+    // stored for a continuation that is withdrawn: content that can no longer
+    // be read does not keep a user from withdrawing what refers to it.
+    router.delete('/objects/:did', changeRoute(async (user, req) => {
+        const target = await targetOf(user, String(req.params.did));
+
+        if (target.here) {
+            const grant = await grantFor(user, undefined, target.did);
+
+            if (grant instanceof FeedRefusal) {
+                throw grant;
+            }
+            await client.withdraw(target.did, grant);
+
+            return changed(target);
+        }
+
+        const { options: at } = await continuing(user, target.did, target.version);
+        const made = await client.continueAt(target.did, at);
+
+        await client.withdraw(made, at.grant);
+
+        return { did: made, continued: true };
+    }));
 
     // Whether an object the service published is still there to change: an
     // object withdrawn some other way is published again as a new one. A

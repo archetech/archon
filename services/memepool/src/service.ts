@@ -239,9 +239,10 @@ export async function startMemepool(
         feed: settings.feed || undefined,
         pagesDir: settings.pagesDir && existsSync(settings.pagesDir) ? settings.pagesDir : undefined,
         registries: () => gatekeeper.listRegistries(),
-        // The node's IPFS pins what is added to it.
-        content: { add: text => gatekeeper.addText(text) },
-        files: { add: data => gatekeeper.addData(data) },
+        // The node's IPFS pins what is added to it. What another client
+        // stored is read with the node's download limit.
+        content: { add: text => gatekeeper.addText(text), text: cid => gatekeeper.getText(cid).catch(() => null) },
+        files: { add: data => gatekeeper.addData(data), data: cid => gatekeeper.getData(cid).catch(() => null) },
         // The node reads no more than the limit it is asked for, and refuses
         // what is larger. The CID is one a stranger wrote, so it is asked for
         // only where it has the shape of one.
@@ -272,6 +273,9 @@ export async function startMemepool(
         // The user's grants to other clients, which the pages offer to move
         // what the service holds for them to.
         grants: indexer,
+        // The head of a publication a user changes, which may be held
+        // elsewhere.
+        indexer,
         // A user's feeds and settings are vaults on hyperswarm, as embedded
         // images are assets there, whatever registry the service's identity is
         // on. A read through a feed is a POST, so that the lists are not bound
