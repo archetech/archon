@@ -1222,7 +1222,7 @@ function EmbeddedFiles({ text }: { text: string }) {
         <section className="files" aria-label="Files">
             <h4>Files</h4>
             <ul>
-                {shown.map(each => <li key={`${each.cid} ${each.filename}`}><FileCard file={each} href={embeds.download!(each)} /></li>)}
+                {shown.map((each, index) => <li key={`${index} ${each.cid}`}><FileCard file={each} href={embeds.download!(each)} /></li>)}
             </ul>
         </section>
     );
