@@ -535,8 +535,8 @@ describe('a start', () => {
         }, { registry: REGISTRY });
         await anchor(210);
 
-        expect(validateObject((await gatekeeper.resolveDID(valid)).didDocumentData!.memeplex)).toBe('valid');
-        expect(validateObject((await gatekeeper.resolveDID(invalid)).didDocumentData!.memeplex)).not.toBe('valid');
+        expect(validateObject(((await gatekeeper.resolveDID(valid)).didDocumentData as { memeplex?: unknown }).memeplex)).toBe('valid');
+        expect(validateObject(((await gatekeeper.resolveDID(invalid)).didDocumentData as { memeplex?: unknown }).memeplex)).not.toBe('valid');
 
         const source = feed();
 
