@@ -1169,6 +1169,39 @@ describe('a publication another site holds', () => {
         expect((await indexed()).publication(did)).toMatchObject({ state: 'withdrawn' });
     }, 120_000);
 
+    it('continues a collection the other client holds to edit it, with a document it stores itself', async () => {
+        const { agent, grantDid, theirs } = await readerHolds();
+        const member = await reader.publish(theirs, { kind: 'post', text: 'A chapter.' });
+        const document = { cid: await gatekeeper.addText(JSON.stringify({ collection: 1, entries: [{ did: member }] })), type: 'application/json', bytes: 40 };
+        const book = await reader.publish(theirs, { kind: 'collection', title: 'A book', content: document });
+        await anchor();
+        const version = (await client.publication(book)).versions[0].opid;
+        const storedBefore = stored;
+
+        const edited = await agent.put(`/api/v1/collections/${book}`).send({ title: 'A book, revised', entries: [{ title: 'Part one', entries: [{ did: member }] }] });
+
+        expect(edited.status).toBe(200);
+        expect(edited.body).toStrictEqual({ did: expect.any(String), continued: true, version: expect.any(String) });
+        // Nothing the other client stored is read: the continuation refers to a document stored here.
+        expect(read).toStrictEqual([]);
+        expect(stored).toBe(storedBefore + 1);
+
+        const made = await objectOf(edited.body.did);
+
+        expect(made).toMatchObject({ kind: 'collection', author: aliceDid, grant: grantDid, title: 'A book, revised', continues: book, continuesVersion: version });
+        expect(JSON.parse(await gatekeeper.getText(made.content.cid) as string)).toStrictEqual({ collection: 1, entries: [{ title: 'Part one', entries: [{ did: member }] }] });
+        // Its author reads the entries of the continuation, which is where the next change is made.
+        expect((await agent.get(`/api/v1/collections/${book}/entries`)).body).toStrictEqual({ did: edited.body.did, entries: [{ title: 'Part one', entries: [{ did: member }] }] });
+        await anchor();
+        expect((await indexed()).publication(book)).toMatchObject({ state: 'published', head: edited.body.did, memeplex: { title: 'A book, revised' } });
+
+        // A collection is not edited, and is not continued, through the route for other objects.
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        expect((await agent.put(`/api/v1/objects/${book}`).send({ kind: 'post', text: 'x' })).status).toBe(400);
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+    }, 120_000);
+
     it('withdraws a publication the other client holds by continuing it and withdrawing the continuation', async () => {
         const { agent, theirs } = await readerHolds();
         const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
@@ -2809,5 +2842,133 @@ describe('moving what the service holds for a user', () => {
 
         jest.spyOn(grants, 'grantsBy').mockRejectedValueOnce(new Error('the indexer is down'));
         expect((await moves(agent)).body).toStrictEqual({ held: 0, destinations: [{ to: 'own', objects: [], left: [] }], unlisted: true });
+    }, 120_000);
+});
+
+describe('collections', () => {
+    // The service reads a document back from the node, as the service wires it.
+    beforeEach(() => {
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock,
+            content: { ...content, text: (cid: string) => gatekeeper.getText(cid).catch(() => null) },
+        });
+    });
+
+    // A document's entries, as the service is sent them.
+    const book = (member: string) => [{ title: 'Part one', entries: [{ did: member }, { did: member, version: 'bagaaierapinnedversionofamemberxx' }] }];
+    const documentOf = async (did: string) => JSON.parse(await gatekeeper.getText((await objectOf(did)).content.cid) as string);
+
+    it('publishes a collection with the document it builds from the entries, stored on the node, and gives the version made', async () => {
+        const { agent, grantDid } = await granted(alice);
+        const { did: member } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'A chapter.' })).body;
+        const storedBefore = stored;
+
+        // A member of an entry that the rules do not name is not stored.
+        const entries = [{ title: 'Part one', note: 'dropped', entries: [{ did: member }, { did: member, version: 'bagaaierapinnedversionofamemberxx' }] }];
+        const published = await agent.post('/api/v1/collections').send({ title: 'A book', subtitle: 'In parts', summary: 'What it is about.', entries });
+
+        expect(published.status).toBe(200);
+        expect(published.body).toStrictEqual({ did: expect.any(String), version: (await gatekeeper.resolveDID(published.body.did)).didDocumentMetadata?.versionId });
+        expect(stored).toBe(storedBefore + 1);
+
+        const object = await objectOf(published.body.did);
+
+        expect(object).toStrictEqual({
+            v: 1, kind: 'collection', author: aliceDid, grant: grantDid, title: 'A book', subtitle: 'In parts', summary: 'What it is about.',
+            content: { cid: expect.any(String), type: 'application/json', bytes: expect.any(Number) },
+        });
+        expect(await documentOf(published.body.did)).toStrictEqual({ collection: 1, entries: book(member) });
+        await anchor();
+        expect(await client.publication(published.body.did)).toMatchObject({ state: 'published' });
+    }, 120_000);
+
+    it('refuses a document that breaks a rule, with the rule, and creates and stores nothing', async () => {
+        const { agent } = await granted(alice);
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+        const deep = (depth: number): Record<string, unknown> => (depth === 1 ? { did: aliceDid } : { title: `Level ${depth}`, entries: [deep(depth - 1)] });
+
+        for (const [body, error] of [
+            [{ title: 'A book' }, '`entries` is a list'],
+            [{ title: 'A book', entries: [{ title: 'Empty heading' }] }, 'a heading, an entry without a `did`, has a `title` and entries under it'],
+            [{ title: 'A book', entries: [{ version: 'bagaaierapinnedversionofamemberxx' }] }, 'an entry with a `version` has a `did`'],
+            [{ title: 'A book', entries: [deep(5)] }, 'entries are at most 4 deep'],
+            [{ title: 'A book', entries: Array.from({ length: 2001 }, () => ({ did: aliceDid })) }, 'a collection has at most 2000 entries'],
+            [{ entries: [] }, '`title` is the collection\'s title'],
+        ] as const) {
+            expect(await agent.post('/api/v1/collections').send(body)).toMatchObject({ status: 400, body: { error } });
+        }
+        // What the schema refuses of the object itself.
+        expect((await agent.post('/api/v1/collections').send({ title: 'x'.repeat(301), entries: [] })).status).toBe(400);
+        expect(stored).toBe(0);
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+    }, 120_000);
+
+    it('refuses a collection where the grant does not allow one', async () => {
+        const agent = await signIn(alice);
+
+        await grant(alice, (await agent.get('/api/v1/me')).body.link, { actions: ['memeplex:post'] });
+        await anchor();
+
+        expect(await agent.post('/api/v1/collections').send({ title: 'A book', entries: [] }))
+            .toMatchObject({ status: 403, body: { error: 'your grant does not allow a collection' } });
+        expect(stored).toBe(0);
+    }, 120_000);
+
+    it('publishes and edits no collection through the route for other objects', async () => {
+        const { agent } = await granted(alice);
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+        const document = { cid: await gatekeeper.addText('{"collection":1,"entries":[]}'), type: 'application/json', bytes: 30 };
+
+        for (const body of [
+            { kind: 'collection', title: 'A book', content: document },
+            { kind: 'collection', title: 'A book', body: '{"collection":1,"entries":[]}' },
+        ]) {
+            expect(await agent.post('/api/v1/objects').send(body))
+                .toMatchObject({ status: 400, body: { error: 'a collection is published and edited through /collections, which stores its document' } });
+        }
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+
+        const { did } = (await agent.post('/api/v1/collections').send({ title: 'A book', entries: [] })).body;
+        const kept = (await objectOf(did)).content;
+
+        // Not even with the reference it already has.
+        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'collection', title: 'Renamed', content: kept })).status).toBe(400);
+        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Something else.' })).status).toBe(400);
+        expect(await objectOf(did)).toMatchObject({ title: 'A book' });
+    }, 120_000);
+
+    it('edits a collection with a new document, gives its author the entries as stored, and withdraws it', async () => {
+        const { agent } = await granted(alice);
+        const { agent: other } = await granted(bob);
+        const { did: member } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'A chapter.' })).body;
+        const { did } = (await agent.post('/api/v1/collections').send({ title: 'A book', summary: 'About it.', entries: [{ did: member }] })).body;
+        await anchor();
+
+        expect((await agent.get(`/api/v1/collections/${did}/entries`)).body).toStrictEqual({ did, entries: [{ did: member }] });
+        // Only its author reads the entries here; anyone reads its contents from the indexer.
+        expect((await other.get(`/api/v1/collections/${did}/entries`)).status).toBe(404);
+        expect((await agent.get(`/api/v1/collections/${member}/entries`)).status).toBe(404);
+        expect((await request(app).get(`/api/v1/collections/${did}/entries`)).status).toBe(401);
+
+        const edited = await agent.put(`/api/v1/collections/${did}`).send({ title: 'A book, revised', entries: book(member) });
+
+        expect(edited.body).toStrictEqual({ did, version: (await gatekeeper.resolveDID(did)).didDocumentMetadata?.versionId });
+        // An edit replaces the object's fields: the summary it leaves out is gone.
+        expect(await objectOf(did)).toMatchObject({ title: 'A book, revised' });
+        expect((await objectOf(did)).summary).toBeUndefined();
+        expect(await documentOf(did)).toStrictEqual({ collection: 1, entries: book(member) });
+        expect((await agent.get(`/api/v1/collections/${did}/entries`)).body).toStrictEqual({ did, entries: book(member) });
+
+        // Another user's change is refused, and so is a change to what is not a collection.
+        expect((await other.put(`/api/v1/collections/${did}`).send({ title: 'Mine now', entries: [] })).status).toBeGreaterThanOrEqual(400);
+        expect(await agent.put(`/api/v1/collections/${member}`).send({ title: 'A post', entries: [] }))
+            .toMatchObject({ status: 400, body: { error: 'that is not a collection' } });
+        expect(await agent.delete(`/api/v1/collections/${member}`)).toMatchObject({ status: 400, body: { error: 'that is not a collection' } });
+
+        expect((await agent.delete(`/api/v1/collections/${did}`)).body).toStrictEqual({ did });
+        expect((await gatekeeper.resolveDID(did)).didDocumentMetadata?.deactivated).toBe(true);
+        await anchor();
+        expect(await client.publication(did)).toMatchObject({ state: 'withdrawn' });
     }, 120_000);
 });

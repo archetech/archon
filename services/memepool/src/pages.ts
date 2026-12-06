@@ -189,7 +189,9 @@ async function publicationAt(did: string, site: string, previews: Previews): Pro
         return undefined;
     }
 
-    const cid = text((object.content as { cid?: unknown } | undefined)?.cid);
+    // A collection's content is the JSON document of its entries, which is no text to describe it by.
+    const collection = object.kind === 'collection';
+    const cid = collection ? '' : text((object.content as { cid?: unknown } | undefined)?.cid);
     const body = cid && previews.body ? await previews.body(cid).catch(() => undefined) ?? '' : '';
     const written = text(object.text) || body;
     const words = wordsOf(written);
@@ -209,7 +211,7 @@ async function publicationAt(did: string, site: string, previews: Previews): Pro
     if (title) {
         return {
             title: short(title, TITLE),
-            line: short(wordsOf(text(object.subtitle)) || wordsOf(text(object.summary)) || words, LINE),
+            line: short(wordsOf(text(object.subtitle)) || wordsOf(text(object.summary)) || words || (collection ? `A collection on ${site}.` : ''), LINE),
             kind: 'article',
             image,
         };
@@ -372,8 +374,8 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
     // The thread of a publication opened at one of its replies. The link is about the reply, so the head describes the reply.
     router.get('/p/:root/r/:did', serve('../../../', (did, known) => publicationAt(did, site, known), 'root'));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known, blocked(did))));
-    // An author's articles, papers, replies and published feeds are each listed at an address of their own.
-    router.get(['/a/:did/articles', '/a/:did/papers', '/a/:did/replies', '/a/:did/feeds'], serve('../../', (did, known) => authorAt(did, site, known, blocked(did))));
+    // An author's articles, papers, replies, published feeds and collections are each listed at an address of their own.
+    router.get(['/a/:did/articles', '/a/:did/papers', '/a/:did/replies', '/a/:did/feeds', '/a/:did/collections'], serve('../../', (did, known) => authorAt(did, site, known, blocked(did))));
 
     router.get('/search', async (req, res) => {
         await page(res, './', headOf({ title: `Search ${site}`, line: SEARCH, kind: 'website' }, site, root && `${root}${req.path}`, root));

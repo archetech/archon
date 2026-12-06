@@ -32,6 +32,7 @@ let aliceDid: string;
 let bob: Keymaster;
 let bobDid: string;
 let sync: Sync;
+let index: MemeplexIndex;
 let indexerServer: Server;
 let indexerURL: string;
 let app: ReturnType<typeof createMemepoolApp>;
@@ -151,7 +152,7 @@ beforeEach(async () => {
         console: { log: () => undefined, error: () => undefined, time: () => undefined, timeEnd: () => undefined } as never,
     });
 
-    const index = new MemeplexIndex();
+    index = new MemeplexIndex();
 
     sync = new Sync({
         index,
@@ -693,6 +694,48 @@ describe('reading through a feed', () => {
         await compare('/timeline', [['kind', 'tag']], [['author', aliceDid], ['author', bobDid], ['author', carolDid], ['kind', 'tag']]);
         expect((await compare(`/relations/${post}`, [['relation', 'replaces']])).status).toBe(400);
         expect((await aliceAgent.get(`/api/v1/relations/${post}?feed=${feed}&relation=uses&relation=corrects`)).status).toBe(400);
+    }, 180_000);
+
+    it('passes on a collection\'s contents and the collections a publication is published in, under the feed\'s lists', async () => {
+        const [aliceAgent, bobAgent] = [await granted(alice), await granted(bob)];
+        const { keymaster: carol, did: carolDid } = await keymasterFor('carol');
+        const carolAgent = await granted(carol);
+        const chapter = (await bobAgent.post('/api/v1/objects').send({ kind: 'post', title: 'Chapter one', text: 'It begins.' })).body.did;
+        const next = (await bobAgent.post('/api/v1/objects').send({ kind: 'post', title: 'Chapter two', text: 'It goes on.' })).body.did;
+        const guest = (await carolAgent.post('/api/v1/objects').send({ kind: 'post', title: 'A guest chapter', text: 'By Carol.' })).body.did;
+        const book = await bobAgent.post('/api/v1/collections').send({ title: 'Bob\'s book', entries: [{ title: 'Part one', entries: [{ did: chapter }, { did: guest }, { did: next }] }] });
+
+        expect(book.status).toBe(200);
+        // Each member states that it is part of the book, which is what makes it published there.
+        const partOf = { relations: [{ relation: 'part-of', target: book.body.did, targetVersion: book.body.version }] };
+
+        await bobAgent.put(`/api/v1/objects/${chapter}`).send({ kind: 'post', title: 'Chapter one', text: 'It begins.', ...partOf });
+        await bobAgent.put(`/api/v1/objects/${next}`).send({ kind: 'post', title: 'Chapter two', text: 'It goes on.', ...partOf });
+        await carolAgent.put(`/api/v1/objects/${guest}`).send({ kind: 'post', title: 'A guest chapter', text: 'By Carol.', ...partOf });
+        await anchor();
+        // The indexer reads the book's document in the background; here it is handed over at once.
+        for (const cid of [...index.wantedDocuments()]) {
+            index.setDocument(cid, await gatekeeper.getText(cid) ?? undefined);
+        }
+
+        const { did: open } = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body;
+        const { did: hiding } = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid], { hides: [carolDid] }))).body;
+        const read = async (feed: string, did: string) => {
+            const served = await aliceAgent.get(`/api/v1/publications/${did}?feed=${feed}`);
+            const query = feed === hiding ? `?hides=${carolDid}` : '';
+            const direct = await (await fetch(`${indexerURL}/api/v1/publications/${did}${query}`)).json();
+
+            expect(served.body).toEqual(direct);
+
+            return served.body;
+        };
+        const members = (contents: { entries: { did: string; confirmed?: true }[] }[]) => contents[0].entries.map(each => [each.did, each.confirmed ?? false]);
+
+        expect(members((await read(open, book.body.did)).contents)).toStrictEqual([[chapter, true], [guest, true], [next, true]]);
+        expect((await read(open, guest)).publishedIn).toStrictEqual([{ did: book.body.did, title: 'Bob\'s book', previous: chapter, next }]);
+        // Through a feed that hides Carol, her chapter is left out of the contents and of the reading order.
+        expect(members((await read(hiding, book.body.did)).contents)).toStrictEqual([[chapter, true], [next, true]]);
+        expect((await read(hiding, chapter)).publishedIn).toStrictEqual([{ did: book.body.did, title: 'Bob\'s book', next }]);
     }, 180_000);
 
     it('reads through a feed that was changed, as it is after the change', async () => {

@@ -1,7 +1,7 @@
 // What the pages show is named by their address, so that an address can be
 // given to someone else: a publication of any kind by its DID, and an author
-// by theirs, with the author's articles, papers, replies and published feeds
-// each apart from their posts, the page on getting a wallet by `wallet`, the
+// by theirs, with the author's articles, papers, replies, published feeds and
+// collections each apart from their posts, the page on getting a wallet by `wallet`, the
 // signed-in user's settings by `settings`, the page of one of the user's feeds
 // by `feeds/<DID>`, and a published feed by `f/<DID>`.
 //
@@ -18,9 +18,9 @@
 // there, and the part of an address after a `#` is never asked for. The
 // service answers such a path with the page.
 // What of an author's is listed: their posts, which is what an author's
-// address names by itself, or their articles, their papers, their replies or
-// their published feeds.
-export const LISTS = ['posts', 'articles', 'papers', 'replies', 'feeds'] as const;
+// address names by itself, or their articles, their papers, their replies,
+// their published feeds or their collections.
+export const LISTS = ['posts', 'articles', 'papers', 'replies', 'feeds', 'collections'] as const;
 export type Listing = typeof LISTS[number];
 // The tabs of a timeline: the reader's, a visitor's landing page and a
 // published feed's. Posts are what a timeline's address names by itself, and
