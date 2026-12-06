@@ -117,7 +117,8 @@ describe('GET /api/v1/ipfs/stream/:cid', () => {
 
         expect(response.status).toBe(206);
         expect(response.headers['content-type']).toBe('video/mp4');
-        expect(response.headers['content-disposition']).toBe('attachment; filename="clip.mp4"');
+        // A token file name may be sent with or without quotes, depending on the version of content-disposition.
+        expect(response.headers['content-disposition']).toMatch(/^attachment; filename="?clip\.mp4"?$/);
         expect(response.body).toStrictEqual(content.subarray(0, 4));
     });
 
