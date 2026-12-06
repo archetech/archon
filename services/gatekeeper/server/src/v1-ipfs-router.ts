@@ -22,14 +22,15 @@ export type ByteRange = { start: number; end: number } | 'unsatisfiable';
 // names another unit or asks for several ranges is ignored, which RFC 9110
 // allows, and the whole file is sent. A position of more than 15 digits is
 // taken as malformed, as the read limit is, so that both ports compare the
-// same integers. The Rust port reads the header by the same rules
+// same integers. Only spaces and tabs around the value are skipped, as HTTP
+// allows; any other character makes the header malformed. The Rust port reads the header by the same rules
 // (`byte_range` in `api.rs`).
 export function byteRange(header: string | undefined, size: number): ByteRange | undefined {
     if (header === undefined) {
         return undefined;
     }
 
-    const found = /^bytes=([0-9]{0,15})-([0-9]{0,15})$/i.exec(header.trim());
+    const found = /^bytes=([0-9]{0,15})-([0-9]{0,15})$/i.exec(header.replace(/^[ \t]+|[ \t]+$/g, ''));
 
     if (!found || (found[1] === '' && found[2] === '')) {
         return undefined;

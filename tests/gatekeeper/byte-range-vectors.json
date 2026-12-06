@@ -38,6 +38,9 @@
     { "header": "bytes=1.5-9", "size": 100, "expected": null },
     { "header": "bytes=0-1000000000000000", "size": 100, "expected": null },
     { "header": "bytes=1000000000000000-", "size": 100, "expected": null },
-    { "header": "", "size": 100, "expected": null }
+    { "header": "", "size": 100, "expected": null },
+    { "header": " \tbytes=0-9\t ", "size": 100, "expected": [0, 9] },
+    { "header": "\u00a0bytes=0-9\u00a0", "size": 100, "expected": null },
+    { "header": "bytes=0-9\u3000", "size": 100, "expected": null }
   ]
 }

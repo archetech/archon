@@ -2461,7 +2461,7 @@ pub(crate) enum ByteRange {
 // taken as malformed, as the read limit is. The TypeScript port reads the
 // header by the same rules (`byteRange` in `v1-ipfs-router.ts`).
 pub(crate) fn byte_range(header: Option<&str>, size: u64) -> Option<ByteRange> {
-    let (unit, spec) = header?.trim().split_once('=')?;
+    let (unit, spec) = header?.trim_matches([' ', '\t']).split_once('=')?;
     if !unit.eq_ignore_ascii_case("bytes") {
         return None;
     }
