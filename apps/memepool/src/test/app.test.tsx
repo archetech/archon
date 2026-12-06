@@ -13974,6 +13974,12 @@ describe('collections', () => {
         ...more,
     });
 
+    // The reader's chapter, held here under their grant, which a change is made to.
+    const mineHere = (state: ReturnType<typeof services>['state']) => {
+        state.known[MINE] = under(titled(MINE, ALICE, 'My Chapter'), 'did:cid:grant');
+        state.targets[MINE] = MINE;
+    };
+
     function reading(me: Me = granted) {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const made = services({ me, timeline: [] });
@@ -14063,7 +14069,7 @@ describe('collections', () => {
     it('makes a collection: members by DID and link, a heading, moved, indented, outdented and fixed at a version, and marks the reader\'s own as part of it', async () => {
         const { api, state } = reading();
 
-        state.known[MINE] = titled(MINE, ALICE, 'My Chapter');
+        mineHere(state);
         go(`a/${ALICE}/collections`);
         render(<App api={api} />);
         const user = userEvent.setup();
@@ -14125,7 +14131,7 @@ describe('collections', () => {
     it('marks nothing where the reader says not', async () => {
         const { api, state } = reading();
 
-        state.known[MINE] = titled(MINE, ALICE, 'My Chapter');
+        mineHere(state);
         go(`a/${ALICE}/collections`);
         render(<App api={api} />);
         const user = userEvent.setup();
@@ -14208,9 +14214,9 @@ describe('collections', () => {
     it('adds the reader\'s own publication to one of their collections from its menu, and marks it part of it', async () => {
         const { api, state } = reading();
 
-        state.known[MINE] = titled(MINE, ALICE, 'My Chapter');
-        state.known[BOOK] = book(ALICE);
-        state.collectionObjects = [book(ALICE)];
+        mineHere(state);
+        state.known[BOOK] = under(book(ALICE), 'did:cid:grant');
+        state.collectionObjects = [state.known[BOOK]];
         state.collectionEntries[BOOK] = [{ did: ONE }];
         go(`p/${MINE}`);
         render(<App api={api} />);
@@ -14242,5 +14248,175 @@ describe('collections', () => {
 
         await screen.findByText('Chapter One, the text.');
         expect(await offered(user)).not.toContain('Add to collection…');
+    });
+
+    describe('marking a member part of a collection', () => {
+        const PENDING = 'did:cid:bagaaierapendingcontinuation';
+        const ISSUE = 'did:cid:bagaaieraissue';
+        const PART = { relation: 'part-of', target: 'did:cid:bagaaieracollection1', targetVersion: `bcollectionversion${'a'.repeat(20)}1` };
+
+        // Makes a collection of the reader's own publication on their Collections tab, and gives the editor.
+        const making = async (user: ReturnType<typeof userEvent.setup>, member = MINE) => {
+            await user.click(await screen.findByRole('button', { name: 'New collection' }));
+            const editor = screen.getByRole('region', { name: 'New collection' });
+
+            await user.type(within(editor).getByLabelText('Title'), 'A Living Book');
+            await user.type(within(editor).getByLabelText('Member'), member);
+            await user.click(within(editor).getByRole('button', { name: 'Add' }));
+            await within(editor).findByLabelText('Also mark it as part of this collection');
+
+            return editor;
+        };
+
+        it('edits the version a change is made to, where another browser continued the member and an edit of it waits', async () => {
+            const { api, state } = reading();
+
+            mineHere(state);
+            state.targets[MINE] = PENDING;
+            state.unanchored[PENDING] = { versionId: 'op-pending', memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', title: 'My Chapter', text: 'Rewritten elsewhere.' } };
+            go(`a/${ALICE}/collections`);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await making(user);
+            await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+            await waitFor(() => expect(state.edited).toStrictEqual([
+                { did: PENDING, object: { kind: 'post', title: 'My Chapter', text: 'Rewritten elsewhere.', relations: [PART] } },
+            ]));
+        });
+
+        it('marks nothing, and says so, where the site cannot say which object a change would be made to', async () => {
+            const { api, state } = reading();
+
+            mineHere(state);
+            delete state.targets[MINE];
+            go(`a/${ALICE}/collections`);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await making(user);
+            await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+            expect((await screen.findByRole('alert')).textContent)
+                .toBe(`${short(MINE)}: the site could not say which object a change to it would be made to, so it was not marked part of the collection.`);
+            expect(state.collectionWrites).toHaveLength(1);
+            expect(state.edited).toStrictEqual([]);
+        });
+
+        it('marks a member that is itself a collection through the collection\'s own route, keeping its entries', async () => {
+            const { api, state } = reading();
+
+            state.known[ISSUE] = under(post(ISSUE, ALICE, '', {
+                memeplex: { kind: 'collection', author: ALICE, title: 'Issue 1', content: { cid: 'bafyissue', type: 'application/json', bytes: 50 } },
+            }), 'did:cid:grant');
+            state.targets[ISSUE] = ISSUE;
+            state.collectionEntries[ISSUE] = [{ did: ONE }];
+            go(`a/${ALICE}/collections`);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await making(user, ISSUE);
+            await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+            await waitFor(() => expect(state.collectionWrites).toStrictEqual([
+                { collection: { title: 'A Living Book', entries: [{ did: ISSUE }] } },
+                { did: ISSUE, collection: { title: 'Issue 1', entries: [{ did: ONE }], relations: [PART] } },
+            ]));
+            expect(api.edit).not.toHaveBeenCalled();
+        });
+
+        it('asks before marking continues a member held elsewhere, and on Cancel saves the collection and leaves the member unmarked', async () => {
+            const { api, state } = reading();
+
+            state.known[MINE] = titled(MINE, ALICE, 'My Chapter');
+            state.targets[MINE] = MINE;
+            go(`a/${ALICE}/collections`);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await making(user);
+            await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+            const asked = await screen.findByRole('alertdialog', { name: 'Mark publications held elsewhere' });
+
+            expect(asked.textContent).toContain('My Chapter is held under your own key. Marking it part of this collection continues it here');
+            expect(state.collectionWrites).toStrictEqual([]);
+            await user.click(within(asked).getByRole('button', { name: 'Cancel' }));
+
+            await waitFor(() => expect(state.collectionWrites).toHaveLength(1));
+            expect((await screen.findByRole('alert')).textContent).toBe('My Chapter was not marked part of the collection, since that would continue it here.');
+            expect(state.edited).toStrictEqual([]);
+        });
+
+        it('marks a member held elsewhere where the reader continues', async () => {
+            const { api, state } = reading();
+
+            state.known[MINE] = titled(MINE, ALICE, 'My Chapter');
+            state.targets[MINE] = MINE;
+            go(`a/${ALICE}/collections`);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await making(user);
+            await user.click(screen.getByRole('button', { name: 'Publish' }));
+            await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Continue' }));
+
+            await waitFor(() => expect(state.edited).toStrictEqual([
+                { did: MINE, object: { kind: 'post', title: 'My Chapter', text: 'My Chapter, the text.', relations: [PART] } },
+            ]));
+        });
+
+        it('asks before adding to a collection held elsewhere from the menu, and writes nothing on Cancel', async () => {
+            const { api, state } = reading();
+
+            mineHere(state);
+            state.known[BOOK] = book(ALICE);
+            state.collectionObjects = [state.known[BOOK]];
+            state.collectionEntries[BOOK] = [{ did: ONE }];
+            go(`p/${MINE}`);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await choose(user, 'Add to collection…');
+            const adding = await screen.findByRole('region', { name: 'Add to collection' });
+
+            await within(adding).findByRole('option', { name: 'A Living Book' });
+            await user.click(within(adding).getByRole('button', { name: 'Add' }));
+            const asked = await screen.findByRole('alertdialog', { name: 'Continue here' });
+
+            expect(asked.textContent).toContain('A Living Book is held under your own key. Adding this publication to the collection continues it here');
+            await user.click(within(asked).getByRole('button', { name: 'Cancel' }));
+            expect(screen.queryByRole('alertdialog')).toBeNull();
+            expect(state.collectionWrites).toStrictEqual([]);
+            expect(state.edited).toStrictEqual([]);
+
+            await user.click(within(adding).getByRole('button', { name: 'Add' }));
+            await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Continue' }));
+            expect(await within(adding).findByRole('status')).toBeTruthy();
+            expect(state.collectionWrites).toHaveLength(1);
+            expect(state.edited).toHaveLength(1);
+        });
+
+        it('adds nothing from the menu where the publication cannot be marked', async () => {
+            const { api, state } = reading();
+
+            mineHere(state);
+            delete state.targets[MINE];
+            state.known[BOOK] = under(book(ALICE), 'did:cid:grant');
+            state.collectionObjects = [state.known[BOOK]];
+            state.collectionEntries[BOOK] = [{ did: ONE }];
+            go(`p/${MINE}`);
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await choose(user, 'Add to collection…');
+            const adding = await screen.findByRole('region', { name: 'Add to collection' });
+
+            await within(adding).findByRole('option', { name: 'A Living Book' });
+            await user.click(within(adding).getByRole('button', { name: 'Add' }));
+            expect((await within(adding).findByRole('alert')).textContent).toMatch(/^This publication cannot be marked part of the collection: .* Nothing was added\.$/);
+            expect(state.collectionWrites).toStrictEqual([]);
+        });
     });
 });

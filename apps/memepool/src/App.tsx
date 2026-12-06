@@ -2190,49 +2190,115 @@ export function collectionProblem(entries: CollectionEntry[]): string | undefine
     return undefined;
 }
 
-// Makes a publication of the reader's state that it is part of a collection:
-// an edit of its last version, as the node has it, with the relation added.
-// Nothing is changed where it states that already.
-async function markPartOf(api: Api, me: Me, did: string, collection: string, version: string): Promise<void> {
-    const found = await api.publication(did).catch(() => undefined);
-    const last = await lastOf(api, me.did, found ?? { state: 'pending', did, versions: [] });
+// The grants a site holds the reader's publications under: the one in force and the reader's others.
+const grantsOf = (me: Me) => new Set([...(me.grant ? [me.grant] : []), ...me.others ?? []]);
 
-    if (!last || last.memeplex.author !== me.did) {
-        throw new Error(`${nameOf(did, found)} could not be read, so it was not marked part of the collection.`);
+// What the reader is told an object of theirs is called: its title at its last version, or its short DID.
+const calledAt = (did: string, memeplex?: NonNullable<Publication['memeplex']>) =>
+    (typeof memeplex?.title === 'string' && memeplex.title.trim() ? memeplex.title.trim() : short(did));
+
+// A publication of the reader's as a change to it finds it: the object the
+// service would change (`target`), which may be a continuation of it that
+// waits, made in any browser, its last version there, and whether changing it
+// continues it here, because this site does not hold it under one of the
+// reader's grants. Or why it cannot be changed.
+type Changing =
+    | { did: string; target: string; last: { versionId: string; memeplex: NonNullable<Publication['memeplex']> }; continues: boolean; name: string }
+    | { did: string; problem: string; name: string };
+
+async function changing(api: Api, me: Me, did: string): Promise<Changing> {
+    const target = await api.target(did).catch(() => undefined);
+
+    if (!target) {
+        return { did, name: short(did), problem: 'the site could not say which object a change to it would be made to' };
     }
 
-    const relations = relationsIn(last.memeplex);
+    const last = await api.unanchored(target).catch(() => undefined);
+
+    if (!last || last.memeplex.author !== me.did) {
+        return { did, name: short(did), problem: 'it could not be read' };
+    }
+
+    return { did, target, last, continues: !grantsOf(me).has(String(last.memeplex.grant)), name: calledAt(did, last.memeplex) };
+}
+
+// What adding a publication to a collection writes: the collection's entries
+// with it added, at the object a change to the collection is made to, and the
+// publication as a change to it finds it; and what of the two it continues.
+interface Adding {
+    at: string;
+    entries: CollectionEntry[];
+    collection: { versionId: string; memeplex: NonNullable<Publication['memeplex']> };
+    member: Extract<Changing, { target: string }>;
+    title: string;
+    continuing: { name: string; grant: unknown }[];
+}
+
+// What the reader is asked before changes that continue publications of
+// theirs here: each by name, with who holds it.
+const continuingThese = (these: { name: string; grant: unknown }[], doing: string) => {
+    const held = these.map(each => `${each.name} is held ${heldBy(each.grant)}`).join('; ');
+    const one = these.length === 1;
+
+    return `${held}. ${doing} continues ${one ? 'it' : 'each of them'} here, under your grant to this site, `
+        + `and ${one ? 'it' : 'they'} can no longer be changed where ${one ? 'it is' : 'they are'} held.`;
+};
+
+// Makes a publication of the reader's state that it is part of a collection:
+// an edit of its last version at the object a change is made to, with the
+// relation added. A collection is edited with the entries the service stores
+// for it. Nothing is changed where it states that already.
+async function markPartOf(api: Api, me: Me, member: Extract<Changing, { target: string }>, collection: string, version: string): Promise<void> {
+    const object = member.last.memeplex;
+    const relations = relationsIn(object);
 
     if (relations.some(each => each.relation === 'part-of' && each.target === collection)) {
         return;
     }
     if (relations.length >= MAX_RELATIONS) {
-        throw new Error(`${nameOf(did, found)} states ${MAX_RELATIONS} relations already, so it was not marked part of the collection.`);
+        throw new Error(`${member.name} states ${MAX_RELATIONS} relations already, so it was not marked part of the collection.`);
     }
 
-    const { v: _v, author: _author, grant: _grant, ...rest } = last.memeplex;
-    const first = found?.did ?? did;
+    const stated = [...relations, { relation: 'part-of' as const, target: collection, targetVersion: version }];
+    let changed: string | void;
 
-    void _v; void _author; void _grant;
-    const changed = await api.edit(first, { ...rest, relations: [...relations, { relation: 'part-of', target: collection, targetVersion: version }] });
+    if (object.kind === 'collection') {
+        const { entries } = await api.collectionEntries(member.target);
+
+        changed = (await api.editCollection(member.target, {
+            title: typeof object.title === 'string' ? object.title : '',
+            ...(typeof object.subtitle === 'string' ? { subtitle: object.subtitle } : {}),
+            ...(typeof object.summary === 'string' ? { summary: object.summary } : {}),
+            entries,
+            relations: stated,
+        })).did;
+    }
+    else {
+        const { v: _v, author: _author, grant: _grant, ...rest } = object;
+
+        void _v; void _author; void _grant;
+        changed = await api.edit(member.target, { ...rest, relations: stated });
+    }
 
     // Where the service continued it, the continuation is what waits.
-    if (changed && changed !== (found?.head ?? first)) {
-        keepContinued(me.did, first, changed);
+    if (changed && changed !== member.target) {
+        keepContinued(me.did, member.did, changed);
     }
 }
 
-// What becomes of what the reader marked: the publications that could not be
-// marked part of the collection, said as one message.
-async function markAll(api: Api, me: Me, dids: string[], collection: string, version: string | undefined): Promise<string> {
-    if (dids.length === 0) {
+// Marks publications of the reader's part of a collection, and says in one
+// message what could not be marked.
+async function markAll(api: Api, me: Me, members: Changing[], collection: string, version: string | undefined): Promise<string> {
+    if (members.length === 0) {
         return '';
     }
     if (!version) {
         return 'The collection was saved, but its version is not known, so nothing was marked part of it.';
     }
 
-    const failed = await inTurn(dids, did => markPartOf(api, me, did, collection, version).then(() => '', failure => message(failure)));
+    const failed = await inTurn(members, member => ('problem' in member
+        ? Promise.resolve(`${member.name}: ${member.problem}, so it was not marked part of the collection.`)
+        : markPartOf(api, me, member, collection, version).then(() => '', failure => message(failure))));
 
     return failed.filter(Boolean).join(' ');
 }
@@ -2276,6 +2342,8 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState('');
     const [asking, setAsking] = useState(false);
+    // The members to be marked, while the reader is asked whether to continue those held elsewhere.
+    const [marking, setMarking] = useState<Changing[] | undefined>(undefined);
     const here = useRef(true);
 
     useEffect(() => {
@@ -2404,31 +2472,26 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
         }
     };
 
-    const save = async () => {
-        setAsking(false);
-
-        const entries = documentEntries(list);
-        const refused = !title.trim() ? 'A collection needs a title.' : collectionProblem(entries);
-
-        if (refused) {
-            setProblem(refused);
-            return;
-        }
+    // Saves the collection, then marks the members given part of it. `skipped`
+    // are members left unmarked because marking them would continue them.
+    const write = async (members: Changing[], skipped: Changing[] = []) => {
+        setMarking(undefined);
         setBusy(true);
-        setProblem('');
         try {
             const fields: CollectionFields = {
                 title: title.trim(),
                 ...(subtitle.trim() ? { subtitle: subtitle.trim() } : {}),
                 ...(summary.trim() ? { summary: summary.trim() } : {}),
-                entries,
+                entries: documentEntries(list),
                 ...relationsField(relations),
             };
             const made = editing ? await api.editCollection(editing.did, fields) : await api.publishCollection(fields);
             // A part-of relation names the object just written and the version of it made.
             const did = made.did ?? editing!.did;
-            const marked = everyEntry(list).filter(each => each.mark && each.did).map(each => each.did!);
-            const failed = await markAll(api, me, [...new Set(marked)], did, made.version);
+            const failed = [
+                await markAll(api, me, members, did, made.version),
+                ...skipped.map(each => `${each.name} was not marked part of the collection, since that would continue it here.`),
+            ].filter(Boolean).join(' ');
 
             onDone({ did, title: fields.title, ...(made.version ? { version: made.version } : {}) }, failed || undefined);
         }
@@ -2439,6 +2502,35 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
             }
         }
     };
+
+    // Checks the collection, and finds how each member to be marked would be
+    // changed before anything is written. Where marking one would continue
+    // it here, the reader is asked first.
+    const save = async () => {
+        setAsking(false);
+
+        const refused = !title.trim() ? 'A collection needs a title.' : collectionProblem(documentEntries(list));
+
+        if (refused) {
+            setProblem(refused);
+            return;
+        }
+        setBusy(true);
+        setProblem('');
+
+        const marked = [...new Set(everyEntry(list).filter(each => each.mark && each.did).map(each => each.did!))];
+        const members = await inTurn(marked, did => changing(api, me, did));
+
+        if (!here.current) {
+            return;
+        }
+        if (members.some(each => 'continues' in each && each.continues)) {
+            setMarking(members);
+            return;
+        }
+        await write(members);
+    };
+    const continuingMembers = (marking ?? []).filter((each): each is Extract<Changing, { target: string }> => 'continues' in each && each.continues);
 
     const rows = (entries: Drafted[], parent: EntryPath): ReactNode => (
         <ol>
@@ -2541,6 +2633,19 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
             <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />
             {problem && <p role="alert" className="error">{problem}</p>}
             {asking && continuing && <Ask label="Continue this collection here" onContinue={save} onCancel={() => setAsking(false)}>{continuing}</Ask>}
+            {marking && continuingMembers.length > 0 && (
+                <Ask
+                    label="Mark publications held elsewhere"
+                    onContinue={() => write(marking)}
+                    onCancel={() => write(marking.filter(each => !('continues' in each && each.continues)), continuingMembers)}
+                >
+                    {continuingThese(
+                        continuingMembers.map(each => ({ name: each.name, grant: each.last.memeplex.grant })),
+                        `Marking ${continuingMembers.length === 1 ? 'it' : 'them'} part of this collection`,
+                    )}
+                    {' '}Cancel saves the collection and leaves {continuingMembers.length === 1 ? 'it' : 'them'} unmarked.
+                </Ask>
+            )}
             <button disabled={busy || finding > 0 || lookingUp || !title.trim()} onClick={() => (continuing ? setAsking(true) : save())}>{editing ? 'Save' : 'Publish'}</button>{' '}
             <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
         </section>
@@ -2620,6 +2725,8 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
     const [busy, setBusy] = useState(false);
     const [said, setSaid] = useState('');
     const [problem, setProblem] = useState('');
+    // What the add would write, while the reader is asked whether to continue what it would continue.
+    const [planned, setPlanned] = useState<Adding | undefined>(undefined);
 
     useEffect(() => {
         let current = true;
@@ -2639,6 +2746,45 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
         return () => { current = false; };
     }, [api, me.did, publication.did]);
 
+    // Writes what was planned: the collection with the entry added, then the publication marked part of it.
+    const write = async (plan: Adding) => {
+        setPlanned(undefined);
+        setBusy(true);
+        try {
+            const object = plan.collection.memeplex;
+            const made = await api.editCollection(plan.at, {
+                title: typeof object.title === 'string' ? object.title : '',
+                ...(typeof object.subtitle === 'string' ? { subtitle: object.subtitle } : {}),
+                ...(typeof object.summary === 'string' ? { summary: object.summary } : {}),
+                entries: plan.entries,
+                ...relationsField(relationsIn(object)),
+            });
+
+            // Where the service continued the collection, the continuation is what waits.
+            if (made.did && made.did !== plan.at) {
+                keepContinued(me.did, chosen, made.did);
+            }
+
+            const failed = await markAll(api, me, [plan.member], made.did ?? plan.at, made.version);
+
+            if (failed) {
+                setProblem(failed);
+            }
+            else {
+                setSaid(`Added to ${plan.title}, and marked part of it. Both wait to be anchored.`);
+            }
+        }
+        catch (failure) {
+            setProblem(message(failure));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+
+    // Reads the collection and the publication as a change to each finds it,
+    // and writes nothing until both can be changed. Where either would be
+    // continued here, the reader is asked first.
     const add = async () => {
         setBusy(true);
         setProblem('');
@@ -2652,7 +2798,12 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
                 throw new Error('The collection could not be read.');
             }
 
-            const object = last.memeplex;
+            const member = await changing(api, me, publication.did!);
+
+            if ('problem' in member) {
+                throw new Error(`This publication cannot be marked part of the collection: ${member.problem}. Nothing was added.`);
+            }
+
             const listed = entries.some(function within(entry): boolean {
                 return entry.did === publication.did || (entry.entries ?? []).some(within);
             });
@@ -2663,27 +2814,23 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
                 throw new Error(refused);
             }
 
-            const made = await api.editCollection(chosen, {
-                title: typeof object.title === 'string' ? object.title : '',
-                ...(typeof object.subtitle === 'string' ? { subtitle: object.subtitle } : {}),
-                ...(typeof object.summary === 'string' ? { summary: object.summary } : {}),
-                entries: added,
-                ...relationsField(relationsIn(object)),
-            });
-            const failed = await markAll(api, me, [publication.did!], made.did ?? chosen, made.version);
-            const title = nameOf(chosen, collections?.find(each => each.did === chosen));
+            const plan: Adding = {
+                at, entries: added, collection: last, member, title: calledAt(chosen, last.memeplex),
+                continuing: [
+                    ...(grantsOf(me).has(String(last.memeplex.grant)) ? [] : [{ name: calledAt(chosen, last.memeplex), grant: last.memeplex.grant }]),
+                    ...(member.continues ? [{ name: member.name, grant: member.last.memeplex.grant }] : []),
+                ],
+            };
 
-            if (failed) {
-                setProblem(failed);
+            if (plan.continuing.length > 0) {
+                setPlanned(plan);
+                setBusy(false);
+                return;
             }
-            else {
-                setSaid(`Added to ${title}, and marked part of it. Both wait to be anchored.`);
-            }
+            await write(plan);
         }
         catch (failure) {
             setProblem(message(failure));
-        }
-        finally {
             setBusy(false);
         }
     };
@@ -2705,6 +2852,11 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
             )}
             {said && <p role="status">{said}</p>}
             {problem && <p role="alert" className="error">{problem}</p>}
+            {planned && (
+                <Ask label="Continue here" onContinue={() => write(planned)} onCancel={() => setPlanned(undefined)}>
+                    {continuingThese(planned.continuing, 'Adding this publication to the collection')} Cancel changes nothing.
+                </Ask>
+            )}
             <button className="quiet" disabled={busy} onClick={onClose}>Close</button>
         </section>
     );
