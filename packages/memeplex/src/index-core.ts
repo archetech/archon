@@ -852,6 +852,11 @@ export class MemeplexIndex {
     private memberOf(entry: CollectionEntry, hides: Hidden): Publication | 'excluded' | undefined {
         const publication = this.publications.get(this.firstOf.get(entry.did!) ?? '');
 
+        // An entry a block list or the reader's hides names by its own DID is
+        // left out whether or not it names an attributed publication.
+        if (this.blockedDids.has(entry.did!) || hides.has(entry.did!)) {
+            return 'excluded';
+        }
         if (!publication) {
             return undefined;
         }
@@ -886,8 +891,9 @@ export class MemeplexIndex {
             const under = below && below.length > 0 ? { entries: below } : {};
             const title = entry.title !== undefined ? { title: entry.title } : {};
 
+            // A heading stays only while something is left under it.
             if (entry.did === undefined) {
-                return [{ ...title, ...under }];
+                return below && below.length > 0 ? [{ ...title, ...under }] : [];
             }
 
             const member = this.memberOf(entry, hides);
