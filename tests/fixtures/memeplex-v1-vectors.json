@@ -457,6 +457,42 @@
    }
   },
   {
+   "name": "grant: the collection action",
+   "schema": "grant",
+   "member": "memeplexGrant",
+   "expect": "valid",
+   "did": "did:cid:bagaaieraguconwg7vuhdqefrqlh7tjkre4ntdrqh3b7ggv3wmcpqjthscwaa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+    "data": {
+     "memeplexGrant": {
+      "v": 1,
+      "client": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+      "request": "did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestr5",
+      "actions": [
+       "memeplex:post",
+       "memeplex:collection"
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "zKbjiktpcdW9HlqwvY5FDoAqBqPbizFNZSykKV-NsSYoJy-Ip647b3eg7UrUxnwkWxEvHho5ekvdMOi_oR-GUw"
+    }
+   }
+  },
+  {
    "name": "grant: lacks client",
    "schema": "grant",
    "member": "memeplexGrant",
@@ -5840,6 +5876,456 @@
    }
   },
   {
+   "name": "collection: a title and its contents",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaiera3btk2milwkpdvaxsdiwhbhcp34wkfgywp3gc4l7pok2djdvffgqq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "oZ0BpE7R1imAiyHOUGERgFDG0w3qub5kR6VvBsdA9eQsNm4NJYnaJ5tZWQT9WitY5ENiMo3-ozVK8TnBbvzY_g"
+    }
+   }
+  },
+  {
+   "name": "collection: a subtitle and a summary at their limits",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaierajybpf7uvi6hvlsbr2guqtq6gttlbfcn5wzdvlc5kgvdzhtl35heq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "subtitle": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "summary": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "cSEeOGWhgG0fmx5SUNClhuzn1v0rw3wpBnBVmE4sCCEa4tK837ZWyBZsMzlEYrcU36AViXPofRA794dGlkzPOA"
+    }
+   }
+  },
+  {
+   "name": "collection: part of another collection",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaierasdvgqzqttfcxez3emnf6uyn3dzeu6psv5as4wy2agrqcbanj7ldq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "Issue 1",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "relations": [
+       {
+        "relation": "part-of",
+        "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+        "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq"
+       }
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "aVEgiFmmL8gdZK5EqUrY-jDhyHUiz2Dka0wnlKLD42d_7YCVBKMqoML8KtELx0cXLJLQVoBnTGCti-Yp30OkSw"
+    }
+   }
+  },
+  {
+   "name": "collection: the contents in the object are an unknown field, and ignored",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieraa6tevey4wjnmwttto36mwtk6ac6mogexaftapsjwxvv6d56anegq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "entries": [
+       {
+        "did": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq"
+       }
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "YATdv6Wc3mcg7IeuayshW7GGAyqEt2AhHdVNLOYSwuE4AS34aow3aTOgJEpIXujFEnE3AkEY7SVwHgppd1Gv6w"
+    }
+   }
+  },
+  {
+   "name": "collection: a title of 301 code points",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraruxyixkf536yjuhsieqvyed6iiwkxi3od4rj27stuoyss7miwkhq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "9atNo6Vxur5zTBbZmwXWqJUPRE0bWpEdtTpp6XYQPX5464UHaiToDWYbk_wvjR-MX0kvXuO1TbHs34sTOjJRPg"
+    }
+   }
+  },
+  {
+   "name": "collection: a subtitle of 301 code points",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierawiji7msqyumzh5rtdeu43dhkf363exurlrzsn43czcafiep4g5xa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "subtitle": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "f3ptWje66G6ye3GAUif5iDZ0JqqlvunZX3I7f-KC6tpvRl1ew9SaNlivG5QFuznXcvTsI763eFKD6zruFR-Eew"
+    }
+   }
+  },
+  {
+   "name": "collection: a summary of 5,001 code points",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierah6gf7xfyzdghfs25ixyjl7s6bhclebt3tsdiah7pg3wubsotpaea",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "summary": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "WC4gUcX7l1-d_EqnTCKV1_ooFnQBysfX5AQKhFKq3jgoACFKrM5mrCk0Dmv2t12z9juAfP0YcEoaNIfVMXYXWg"
+    }
+   }
+  },
+  {
+   "name": "collection: content that is Markdown",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraq47fzaaazvzpev6u4a4jwmiu6qgimcxukoubpx2jumg6dulnhrga",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaierak742c3wad7fh4ahplhiid5kf3avkk3nb3kpdx5vqb2hw4vbxgdga",
+       "type": "text/markdown",
+       "bytes": 48213
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "JKtBiEmQkmgBRDqU8Q2cnpssRVF9NuiykJrYUYdBAz0smDHh-DaPoBjRBlHFCZ4_k9wR0zOGOJ6FYA-6CXfYLg"
+    }
+   }
+  },
+  {
+   "name": "collection: the contents in place of a reference",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierawjxi5bqkw6utyf36nenouyyz6natjmxndzdr6g3526mkg5nff5eq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "collection": 1,
+       "entries": []
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "hzMhN7PN6TMqO5O-JJ0LJvt5vkQcw5WeeHaPc5YXTCtuiu6MFM8ZAoy_GlCSkHpttJqIu3_bqMYq30VWbTHDSA"
+    }
+   }
+  },
+  {
+   "name": "collection: a relation without its targetVersion",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierakbpi7xerouao5b5sppapnmei663bvqtqhtf76njg7sjjqqht5zka",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "relations": [
+       {
+        "relation": "part-of",
+        "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq"
+       }
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "qZMNjWxX3p4ECogfDYxyB-T75BqGR7uYxnuDItZ6NrVOmxDpig0c1aFQd27Ue0LmhdQhkwl9Qc409iiBwauEqg"
+    }
+   }
+  },
+  {
+   "name": "collection: a later v",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "unsupported",
+   "did": "did:cid:bagaaierallmaqnp6dndsvyot5uw2u2kud2ynoq3llnpyu56ded246uqrq2rq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 2,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "FoIB4ktPU2hREYEBYOByIGQT8XdilMPB7TRhdI2ehR17-CH7jbIy_HCi38EiBA-jeh0V1RVE9JAKX7geYq9XNw"
+    }
+   }
+  },
+  {
    "name": "post: lacks author",
    "schema": "post",
    "member": "memeplex",
@@ -9881,6 +10367,728 @@
    }
   },
   {
+   "name": "collection: lacks author",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera2fkywyi3zhcg5jsvqwnkkty6epunvl24hwxwgl2plo3sttxxr47q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "qoD53x6gqJhqGNl3B43onUg-xuxHSR05VVxQ-p-rZA9zqnOF_n2bul5wKl0wqSIYG9sI-hB2YdFfKXYrdTODOg"
+    }
+   }
+  },
+  {
+   "name": "collection: lacks title",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieradxx6ri3opv2p53v2pb4wbjkxf4jxyfhi2rqstcmt7wrl2rduoomq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "8tBuIHzlmRnRQJG_e0DmyN2sa7vl2GGPpA4qNAUGi90KJKyMHCKg3qwtG0kFyo9jKSoBzor9PNtVF_tRoFhu_g"
+    }
+   }
+  },
+  {
+   "name": "collection: lacks content",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraqn76cvm2p6ydexdphvfsku3o4nus7mpksxkad65py6njzxpjy6ua",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "hkLcjE2W7qtpa1lGH_xiLirsTuLu2Ed6TgcX8zuVG3cgUdrmugcZba3FpHmw_NaFhO6uNa8sfkNt65hH3iK3Fw"
+    }
+   }
+  },
+  {
+   "name": "collection: has text",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierafh3d6g6zwn5unjfzxs6eu2xzbsllbfauz5sbh4vx7psznnhfklua",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "text": "text"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "6N1z8cP5zvJAsVIMNV-TH_kKZ0_UBc2TKa6zIAFGlVAFjSPjnz3H2j-sTZXsj2YkoaSOtlN-vNDVFdPnSSNpuQ"
+    }
+   }
+  },
+  {
+   "name": "collection: has target",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierapw2jjrliyq2hdc4uzoqxoshvcjj3ijf7ayx3td75kdz2mkqx3ela",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "target": "did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "AJyNMGHQDfj9yGdQTNATst_GAZPsMEaUYSotWFs2zzIRSnrgsC_FP57ZiARIIu_ldbR9EwR9iZWZxk-Czjg_XA"
+    }
+   }
+  },
+  {
+   "name": "collection: has targetVersion",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierag4ni6n62jr2wo3mb2euco7h27zfukc5cayshsmxnkglbmf46oewa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "targetVersion": "bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "P1v1Yg3mAHjVKCii-WIhyIGhxk59A4vhkVdbce2UtwQ-4BCjaEF8AFj8VLEJTIKftEGBqcIoCH-ItaEXRnQrxw"
+    }
+   }
+  },
+  {
+   "name": "collection: has tags",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera76qix5ep67blsiqm3coe5huhu4qdunza4qownkdz67ng4uvbgfia",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "tags": [
+       "archon"
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "d-FGj9LqyhLQmhF4JUnTQQqC1_ew3MyDYW8pBfThH54jTC2TprhFxSuu-tfAA6bW0PeTdVCaG6qTR3IJ9NKnyA"
+    }
+   }
+  },
+  {
+   "name": "collection: has authors",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierat5tdfky6t47fxueztitgvnyg3m7ompy5nf75y3co3othqooz5jlq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "authors": [
+       "did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq"
+      ]
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "1jDKYeeSq-cwpBXD63ELryEEo_l3CEZCQYeyZ2e61qZtZDAi7t_k9h-Mz-ZL-eGUfeE_KeH_9rmXp7zc3z5jsw"
+    }
+   }
+  },
+  {
+   "name": "collection: has source",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierahbfhlssssypnbqdqokmwcqvvy3j6vi5q2dsc6rynrnjq5i7wodla",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "source": {
+       "cid": "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy",
+       "type": "application/x-tex",
+       "bytes": 1
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "5_t8CZ6eJPAjpVI57rkqyxS6GKXyFSp9D43GrscxMPsNNbmW9r-m9d2WZiYq308uttzLUd5nWsLC2_xHvIHXhw"
+    }
+   }
+  },
+  {
+   "name": "collection: has pdf",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieralkfr4iqzdew6ttkwcyiljusejgqcn4pszwxr3etibv5sxewmwx5q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "pdf": {
+       "cid": "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy",
+       "type": "application/pdf",
+       "bytes": 1
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "qd_Z5uJuC5MKBAweACgGBIweX8T8wKmOdy23S3duhUIr5hXXMsMbI6-GNv6K1qrIyMeht8s8n0x_XvVSAFKalg"
+    }
+   }
+  },
+  {
+   "name": "collection: has firstPublished",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieratuohhwfcldpaue4xmo7t7iru63lwhgn4a2jqb3rarfaaxhvk3ztq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "firstPublished": "2019-03-12"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "VGLHTX3gz-3nRj6N_v7VABAY_8khpY5yV5QGMjcR-CAlIXkvWKPWGTEvE4sA6a2awkRpC_tDyqSJFhvx_H0D-g"
+    }
+   }
+  },
+  {
+   "name": "collection: has original",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierautujrw7w6sezlaohczoftj6vd3icahxxxhjgzr5omzftm6s5w4ca",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "original": "https://example.org/2019/03/a-title"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "Vb_KsggWXhlfonWfgC00cyzi75oPs5OTYlx_rqvsOqZPp9ygGoYe3js5SincfGYeNrFbS_WgkkN5cAkaeshY7A"
+    }
+   }
+  },
+  {
+   "name": "collection: has verdict",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraksep6fihkn2c5zkriyjiopkggbxncm5o6g6js6euotoatskmdp4q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "verdict": "accept"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "3XBi_wjawtn66PGam-ACb-POF297ixtrakIhelqssscXpD7SahmE-zNapkWBO5OxbAD105dIgysRXqLQs6p1jA"
+    }
+   }
+  },
+  {
+   "name": "collection: has rating",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierajj3prhecowwsswi645ihfnpxe7q335dxkd6aqt6tk3yil4u5dfxa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "rating": 3
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "cIuJ5C0H6sK13yh8z06JkW56MhYaB13NkuenRb5G5HBBZYim4idTykMmZWVm4kiLGttlDvMlqzvUDgxRyXFvtw"
+    }
+   }
+  },
+  {
+   "name": "collection: has min",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierahnkpcyvu3vy6a4lvpj3zrcojaniwsdk53mfdnmt25lvqy26naima",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "min": 1
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "Kdf7d5PSOvbTmxBy6RxA7bVQp45YZUgMVUTkjy_6AL0JVqtz62wLSM8RaYF1Vlw-UFzFmhGIxI79dBPdXvpXaA"
+    }
+   }
+  },
+  {
+   "name": "collection: has max",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera5moodfsvm5vmxlnojgj7deisu6j2g2lh3m5tt3wr3dgul2zstxdq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "max": 5
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "xQa5sPBtTVppuC72aiCJCSZ9F0_8ONGc03UFA24Y5QpfidpcKxTYwOP5wtxY6TEKId4ugruiyBTvyKrKeGJ9xQ"
+    }
+   }
+  },
+  {
+   "name": "collection: has tag",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierarft3vxckny5mxf6phuwud537pmcnwsbaa3xzmbu4sjwi2w3zip2q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "tag": "archon"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "lWyCLRg1ACD0RbtlX725o8cZRyos071G3mec_LAQIdFMvZG53eOkwsmPmJUTetFkp3wxSFW8BMOQgeD1ktqMzw"
+    }
+   }
+  },
+  {
+   "name": "collection: has image",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierarzpnzecacmipl6waprucjycx7msqlfy3irfjbkkqwusjtfr3x7gq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "image": "did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq?versionId=bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "1QRqIqivlNKtBhZDoD40DgTI8XYJomD3qAAPq001sJUyGdcLhBc_mGJfXFXJT6snPOatVCdx0y7MD0tkppOH5A"
+    }
+   }
+  },
+  {
    "name": "post: no grant, published by its author",
    "schema": "post",
    "member": "memeplex",
@@ -10098,6 +11306,44 @@
      "verificationMethod": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "S5OtLDB8dd0K7qcpFSm7p-6GKeZxCAJyjUiL7fySvl5gJwtDB_w6s9ao76hANb7H54aplffDbc2yuD5UECHwPw"
+    }
+   }
+  },
+  {
+   "name": "collection: no grant, published by its author",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieratpvgw5bqay2eidf7erqu45gbt65h375kui4bvtxwbtqbcun3tkka",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "K3SN7JXF87zf3SR8Q9V6YL6qPBbp0ySaDIIqd4GW_lhJxMGcYJ4kYfs0bs1NRr-DWWspkd9V0Dyhpt48phFzGg"
     }
    }
   },
@@ -10405,6 +11651,47 @@
      "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "Amo7H4a-GdCCegeDhO9rnavfLbEfvaC_wQBMqxPIy9w1E4aOW3_YW_GDWzYPO6Cr5RI_ahKn_6xbEVICsNtTVw"
+    }
+   }
+  },
+  {
+   "name": "collection: a continuation",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaiera4d7exek54uaqlsgnrvis2lt5dzamafc5wanqhzqyvdwkyjyyw5ca",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "continues": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "continuesVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "SQ5fDreS9QeIgcdHnT0-CbgCmC0b2e1aGT9J5BnoqMdvs-_725wrBHvg4Pliv7_X67_-4l2cLSSR4SCVcEaorw"
     }
    }
   },

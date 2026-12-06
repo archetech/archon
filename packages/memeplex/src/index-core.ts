@@ -7,6 +7,8 @@ import { readGrant } from './grant.js';
 import type { Grant, ResolvedVersion } from './grant.js';
 import type { Coauthor } from './views.js';
 import type { Relation } from './validate.js';
+import { entryDids, readCollection } from './collection.js';
+import type { CollectionDocument, CollectionEntry } from './collection.js';
 import { FIND_KINDS, bodyOf, bodyText, claimedName, isBoost, matcher, nameText, searchTextOf } from './find.js';
 
 // An index of publications, derived from the versions of the DIDs it is handed:
@@ -22,10 +24,12 @@ import { FIND_KINDS, bodyOf, bodyText, claimedName, isBoost, matcher, nameText, 
 // answers the same as one kept up to date. It fetches nothing: whoever runs it
 // asks a Gatekeeper which DIDs changed and hands over the versions of each.
 //
-// The bodies of articles and papers, which a search also reads, are the one
-// exception: they are on IPFS, and whoever runs the index reads the ones it
-// names (`wantedBodies`) and hands each over (`setBody`) when it has it. A
-// search covers the bodies handed over so far.
+// The bodies of articles and papers, which a search also reads, and the
+// documents that hold the contents of collections are the exception: they are
+// on IPFS, and whoever runs the index reads the ones it names (`wantedBodies`,
+// `wantedDocuments`) and hands each over (`setBody`, `setDocument`) when it
+// has it. A search covers the bodies handed over so far, and a collection has
+// contents once its document is handed over.
 
 // A reply in a thread, with how far below the thread's target it sits: 1 for a
 // reply to the target, 2 for a reply to that, and so on.
@@ -74,10 +78,13 @@ export interface Related extends Stated {
     did: string;
 }
 
-// The relations a version states, each once: what the schema of a post or a
-// paper allows, and nothing for another kind.
+// The kinds whose schema allows `relations`.
+const RELATING_KINDS = ['post', 'paper', 'collection'];
+
+// The relations a version states, each once: what the schema of a post, a
+// paper or a collection allows, and nothing for another kind.
 function relationsOf(memeplex: Record<string, any>): (Stated & { target: string })[] {
-    const listed = (memeplex.kind === 'post' || memeplex.kind === 'paper') && Array.isArray(memeplex.relations) ? memeplex.relations : [];
+    const listed = RELATING_KINDS.includes(memeplex.kind) && Array.isArray(memeplex.relations) ? memeplex.relations : [];
     const found = new Map<string, Stated & { target: string }>();
 
     for (const { relation, target, targetVersion } of listed) {
@@ -87,6 +94,122 @@ function relationsOf(memeplex: Record<string, any>): (Stated & { target: string 
     }
 
     return [...found.values()];
+}
+
+// One entry of a collection's contents as a view gives it: the entry as its
+// document has it, with the member's publication where the member is
+// attributed and published (at the entry's `version`, where it names one),
+// and `confirmed` where the member's version shown states that it is part of
+// the collection. A member that is blocked or hidden is left out: its entry
+// stays as a heading only when it has entries under it.
+export interface ContentsEntry {
+    did?: string;
+    version?: string;
+    title?: string;
+    publication?: Publication;
+    confirmed?: true;
+    entries?: ContentsEntry[];
+}
+
+// A collection a publication is published in: one whose contents list it and
+// that it states it is part of. `previous` and `next` are the members on
+// either side of it in reading order, among those so published.
+export interface PublishedIn {
+    did: string;
+    title: string;
+    previous?: string;
+    next?: string;
+}
+
+// Content on IPFS that the publications held refer to by CID, which whoever
+// runs the index reads and hands over. Each CID is read once for every
+// publication that refers to it, so an edit that keeps it reads nothing, and
+// it is dropped when no publication refers to it. Content that could not be
+// read, or that `parse` does not accept, is not asked for again until a
+// publication that refers to it is filed again, which happens when it changes.
+class Fetched<T> {
+    private refs = new Map<string, Set<string>>();
+    private values = new Map<string, T>();
+    private wanted = new Set<string>();
+    private failed = new Set<string>();
+    // CIDs whose last reference was removed while the index changed. They are
+    // dropped once the change is complete, since working a chain out again
+    // removes and files its publications and would otherwise read them again.
+    private unreferenced = new Set<string>();
+
+    constructor(private readonly parse: (text: string) => T | undefined) {}
+
+    link(cid: string, did: string): void {
+        this.refs.set(cid, (this.refs.get(cid) ?? new Set()).add(did));
+        this.unreferenced.delete(cid);
+        this.failed.delete(cid);
+        if (!this.values.has(cid)) {
+            this.wanted.add(cid);
+        }
+    }
+
+    unlink(cid: string | undefined, did: string): void {
+        const set = cid === undefined ? undefined : this.refs.get(cid);
+
+        if (set) {
+            set.delete(did);
+            if (set.size === 0) {
+                this.refs.delete(cid!);
+                this.unreferenced.add(cid!);
+            }
+        }
+    }
+
+    dropUnreferenced(): void {
+        for (const cid of this.unreferenced) {
+            if (!this.refs.has(cid)) {
+                this.values.delete(cid);
+                this.wanted.delete(cid);
+                this.failed.delete(cid);
+            }
+        }
+        this.unreferenced.clear();
+    }
+
+    wantedCids(): IterableIterator<string> {
+        return this.wanted.values();
+    }
+
+    // Hands over the text stored under a CID, or undefined when it could not
+    // be read. Content no publication refers to any more is not kept.
+    set(cid: string, text: string | undefined): void {
+        if (!this.refs.has(cid)) {
+            return;
+        }
+        this.wanted.delete(cid);
+
+        const value = text === undefined ? undefined : this.parse(text);
+
+        if (value === undefined) {
+            this.failed.add(cid);
+        }
+        else {
+            this.values.set(cid, value);
+        }
+    }
+
+    get(cid: string | undefined): T | undefined {
+        return cid === undefined ? undefined : this.values.get(cid);
+    }
+
+    get counts(): { referenced: number; read: number; failed: number } {
+        return { referenced: this.refs.size, read: this.values.size, failed: this.failed.size };
+    }
+}
+
+// The CID of the document of a published collection: what its contents are
+// read from. Nothing for any other object.
+function documentOf(publication: Publication): string | undefined {
+    const content = publication.memeplex?.content as { cid?: unknown } | undefined;
+
+    return publication.state === 'published' && kindOf(publication) === 'collection' && content && typeof content === 'object' && typeof content.cid === 'string'
+        ? content.cid
+        : undefined;
 }
 
 export interface RatingSummary {
@@ -167,6 +290,8 @@ interface Filed {
     body?: string;
     // The objects the version shown states a relation to.
     related?: string[];
+    // The CID of the document of a published collection.
+    document?: string;
     chain: string[];
 }
 
@@ -293,7 +418,8 @@ export class MemeplexIndex {
         for (const first of firsts) {
             this.chain(first);
         }
-        this.dropUnreferencedBodies();
+        this.bodyStore.dropUnreferenced();
+        this.documentStore.dropUnreferenced();
     }
 
     // Whether an object's creation is attributed on its own, which an object
@@ -453,7 +579,8 @@ export class MemeplexIndex {
             for (const related of before.related ?? []) {
                 this.unlink(this.byRelated, related, did);
             }
-            this.unlinkBody(before.body, did);
+            this.bodyStore.unlink(before.body, did);
+            this.documentStore.unlink(before.document, did);
             for (const member of before.chain) {
                 if (this.firstOf.get(member) === did) {
                     this.firstOf.delete(member);
@@ -512,7 +639,14 @@ export class MemeplexIndex {
 
         if (body !== undefined) {
             filed.body = body;
-            this.linkBody(body, did);
+            this.bodyStore.link(body, did);
+        }
+        // The document of a published collection, which holds its contents.
+        const document = documentOf(publication);
+
+        if (document !== undefined) {
+            filed.document = document;
+            this.documentStore.link(document, did);
         }
 
         this.filed.set(did, filed);
@@ -687,6 +821,151 @@ export class MemeplexIndex {
         return this.under(this.byAuthor, author)
             .filter(each => each.state === 'published' && kindOf(each) === 'feed')
             .sort(newestFirst);
+    }
+
+    // The collections an author has published and not withdrawn, newest
+    // first. Like a feed, a collection is in no timeline, thread, activity or
+    // search; its members are ordinary publications.
+    collections(author: string): Publication[] {
+        return this.under(this.byAuthor, author)
+            .filter(each => each.state === 'published' && kindOf(each) === 'collection')
+            .sort(newestFirst);
+    }
+
+    // The document of a collection's publication, read and following every
+    // rule: undefined while it has not been handed over, and when it could
+    // not be read or breaks a rule.
+    private documentFor(collection: Publication): CollectionDocument | undefined {
+        return this.documentStore.get(this.filed.get(collection.did!)?.document);
+    }
+
+    // Whether a publication's version shown states that it is part of the
+    // publication made of `objects`, at any version of any of them.
+    private statesPartOf(member: Publication, objects: ReadonlySet<string>): boolean {
+        return relationsOf(member.memeplex!).some(each => each.relation === 'part-of' && objects.has(each.target));
+    }
+
+    // The member an entry names, as the entry means it: its publication at
+    // the entry's `version`, or its version shown, where it is attributed
+    // and published. Undefined where it is not, and 'excluded' where it is
+    // blocked or one the reader hides.
+    private memberOf(entry: CollectionEntry, hides: Hidden): Publication | 'excluded' | undefined {
+        const publication = this.publications.get(this.firstOf.get(entry.did!) ?? '');
+
+        // An entry a block list or the reader's hides names by its own DID is
+        // left out whether or not it names an attributed publication.
+        if (this.blockedDids.has(entry.did!) || hides.has(entry.did!)) {
+            return 'excluded';
+        }
+        if (!publication) {
+            return undefined;
+        }
+        if (this.excluded(publication, hides)) {
+            return 'excluded';
+        }
+
+        const shown = entry.version === undefined ? publication : this.revision(entry.did!, entry.version, hides);
+
+        return typeof shown === 'object' && shown.state === 'published' ? shown : undefined;
+    }
+
+    // The contents of a collection: its document's entries, each with the
+    // member it names where that member is attributed and published, and
+    // `confirmed` where the member's version shown states that it is part of
+    // the collection. Undefined when the DID's publication is not a
+    // published collection whose document has been read and follows the
+    // rules. A blocked member, or one the reader hides, is left out, and its
+    // entry stays as a heading, without `did` and `version`, only when
+    // entries are under it.
+    contents(did: string, hides: Hidden = NONE): ContentsEntry[] | undefined {
+        const collection = this.publication(did, hides);
+        const document = collection && kindOf(collection) === 'collection' && collection.state === 'published' ? this.documentFor(collection) : undefined;
+
+        if (!collection || !document) {
+            return undefined;
+        }
+
+        const objects = new Set(MemeplexIndex.didsOf(collection));
+        const shown = (entries: CollectionEntry[]): ContentsEntry[] => entries.flatMap(entry => {
+            const below = entry.entries ? shown(entry.entries) : undefined;
+            const under = below && below.length > 0 ? { entries: below } : {};
+            const title = entry.title !== undefined ? { title: entry.title } : {};
+
+            // A heading stays only while something is left under it.
+            if (entry.did === undefined) {
+                return below && below.length > 0 ? [{ ...title, ...under }] : [];
+            }
+
+            const member = this.memberOf(entry, hides);
+
+            if (member === 'excluded') {
+                return below && below.length > 0 ? [{ ...title, ...under }] : [];
+            }
+
+            const confirmed = member && this.statesPartOf(this.publications.get(member.did!)!, objects) ? { confirmed: true as const } : {};
+
+            return [{
+                did: entry.did,
+                ...(entry.version !== undefined ? { version: entry.version } : {}),
+                ...title,
+                ...(member ? { publication: member } : {}),
+                ...confirmed,
+                ...under,
+            }];
+        });
+
+        return shown(document.entries);
+    }
+
+    // The collections a publication is published in, newest first: published
+    // collections, not blocked or hidden, whose contents list any object of
+    // the publication and that the publication's version shown states it is
+    // part of. Neither side alone counts. Each is given with its title and the
+    // members on either side of the publication in reading order, among the
+    // members the collection's contents confirm; a member listed twice is
+    // placed where it is first listed.
+    publishedIn(did: string, hides: Hidden = NONE): PublishedIn[] {
+        const member = this.publication(did, hides);
+
+        if (!member || member.state !== 'published') {
+            return [];
+        }
+
+        const mine = new Set(MemeplexIndex.didsOf(member));
+        const named = new Set(relationsOf(member.memeplex!).filter(each => each.relation === 'part-of').map(each => this.firstOf.get(each.target)));
+        const collections = [...named].flatMap(first => {
+            const collection = first === undefined ? undefined : this.publication(first, hides);
+            const document = collection && kindOf(collection) === 'collection' && collection.state === 'published' ? this.documentFor(collection) : undefined;
+
+            return collection && document && entryDids(document.entries).some(each => mine.has(each)) ? [collection] : [];
+        });
+
+        return collections.sort(newestFirst).map(collection => {
+            // The confirmed members in reading order, each once.
+            const order = new Set<string>();
+            const walk = (entries: ContentsEntry[]) => {
+                for (const entry of entries) {
+                    if (entry.confirmed) {
+                        order.add(entry.publication!.did!);
+                    }
+                    if (entry.entries) {
+                        walk(entry.entries);
+                    }
+                }
+            };
+
+            walk(this.contents(collection.did!, hides) ?? []);
+
+            const members = [...order];
+            const at = members.indexOf(member.did!);
+
+            return {
+                did: collection.did!,
+                title: collection.memeplex!.title,
+                ...(at > 0 ? { previous: members[at - 1] } : {}),
+                ...(at >= 0 && at < members.length - 1 ? { next: members[at + 1] } : {}),
+            };
+        });
     }
 
     // The grants a user has created, to any client, each as the verifier reads
@@ -891,7 +1170,7 @@ export class MemeplexIndex {
     search(words: readonly string[], kinds: readonly string[] = FIND_KINDS, titled?: boolean, hides: Hidden = NONE): Publication[] {
         const matches = matcher(words);
 
-        return this.finding(each => matches(each.text, (each.body !== undefined ? this.bodyTexts.get(each.body) : undefined) ?? ''), kinds, titled, hides);
+        return this.finding(each => matches(each.text, (each.body !== undefined ? this.bodyStore.get(each.body) : undefined) ?? ''), kinds, titled, hides);
     }
 
     // The posts and papers whose version shown lists `tag` among its own
@@ -980,76 +1259,49 @@ export class MemeplexIndex {
         return found.sort((a, b) => (a.latest !== b.latest ? (a.latest < b.latest ? 1 : -1) : a.did < b.did ? -1 : 1));
     }
 
-    // The bodies a search reads, by CID. A body is read once for every
-    // publication whose version shown refers to it, so an edit that keeps the
-    // body reads nothing, and it is dropped when no publication refers to it.
-    // Each is kept as its distinct words (`bodyText`). A body that could not
-    // be read is not asked for again until a publication that refers to it is
-    // filed again, which happens when it changes.
-    private bodyRefs = new Map<string, Set<string>>();
-    private bodyTexts = new Map<string, string>();
-    private bodiesWanted = new Set<string>();
-    private bodiesFailed = new Set<string>();
-    // Bodies whose last reference was removed while the index changed. They
-    // are dropped once the change is complete, since working a chain out again
-    // removes and files its publications and would otherwise read them again.
-    private bodiesUnreferenced = new Set<string>();
-
-    private linkBody(cid: string, did: string): void {
-        this.link(this.bodyRefs, cid, did);
-        this.bodiesUnreferenced.delete(cid);
-        this.bodiesFailed.delete(cid);
-        if (!this.bodyTexts.has(cid)) {
-            this.bodiesWanted.add(cid);
-        }
-    }
-
-    private unlinkBody(cid: string | undefined, did: string): void {
-        if (cid !== undefined) {
-            this.unlink(this.bodyRefs, cid, did);
-            if (!this.bodyRefs.has(cid)) {
-                this.bodiesUnreferenced.add(cid);
-            }
-        }
-    }
-
-    private dropUnreferencedBodies(): void {
-        for (const cid of this.bodiesUnreferenced) {
-            if (!this.bodyRefs.has(cid)) {
-                this.bodyTexts.delete(cid);
-                this.bodiesWanted.delete(cid);
-                this.bodiesFailed.delete(cid);
-            }
-        }
-        this.bodiesUnreferenced.clear();
-    }
+    // The bodies a search reads, by CID, each kept as its distinct words
+    // (`bodyText`), and the documents of collections, each as its rules read
+    // it (`readCollection`).
+    private bodyStore = new Fetched<string>(bodyText);
+    private documentStore = new Fetched<CollectionDocument>(readCollection);
 
     // The CIDs of the bodies a search would read and has not been handed,
     // leaving out those that could not be read.
     wantedBodies(): IterableIterator<string> {
-        return this.bodiesWanted.values();
+        return this.bodyStore.wantedCids();
     }
 
     // Hands over the text of a body, or undefined when it could not be read
     // (it was too large, or the node does not have it). A body no publication
     // refers to any more is not kept.
     setBody(cid: string, text: string | undefined): void {
-        if (!this.bodyRefs.has(cid)) {
-            return;
-        }
-        this.bodiesWanted.delete(cid);
-        if (text === undefined) {
-            this.bodiesFailed.add(cid);
-        }
-        else {
-            this.bodyTexts.set(cid, bodyText(text));
-        }
+        this.bodyStore.set(cid, text);
     }
 
     // How many bodies publications refer to, how many have been read, and how
     // many could not be.
     get bodies(): { referenced: number; read: number; failed: number } {
-        return { referenced: this.bodyRefs.size, read: this.bodyTexts.size, failed: this.bodiesFailed.size };
+        return this.bodyStore.counts;
+    }
+
+    // The CIDs of the documents of published collections that have not been
+    // handed over, leaving out those that could not be read or used.
+    wantedDocuments(): IterableIterator<string> {
+        return this.documentStore.wantedCids();
+    }
+
+    // Hands over the text of a collection's document, or undefined when it
+    // could not be read. A document that breaks a rule of `readCollection`
+    // is counted as one that could not be read, and its collection has no
+    // contents.
+    setDocument(cid: string, text: string | undefined): void {
+        this.documentStore.set(cid, text);
+    }
+
+    // How many documents published collections refer to, how many have been
+    // read and follow the rules, and how many could not be read or used.
+    get documents(): { referenced: number; read: number; failed: number } {
+        return this.documentStore.counts;
     }
 
     // Every publication held, by DID: what two indexes are compared by. It is

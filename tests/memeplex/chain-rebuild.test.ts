@@ -23,6 +23,8 @@ const d: Record<string, string> = {};
 const alt: Record<string, Versions> = {};
 // The agents' own documents, which give the names an author search finds.
 let named: [string, Versions][] = [];
+// The documents of collections, by CID, which a fill hands over.
+const documents = new Map<string, string>();
 
 async function record(name: string, history: History): Promise<string> {
     const prefixes: Versions[] = [];
@@ -133,6 +135,39 @@ beforeAll(async () => {
     await record('relB', await History.create(bot, { memeplex: { ...by(bob, 'bobGrant'), kind: 'post', text: 'relB.', relations: [relating('T', 'uses')] } }, 630));
     await record('relD', await History.create(web, { memeplex: { ...post('relD.', 'gWeb'), relations: [relating('R', 'part-of')] } }, 640));
     await record('relE', await History.create(alice, { memeplex: { ...post('relE.'), ...continuing('relD'), relations: [relating('F', 'part-of')] } }, 650));
+
+    // A book of Alice's and its chapters. ch1 and ch2 state that they are
+    // part of the book, and ch2b continues ch2; bookB continues the book.
+    // The book's document lists ch1 and ch2, then ch2b and ch1 at its first
+    // version; bookB's lists F and ch1. ch3 states that it is part of bookB
+    // and is not listed. `alt.bookBad` refers to a document that breaks a
+    // rule.
+    const stored = async (value: unknown) => {
+        const text = JSON.stringify(value);
+        const key = await cid({ document: text });
+
+        documents.set(key, text);
+        return { cid: key, type: 'application/json', bytes: text.length };
+    };
+    const collection = async (title: string, value: unknown, own = false) => ({ ...by(alice, own ? undefined : 'gWeb'), kind: 'collection', title, content: await stored(value) });
+    const bookStarted = await History.create(web, { memeplex: await collection('A book.', { collection: 1, entries: [] }) }, 700);
+
+    await record('ch1', await History.create(web, { memeplex: { ...post('ch1.', 'gWeb'), relations: [{ relation: 'part-of', target: bookStarted.did, targetVersion: await cid(bookStarted.steps[0].operation) }] } }, 710));
+    await record('ch2', await History.create(web, { memeplex: { ...post('ch2.', 'gWeb'), relations: [{ relation: 'part-of', target: bookStarted.did, targetVersion: await cid(bookStarted.steps[0].operation) }] } }, 720));
+    await record('ch2b', await History.create(alice, { memeplex: { ...post('ch2b.'), ...continuing('ch2'), relations: [{ relation: 'part-of', target: bookStarted.did, targetVersion: await cid(bookStarted.steps[0].operation) }] } }, 730));
+    await bookStarted.update(web, { didDocumentData: { memeplex: await collection('A book.', {
+        collection: 1, entries: [{ did: d.ch1 }, { title: 'Part two', entries: [{ did: d.ch2, title: 'The second chapter' }] }],
+    }) } }, 740);
+    await bookStarted.update(web, { didDocumentData: { memeplex: await collection('A book, revised.', {
+        collection: 1, entries: [{ did: d.ch2b }, { did: d.ch1, version: versionOf('ch1') }],
+    }) } }, 750);
+    await record('book', bookStarted);
+    alt.bookBad = structuredClone(full('book'));
+    (alt.bookBad.at(-1)!.didDocumentData as { memeplex: Record<string, unknown> }).memeplex.content = await stored({ collection: 1, entries: [{ title: 'A heading with nothing under it' }] });
+    await record('bookB', await History.create(alice, { memeplex: { ...await collection('A book, continued.', {
+        collection: 1, entries: [{ did: d.F }, { did: d.ch1 }],
+    }, true), continues: d.book, continuesVersion: versionOf('book', 2) } }, 760));
+    await record('ch3', await History.create(web, { memeplex: { ...post('ch3.', 'gWeb'), relations: [{ relation: 'part-of', target: d.bookB, targetVersion: versionOf('bookB') }] } }, 770));
 }, 240_000);
 
 // What an index answers: its snapshot and every view, for every DID given.
@@ -156,11 +191,15 @@ function views(index: MemeplexIndex): unknown {
                 applied: ids(index.applied(did)),
                 related: index.related(did),
                 relations: index.relations(did).map(({ publication, stated }) => [publication.did, stated]),
+                contents: index.contents(did) ?? null,
+                publishedIn: index.publishedIn(did),
             }];
         })),
         timeline: ids(index.timeline(authors)),
         activity: authors.map(author => ids(index.activity(author))),
         feeds: authors.map(author => ids(index.feeds(author))),
+        collections: authors.map(author => ids(index.collections(author))),
+        documents: index.documents,
         recent: ids(index.recent()),
         search: ids(index.search(['chain'])),
         tagged: ids(index.tagged('chain')),
@@ -171,7 +210,12 @@ function views(index: MemeplexIndex): unknown {
 const fill = (puts: [string, Versions][]) => {
     const index = new MemeplexIndex();
 
-    for (const [did, history] of [...named, ...puts]) index.put(did, history);
+    // Each document is handed over as soon as the index wants it, as the
+    // indexer's reader does, so that a document is held across later changes.
+    for (const [did, history] of [...named, ...puts]) {
+        index.put(did, history);
+        for (const key of [...index.wantedDocuments()]) index.setDocument(key, documents.get(key));
+    }
     return index;
 };
 
@@ -331,8 +375,38 @@ describe('an index kept up to date', () => {
         }, 300)).toStrictEqual([]);
     });
 
+    it('lists a member as published in a collection only where both sides say so, through chains on either side', () => {
+        const index = fill(Object.values(d).map((did): [string, Versions] => [did, stages.get(did)!.at(-1)!]));
+        const shown = (did: string) => index.publishedIn(did);
+
+        // The book's last version lists ch2b, which continues ch2, and ch1.
+        expect(index.publication(d.ch2b)!.did).toBe(d.ch2);
+        expect(index.publication(d.bookB)!.did).toBe(d.book);
+        expect(index.contents(d.bookB)).toStrictEqual(index.contents(d.book));
+        expect(index.contents(d.book)).toMatchObject([
+            { did: d.F, publication: { did: d.F } },
+            { did: d.ch1, publication: { did: d.ch1 }, confirmed: true },
+        ]);
+        expect(shown(d.ch1)).toStrictEqual([{ did: d.book, title: 'A book, continued.' }]);
+        // ch2 is part of the book, and bookB's document does not list it; F is
+        // listed and does not state that it is part of the book; ch3 states
+        // that it is part of bookB and is not listed.
+        expect(shown(d.ch2)).toStrictEqual([]);
+        expect(shown(d.F)).toStrictEqual([]);
+        expect(shown(d.ch3)).toStrictEqual([]);
+    });
+
+    it('agrees with a fresh fill as a collection, its document and its members change, on either side of a chain', () => {
+        expect(disagreements({
+            gWeb: [full('gWeb')], book: [...stages.get(d.book)!, alt.bookBad, removed], ch1: [full('ch1'), removed], ch2: [full('ch2')], ch2b: [full('ch2b'), removed],
+        }, 300)).toStrictEqual([]);
+        expect(disagreements({
+            gWeb: [full('gWeb')], F: [full('F')], book: [stages.get(d.book)![1], full('book')], bookB: [full('bookB'), removed], ch1: [full('ch1')], ch3: [full('ch3')],
+        }, 300)).toStrictEqual([]);
+    });
+
     it('agrees with a fresh fill over random sequences of every state', () => {
-        const more: Record<string, Versions[]> = { gBot: [alt.gBotPending], P: [alt.P], M: [alt.M, alt.MUnheld] };
+        const more: Record<string, Versions[]> = { gBot: [alt.gBotPending], P: [alt.P], M: [alt.M, alt.MUnheld], book: [alt.bookBad] };
         const choices = Object.keys(d).map((name): [string, Versions[]] => [d[name], [...stages.get(d[name])!, ...more[name] ?? [], removed]]);
 
         const next = random(1436);

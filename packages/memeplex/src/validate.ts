@@ -5,7 +5,7 @@ import * as validators from './validators.generated.js';
 // cannot express. Validity says nothing about who published an object; that is
 // attribution.
 
-export const KINDS = ['post', 'paper', 'reply', 'rating', 'tag', 'feed'] as const;
+export const KINDS = ['post', 'paper', 'reply', 'rating', 'tag', 'feed', 'collection'] as const;
 export type Kind = typeof KINDS[number];
 
 // The relations a post or a paper can state to a version of another object

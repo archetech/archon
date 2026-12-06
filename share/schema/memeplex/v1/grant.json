@@ -40,7 +40,8 @@
                         "memeplex:reply",
                         "memeplex:rate",
                         "memeplex:tag",
-                        "memeplex:feed"
+                        "memeplex:feed",
+                        "memeplex:collection"
                     ]
                 },
                 {

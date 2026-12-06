@@ -2,7 +2,7 @@ import { attribute, namedGrants } from './attribution.js';
 import type { Publication } from './attribution.js';
 import { chains, continuesOf } from './chain.js';
 import type { Attributed } from './chain.js';
-import type { Label, Related, Stated } from './index-core.js';
+import type { ContentsEntry, Label, PublishedIn, Related, Stated } from './index-core.js';
 import { PERMITTED_REGISTRIES, actionFor, readGrant } from './grant.js';
 import type { Grant, ResolvedVersion } from './grant.js';
 import { grantLink } from './grant-link.js';
@@ -855,8 +855,10 @@ export function usable(found: FoundGrant[], now: Date = new Date()): UsableGrant
 export type Labelled = Publication & { labels?: Label[] };
 
 // A publication as the indexer's `/publications` view returns it, with the
-// relations its own author stated about it in other publications.
-export type Shown = Labelled & { related: Related[] };
+// relations its own author stated about it in other publications and the
+// collections it is published in, and for a collection whose document the
+// indexer has read, its contents.
+export type Shown = Labelled & { related: Related[]; publishedIn: PublishedIn[]; contents?: ContentsEntry[] };
 
 // The lists a read can name: whose word tags to give as labels, which authors to
 // leave out, and which labels to mark as hiding a publication.
@@ -1005,7 +1007,9 @@ export class IndexerClient {
     // With `versionId`, the object as it was at that version. A version the
     // object's history does not have is an IndexerError with the reason
     // `no-revision`. Either way, `related` lists the relations the object's
-    // own author stated about it in other publications.
+    // own author stated about it in other publications, and `publishedIn`
+    // the collections it is published in. Without `versionId`, a collection
+    // has `contents` once the indexer has read its document.
     async publication(did: string, options: ReadLists & { versionId?: string } = {}): Promise<Shown | undefined> {
         return await this.read(`/publications/${encodeURIComponent(did)}`, options, true) as Shown | undefined;
     }
@@ -1034,6 +1038,16 @@ export class IndexerClient {
         if (page.offset !== undefined) query.set('offset', String(page.offset));
 
         return await this.get(`/feeds?${query}`) as { total: number; publications: Publication[] };
+    }
+
+    // The collections an author has published and not withdrawn, newest first.
+    async collections(author: string, page: { limit?: number; offset?: number } = {}): Promise<{ total: number; publications: Publication[] }> {
+        const query = new URLSearchParams([['author', author]]);
+
+        if (page.limit !== undefined) query.set('limit', String(page.limit));
+        if (page.offset !== undefined) query.set('offset', String(page.offset));
+
+        return await this.get(`/collections?${query}`) as { total: number; publications: Publication[] };
     }
 
     // The grants a user has created, to any client, whatever their status.

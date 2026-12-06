@@ -10,7 +10,7 @@ The core is the single definition of attribution and publication state.
 
 ## Object format
 
-An object is an asset with a `memeplex` member in `didDocumentData`. The six
+An object is an asset with a `memeplex` member in `didDocumentData`. The seven
 [kinds](memeplex-1436.md#a-small-vocabulary) share one attribution rule. A
 **response** is an object that names one version of another object as its
 `target` and `targetVersion`: every reply, rating and tag, and a post that has a
@@ -27,19 +27,19 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `author` | DID | all; required |
 | `grant` | DID | all; absent when the author holds the object under their own key |
 | `text` | string, at most 10,000 code points | post, reply |
-| `content` | `{ cid, type, bytes }` | post, paper, reply; feed, required |
+| `content` | `{ cid, type, bytes }` | post, paper, reply; feed, collection, required |
 | `target`, `targetVersion` | DID, `versionId` | post, optional; reply, rating, tag, required |
 | `continues`, `continuesVersion` | DID, `versionId`: the object this one continues and the version of it continued (see [Continuing a publication](memeplex-1436.md#continuing-a-publication)) | all, optional |
 | `tags` | 1–20 strings, each 1–64 code points (see Tags and reactions) | post, paper, reply |
-| `title` | string, at most 300 code points | post, optional; paper, feed, required |
-| `subtitle` | string, at most 300 code points: one line shown under the title | post with a `title`; paper |
-| `summary` | string, at most 5,000 code points: an article's summary or a paper's abstract | post with a `title`; paper, required |
+| `title` | string, at most 300 code points | post, optional; paper, feed, collection, required |
+| `subtitle` | string, at most 300 code points: one line shown under the title | post with a `title`; paper, collection |
+| `summary` | string, at most 5,000 code points: an article's summary or a paper's abstract | post with a `title`; paper, required; collection |
 | `authors` | 1–100 distinct DIDs, including `author` | paper; required |
 | `source` | `{ cid, type, bytes }` | paper |
 | `pdf` | `{ cid, type, bytes }` | paper |
 | `firstPublished` | date, `YYYY-MM-DD`: when the work first appeared, for work that appeared before it was published here | post, paper |
 | `original` | `https` URL, at most 2,000 characters: where the work first appeared | post, paper |
-| `relations` | 1–16 distinct entries, each `{ relation, target, targetVersion }`: a relation (`translation-of`, `corrects`, `retracts`, `uses` or `part-of`), a DID and a `versionId` (see [Relations](memeplex-1436.md#relations)) | post, paper |
+| `relations` | 1–16 distinct entries, each `{ relation, target, targetVersion }`: a relation (`translation-of`, `corrects`, `retracts`, `uses` or `part-of`), a DID and a `versionId` (see [Relations](memeplex-1436.md#relations)) | post, paper, collection |
 | `verdict` | string, at most 300 code points | reply |
 | `rating`, `min`, `max` | integers from −100 to 100 (see Ratings) | rating; required |
 | `tag` | string, 1–64 code points (see Tags and reactions) | tag; required |
@@ -63,13 +63,14 @@ defined in the core. Examples below show asset data with abbreviated identifiers
   version of another: it is a translation of it (`translation-of`), corrects it
   (`corrects`), retracts it (`retracts`, which leaves it readable), uses it
   (`uses`, such as a dataset or a paper it builds on) or is part of it
-  (`part-of`, such as a chapter of a collection). An entry names its target as a
+  (`part-of`, such as a chapter of a book or an issue of a periodical, both
+  collections). An entry names its target as a
   response does, by DID and `versionId`. The relations are data of the version
   that states them: an edit can add or remove them. They are the claim of whoever
   states them and attribute nothing to either object.
 - **Body.** `text` and `content` are mutually exclusive. A reply has one of them; a
   paper has `content`; a post has `text` or `content`, or neither when it has a
-  `target` (a plain boost). A feed has `content` and no `text`.
+  `target` (a plain boost). A feed and a collection have `content` and no `text`.
 - **References.** `cid` is an IPFS CID string, `bytes` a nonnegative integer, and
   `type` the media type Text formatting allows for that field. A `targetVersion` is a
   canonical operation CID.
@@ -113,7 +114,7 @@ and grants, valid and invalid, each with the outcome these rules give it.
 - **An object says which rules apply to it.** `v` chooses the rules and `kind` the
   schema, so both are read before anything else:
   - a `v` that is absent, or is not an integer, makes the object invalid. So does a
-    `kind` that is absent, is not a string, or is a bare name other than the six
+    `kind` that is absent, is not a string, or is a bare name other than the seven
     core kinds;
   - a `v` that is an integer a verifier does not support is not invalid there but
     unsupported (see Evolution), whatever its `kind`: the kind cannot be judged
@@ -125,7 +126,7 @@ and grants, valid and invalid, each with the outcome these rules give it.
   That gives namespacing without a registry or DNS. A client that does not know an
   extension kind can fetch its schema, and may show the object generically or ignore
   it. The verifier does not support extension kinds yet: it finds an object whose
-  `kind` is not one of the six core kinds invalid.
+  `kind` is not one of the seven core kinds invalid.
 - **Evolution.** The schemas and the checks beyond them for a given `v` never
   change. Any change to what is valid, including a new optional field (an unknown
   field that was ignored would now be checked), publishes new schemas under a new
@@ -206,7 +207,7 @@ and grants, valid and invalid, each with the outcome these rules give it.
   "relations": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/relation"}},
   "action": {
     "anyOf": [
-      {"enum": ["memeplex:post", "memeplex:reply", "memeplex:rate", "memeplex:tag", "memeplex:feed"]},
+      {"enum": ["memeplex:post", "memeplex:reply", "memeplex:rate", "memeplex:tag", "memeplex:feed", "memeplex:collection"]},
       {"$ref": "#/$defs/pinnedDidUrl"}
     ]
   },
@@ -445,6 +446,37 @@ ignored, as the strictness rule requires.
 }
 ```
 
+**collection**
+
+```json
+{
+  "title": "Memeplex collection",
+  "type": "object",
+  "properties": {
+    "v": {"const": 1},
+    "author": {"$ref": "#/$defs/did"},
+    "grant": {"$ref": "#/$defs/did"},
+    "continues": {"$ref": "#/$defs/did"},
+    "continuesVersion": {"$ref": "#/$defs/versionId"},
+    "kind": {"const": "collection"},
+    "title": {"type": "string", "maxLength": 300},
+    "subtitle": {"type": "string", "maxLength": 300},
+    "summary": {"type": "string", "maxLength": 5000},
+    "content": {"$ref": "#/$defs/json"},
+    "relations": {"$ref": "#/$defs/relations"},
+    "text": false, "target": false, "targetVersion": false, "tags": false,
+    "authors": false, "source": false, "firstPublished": false, "original": false,
+    "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
+    "tag": false, "image": false
+  },
+  "required": ["v", "kind", "author", "title", "content"],
+  "dependentRequired": {
+    "continues": ["continuesVersion"],
+    "continuesVersion": ["continues"]
+  }
+}
+```
+
 **grant** (`memeplexGrant`)
 
 ```json
@@ -604,6 +636,27 @@ shortened.
                 "grant": "did:cid:…alice-memepool",
                 "title": "Bitcoin researchers",
                 "content": { "cid": "bafkrei…", "type": "application/json", "bytes": 5120 } } }
+```
+
+**collection**: a book; its contents are in the JSON document `content` refers to
+
+```jsonc
+{ "memeplex": { "v": 1, "kind": "collection", "author": "did:cid:…alice",
+                "grant": "did:cid:…alice-memepool",
+                "title": "Signed Histories",
+                "subtitle": "A book in two volumes",
+                "content": { "cid": "bafkrei…", "type": "application/json", "bytes": 2048 } } }
+```
+
+**collection that is part of another**: an issue of a periodical
+
+```jsonc
+{ "memeplex": { "v": 1, "kind": "collection", "author": "did:cid:…erin",
+                "grant": "did:cid:…erin-grant",
+                "title": "Issue 3",
+                "content": { "cid": "bafkrei…", "type": "application/json", "bytes": 512 },
+                "relations": [{ "relation": "part-of",
+                                "target": "did:cid:…journal", "targetVersion": "bafyreijournal…" }] } }
 ```
 
 **post with a relation**: Bob's translation of the post above, at the version he
@@ -808,6 +861,61 @@ feeds.
 
 The title is untrusted text, shown as a post's title is. The lists in the
 document are untrusted data.
+
+### Collections
+
+A `collection` is a set of publications that is one work: a book whose
+chapters are separate publications, a periodical, an anthology, a series, a
+reading list. Like a feed, the object holds its `title`, with an optional
+`subtitle` and `summary`, and `content`, a reference to a JSON document
+(`application/json`) that holds its contents. It has no `target`. It may carry
+`relations`, so that a collection can be `part-of` another: a periodical is a
+collection whose entries are its issues, and each issue is a collection that
+is part of the periodical. The verifier does not read the document. Anything a
+later client adds to a collection goes in the document, so the object's schema
+does not change.
+
+The document is a tree of entries:
+
+```text
+{ "collection": 1, "entries": [ <entry>, ... ] }
+entry = { "did"?: <DID>, "version"?: <versionId>, "title"?: <string>, "entries"?: [ <entry>, ... ] }
+```
+
+- An entry with `did` names a member: any object of the member's publication.
+  Without `version` it means the member's latest attributed version, as a book
+  under revision wants. With `version` it means that version, as an issue or an
+  edition wants: what the member's holder publishes later does not change it.
+- `title` labels the entry in the contents: a volume or part heading, or a
+  chapter's title as the editor wants it shown. It is at most 300 code points.
+- `entries` lists the entries under an entry, in order, and has at least one.
+  An entry without `did` is a heading that is not itself a publication: it has
+  a `title` and `entries`. An entry with `did` may also have entries under it.
+  `version` requires `did`.
+- The order of the entries, each before the entries under it, is the reading
+  order.
+- An entry at the top of the document is at depth 1; entries are at most 4
+  deep, and the document has at most 2,000 entries in all and at most
+  1,000,000 bytes. The top-level `entries` may be empty.
+- A DID and a version have the shapes of the common definitions `did` and
+  `versionId`. The same member may be listed more than once.
+- Members of the document or of an entry that these rules do not name are
+  allowed and ignored, so that a later client can add fields.
+
+A reader uses the document only when it follows every rule. One that breaks a
+rule, is larger, or cannot be read is not used, and the collection is shown
+with no contents. The title is untrusted text, and the entries are untrusted
+data.
+
+**Published in.** Listing a publication in a collection is the claim of the
+collection's author, and stating `part-of` a collection is the claim of the
+publication's author. A reader shows a publication as published in a
+collection only where both sides say so: the collection's document lists any
+object of the publication, and the publication's version shown states
+`part-of` any object of the collection, at any version of it. Neither side
+alone counts, and being listed attributes nothing in either direction. A
+collection is in no timeline, thread or search result; its members are
+ordinary publications and stay in every list they are in.
 
 ### Text formatting
 
@@ -1071,18 +1179,33 @@ Neither is part of v1.
 
 Memepool follows the core's
 [history-based discovery and publication rule](memeplex-1436.md#a-graph-anyone-can-reconstruct).
-It builds timelines, activity, thread trees, boosts, ratings, tags, published feeds
-and coauthor status, and serves those views over HTTP behind Drawbridge. Other indexers may rank them differently.
+It builds timelines, activity, thread trees, boosts, ratings, tags, published feeds,
+collections and coauthor status, and serves those views over HTTP behind Drawbridge. Other indexers may rank them differently.
 A [chain](memeplex-1436.md#continuing-a-publication) is one publication in every
 view, identified by its first object's DID, listed once at that object's creation,
 and found by the DID of any object in it; the responses to any object of a chain are
 the publication's.
 
-The indexer files the [relations](memeplex-1436.md#relations) that a published post
-or paper states in its version shown under the publication each one names, as it
-files responses. A publication's view lists, as `related`, the relations stated
+The indexer files the [relations](memeplex-1436.md#relations) that a published post,
+paper or collection states in its version shown under the publication each one
+names, as it files responses. A publication's view lists, as `related`, the relations stated
 about it by publications of its own author; `/relations/:did` lists every author's,
 through the reader's block lists, hidden authors and labels.
+
+The indexer reads the document of each published [collection](#collections) in
+the background, as it reads the bodies of articles and papers: a few at a time,
+at most 1,000,000 bytes of each, again when the collection changes, and without
+delaying anything else. It keeps each document that follows the rules by its
+content CID. `/publications/:did` of a collection gives its `contents`: the
+entry tree, each entry that names a member with the member's publication where
+the member is attributed and published (at the entry's `version` where it names
+one), and `confirmed: true` where the member's version shown states `part-of`
+the collection. A blocked or hidden member is left out, and its entry stays as
+a heading only when entries are under it. `/publications/:did` of any
+publication gives `publishedIn`: each collection it is published in, by the
+rule above, with its `title`, and the confirmed members before and after it in
+reading order (`previous`, `next`). `/collections?author=` lists an author's
+published collections.
 
 ### Moderation
 

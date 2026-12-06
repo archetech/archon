@@ -91,7 +91,7 @@ describe('the published schemas', () => {
     });
 
     it('name the relations the verifier package lists', () => {
-        for (const kind of ['post', 'paper'] as const) {
+        for (const kind of ['post', 'paper', 'collection'] as const) {
             expect(readSchema(kind).$defs.relation.properties.relation.enum).toStrictEqual([...RELATIONS]);
         }
     });

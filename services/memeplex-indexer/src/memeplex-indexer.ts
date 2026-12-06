@@ -7,7 +7,7 @@ import { Blocklists, MemeplexIndex } from '@didcid/memeplex';
 import config from './config.js';
 import { createIndexerApp } from './api.js';
 import type { IndexerStatus } from './api.js';
-import { Bodies } from './bodies.js';
+import { Bodies, Documents } from './bodies.js';
 import { Sync } from './sync.js';
 import type { FeedGatekeeper } from './sync.js';
 
@@ -32,7 +32,7 @@ const syncErrors = new promClient.Counter({
 });
 
 function status(): IndexerStatus {
-    return { ...state, ...index.size, bodies: index.bodies };
+    return { ...state, ...index.size, bodies: index.bodies, documents: index.documents };
 }
 
 async function main(startupComplete: () => void): Promise<void> {
@@ -68,8 +68,10 @@ async function main(startupComplete: () => void): Promise<void> {
         read: async did => (await gatekeeper.resolveDID(did)).didDocumentData,
         log: message => console.log(message),
     });
-    const bodies = new Bodies({ index, source: { getText: (cid, limit) => gatekeeper.getText(cid, limit) } });
-    const sync = new Sync({ gatekeeper: feed, index, blocklists, bodies });
+    const source = { getText: (cid: string, limit: number) => gatekeeper.getText(cid, limit) };
+    const bodies = new Bodies({ index, source });
+    const documents = new Documents({ index, source });
+    const sync = new Sync({ gatekeeper: feed, index, blocklists, bodies, documents });
 
     // One poll at a time. A poll that finds one running is dropped: another
     // follows shortly, and takes in whatever that one did not.

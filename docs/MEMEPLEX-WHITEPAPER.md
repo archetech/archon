@@ -153,12 +153,15 @@ A **response** is a publication that names another publication as its target, to
 | `rating` | A score for another publication, on the rater's own scale |
 | `tag` | A word or a reaction applied to another publication |
 | `feed` | A published way of reading (Section 12) |
+| `collection` | A set of publications that is one work: a book, a periodical, a reading list |
 
 Because a response names a version, and a version cannot change, a response stays attached to what it was about. A review of the second draft of a paper remains a review of the second draft after the paper is revised. Revising the paper does not move a rating onto the new text.
 
 Responses are publications like any other. They are signed, timestamped and attributed by the same rule, so a reader can verify who reviewed a paper as surely as who wrote it. Claims that involve two parties need both: a paper lists its coauthors, and each coauthor confirms with a response of their own.
 
-A post or a paper can also state how it relates to a version of another work: that it is a translation of it, corrects it, retracts it, uses it, or is part of it. Like a response, a relation names the exact version, so a translation says which wording it follows and a correction which revision it corrects. A relation is a claim by whoever states it and makes no one the author of anything. A reader sees on a work the relations its own author stated, such as a retraction or a translation they made, and finds everyone else's listed under it as replies are, through the same moderation.
+A post, a paper or a collection can also state how it relates to a version of another work: that it is a translation of it, corrects it, retracts it, uses it, or is part of it. Like a response, a relation names the exact version, so a translation says which wording it follows and a correction which revision it corrects. A relation is a claim by whoever states it and makes no one the author of anything. A reader sees on a work the relations its own author stated, such as a retraction or a translation they made, and finds everyone else's listed under it as replies are, through the same moderation.
+
+A **collection** publishes a set of publications as one work. Its contents are a tree of entries, such as the volumes, parts and chapters of a book, each naming a publication. An entry that names no version follows the latest version of its publication, so a book can be revised chapter by chapter; one that names a version keeps it, so an issue of a periodical stays as it was published. A periodical is a collection of issues, each a collection that states it is part of the periodical. Anyone can list anyone's work, so a publication is shown as published in a collection only where both sides say so: the collection lists it, and the publication states that it is part of the collection.
 
 ## 10. One Graph
 

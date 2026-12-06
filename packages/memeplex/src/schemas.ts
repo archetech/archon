@@ -876,6 +876,150 @@ export const schemas = {
             }
         }
     },
+    "collection": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Memeplex collection",
+        "type": "object",
+        "properties": {
+            "v": {
+                "const": 1
+            },
+            "author": {
+                "$ref": "#/$defs/did"
+            },
+            "grant": {
+                "$ref": "#/$defs/did"
+            },
+            "continues": {
+                "$ref": "#/$defs/did"
+            },
+            "continuesVersion": {
+                "$ref": "#/$defs/versionId"
+            },
+            "kind": {
+                "const": "collection"
+            },
+            "title": {
+                "type": "string",
+                "maxLength": 300
+            },
+            "subtitle": {
+                "type": "string",
+                "maxLength": 300
+            },
+            "summary": {
+                "type": "string",
+                "maxLength": 5000
+            },
+            "content": {
+                "$ref": "#/$defs/json"
+            },
+            "relations": {
+                "$ref": "#/$defs/relations"
+            },
+            "text": false,
+            "target": false,
+            "targetVersion": false,
+            "tags": false,
+            "authors": false,
+            "source": false,
+            "firstPublished": false,
+            "original": false,
+            "pdf": false,
+            "verdict": false,
+            "rating": false,
+            "min": false,
+            "max": false,
+            "tag": false,
+            "image": false
+        },
+        "required": [
+            "v",
+            "kind",
+            "author",
+            "title",
+            "content"
+        ],
+        "dependentRequired": {
+            "continues": [
+                "continuesVersion"
+            ],
+            "continuesVersion": [
+                "continues"
+            ]
+        },
+        "$defs": {
+            "did": {
+                "type": "string",
+                "pattern": "^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$"
+            },
+            "versionId": {
+                "type": "string",
+                "pattern": "^b[a-z2-7]{20,}$"
+            },
+            "cid": {
+                "type": "string",
+                "pattern": "^(b[a-z2-7]{20,}|Qm[1-9A-HJ-NP-Za-km-z]{44})$"
+            },
+            "bytes": {
+                "type": "integer",
+                "minimum": 0
+            },
+            "json": {
+                "type": "object",
+                "required": [
+                    "cid",
+                    "type",
+                    "bytes"
+                ],
+                "properties": {
+                    "cid": {
+                        "$ref": "#/$defs/cid"
+                    },
+                    "type": {
+                        "const": "application/json"
+                    },
+                    "bytes": {
+                        "$ref": "#/$defs/bytes"
+                    }
+                }
+            },
+            "relation": {
+                "type": "object",
+                "required": [
+                    "relation",
+                    "target",
+                    "targetVersion"
+                ],
+                "properties": {
+                    "relation": {
+                        "enum": [
+                            "translation-of",
+                            "corrects",
+                            "retracts",
+                            "uses",
+                            "part-of"
+                        ]
+                    },
+                    "target": {
+                        "$ref": "#/$defs/did"
+                    },
+                    "targetVersion": {
+                        "$ref": "#/$defs/versionId"
+                    }
+                }
+            },
+            "relations": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                    "$ref": "#/$defs/relation"
+                }
+            }
+        }
+    },
     "grant": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "Memeplex grant",
@@ -918,7 +1062,8 @@ export const schemas = {
                             "memeplex:reply",
                             "memeplex:rate",
                             "memeplex:tag",
-                            "memeplex:feed"
+                            "memeplex:feed",
+                            "memeplex:collection"
                         ]
                     },
                     {
@@ -991,7 +1136,8 @@ export const schemas = {
                             "memeplex:reply",
                             "memeplex:rate",
                             "memeplex:tag",
-                            "memeplex:feed"
+                            "memeplex:feed",
+                            "memeplex:collection"
                         ]
                     },
                     {

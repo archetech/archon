@@ -606,6 +606,29 @@ describe('continuing a publication, refused', () => {
     });
 });
 
+describe('a collection', () => {
+    it('is not published, edited or continued by these commands, since its document has to be stored first, and its status is the indexer\'s', async () => {
+        const refusal = 'object: a collection is not published this way, since its document has to be built and stored first';
+        const contents = { cid: 'bagaaieracollectiondocumentaaaaaaaa', type: 'application/json', bytes: 2 };
+        const addText = jest.spyOn(gatekeeper, 'addText');
+        const mine = await agent.memeplexPublish({ kind: 'post', text: 'Mine.' }, { registry: REGISTRY });
+
+        await expect(agent.memeplexPublish({ kind: 'collection', title: 'A book', content: contents }, { registry: REGISTRY })).rejects.toThrow(refusal);
+        await expect(agent.memeplexPublish({ kind: 'collection', title: 'A book' }, { registry: REGISTRY, body: 'Chapters.' })).rejects.toThrow(refusal);
+        await expect(agent.memeplexEdit(mine, { kind: 'collection', title: 'A book instead.', content: contents })).rejects.toThrow(refusal);
+        expect(addText).not.toHaveBeenCalled();
+
+        const book = await alice.createAsset({ memeplex: { v: 1, kind: 'collection', author: aliceDid, title: 'A book', content: contents } }, { registry: REGISTRY });
+
+        await anchor();
+        await expect(alice.memeplexContinue(book)).rejects.toThrow(refusal);
+        await expect(alice.memeplexEdit(book, { kind: 'collection', title: 'A book, renamed.', content: contents })).rejects.toThrow(refusal);
+        expect(await agent.memeplexStatus(book)).toMatchObject({
+            did: book, state: 'published', current: 0, memeplex: { kind: 'collection', title: 'A book' }, related: [], publishedIn: [],
+        });
+    });
+});
+
 describe('status', () => {
     it('is null for what the indexer has no attributed publication of, and says why a later version is not attributed yet', async () => {
         const post = await agent.memeplexPublish({ kind: 'post', text: 'Waiting.' }, { registry: REGISTRY });

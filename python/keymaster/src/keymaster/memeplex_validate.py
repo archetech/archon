@@ -27,7 +27,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-KINDS = ("post", "paper", "reply", "rating", "tag", "feed")
+KINDS = ("post", "paper", "reply", "rating", "tag", "feed", "collection")
 
 # The registries an object may be published on, and a grant made on.
 PERMITTED_REGISTRIES = ("BTC:mainnet", "ZEC:mainnet", "ETH:mainnet", "SOL:mainnet-beta")
@@ -41,9 +41,10 @@ ACTIONS = {
     "rating": "memeplex:rate",
     "tag": "memeplex:tag",
     "feed": "memeplex:feed",
+    "collection": "memeplex:collection",
 }
 
-SCHEMA_NAMES = ("post", "paper", "reply", "rating", "tag", "feed", "grant", "grant-request")
+SCHEMA_NAMES = ("post", "paper", "reply", "rating", "tag", "feed", "collection", "grant", "grant-request")
 SCHEMA_DIR = Path(__file__).resolve().parent / "schemas" / "memeplex" / "v1"
 
 

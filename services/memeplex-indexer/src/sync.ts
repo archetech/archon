@@ -44,6 +44,8 @@ export interface SyncOptions {
      * the background, so that neither waits for it.
      */
     bodies?: { read(): void };
+    /** Reads the documents of published collections, told to start when `bodies` is. */
+    documents?: { read(): void };
 }
 
 export interface SyncResult {
@@ -105,6 +107,7 @@ export class Sync {
         await this.readBlocklists(this.options.blocklists?.lists ?? []);
         this.position = { epoch, sequence };
         this.options.bodies?.read();
+        this.options.documents?.read();
         return { rebuilt: true, histories };
     }
 
@@ -141,6 +144,7 @@ export class Sync {
 
             histories += await this.refresh(dids);
             this.options.bodies?.read();
+            this.options.documents?.read();
             // A list that fails to read stays unread and is retried, so the
             // page can be left behind either way.
             await this.readBlocklists(dids);

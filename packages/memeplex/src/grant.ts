@@ -234,6 +234,7 @@ const ACTIONS: Record<Kind, string> = {
     rating: 'memeplex:rate',
     tag: 'memeplex:tag',
     feed: 'memeplex:feed',
+    collection: 'memeplex:collection',
 };
 
 // The action a grant's scope has to list for a client to create an object of a

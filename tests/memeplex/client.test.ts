@@ -180,7 +180,7 @@ it('carries a user from a grant link to a thread a reader sees', async () => {
     await anchor();
     const published = await client.publication(post);
     expect(published).toMatchObject({ state: 'published', memeplex: { kind: 'post', author: userDid, text: 'Every post is a DID.' } });
-    expect(await indexer.publication(post)).toEqual({ ...JSON.parse(JSON.stringify(published)), related: [] });
+    expect(await indexer.publication(post)).toEqual({ ...JSON.parse(JSON.stringify(published)), related: [], publishedIn: [] });
 
     const reply = await client.publish(grant, {
         kind: 'reply', target: post, targetVersion: published.versions[0].opid, text: 'And so is every reply.',
@@ -520,7 +520,7 @@ it('publishes, edits and withdraws under the author\'s own key, with no grant', 
     const published = await own.publication(post);
     expect(published).toMatchObject({ state: 'published', memeplex: { v: 1, kind: 'post', author: userDid, text: 'My own.' } });
     expect(published.memeplex).not.toHaveProperty('grant');
-    expect(await indexer.publication(post)).toEqual({ ...JSON.parse(JSON.stringify(published)), related: [] });
+    expect(await indexer.publication(post)).toEqual({ ...JSON.parse(JSON.stringify(published)), related: [], publishedIn: [] });
     expect((await indexer.timeline([userDid])).publications.map(each => each.did)).toStrictEqual([post]);
 
     // No grant means no scope: any kind is the author's to publish.

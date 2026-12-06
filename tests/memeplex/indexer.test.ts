@@ -861,8 +861,8 @@ describe('the HTTP views', () => {
         const version = index.publication(first)!.versions[0].opid!;
 
         for (const [path, query, expected] of [
-            [`/api/v1/publications/${first}`, {}, { ...index.publication(first), related: [] }],
-            [`/api/v1/publications/${first}`, { versionId: version }, { ...index.revision(first, version) as object, related: [] }],
+            [`/api/v1/publications/${first}`, {}, { ...index.publication(first), related: [], publishedIn: [] }],
+            [`/api/v1/publications/${first}`, { versionId: version }, { ...index.revision(first, version) as object, related: [], publishedIn: [] }],
             ['/api/v1/timeline', { author: userDid }, { total: 2, publications: index.timeline([userDid]) }],
             ['/api/v1/activity', { author: userDid }, { total: 0, publications: [] }],
             [`/api/v1/threads/${first}`, {}, index.thread(first)],

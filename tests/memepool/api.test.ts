@@ -756,7 +756,7 @@ describe('a grant that allows some kinds', () => {
         expect(await alice.updateGrant(grantDid, { actions: ['memeplex:post'] })).toBe(true);
         await anchor();
         expect((await agent.get('/api/v1/me')).body.held).toStrictEqual([{
-            did: grantDid, registry: REGISTRY, actions: ['memeplex:post'], narrowed: ['memeplex:reply', 'memeplex:rate', 'memeplex:tag', 'memeplex:feed'],
+            did: grantDid, registry: REGISTRY, actions: ['memeplex:post'], narrowed: ['memeplex:reply', 'memeplex:rate', 'memeplex:tag', 'memeplex:feed', 'memeplex:collection'],
         }]);
 
         expect(await alice.updateGrant(grantDid, { actions: null })).toBe(true);

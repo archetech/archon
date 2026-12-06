@@ -679,6 +679,34 @@ def test_status_reports_the_chain_of_a_continued_publication_and_why_a_continuat
     assert run(bed.agent.memeplex_status(other)) == {"state": "none", "did": other, "continuation": "not-successor"}
 
 
+def test_a_collection_is_not_published_edited_or_continued_and_its_status_is_what_the_indexer_reports(bed):
+    refusal = "object: a collection is not published this way, since its document has to be built and stored first$"
+    contents = {"cid": "bagaaieracollectiondocumentaaaaaaaa", "type": "application/json", "bytes": 2}
+    mine = run(bed.agent.memeplex_publish({"kind": "post", "text": "Mine."}, {"registry": REGISTRY}))
+
+    with refuses(refusal):
+        run(bed.agent.memeplex_publish({"kind": "collection", "title": "A book", "content": contents}, {"registry": REGISTRY}))
+    with refuses(refusal):
+        run(bed.agent.memeplex_publish({"kind": "collection", "title": "A book"}, {"registry": REGISTRY, "body": "Chapters."}))
+    with refuses(refusal):
+        run(bed.agent.memeplex_edit(mine, {"kind": "collection", "title": "A book instead.", "content": contents}))
+    assert bed.node.texts_added == []
+
+    book = run(bed.alice.create_asset(
+        {"memeplex": {"v": 1, "kind": "collection", "author": bed.alice_did, "title": "A book", "content": contents}},
+        {"registry": REGISTRY},
+    ))
+    bed.node.anchor()
+    with refuses(refusal):
+        run(bed.alice.memeplex_continue(book))
+    with refuses(refusal):
+        run(bed.alice.memeplex_edit(book, {"kind": "collection", "title": "A book, renamed.", "content": contents}))
+
+    shown = {**PUBLICATION, "did": book, "memeplex": {"kind": "collection", "title": "A book"}, "related": [], "publishedIn": []}
+    bed.node.indexer[book] = {"status": 200, "body": shown}
+    assert run(bed.agent.memeplex_status(book)) == shown
+
+
 @pytest.mark.parametrize("answer, error", [
     ({"status": 501, "body": {"error": "no indexer"}}, MemeplexUnavailableError("this node runs no Memeplex indexer")),
     ({"status": 404, "body": "<html>Cannot GET</html>"}, MemeplexUnavailableError(

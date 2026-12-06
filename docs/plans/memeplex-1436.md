@@ -48,7 +48,7 @@ presentation, ranking and moderation.
 ## A small vocabulary
 
 Every object carries `didDocumentData.memeplex`, including `v: 1`, `kind` and
-`author`, and `grant` unless its author publishes it under their own key. Six
+`author`, and `grant` unless its author publishes it under their own key. Seven
 kinds describe what the author is doing:
 
 | Kind | Meaning | Variations |
@@ -59,12 +59,13 @@ kinds describe what the author is doing:
 | `rating` | Assess another object | A score on the author's declared scale. |
 | `tag` | Describe another object | A word makes a label; an emoji makes a reaction. |
 | `feed` | Publish a way of reading | A title and a document of lists: who to show, who to hide, whose labels count. |
+| `collection` | Publish a set of publications as one work | A title and a document of contents: a book, a periodical and its issues, an anthology, a reading list. |
 
 A **response** is an object that names one version of another object as its
 `target` and `targetVersion`. It is a role, not a kind: a reply, a rating and a
 tag are always responses, and a post is one when it has a target, which makes it
 a boost or a quote post. Replies, ratings and tags require `target` and
-`targetVersion`. Posts may carry both; papers and feeds carry neither. A plain
+`targetVersion`. Posts may carry both; papers, feeds and collections carry neither. A plain
 boost is a post with a target and no body.
 `kind` determines thread membership, so boosts and reactions need no special
 thread mechanism. The graph has no independently maintained thread-root field.
@@ -105,6 +106,7 @@ carries no authority.
 | `memeplex:rate` | `rating` |
 | `memeplex:tag` | `tag` |
 | `memeplex:feed` | `feed` |
+| `memeplex:collection` | `collection` |
 | An extension's pinned schema DID URL | That extension kind |
 
 `actions` is optional. A grant without it permits every core kind, which is what a
@@ -478,6 +480,41 @@ Anyone else's is listed under the target, as a reply is, through the reader's
 feed and its moderation: the site's block lists, the authors the reader hides,
 and the reader's labellers. A relation is filed under the target's publication,
 so a relation to any object of a chain is a relation to the publication.
+
+## Collections
+
+A book whose chapters are separate publications, a periodical, an anthology, a
+series and a reading list are each a set of publications that is one work. A
+`collection` publishes such a set. Like a feed, its object holds a title and a
+reference to a JSON document, and the document holds the contents: a tree of
+entries, each naming a member by DID, or a heading with entries under it. The
+verifier does not read the document, and the object's schema does not change
+when the document grows.
+
+An entry without a version means the member's latest attributed version, so a
+book under continuous revision needs no new version of its contents for each
+revision of a chapter. An entry with a version means that version, so an issue
+of a periodical or an edition of a book stays as it was published, whatever the
+member's holder publishes later. A periodical is a collection whose entries
+are its issues, and each issue is a collection that states it is
+[`part-of`](#relations) the periodical.
+
+Anyone can list anyone's publication in a collection, and anyone can state
+that their publication is part of anyone's collection. So a reader shows a
+publication as published in a collection only where both sides say so: the
+collection's contents list it, and its own version shown states that it is
+part of the collection. Neither side alone counts. A paper's coauthors work the
+same way: the publisher lists them, and each confirms. Being listed attributes
+nothing in either direction: each member is published, or not, by its own
+history.
+
+A collection is in no timeline, thread or search result, as a feed is in none;
+its members are ordinary publications and stay in every list they are in. An
+indexer lists an author's collections, gives a collection's contents with each
+member's publication, and gives each publication the collections it is
+published in, with the members before and after it in reading order. The
+reference's [Collections](memeplex-reference-1436.md#collections) defines the
+document.
 
 ## A graph anyone can reconstruct
 

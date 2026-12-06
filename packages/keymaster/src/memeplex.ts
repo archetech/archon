@@ -89,8 +89,10 @@ export class Memeplex {
         if (!isRecord(object) || typeof object.kind !== 'string') {
             throw new InvalidParameterError('object: an object with a kind is needed');
         }
-        if (object.kind === 'feed') {
-            throw new InvalidParameterError('object: a feed is not published this way, since its document has to be built and stored first');
+        // A feed's lists and a collection's contents are in a document that
+        // the object refers to, which has to be built and stored first.
+        if (object.kind === 'feed' || object.kind === 'collection') {
+            throw new InvalidParameterError(`object: a ${object.kind} is not published this way, since its document has to be built and stored first`);
         }
 
         return object as ObjectFields;
@@ -411,7 +413,7 @@ export class Memeplex {
             throw new KeymasterError('the node did not accept the object');
         }
 
-        // A feed is refused as the other commands refuse it.
+        // A feed or a collection is refused as the other commands refuse it.
         this.fields(unchanged.memeplex);
         await this.supported(unchanged.registry);
 
