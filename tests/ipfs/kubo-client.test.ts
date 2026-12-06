@@ -248,6 +248,33 @@ describe('KuboClient content', () => {
     });
 });
 
+describe('KuboClient ranges', () => {
+    it('asks cat for the offset and length of a range, and nothing more', async () => {
+        const { client, rpc } = await connected();
+
+        client.getDataStream('bafy-x', { offset: 10, length: 5 });
+        client.getDataStream('bafy-x', { offset: 10 });
+
+        expect(rpc.cat).toHaveBeenNthCalledWith(1, 'bafy-x', { offset: 10, length: 5 });
+        expect(rpc.cat).toHaveBeenNthCalledWith(2, 'bafy-x', { offset: 10 });
+    });
+
+    it('measures a file with files/stat on its IPFS path', async () => {
+        const stat = jest.fn<any>().mockResolvedValue({ type: 'file', size: 1234 });
+        const { client } = await connected({ files: { stat } });
+
+        await expect(client.getDataSize('bafy-x')).resolves.toBe(1234);
+        expect(stat).toHaveBeenCalledWith('/ipfs/bafy-x', { timeout: 10000 });
+    });
+
+    it('has no size for what is not a file', async () => {
+        const stat = jest.fn<any>().mockResolvedValue({ type: 'directory', size: 0 });
+        const { client } = await connected({ files: { stat } });
+
+        await expect(client.getDataSize('bafy-x')).rejects.toThrow('Not a file');
+    });
+});
+
 describe('KuboClient JSON blocks', () => {
     it('derives the CID locally and stores the encoded block under it', async () => {
         const { client, rpc } = await connected();

@@ -174,6 +174,25 @@ export interface GatekeeperClientOptions {
     timeoutMs?: number;
 }
 
+// A read of `GET /ipfs/stream/:cid` to be passed on: the request's method,
+// its `Range` and `If-Range` headers as they were received, and the `type` and
+// `filename` query values.
+export interface DataStreamRequest {
+    method?: 'GET' | 'HEAD';
+    range?: string;
+    ifRange?: string;
+    type?: string;
+    filename?: string;
+}
+
+// The Gatekeeper's answer to such a read, unbuffered: its status (200, 206 or
+// 416), its headers with lower-case names, and the body as it arrives.
+export interface DataStreamAnswer {
+    status: number;
+    headers: Record<string, string>;
+    body: AsyncIterable<Uint8Array>;
+}
+
 export interface GetStatusResult {
     uptimeSeconds: number;
     dids: CheckDIDsResult;

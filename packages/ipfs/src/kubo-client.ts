@@ -6,7 +6,7 @@ import * as sha256 from 'multiformats/hashes/sha2';
 import { ContentTooLargeError } from '@didcid/common/errors';
 import { isPrivateHostname } from '@didcid/common/net';
 import { encodeJSON } from './utils.js';
-import { IPFSClient, JSONEncodingOptions } from './types.js';
+import { DataRange, IPFSClient, JSONEncodingOptions } from './types.js';
 
 // The most addresses of one peer that are dialled. A node advertises a handful:
 // one for each transport on each public address it has.
@@ -172,8 +172,29 @@ class KuboClient implements IPFSClient {
         return cid.toString();
     }
 
-    getDataStream(cid: string): AsyncIterable<Uint8Array> {
-        return this.ipfs.cat(cid);
+    // Kubo's `cat` reads only the bytes it is asked for, so a range does not
+    // fetch the blocks before or after it.
+    getDataStream(cid: string, range?: DataRange): AsyncIterable<Uint8Array> {
+        if (range === undefined) {
+            return this.ipfs.cat(cid);
+        }
+
+        return this.ipfs.cat(cid, range.length === undefined
+            ? { offset: range.offset }
+            : { offset: range.offset, length: range.length });
+    }
+
+    // `files/stat` reads only the root block of a UnixFS file, which records
+    // the file's size. Anything that is not a file, such as a directory or a
+    // JSON block, has no size here.
+    async getDataSize(cid: string): Promise<number> {
+        const stat = await this.ipfs.files.stat(`/ipfs/${cid}`, { timeout: 10000 });
+
+        if (stat?.type !== 'file') {
+            throw new Error(`Not a file: ${cid}`);
+        }
+
+        return Number(stat.size);
     }
 
     async addJSON(json: any, options?: JSONEncodingOptions): Promise<string> {

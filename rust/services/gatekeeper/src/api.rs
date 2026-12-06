@@ -9,7 +9,7 @@ use anyhow::Result;
 use axum::{
     body::{to_bytes, Body},
     extract::{Path, Query, Request, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -2446,42 +2446,135 @@ pub(crate) async fn ipfs_add_stream(State(state): State<AppState>, request: Requ
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
+// The bytes a `Range` header asks for: from the first position to the last,
+// inclusive, or none that the file has.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ByteRange {
+    Part(u64, u64),
+    Unsatisfiable,
+}
+
+// Reads a `Range` header against a file of `size` bytes (RFC 9110, section
+// 14). Only a single range of bytes is served: a header that is malformed,
+// names another unit or asks for several ranges is ignored, which RFC 9110
+// allows, and the whole file is sent. A position of more than 15 digits is
+// taken as malformed, as the read limit is. The TypeScript port reads the
+// header by the same rules (`byteRange` in `v1-ipfs-router.ts`).
+pub(crate) fn byte_range(header: Option<&str>, size: u64) -> Option<ByteRange> {
+    let (unit, spec) = header?.trim_matches([' ', '\t']).split_once('=')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (first, last) = spec.split_once('-')?;
+    let digits = |part: &str| part.len() <= 15 && part.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(first) || !digits(last) || (first.is_empty() && last.is_empty()) {
+        return None;
+    }
+    let last = if last.is_empty() {
+        None
+    } else {
+        Some(last.parse::<u64>().ok()?)
+    };
+
+    if first.is_empty() {
+        // A suffix: the last bytes of the file, or all of it if it is shorter.
+        let suffix = last?;
+        if suffix == 0 || size == 0 {
+            return Some(ByteRange::Unsatisfiable);
+        }
+        return Some(ByteRange::Part(size.saturating_sub(suffix), size - 1));
+    }
+
+    let first = first.parse::<u64>().ok()?;
+    if matches!(last, Some(last) if last < first) {
+        return None;
+    }
+    if first >= size {
+        return Some(ByteRange::Unsatisfiable);
+    }
+    Some(ByteRange::Part(
+        first,
+        last.unwrap_or(size - 1).min(size - 1),
+    ))
+}
+
+// The size in bytes of the file a CID names. `files/stat` reads only the root
+// block of a UnixFS file, which records its size. Anything that is not a file,
+// and a CID the node cannot find in time, has no size here.
+async fn ipfs_file_size(state: &AppState, cid: &str) -> Option<u64> {
+    let url = format!("{}/files/stat", state.config.ipfs_url.trim_end_matches('/'));
+    let response = state
+        .client
+        .post(url)
+        .query(&[("arg", format!("/ipfs/{cid}"))])
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let stat: Value = response.json().await.ok()?;
+    if stat.get("Type").and_then(Value::as_str) != Some("file") {
+        return None;
+    }
+    stat.get("Size").and_then(Value::as_u64)
+}
+
 pub(crate) async fn ipfs_get_stream(
     State(state): State<AppState>,
+    method: Method,
+    headers: HeaderMap,
     Path(cid): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
     let start = Instant::now();
-    let url = format!("{}/cat", state.config.ipfs_url.trim_end_matches('/'));
-    let response = match state
-        .client
-        .post(url)
-        .query(&[("arg", cid.as_str())])
-        .send()
-        .await
-    {
-        Ok(response) => response,
-        Err(error) => {
-            error!("ipfs stream cat request failed: {error}");
-            record_metrics(
-                &state,
-                "GET",
-                "/ipfs/stream/:cid",
-                502,
-                start.elapsed().as_secs_f64(),
-            );
-            return (StatusCode::BAD_GATEWAY, error_json("IPFS cat failed")).into_response();
-        }
+    let label = method.as_str();
+
+    // The size is known only for a file the node can find. Without it, a
+    // range cannot be served, and the file is read as a whole, so that a CID
+    // the node cannot read is answered alike with or without `Range`. A CID's
+    // bytes never change, so `If-Range` is ignored and the range is served.
+    let size = ipfs_file_size(&state, &cid).await;
+    // RFC 9110 (section 14.2) applies `Range` to GET alone, so a HEAD request
+    // is answered with the headers of the whole file.
+    let range = size.filter(|_| method == Method::GET).and_then(|size| {
+        let mut values = headers.get_all(header::RANGE).iter();
+        let value = match (values.next(), values.next()) {
+            (Some(value), None) => value.to_str().ok(),
+            _ => None,
+        };
+        byte_range(value, size)
+    });
+
+    if let (Some(ByteRange::Unsatisfiable), Some(size)) = (&range, size) {
+        record_metrics(
+            &state,
+            label,
+            "/ipfs/stream/:cid",
+            416,
+            start.elapsed().as_secs_f64(),
+        );
+        return Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+            .header(header::CONTENT_LENGTH, "0")
+            .body(Body::empty())
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+    let part = match range {
+        Some(ByteRange::Part(first, last)) => Some((first, last)),
+        _ => None,
     };
 
-    let status = response.status();
     let content_type = query
         .get("type")
         .cloned()
         .unwrap_or_else(|| "application/octet-stream".to_string());
-
-    let mut builder = Response::builder().status(status);
-    builder = builder.header(header::CONTENT_TYPE, content_type);
+    let mut builder = Response::builder()
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_TYPE, content_type);
 
     if let Some(filename) = query.get("filename") {
         builder = builder.header(
@@ -2490,9 +2583,56 @@ pub(crate) async fn ipfs_get_stream(
         );
     }
 
+    // A HEAD request is answered with the headers alone, without reading
+    // what can be measured.
+    if method == Method::HEAD {
+        if let Some(size) = size {
+            let (status, builder) = sized(builder, part, size);
+            record_metrics(
+                &state,
+                label,
+                "/ipfs/stream/:cid",
+                status.as_u16(),
+                start.elapsed().as_secs_f64(),
+            );
+            return builder
+                .status(status)
+                .body(Body::empty())
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+    }
+
+    let mut ask = vec![("arg", cid.clone())];
+    if let Some((first, last)) = part {
+        ask.push(("offset", first.to_string()));
+        ask.push(("length", (last - first + 1).to_string()));
+    }
+    let url = format!("{}/cat", state.config.ipfs_url.trim_end_matches('/'));
+    let response = match state.client.post(url).query(&ask).send().await {
+        Ok(response) => response,
+        Err(error) => {
+            error!("ipfs stream cat request failed: {error}");
+            record_metrics(
+                &state,
+                label,
+                "/ipfs/stream/:cid",
+                502,
+                start.elapsed().as_secs_f64(),
+            );
+            return (StatusCode::BAD_GATEWAY, error_json("IPFS cat failed")).into_response();
+        }
+    };
+
+    // What IPFS says of a read that failed is passed on as it was, without
+    // the size or range of content it did not send.
+    let (status, builder) = match size {
+        Some(size) if response.status().is_success() => sized(builder, part, size),
+        _ => (response.status(), builder),
+    };
+
     record_metrics(
         &state,
-        "GET",
+        label,
         "/ipfs/stream/:cid",
         status.as_u16(),
         start.elapsed().as_secs_f64(),
@@ -2500,8 +2640,30 @@ pub(crate) async fn ipfs_get_stream(
 
     let stream = response.bytes_stream();
     builder
+        .status(status)
         .body(Body::from_stream(stream))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+// The status and length headers of an answer from a file of `size` bytes:
+// the part a range names, or the whole file.
+fn sized(
+    builder: axum::http::response::Builder,
+    part: Option<(u64, u64)>,
+    size: u64,
+) -> (StatusCode, axum::http::response::Builder) {
+    match part {
+        Some((first, last)) => (
+            StatusCode::PARTIAL_CONTENT,
+            builder
+                .header(
+                    header::CONTENT_RANGE,
+                    format!("bytes {first}-{last}/{size}"),
+                )
+                .header(header::CONTENT_LENGTH, last - first + 1),
+        ),
+        None => (StatusCode::OK, builder.header(header::CONTENT_LENGTH, size)),
+    }
 }
 
 pub(crate) async fn get_metrics(State(state): State<AppState>) -> Response {
@@ -3014,6 +3176,35 @@ mod read_limit_tests {
             assert_eq!(read_limit(&asked(&[value]), 1000), None, "{value}");
         }
         assert_eq!(read_limit(&asked(&["1", "2"]), 1000), None);
+    }
+}
+
+#[cfg(test)]
+mod byte_range_tests {
+    use super::{byte_range, ByteRange};
+    use serde_json::Value;
+
+    #[test]
+    fn reads_range_headers_as_the_shared_vectors_say() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../tests/gatekeeper/byte-range-vectors.json"
+        ))
+        .expect("byte range vectors should decode");
+
+        for vector in fixture["vectors"].as_array().expect("vectors") {
+            let header = vector["header"].as_str();
+            let size = vector["size"].as_u64().expect("size");
+            let expected = match &vector["expected"] {
+                Value::Null => None,
+                Value::String(word) if word == "unsatisfiable" => Some(ByteRange::Unsatisfiable),
+                Value::Array(part) => Some(ByteRange::Part(
+                    part[0].as_u64().expect("first"),
+                    part[1].as_u64().expect("last"),
+                )),
+                other => panic!("unexpected vector {other}"),
+            };
+            assert_eq!(byte_range(header, size), expected, "{vector}");
+        }
     }
 }
 

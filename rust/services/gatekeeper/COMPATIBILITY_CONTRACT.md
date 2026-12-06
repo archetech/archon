@@ -41,7 +41,7 @@ The TypeScript service exposes these public routes under `/api/v1`:
 | `POST` | `/ipfs/data` | Add binary data and return a CID string. |
 | `GET` | `/ipfs/data/:cid` | Return binary payload. |
 | `POST` | `/ipfs/stream` | Add stream and return a CID string. |
-| `GET` | `/ipfs/stream/:cid` | Return streamed content; `type` and `filename` query params are honored. |
+| `GET` | `/ipfs/stream/:cid` | Return streamed content; `type` and `filename` query params are honored. A single byte range is served with `206` or refused with `416`; a malformed or multiple `Range` is ignored (`tests/gatekeeper/byte-range-vectors.json`). |
 | `GET` | `/block/:registry/latest` | Latest known block for the registry. |
 | `GET` | `/block/:registry/:blockId` | Block lookup by hash or height. |
 | `POST` | `/block/:registry` | Admin protected. |
