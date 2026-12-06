@@ -14895,6 +14895,47 @@ describe('passages', () => {
         expect(document.querySelector('.on-passage')!.textContent).toMatch(/^Tagged here: disputed by /);
     });
 
+    it('counts in the badges only tags on the whole post, and removes a tag on a passage only at its mark', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        const onPassage = passageOf(TEXT, 'is a DID');
+        state.responses = {
+            boosts: [],
+            tags: [
+                {
+                    tag: 'disputed', authors: [ALICE, CAROL], applied: [
+                        { did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1', passage: onPassage },
+                        { did: 'did:cid:t2', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1' },
+                        { did: 'did:cid:t3', author: CAROL, grant: 'did:cid:other', version: 'op-did:cid:1', passage: onPassage },
+                    ],
+                },
+                { tag: 'sharp', authors: [CAROL], applied: [{ did: 'did:cid:t4', author: CAROL, grant: 'did:cid:other', version: 'op-did:cid:1', passage: onPassage }] },
+            ],
+        };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        // Alice's tag on the whole post is the only one counted; Carol's tags are on the passage.
+        const badge = await screen.findByRole('button', { name: 'Remove tag disputed, 1' });
+        expect(screen.queryByRole('button', { name: /sharp/ })).toBeNull();
+        await waitFor(() => expect(marked()).toStrictEqual(['is a DID']));
+
+        // Pressing her badge takes back her tag on the whole post, and not the one on the passage.
+        await user.click(badge);
+        expect(vi.mocked(api.withdraw).mock.calls.map(([did]) => did)).toStrictEqual(['did:cid:t2']);
+        await waitFor(() => expect(screen.queryByRole('button', { name: /disputed/ })).toBeNull());
+        expect(marked()).toStrictEqual(['is a DID']);
+
+        // Her tag on the passage is listed at its mark, where she can take it back; Carol's are not hers to.
+        await user.click(document.querySelector('mark.passage')!);
+        expect(document.querySelector('.on-passage')!.textContent).toMatch(/^Tagged here: disputed by .*; disputed by .*; sharp by /);
+        expect(screen.getAllByRole('button', { name: /from this passage$/ })).toHaveLength(1);
+        await user.click(screen.getByRole('button', { name: 'Remove tag disputed from this passage' }));
+        expect(vi.mocked(api.withdraw).mock.calls.map(([did]) => did)).toStrictEqual(['did:cid:t2', 'did:cid:t1']);
+        await waitFor(() => expect(screen.queryByRole('button', { name: /from this passage$/ })).toBeNull());
+    });
+
     it('reviews a selected passage of a paper, taking in all of math the selection starts in', async () => {
         const body = 'We prove $a+b$ converges, as the text says.';
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
