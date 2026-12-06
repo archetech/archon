@@ -13433,7 +13433,8 @@ describe('relations between publications', () => {
         render(<App api={api} />);
 
         const notice = await screen.findByRole('note');
-        expect(notice.textContent).toBe('The author retracted this: Why I withdraw On Anchors');
+        // The retraction's title is read apart, after the notice is shown.
+        await waitFor(() => expect(notice.textContent).toBe('The author retracted this: Why I withdraw On Anchors'));
         expect(within(notice).getByRole('link', { name: 'Why I withdraw On Anchors' }).getAttribute('href')).toBe('/p/did:cid:bagaaieraretraction');
         // The notice comes before the post, which is still there to read.
         expect(notice.compareDocumentPosition(screen.getByText('Anchors, as they are.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -13628,6 +13629,133 @@ describe('relations between publications', () => {
         await user.click(screen.getByRole('button', { name: 'Save' }));
 
         await waitFor(() => expect(state.edited).toStrictEqual([{ did: 'did:cid:bagaaieramine', object: { kind: 'post', text: 'A translation.' } }]));
+    });
+
+    // What is in sight: a thread is hidden, not unmounted, while one of its lists is shown.
+    const seen = (text: string) => screen.queryAllByText(text).filter(each => !each.closest('[hidden]'));
+
+    it('opens the version a relation names from the related list, though an earlier version was being looked at', async () => {
+        const translates = stating('did:cid:bagaaieratranslates', CAROL, 'Une traduction.', [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o2' }]);
+        const { api, state } = reading([]);
+
+        state.relations[ORIGINAL] = [translates];
+        go(`p/${ORIGINAL}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.selectOptions(await screen.findByLabelText('Version'), 'o1');
+        await waitFor(() => expect(seen('Anchors, as they were.')).toHaveLength(1));
+        await user.click(await screen.findByRole('link', { name: '1 related' }));
+        await user.click(await within(document.querySelector<HTMLElement>('.related-list')!).findByRole('link', { name: 'On Anchors' }));
+
+        await waitFor(() => expect(screen.queryByRole('heading', { name: 'Related' })).toBeNull());
+        await waitFor(() => expect(seen('Anchors, as they are.')).toHaveLength(1));
+        expect(seen('An earlier version of this.')).toHaveLength(0);
+    });
+
+    it('shows the version the thread showed on the card of the related list', async () => {
+        const translates = stating('did:cid:bagaaieratranslates', CAROL, 'Une traduction.', [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o1' }]);
+        const { api, state } = reading([]);
+
+        state.relations[ORIGINAL] = [translates];
+        go(`p/${ORIGINAL}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.selectOptions(await screen.findByLabelText('Version'), 'o1');
+        await waitFor(() => expect(seen('Anchors, as they were.')).toHaveLength(1));
+        await user.click(await screen.findByRole('link', { name: '1 related' }));
+
+        const card = within(await waitFor(() => document.querySelector<HTMLElement>('.related-list .embed.card')!));
+        expect(card.getByText('Anchors, as they were.')).toBeTruthy();
+        expect(card.queryByText('Anchors, as they are.')).toBeNull();
+    });
+
+    it('opens the related list by the address of any object of the publication\'s chain', async () => {
+        const CONTINUATION = 'did:cid:bagaaieracontinuation';
+        const { api, state } = reading([]);
+
+        state.known[CONTINUATION] = original({ chain: [ORIGINAL, CONTINUATION], head: CONTINUATION });
+        state.relations[ORIGINAL] = [stating('did:cid:bagaaieratranslates', CAROL, 'Une traduction.', [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o2' }])];
+        go(`p/${CONTINUATION}/related`);
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('heading', { name: 'Related' })).toBeTruthy();
+        expect(await within(document.querySelector<HTMLElement>('.related-list')!).findByText('Une traduction.')).toBeTruthy();
+    });
+
+    it('reads the next page of the related list from the records read, though a page repeats one', async () => {
+        const each = (letter: string) => stating(`did:cid:bagaaierarel${letter}`, CAROL, `Relation ${letter}.`, [{ relation: 'uses', target: ORIGINAL, targetVersion: 'o2' }]);
+        const { api } = reading([]);
+        // A relation anchored between two reads moves the second page along by one.
+        const pages: Record<number, string[]> = { 0: ['a', 'b'], 2: ['b', 'c'], 4: ['d'] };
+
+        vi.mocked(api.relations).mockImplementation(async (_did, offset = 0) => ({ total: 5, publications: (pages[offset] ?? []).map(each) }));
+        go(`p/${ORIGINAL}/related`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const list = () => within(document.querySelector<HTMLElement>('.related-list')!);
+
+        await waitFor(() => expect(list().getByText('Relation b.')).toBeTruthy());
+        await user.click(list().getByRole('button', { name: 'More' }));
+        await waitFor(() => expect(list().getByText('Relation c.')).toBeTruthy());
+        await user.click(list().getByRole('button', { name: 'More' }));
+
+        await waitFor(() => expect(list().getByText('Relation d.')).toBeTruthy());
+        expect(vi.mocked(api.relations).mock.calls.map(([, offset]) => offset ?? 0).filter(offset => offset > 0)).toStrictEqual([2, 4]);
+        expect(list().queryByRole('button', { name: 'More' })).toBeNull();
+    });
+
+    it('shows the reader\'s own relations in the related list as their pending edits and withdrawals leave them', async () => {
+        const mine = under(stating('did:cid:bagaaieramine', ALICE, 'My correction.', [{ relation: 'corrects', target: ORIGINAL, targetVersion: 'o2' }]), 'did:cid:grant');
+        const gone = under(stating('did:cid:bagaaieragone', ALICE, 'Withdrawn by me.', [{ relation: 'uses', target: ORIGINAL, targetVersion: 'o2' }]), 'did:cid:grant');
+        const { api, state } = reading([]);
+
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify(['did:cid:bagaaieragone']));
+        state.relations[ORIGINAL] = [mine, gone];
+        state.unanchored['did:cid:bagaaieramine'] = { versionId: 'bafyedited', memeplex: { ...mine.memeplex!, text: 'My better correction.' } };
+        go(`p/${ORIGINAL}/related`);
+        render(<App api={api} />);
+        const list = () => within(document.querySelector<HTMLElement>('.related-list')!);
+
+        expect(await waitFor(() => list().getByText('My better correction.'))).toBeTruthy();
+        expect(list().queryByText('My correction.')).toBeNull();
+        expect(list().queryByText('Withdrawn by me.')).toBeNull();
+        expect(editWaits(document.querySelector('.related-list')!)).not.toBeNull();
+    });
+
+    it('adds a relation to the list as it is when its lookup ends, and publishes nothing while one is out', async () => {
+        const short_ = post('did:cid:bagaaierashort', BOB, 'A short post.');
+        const { api, state } = reading([short_]);
+        let found: (publication: Publication) => void = _publication => undefined;
+
+        vi.mocked(api.publication).mockImplementation(async (did: string) => (did === 'did:cid:bagaaierashort'
+            ? new Promise<Publication>(resolve => { found = resolve; })
+            : state.known[did]));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const entries = () => [...document.querySelectorAll('.relations li')].map(each => each.textContent);
+        const publish = () => screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement;
+
+        await user.type(await screen.findByLabelText('Post'), 'With a relation.');
+        fireEvent.change(screen.getByLabelText('Publication'), { target: { value: ORIGINAL } });
+        await user.click(screen.getByRole('button', { name: 'Add relation' }));
+        await waitFor(() => expect(entries()).toStrictEqual(['Translation of On Anchors Remove']));
+
+        fireEvent.change(screen.getByLabelText('Publication'), { target: { value: 'did:cid:bagaaierashort' } });
+        await user.selectOptions(screen.getByLabelText('Relation'), 'Uses');
+        await user.click(screen.getByRole('button', { name: 'Add relation' }));
+        await waitFor(() => expect(publish().disabled).toBe(true));
+        // A removal while the lookup is out stays made.
+        await user.click(screen.getByRole('button', { name: 'Remove relation 1' }));
+        await act(async () => { found(short_); });
+
+        await waitFor(() => expect(entries()).toStrictEqual([`Uses ${short('did:cid:bagaaierashort')} Remove`]));
+        expect(publish().disabled).toBe(false);
+        await user.click(publish());
+        await waitFor(() => expect(state.published).toStrictEqual([{
+            kind: 'post', text: 'With a relation.', relations: [{ relation: 'uses', target: 'did:cid:bagaaierashort', targetVersion: 'op-did:cid:bagaaierashort' }],
+        }]));
     });
 
     it('reads a link to a publication, a DID or an embed as what a relation names', () => {

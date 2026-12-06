@@ -1693,8 +1693,8 @@ function useNow(did: string): Publication | null | undefined {
 }
 
 // The object a relation names, by its title, and whether the version named is
-// an earlier one than the object shows now. As a link, it opens the object,
-// at the version named where that is an earlier one.
+// an earlier one than the object shows now. As a link, it opens the object at
+// the version named, whichever version of it was shown before.
 function RelationTarget({ did, version, linked = true }: { did: string; version: string; linked?: boolean }) {
     const now = useNow(did);
     const showVersion = useContext(ShowsVersion);
@@ -1711,7 +1711,7 @@ function RelationTarget({ did, version, linked = true }: { did: string; version:
             href={pathOf({ publication: did })}
             title={did}
             // The pages follow the link; the version to show is said first.
-            onClick={event => { if (earlier && plainClick(event)) { showVersion?.(did, version); } }}
+            onClick={event => { if (plainClick(event)) { showVersion?.(did, version); } }}
         >
             {name}
         </a>
@@ -1814,14 +1814,28 @@ export function relationTargetIn(written: string, base = window.location.href): 
 // Remove, and a way to add one: a link to a publication, a DID or an embed,
 // and the relation. The version named is the one the indexer shows now, read
 // when the entry is added, or the one an embed names.
-function RelationsField({ api, value, onChange, disabled = false }: {
-    api: Api; value: RelationEntry[]; onChange: (relations: RelationEntry[]) => void; disabled?: boolean;
+//
+// An entry is added to the list as it is when its lookup ends, so a removal
+// made meanwhile stays made. `onAdding` tells the form while a lookup is out,
+// so that nothing is sent without the entry, and a lookup that ends after the
+// field is put away adds nothing.
+function RelationsField({ api, value, onChange, onAdding, disabled = false }: {
+    api: Api; value: RelationEntry[]; onChange: (change: (relations: RelationEntry[]) => RelationEntry[]) => void;
+    onAdding?: (adding: boolean) => void; disabled?: boolean;
 }) {
     const [written, setWritten] = useState('');
     const [relation, setRelation] = useState<Relation>('translation-of');
     const [adding, setAdding] = useState(false);
     const [problem, setProblem] = useState('');
     const full = value.length >= MAX_RELATIONS;
+    const here = useRef(true);
+
+    useEffect(() => {
+        here.current = true;
+
+        return () => { here.current = false; };
+    }, []);
+    useEffect(() => { onAdding?.(adding); }, [onAdding, adding]);
 
     const add = async () => {
         setProblem('');
@@ -1851,22 +1865,33 @@ function RelationsField({ api, value, onChange, disabled = false }: {
 
                 entry = version ? { relation, target: named.did, targetVersion: version } : undefined;
             }
+            if (!here.current) {
+                return;
+            }
             if (!entry) {
                 setProblem('Nothing published could be found there.');
                 return;
             }
-            if (value.some(each => each.relation === entry.relation && each.target === entry.target && each.targetVersion === entry.targetVersion)) {
+
+            const found = entry;
+            const same = (each: RelationEntry) => each.relation === found.relation && each.target === found.target && each.targetVersion === found.targetVersion;
+
+            if (value.some(same)) {
                 setProblem('That relation is listed already.');
                 return;
             }
-            onChange([...value, entry]);
+            onChange(now => (now.some(same) || now.length >= MAX_RELATIONS ? now : [...now, found]));
             setWritten('');
         }
         catch (failure) {
-            setProblem(message(failure));
+            if (here.current) {
+                setProblem(message(failure));
+            }
         }
         finally {
-            setAdding(false);
+            if (here.current) {
+                setAdding(false);
+            }
         }
     };
 
@@ -1883,7 +1908,7 @@ function RelationsField({ api, value, onChange, disabled = false }: {
                                 className="quiet"
                                 disabled={disabled}
                                 aria-label={`Remove relation ${index + 1}`}
-                                onClick={() => onChange(value.filter(other => other !== each))}
+                                onClick={() => onChange(now => now.filter(other => !(other.relation === each.relation && other.target === each.target && other.targetVersion === each.targetVersion)))}
                             >
                                 Remove
                             </button>
@@ -2484,6 +2509,8 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating }: {
     const [storing, setStoring] = useState(false);
     const [text, setText] = useState('');
     const [relations, setRelations] = useState<RelationEntry[]>(relating?.initial ?? []);
+    // Whether a relation being added is still being looked up, which what is published waits for.
+    const [lookingUp, setLookingUp] = useState(false);
     const [verdict, setVerdict] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -2529,9 +2556,9 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating }: {
                 before={reviewing && verdict.trim() ? <Verdict verdict={verdict.trim()} /> : undefined}
                 onStoring={setStoring}
             />
-            {relating && <RelationsField api={relating.api} value={relations} onChange={setRelations} disabled={busy} />}
+            {relating && <RelationsField api={relating.api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
-            <button disabled={busy || storing || !text.trim()} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : 'Publish'}</button>
+            <button disabled={busy || storing || lookingUp || !text.trim()} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : 'Publish'}</button>
             {onCancel && <>{' '}<button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></>}
         </div>
     );
@@ -2567,6 +2594,8 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
     relating?: { api: Api; initial: RelationEntry[] };
 }) {
     const [relations, setRelations] = useState<RelationEntry[]>(relating?.initial ?? []);
+    // Whether a relation being added is still being looked up, which what is published waits for.
+    const [lookingUp, setLookingUp] = useState(false);
     const [pdf, setPdf] = useState<(FileRef & { name: string }) | null>(null);
     const [source, setSource] = useState<(FileRef & { name: string }) | null>(null);
     // How many of the paper's files are being stored.
@@ -2675,10 +2704,10 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
                 onStoring={setStoring}
             />
             <FirstFields date={first} original={original} disabled={busy} onDate={setFirst} onOriginal={setOriginal} />
-            {relating && <RelationsField api={relating.api} value={relations} onChange={setRelations} disabled={busy} />}
+            {relating && <RelationsField api={relating.api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
             <button
-                disabled={busy || storing || filing > 0 || !title.trim() || !body.trim() || Boolean(original.trim() && !isOriginal(original.trim()))
+                disabled={busy || storing || lookingUp || filing > 0 || !title.trim() || !body.trim() || Boolean(original.trim() && !isOriginal(original.trim()))
                     || (paper && (!summary.trim() || others.others.length > 0 || others.dids.length >= AUTHORS))}
                 onClick={publish}
             >
@@ -3511,6 +3540,8 @@ function Edit({ api, publication, continuing, onDone }: {
     const relatable = object.kind === 'post' || object.kind === 'paper';
     const [relations, setRelations] = useState<RelationEntry[]>(() => relationsIn(object));
     const sameRelations = JSON.stringify(relations) === JSON.stringify(relationsIn(object));
+    // Whether a relation being added is still being looked up, which a save waits for.
+    const [lookingUp, setLookingUp] = useState(false);
     // A summary is a paper's. An article that was given one keeps the place to change it.
     const summarized = object.kind === 'paper' || typeof object.summary === 'string';
     // The body as the service holds it, once it has been read.
@@ -3625,10 +3656,10 @@ function Edit({ api, publication, continuing, onDone }: {
                     onStoring={setStoring}
                 />
                 <FirstFields date={first} original={original} disabled={busy} onDate={setFirst} onOriginal={setOriginal} />
-                {relatable && <RelationsField api={api} value={relations} onChange={setRelations} disabled={busy} />}
+                {relatable && <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
                 {error && <p role="alert" className="error">{error}</p>}
                 {ask}
-                <button disabled={busy || storing || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
+                <button disabled={busy || storing || lookingUp || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
                 <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
             </div>
         );
@@ -3637,10 +3668,10 @@ function Edit({ api, publication, continuing, onDone }: {
     return (
         <div className="composer">
             <Draft label="Edit" value={text} onChange={setText} disabled={busy} rows={3} published={text.trim()} onStoring={setStoring} />
-            {relatable && <RelationsField api={api} value={relations} onChange={setRelations} disabled={busy} />}
+            {relatable && <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
             {ask}
-            <button disabled={busy || storing || !text.trim() || (text.trim() === object.text && sameRelations)} onClick={saving}>Save</button>{' '}
+            <button disabled={busy || storing || lookingUp || !text.trim() || (text.trim() === object.text && sameRelations)} onClick={saving}>Save</button>{' '}
             <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
         </div>
     );
@@ -3648,8 +3679,9 @@ function Edit({ api, publication, continuing, onDone }: {
 
 function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, onRelated, onRelate, showing, marked, onlyAtFirst = false, reread = 0 }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
-    // Opens the list of the publications that state a relation to the post.
-    onRelated?: () => void;
+    // Opens the list of the publications that state a relation to the post,
+    // under the post as the thread shows it.
+    onRelated?: (shown: Publication) => void;
     // Opens a composer for a publication that states a relation to the version of the post shown.
     onRelate?: (relation: Relation, shown: Publication) => void;
     // A version of the post that a link asked to show, each time it asked (`n`).
@@ -4077,7 +4109,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     onBoosts={onBoosts && (version => onBoosts(version, looking && then && then !== 'no-revision'
                         ? asGone(then)
                         : asGone(current)))}
-                    onRelated={onRelated}
+                    onRelated={onRelated && (() => onRelated(looking && then && then !== 'no-revision' ? asGone(then) : asGone(current)))}
                 />
             )}
             {!looking && error && <p role="alert" className="error">{error}</p>}
@@ -4249,9 +4281,16 @@ function RelatedList({ api, me, target, shown, onBack }: {
     shown?: Publication;
 }) {
     const open = useContext(Opens);
-    const [read, setRead] = useState<{ total: number; publications: Publication[] } | null>(null);
+    const withdrawn = useContext(Withdrawn).dids;
+    const [list, setList] = useState<Publication[] | null>(null);
+    // How many records the indexer has given, which is where the next page
+    // starts: more than are listed where a later page repeats one.
+    const [fetched, setFetched] = useState(0);
+    const [total, setTotal] = useState(0);
     const [error, setError] = useState('');
     const [more, setMore] = useState(false);
+    // The reader's own publications in the list are shown as their pending edits leave them.
+    const edits = useOwnEdits(api, me.did, list, 0);
     // Opened by its address, the list has no thread to say what it showed. The
     // user's own publication is then shown as their pending edit leaves it.
     const [edit, setEdit] = useState<NonNullable<Publication['memeplex']> | undefined>(undefined);
@@ -4274,7 +4313,14 @@ function RelatedList({ api, me, target, shown, onBack }: {
         let current = true;
 
         api.relations(target.did!).then(
-            answer => { if (current) { setRead(answer); setError(''); } },
+            answer => {
+                if (current) {
+                    setList(answer.publications);
+                    setFetched(answer.publications.length);
+                    setTotal(answer.total);
+                    setError('');
+                }
+            },
             failure => { if (current) setError(message(failure)); },
         );
 
@@ -4284,9 +4330,11 @@ function RelatedList({ api, me, target, shown, onBack }: {
     const later = async () => {
         setMore(true);
         try {
-            const page = await api.relations(target.did!, read!.publications.length);
+            const page = await api.relations(target.did!, fetched);
 
-            setRead(now => now && { total: page.total, publications: [...now.publications, ...page.publications.filter(each => !now.publications.some(had => had.did === each.did))] });
+            setList(now => now && [...now, ...page.publications.filter(each => !now.some(had => had.did === each.did))]);
+            setFetched(from => from + page.publications.length);
+            setTotal(page.total);
         }
         catch (failure) {
             setError(message(failure));
@@ -4296,16 +4344,26 @@ function RelatedList({ api, me, target, shown, onBack }: {
         }
     };
 
+    // What the reader withdrew is left out, though the indexer lists it until that is anchored.
+    const listed = list?.filter(each => !withdrawn.has(each.did ?? ''));
+
     return (
         <section className="related-list">
             <button className="quiet" onClick={onBack}>Back</button>
             <h2>Related</h2>
             <div className="embed card"><Quoted publication={shown ?? (own && edit ? { ...target, memeplex: edit } : target)} /></div>
             {error && <p role="alert" className="error">{error}</p>}
-            {!read && !error && <p className="muted">Loading…</p>}
-            {read && read.publications.length === 0 && <p className="muted">Nothing states a relation to this yet.</p>}
-            {read?.publications.map(each => <Post key={each.did} publication={each} onOpen={open && each.did ? () => open(each) : undefined} />)}
-            {read && read.publications.length < read.total && <button className="quiet" disabled={more} onClick={later}>More</button>}
+            {!list && !error && <p className="muted">Loading…</p>}
+            {listed && listed.length === 0 && <p className="muted">Nothing states a relation to this yet.</p>}
+            {listed?.map(each => (
+                <Post
+                    key={each.did}
+                    publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                    waiting={Boolean(each.did && edits[each.did])}
+                    onOpen={open && each.did ? () => open(each) : undefined}
+                />
+            ))}
+            {list && fetched < total && <button className="quiet" disabled={more} onClick={later}>More</button>}
         </section>
     );
 }
@@ -8418,8 +8476,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         if (found?.state === 'published' && found.memeplex) {
             setOpened(found);
             setFocus(route.reply ? { root: route.publication, reply: route.reply } : null);
-            setBoostsOf(listed);
-            setRelatedOf(relating);
+            // A list is of the publication found, which the indexer names by
+            // its first DID whichever DID of its chain the address named.
+            setBoostsOf(listed && { of: found.did ?? listed.of });
+            setRelatedOf(relating && { of: found.did ?? relating.of });
             setAtVersion(version(found.did ?? route.publication));
             return;
         }
@@ -9163,7 +9223,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 marked={marked?.reply}
                                 onlyAtFirst={preferences.onlyThisVersion === true}
                                 onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
-                                onRelated={() => setRelatedOf({ of: open.did! })}
+                                onRelated={showing => setRelatedOf({ of: open.did!, shown: showing })}
                                 onRelate={visitor ? undefined : relate}
                                 showing={atVersion && atVersion.of === open.did ? atVersion : undefined}
                                 reread={putAway}
