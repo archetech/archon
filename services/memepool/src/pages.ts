@@ -367,8 +367,8 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
     router.get('/p/:did', serve('../', (did, known) => publicationAt(did, site, known)));
     router.get('/f/:did', serve('../', (did, known) => feedAt(did, site, known, blocked)));
     router.get(['/f/:did/articles', '/f/:did/papers'], serve('../../', (did, known) => feedAt(did, site, known, blocked)));
-    // The list of a publication's boosts is described as the publication is.
-    router.get('/p/:did/boosts', serve('../../', (did, known) => publicationAt(did, site, known)));
+    // The lists of a publication's boosts and of what states a relation to it are described as the publication is.
+    router.get(['/p/:did/boosts', '/p/:did/related'], serve('../../', (did, known) => publicationAt(did, site, known)));
     // The thread of a publication opened at one of its replies. The link is about the reply, so the head describes the reply.
     router.get('/p/:root/r/:did', serve('../../../', (did, known) => publicationAt(did, site, known), 'root'));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known, blocked(did))));

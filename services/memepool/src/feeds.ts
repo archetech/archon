@@ -3,6 +3,7 @@ import express from 'express';
 import type { Request, Response, Router } from 'express';
 import { IndexerError } from '@didcid/memeplex/client';
 import type { IndexerClient } from '@didcid/memeplex/client';
+import type { Relation } from '@didcid/memeplex';
 
 // A user's private feeds and settings, kept in vaults that the service's own
 // Keymaster creates and owns, with the user as their only member
@@ -39,7 +40,7 @@ export interface FeedKeymaster {
 }
 
 // The indexer's reads that the service makes through a feed.
-export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'thread' | 'boosts' | 'tags'>
+export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'thread' | 'boosts' | 'tags' | 'relations'>
     & Pick<IndexerClient, 'search' | 'tagged' | 'recent' | 'authors'>;
 
 // Where the document of a published feed is read from: the node, which limits
@@ -1588,6 +1589,26 @@ export function feedRoutes(
     router.get('/boosts/:did', through((feed, req) => indexer!.boosts(String(req.params.did), { hides: feed.hides })));
 
     router.get('/tags/:did', through((feed, req) => indexer!.tags(String(req.params.did), { hides: feed.hides })));
+
+    // The publications, by any author, that state a relation to an object,
+    // under the feed's moderation. The indexer checks `relation`, and its
+    // refusal is passed on.
+    router.get('/relations/:did', through(async (feed, req, res) => {
+        const page = paging(req, res);
+        const { relation } = req.query;
+
+        if (!page) {
+            return undefined;
+        }
+        if (relation !== undefined && typeof relation !== 'string') {
+            res.status(400).json({ error: 'expected limit, offset and one relation parameter' });
+            return undefined;
+        }
+
+        return indexer!.relations(String(req.params.did), {
+            limit: page.limit, offset: page.offset, ...(relation === undefined ? {} : { relation: relation as Relation }), ...lists(feed),
+        });
+    }));
 
     // Finding publications and authors through a feed: by text, by a
     // publication's own tag or a label from the feed's labellers, everything

@@ -621,6 +621,12 @@ describe('reading through a feed', () => {
         await carolAgent.post('/api/v1/objects').send({ kind: 'post', ...about });
         await bobAgent.post('/api/v1/objects').send({ kind: 'tag', ...about, tag: 'spam' });
         await carolAgent.post('/api/v1/objects').send({ kind: 'tag', ...about, tag: '❤️' });
+        const translation = (await bobAgent.post('/api/v1/objects').send({
+            kind: 'post', text: 'Une traduction.', relations: [{ relation: 'translation-of', target: post, targetVersion: about.targetVersion }],
+        })).body.did;
+        const correction = (await carolAgent.post('/api/v1/objects').send({
+            kind: 'post', text: 'A correction.', relations: [{ relation: 'corrects', target: post, targetVersion: about.targetVersion }],
+        })).body.did;
         await anchor();
 
         const lists = { hides: [carolDid], labellers: [bobDid], hideLabels: ['spam'] };
@@ -675,8 +681,18 @@ describe('reading through a feed', () => {
         expect(tags.body).toEqual(await (await fetch(`${indexerURL}/api/v1/tags/${post}?hides=${carolDid}`)).json());
         expect(tags.body.map((each: { tag: string }) => each.tag)).toStrictEqual(['spam']);
 
+        // What states a relation to a publication takes the feed's lists, and a hidden author's statement is left out.
+        const related = await compare(`/relations/${post}`, []);
+
+        expect(related.body).toEqual({ total: 1, publications: [expect.objectContaining({ did: translation, stated: [{ relation: 'translation-of', targetVersion: about.targetVersion }] })] });
+        expect(related.body.publications.map((each: { did: string }) => each.did)).not.toContain(correction);
+        await compare(`/relations/${post}`, [['relation', 'translation-of'], ['limit', '1'], ['offset', '0']]);
+        expect((await compare(`/relations/${post}`, [['relation', 'corrects']])).body).toStrictEqual({ total: 0, publications: [] });
+
         // The indexer's refusal of a read is passed on as it is.
         await compare('/timeline', [['kind', 'tag']], [['author', aliceDid], ['author', bobDid], ['author', carolDid], ['kind', 'tag']]);
+        expect((await compare(`/relations/${post}`, [['relation', 'replaces']])).status).toBe(400);
+        expect((await aliceAgent.get(`/api/v1/relations/${post}?feed=${feed}&relation=uses&relation=corrects`)).status).toBe(400);
     }, 180_000);
 
     it('reads through a feed that was changed, as it is after the change', async () => {
@@ -1012,7 +1028,7 @@ describe('published feeds', () => {
             return bob.agent.get(`/api/v1${path}${separator}feed=${feed}`);
         };
 
-        for (const path of [`/publications/${bob.post}`, `/threads/${bob.post}`, `/boosts/${bob.post}`, `/tags/${bob.post}`, `/timeline?author=${carol.did}`, `/activity?author=${bob.did}`]) {
+        for (const path of [`/publications/${bob.post}`, `/threads/${bob.post}`, `/boosts/${bob.post}`, `/tags/${bob.post}`, `/relations/${bob.post}`, `/timeline?author=${carol.did}`, `/activity?author=${bob.did}`]) {
             const [published, own] = [await read(path, object), await read(path, copy)];
 
             expect([path, published.status, published.body]).toStrictEqual([path, own.status, own.body]);
@@ -1083,6 +1099,7 @@ describe('published feeds', () => {
         expect(timeline.status).toBe(200);
         expect(dids(timeline.body)).toStrictEqual([bob.post]);
         expect((await visitor.get(`/api/v1/publications/${bob.post}?feed=${object}`)).body.did).toBe(bob.post);
+        expect((await visitor.get(`/api/v1/relations/${bob.post}?feed=${object}`)).body).toStrictEqual({ total: 0, publications: [] });
         expect((await visitor.get(`/api/v1/published/${object}`)).body).toStrictEqual({
             did: object, author: aliceDid, title: 'Home', version: await versionIdOf(object), ...listsOf(feedOf([bob.did])),
         });

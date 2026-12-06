@@ -87,6 +87,7 @@ through a published feed.
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
 | `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
 | `GET /boosts/:did?feed=`, `GET /tags/:did?feed=` | The indexer's boosts and tags, leaving out the feed's `hides` |
+| `GET /relations/:did?feed=` | The indexer's list of the publications that state a relation to the object, with the feed's effective lists. Takes `relation`, `limit` and `offset` as the indexer does. See [Relations](#relations) |
 | `GET /search?feed=&q=`, `GET /tagged?feed=&tag=`, `GET /recent?feed=` | The indexer's search, list by tag and recent list, with the feed's effective `hides`, `labellers` and `hideLabels`. Take `kind`, `titled`, `limit` and `offset` as the indexer does. `400` without `q` or `tag`. See [Finding publications](#finding-publications) |
 | `GET /authors?feed=&q=` | The indexer's authors by name, leaving out the feed's `hides`. Takes `limit` and `offset` |
 | `/admin/...` | The routes of the admin page. See [The admin page](#the-admin-page) |
@@ -628,6 +629,43 @@ Neither the words searched for nor the tag is written into the page's head.
 
 The indexer does not read the body of an article or a paper, list publications
 by tags that others applied to them, or rank anything.
+
+## Relations
+
+A post or a paper may state its
+[relation](../../plans/memeplex-1436.md#relations) to one version of another
+publication: a translation of it, a correction, a retraction, one that uses it, or
+part of it. `POST /objects` and `PUT /objects/:did` publish and edit `relations`
+as any other field, and an edit without them removes them. `/relations/:did?feed=`
+lists everyone's, through the reader's feed like `/boosts/:did`, and the service
+serves `p/<DID>/related` with the publication's details, as it serves
+`p/<DID>/boosts`.
+
+The pages:
+
+- show each relation a publication states in plain words with a link to what it
+  names, such as "Translation of" or "Corrects" and the target's title: one line for
+  each where the publication is open, and all on one line where it is listed or
+  in a card. Where the version named is not the one the target shows now, it is
+  "an earlier version of" the title, and the link opens that version;
+- show on an open publication what its own author stated about it in other
+  publications (the indexer's `related`): "Translations: …" and "Corrected in …",
+  each linked, and a notice at the top, "The author retracted this", with a link
+  to the retraction. The publication stays readable. Uses and parts are not shown
+  there;
+- count, under an open publication, what everyone states about it, and link the
+  count to `p/<DID>/related`, which lists those publications newest first under a
+  card of the publication, collapsed by hiding labels as anywhere else;
+- offer in the menu of an open publication, to a user who may publish posts,
+  "Write a translation", "Write a correction", "Write something that uses this",
+  and on the user's own publication "Retract". Each opens the composer with that
+  relation to the version shown. A translation of an article or a paper is
+  written as one; anything else is a post, and a retraction's text is its reason;
+- list in the composer and the editor the relations what is written states, each
+  with Remove, and add one from a link to a publication (`p/<DID>` on any site),
+  a DID or an embed (`v:<versionId>`), with the relation chosen. A link or a DID
+  names the version the indexer shows now; an embed names its own. A publication
+  states 16 relations at most.
 
 ## Labels
 
