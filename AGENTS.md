@@ -44,6 +44,7 @@ These rules apply to coding agents working in this repository.
 - After a PR is merged, always do the standard local cleanup unless the user says otherwise: switch to `main`, fast-forward from `origin/main`, and delete the merged local branch.
 - Do not use stash-based branch juggling as the default workflow.
 - Never run mutating git operations in parallel. Serialize `git add`, `git commit`, `git push`, branch moves, stash operations, and any command that writes to `.git`.
+- Never wait for or stop a process with `pgrep -f` or `pkill -f`. The pattern also matches the shell that runs it, because that shell's command line contains the pattern: `until ! pgrep -f "jest.js …"; do sleep 5; done` never ends (one ran for 15 hours), and `kill $(pgrep -f …)` kills its own shell. To wait for a command, run it in the foreground, or start it with `cmd & pid=$!` and wait on that PID (`wait $pid`). To stop a process, take its PID from `ps -eo pid,args` and kill that PID.
 - After opening a PR, add follow-up fixes with normal commits and regular pushes; do not amend published commits or force-push unless the user explicitly requests history rewriting.
 - When the user asks to evaluate PR comments, only inspect and assess the comments. Do not edit code, commit, push, reply, or resolve threads unless the user explicitly asks for action after the evaluation.
 - Prefer a clean branch cut over moving changes around after the fact.
