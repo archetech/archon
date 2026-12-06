@@ -63,7 +63,8 @@ export interface IndexedPublication {
     did?: string;
     head?: string;
     state: string;
-    versions: { opid?: string; type: string }[];
+    // In a chain, each version names the object it is of (`did`).
+    versions: { opid?: string; type: string; outcome?: string; did?: string }[];
     current?: number;
 }
 
@@ -1090,10 +1091,18 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // The head of the publication `did` is part of, and the version of it the
     // publication shows, from the indexer: where a change to the publication is
-    // made. Undefined when the indexer has no attributed publication with that
-    // DID. Where there is no indexer, or it does not answer, the head is found
-    // from the node, and the version is left to the head's latest.
-    const headOf = async (did: string): Promise<{ did: string; version?: string; state?: string } | undefined> => {
+    // made. `attributed` lists every attributed version of the head that is
+    // not a deletion. Undefined when the indexer has no attributed publication
+    // with that DID. Where there is no indexer, or it does not answer, the
+    // client library reads the same from the node, and an object whose
+    // creation is not attributed is no publication either.
+    const headOf = async (did: string): Promise<{ did: string; version?: string; state?: string; attributed?: string[] } | undefined> => {
+        // The attributed versions of the head that are not deletions. In a
+        // chain each version names the object it is of.
+        const attributedOf = (versions: { opid?: string; type: string; outcome?: string; did?: string }[], head: string) => versions
+            .filter(each => each.outcome === 'attributed' && each.type !== 'delete' && (each.did === undefined || each.did === head))
+            .flatMap(each => (each.opid ? [each.opid] : []));
+
         if (options.indexer) {
             try {
                 const found = await options.indexer.publication(did);
@@ -1109,7 +1118,9 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                     at -= 1;
                 }
 
-                return { did: found.head ?? found.did ?? did, version: found.versions[at]?.opid, state: found.state };
+                const head = found.head ?? found.did ?? did;
+
+                return { did: head, version: found.versions[at]?.opid, state: found.state, attributed: attributedOf(found.versions, head) };
             }
             catch {
                 // The indexer did not answer: the node is asked instead.
@@ -1123,7 +1134,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         const read = await client.publication(did).catch(() => undefined);
 
         if (read?.current === undefined) {
-            return { did: read?.head ?? did };
+            return undefined;
         }
 
         let at = read.current;
@@ -1132,7 +1143,9 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             at -= 1;
         }
 
-        return { did: read.head ?? read.did ?? did, version: read.versions[at].opid, state: read.state };
+        const head = read.head ?? read.did ?? did;
+
+        return { did: head, version: read.versions[at].opid, state: read.state, attributed: attributedOf(read.versions, head) };
     };
 
     // Whether the service holds an object for a user under one of their
@@ -1189,16 +1202,20 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // Whether the object `did`, which says it continues the head, is a
     // continuation of it that can still count: its creation names the head
-    // and the version the head shows, keeps the head's author, kind and
-    // target, and the verifier does not report it as one that never will.
+    // and one of its attributed versions that is not a deletion (the head may
+    // have been edited since, at the site that holds it), keeps the head's
+    // author, kind and target, and the verifier does not report it as one
+    // that never will.
     // Any other is a different object, and a change to it would change
     // nothing of the publication.
-    const waitingOn = async (did: string, head: { did: string; version?: string }): Promise<boolean> => {
+    const waitingOn = async (did: string, head: { did: string; version?: string; attributed?: string[] }): Promise<boolean> => {
         const created = memeplexOf((await client.versions(did).catch(() => []))[0] as never);
         const shown = (await continuedOf(head.did, head.version).catch(() => undefined))?.memeplex;
 
         if (!created || !shown || created.continues !== head.did
-            || (head.version !== undefined && created.continuesVersion !== head.version)
+            || (head.attributed !== undefined
+                ? !head.attributed.includes(created.continuesVersion)
+                : head.version !== undefined && created.continuesVersion !== head.version)
             || ['author', 'kind', 'target'].some(field => created[field] !== shown[field])) {
             return false;
         }

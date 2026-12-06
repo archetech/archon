@@ -107,7 +107,9 @@ A user edits and withdraws their publications here wherever they are held. The
 service finds a publication's head from the indexer's `/publications/:did`, or,
 when the indexer does not answer, from the client library's reading of the
 publication, which gives the head's last attributed version that is not a
-deletion. It refuses a withdrawn publication. A head the service holds for the user under a grant in
+deletion. An object whose creation is not attributed is no publication, and is
+refused with `404` unless the service holds it for the user. It refuses a
+withdrawn publication. A head the service holds for the user under a grant in
 force is changed as it is. Any other head, held by another client, under the
 user's own key, or here under a grant of the user's that has ended, is continued:
 the service creates an object that continues the head at its current version,
@@ -133,7 +135,8 @@ is a creation, so the grant's scope must allow the kind, for a withdrawal too.
 A continuation the service made that waits to be anchored is found on the node
 (`MemeplexClient.continuationsOf`) and changed in place, so a second edit does not
 make a second continuation. It is changed only when its creation names the head and
-the version the head shows, it has the head's author, kind and target, and the
+an attributed version of the head that is not a deletion (the other site may
+have edited the head since), it has the head's author, kind and target, and the
 verifier does not report it as one that never counts; another object that names
 the head is left as it is. These changes go through the same per-user queue as
 moves. Where another client continues the same version first, the service's

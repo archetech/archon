@@ -972,7 +972,7 @@ describe('publishing', () => {
 
         expect((await other.delete(`/api/v1/objects/${did}`)).status).toBe(400);
         expect((await other.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Bob\'s now.' })).status).toBe(400);
-        expect((await other.delete('/api/v1/objects/did:cid:bagaaieranothing')).status).toBe(400);
+        expect((await other.delete('/api/v1/objects/did:cid:bagaaieranothing')).status).toBe(404);
         expect((await agent.delete(`/api/v1/objects/${did}`)).status).toBe(200);
     }, 120_000);
 
@@ -1388,6 +1388,39 @@ describe('a publication another site holds', () => {
         expect((await agent.get('/api/v1/moves').query({ did: ours })).body.destinations).toContainEqual(own);
         expect((await agent.post('/api/v1/moves').send({ to: 'own', dids: [ours] })).body).toStrictEqual({ results: [{ did: ours, moved: false, reason: 'unpublished' }] });
         expect(await objectOf(ours)).toMatchObject({ grant: expect.any(String) });
+    }, 120_000);
+
+    it('continues nothing whose creation is not attributed when the indexer does not answer, and still edits what the service holds that waits', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'Not anchored yet.' });
+        const { did: own } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Mine, not anchored yet.' })).body;
+
+        offline = true;
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' }))).toMatchObject({ status: 404 });
+        expect((await agent.delete(`/api/v1/objects/${post}`))).toMatchObject({ status: 404 });
+        expect(await client.continuationsOf(post)).toStrictEqual([]);
+
+        expect((await agent.put(`/api/v1/objects/${own}`).send({ kind: 'post', text: 'Edited.' })).body).toStrictEqual({ did: own });
+        expect(await objectOf(own)).toMatchObject({ text: 'Edited.' });
+    }, 120_000);
+
+    it('edits the continuation that waits after the other site edits the publication again, and makes no second one', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+
+        const made = (await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' })).body.did;
+
+        // The reader edits the post, and only that edit is anchored: the continuation still waits.
+        await reader.edit(post, theirs, { kind: 'post', text: 'Edited at the reader.' });
+        await anchor(operation => (operation as { did?: string }).did === post);
+        expect((await indexed()).publication(post)).toMatchObject({ memeplex: { text: 'Edited at the reader.' } });
+        expect((await indexed()).publication(post)?.head).toBeUndefined();
+
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here again.' })).body).toStrictEqual({ did: made, continued: true });
+        expect(await client.continuationsOf(post)).toStrictEqual([made]);
+        await anchor();
+        expect((await indexed()).publication(post)).toMatchObject({ head: made, memeplex: { text: 'Edited here again.' } });
     }, 120_000);
 
     it('changes only a continuation of the head that can still count, and never another object that names it', async () => {
