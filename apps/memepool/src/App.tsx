@@ -1161,10 +1161,12 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, showVersion, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, children }: {
+function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     // How a link to a publication asks for one of its versions to be shown.
     showVersion?: (did: string, version: string) => void;
+    // How the objects that relations name are read.
+    naming?: (did: string) => Promise<Publication | undefined>;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
     moving: { where: ReadonlyMap<string, string>; add: (moved: Moved[], ended?: boolean) => void };
@@ -1184,7 +1186,7 @@ function Ways({ visit, open, showVersion, gone, withdrawals, responding, moving,
                                         <Embeds.Provider value={embedding}>
                                             <Blocks.Provider value={blocking}>
                                                 <SiteBlocks.Provider value={siteBlocking}>
-                                                    <ShowsVersion.Provider value={showVersion}>{children}</ShowsVersion.Provider>
+                                                    <ShowsVersion.Provider value={showVersion}><Names.Provider value={naming}>{children}</Names.Provider></ShowsVersion.Provider>
                                                 </SiteBlocks.Provider>
                                             </Blocks.Provider>
                                         </Embeds.Provider>
@@ -1671,23 +1673,45 @@ const nameOf = (did: string, found?: Publication) => {
     return typeof title === 'string' && title.trim() ? title.trim() : short(did);
 };
 
-// The object a relation names, as it is now: read when the list it is in is
-// read. Undefined until it has been read, null where it cannot be.
+// How the objects relations name are read: each DID once for each `api`,
+// however many relations name it, and while a read of it is out. A new `api`
+// reads anew, so that what its feed hides is applied.
+const Names = createContext<((did: string) => Promise<Publication | undefined>) | undefined>(undefined);
+
+// A reader of publications by DID that asks once for each DID, and asks again
+// for one whose read failed.
+export function namesOf(read: (did: string) => Promise<Publication | undefined>): (did: string) => Promise<Publication | undefined> {
+    const asked = new Map<string, Promise<Publication | undefined>>();
+
+    return did => {
+        let found = asked.get(did);
+
+        if (!found) {
+            found = read(did);
+            asked.set(did, found);
+            found.catch(() => asked.delete(did));
+        }
+
+        return found;
+    };
+}
+
+// The object a relation names, as it is now: read once for each `api`.
+// Undefined until it has been read, null where it cannot be.
 function useNow(did: string): Publication | null | undefined {
-    const read = useContext(Publications);
-    const reads = useContext(Reads);
+    const read = useContext(Names);
     const [held, setHeld] = useState<{ of: string; found: Publication | null } | undefined>(undefined);
 
     useEffect(() => {
         let current = true;
 
-        (read ? read.now(did) : Promise.resolve(undefined)).then(
+        (read ? read(did) : Promise.resolve(undefined)).then(
             found => { if (current) setHeld({ of: did, found: found?.memeplex ? found : null }); },
             () => { if (current) setHeld({ of: did, found: null }); },
         );
 
         return () => { current = false; };
-    }, [read, reads, did]);
+    }, [read, did]);
 
     return held?.of === did ? held.found : undefined;
 }
@@ -3882,8 +3906,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
     // A link that names a version of the post shows that version, or the latest where it is the one shown.
     useEffect(() => {
+        // The version is kept even where it is the latest now, so that a later version read afterwards does not replace it.
         if (showing) {
-            see(showing.version === latest ? null : showing.version);
+            setAt(showing.version);
+            setOnly(showing.version !== latest || onlyAtFirst);
         }
         // Each time a link asks, and not when the post is read again.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4021,7 +4047,11 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             {looking && then === null && <p role="alert" className="error">That version could not be read.</p>}
             {looking && then === 'no-revision' && <p className="muted">That version is no longer in its history.</p>}
             {looking && then && then !== 'no-revision' && (
-                <Post publication={asGone(then)} full={api} past opened onRelate={relating && (relation => relating(relation, then))} />
+                <>
+                    <Post publication={asGone(then)} full={api} past opened onRelate={relating && (relation => relating(relation, then))} />
+                    {/* What the author stated about the publication is of the publication, whichever version is shown. */}
+                    {(then.related ?? root.related) && <AuthorRelated related={(then.related ?? root.related)!} />}
+                </>
             )}
             {/* The latest is put out of sight while an earlier version is looked at, and
                 not put away: what the reader was writing of it, and what they have
@@ -4309,38 +4339,52 @@ function RelatedList({ api, me, target, shown, onBack }: {
         return () => { current = false; };
     }, [api, me.did, own, target]);
 
-    useEffect(() => {
-        let current = true;
+    // Counts the reads of the list from its start: a page read before the latest one is not added to it.
+    const reads = useRef(0);
 
+    useEffect(() => {
+        const mine = reads.current += 1;
+        const current = () => mine === reads.current;
+
+        setMore(false);
         api.relations(target.did!).then(
             answer => {
-                if (current) {
+                if (current()) {
                     setList(answer.publications);
                     setFetched(answer.publications.length);
                     setTotal(answer.total);
                     setError('');
                 }
             },
-            failure => { if (current) setError(message(failure)); },
+            failure => { if (current()) setError(message(failure)); },
         );
 
-        return () => { current = false; };
+        return () => { reads.current += 1; };
     }, [api, target.did]);
 
+    // A page read for an earlier `api`, whose feed may hide what this one does not, or for a list put away, is dropped.
     const later = async () => {
+        const mine = reads.current;
+
         setMore(true);
         try {
             const page = await api.relations(target.did!, fetched);
 
-            setList(now => now && [...now, ...page.publications.filter(each => !now.some(had => had.did === each.did))]);
-            setFetched(from => from + page.publications.length);
-            setTotal(page.total);
+            if (mine === reads.current) {
+                setList(now => now && [...now, ...page.publications.filter(each => !now.some(had => had.did === each.did))]);
+                setFetched(from => from + page.publications.length);
+                setTotal(page.total);
+            }
         }
         catch (failure) {
-            setError(message(failure));
+            if (mine === reads.current) {
+                setError(message(failure));
+            }
         }
         finally {
-            setMore(false);
+            if (mine === reads.current) {
+                setMore(false);
+            }
         }
     };
 
@@ -7814,6 +7858,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         }
     };
     const reading = useMemo(() => ({ at: api.revision, now: api.publication }), [api]);
+    const naming = useMemo(() => namesOf(api.publication), [api]);
     // Whether a visitor has asked to sign in, from something they are reading.
     const [signing, setSigning] = useState(false);
     // A sign-in that has been started is kept wherever the visitor goes.
@@ -9114,7 +9159,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage && !finding;
 
     return (
-        <Ways visit={visit} open={opening} showVersion={showVersion} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
+        <Ways visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main

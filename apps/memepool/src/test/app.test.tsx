@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import App, { coauthorsIn, relationTargetIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
+import App, { coauthorsIn, namesOf, relationTargetIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
 import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
@@ -13756,6 +13756,111 @@ describe('relations between publications', () => {
         await waitFor(() => expect(state.published).toStrictEqual([{
             kind: 'post', text: 'With a relation.', relations: [{ relation: 'uses', target: 'did:cid:bagaaierashort', targetVersion: 'op-did:cid:bagaaierashort' }],
         }]));
+    });
+
+    it('drops a page of the related list read for a feed that has since changed', async () => {
+        const each = (letter: string) => stating(`did:cid:bagaaierarel${letter}`, CAROL, `Relation ${letter}.`, [{ relation: 'uses', target: ORIGINAL, targetVersion: 'o2' }]);
+        // A visitor, who reads with the api the pages are given.
+        const { api, state } = reading([]);
+        let later: (page: { total: number; publications: Publication[] }) => void = _page => undefined;
+
+        state.me = undefined;
+        vi.mocked(api.relations).mockImplementation(async (_did, offset = 0) => (offset === 0
+            ? { total: 4, publications: [each('a'), each('b')] }
+            : new Promise(resolve => { later = resolve; })));
+        go(`p/${ORIGINAL}/related`);
+        const { rerender } = render(<App api={api} />);
+        const user = userEvent.setup();
+        const list = () => within(document.querySelector<HTMLElement>('.related-list')!);
+
+        await waitFor(() => expect(list().getByText('Relation b.')).toBeTruthy());
+        await user.click(list().getByRole('button', { name: 'More' }));
+
+        // Another api, as a changed feed gives, which hides what the first listed.
+        const other: Api = { ...api, relations: vi.fn(async () => ({ total: 1, publications: [each('x')] })) };
+        rerender(<App api={other} />);
+        await waitFor(() => expect(list().getByText('Relation x.')).toBeTruthy());
+        await act(async () => { later({ total: 4, publications: [each('c'), each('d')] }); });
+
+        expect(list().queryByText('Relation c.')).toBeNull();
+        expect(list().queryByText('Relation a.')).toBeNull();
+        expect(list().queryByRole('button', { name: 'More' })).toBeNull();
+    });
+
+    it('reads what relations name once for each DID, however many relations name it', async () => {
+        const TARGET = 'did:cid:bagaaierasharedtarget';
+        const { api, state } = reading([]);
+
+        state.known[TARGET] = post(TARGET, BOB, 'Shared.', { memeplex: { kind: 'post', author: BOB, title: 'Shared data', text: 'Shared.' } });
+        state.relations[ORIGINAL] = ['a', 'b', 'c'].map(letter => stating(`did:cid:bagaaierarel${letter}`, CAROL, `Relation ${letter}.`, [
+            { relation: 'uses', target: TARGET, targetVersion: 'o1' },
+        ]));
+        go(`p/${ORIGINAL}/related`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(lines()).toStrictEqual(Array(3).fill('Uses an earlier version of Shared data')));
+        expect(vi.mocked(api.publication).mock.calls.filter(([did]) => did === TARGET)).toHaveLength(1);
+    });
+
+    it('shares a read of a DID while it is out, and reads again one that failed', async () => {
+        let fail = true;
+        const read = vi.fn(async (did: string) => {
+            if (fail) {
+                throw new Error('no answer');
+            }
+            return post(did, BOB, 'Found.');
+        });
+        const named = namesOf(read);
+
+        await expect(Promise.all([named('did:cid:x'), named('did:cid:x')])).rejects.toThrow('no answer');
+        expect(read).toHaveBeenCalledTimes(1);
+        fail = false;
+        await Promise.all([named('did:cid:x'), named('did:cid:x'), named('did:cid:y')]);
+        expect(read.mock.calls.map(([did]) => did)).toStrictEqual(['did:cid:x', 'did:cid:x', 'did:cid:y']);
+    });
+
+    it('keeps the version a relation names, though a later read of the thread finds a newer one', async () => {
+        const translates = stating('did:cid:bagaaieratranslates', CAROL, 'Une traduction.', [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o2' }]);
+        const { api, state } = reading([translates]);
+        const newer = original({
+            current: 2,
+            versions: [...original().versions, { opid: 'o3', type: 'update', outcome: 'attributed', position: { block: 3, time: '2026-11-23T12:00:00Z' } }],
+            memeplex: { kind: 'post', author: BOB, title: 'On Anchors', text: 'Anchors, as they became.' },
+        });
+
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Une traduction.')).closest('article')!);
+        const link = await screen.findByRole('link', { name: 'On Anchors' });
+        // The address is read at the version named, and the thread then reads a newer one.
+        let reads = 0;
+        vi.mocked(api.publication).mockImplementation(async (did: string) => (did === ORIGINAL ? (reads++ === 0 ? original() : newer) : state.known[did]));
+        await user.click(link);
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ORIGINAL}`));
+        await waitFor(() => expect(reads).toBeGreaterThan(1));
+        await waitFor(() => expect(seen('Anchors, as they are.')).toHaveLength(1));
+        expect(seen('Anchors, as they became.')).toHaveLength(0);
+    });
+
+    it('shows the author\'s translations and corrections with an earlier version too', async () => {
+        const { api, state } = reading([]);
+        const related = [{ relation: 'translation-of' as const, did: 'did:cid:bagaaierafrench', targetVersion: 'o2' }];
+
+        state.known[ORIGINAL] = original({ related });
+        state.revisions[`${ORIGINAL} o1`] = { ...state.revisions[`${ORIGINAL} o1`], related };
+        state.known['did:cid:bagaaierafrench'] = post('did:cid:bagaaierafrench', BOB, '', { memeplex: { kind: 'post', author: BOB, title: 'Sur les ancres', text: 'Les ancres.' } });
+        go(`p/${ORIGINAL}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const shownRelated = () => [...document.querySelectorAll('.related')].filter(each => !each.closest('[hidden]')).map(each => each.textContent);
+
+        await waitFor(() => expect(shownRelated()).toStrictEqual(['Translations: Sur les ancres']));
+        await user.selectOptions(await screen.findByLabelText('Version'), 'o1');
+        await waitFor(() => expect(seen('Anchors, as they were.')).toHaveLength(1));
+
+        expect(shownRelated()).toStrictEqual(['Translations: Sur les ancres']);
     });
 
     it('reads a link to a publication, a DID or an embed as what a relation names', () => {
