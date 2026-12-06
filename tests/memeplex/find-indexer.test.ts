@@ -95,6 +95,7 @@ beforeAll(async () => {
         gatekeeper: {
             getDIDs: () => gatekeeper.getDIDs() as Promise<string[]>,
             listChanges: options => gatekeeper.listChanges(options),
+            queryDocs: where => gatekeeper.queryDocs(where),
             resolveVersions: async list => JSON.parse(JSON.stringify(await gatekeeper.resolveVersions(list))),
         },
     });
@@ -116,7 +117,10 @@ beforeAll(async () => {
     }
     await users.alice.keymaster.mergeData(users.alice.did, { name: 'Alice Anchor' });
     await users.bob.keymaster.mergeData(users.bob.did, { name: 'Bob Builder' });
+    // The service scans every DID after the start; that is where the names of
+    // authors who have published nothing yet are read.
     await sync.poll();
+    await sync.scan();
     await anchor(block);
 
     // One post each block, so that each has its own time.
@@ -303,6 +307,7 @@ describe('authors by name', () => {
             gatekeeper: {
                 getDIDs: () => gatekeeper.getDIDs() as Promise<string[]>,
                 listChanges: options => gatekeeper.listChanges(options),
+                queryDocs: where => gatekeeper.queryDocs(where),
                 resolveVersions: async list => JSON.parse(JSON.stringify(await gatekeeper.resolveVersions(list))),
             },
         }).rebuild();
@@ -407,6 +412,7 @@ describe('the bodies of articles and papers', () => {
             gatekeeper: {
                 getDIDs: () => gatekeeper.getDIDs() as Promise<string[]>,
                 listChanges: options => gatekeeper.listChanges(options),
+                queryDocs: where => gatekeeper.queryDocs(where),
                 resolveVersions: async list => JSON.parse(JSON.stringify(await gatekeeper.resolveVersions(list))),
             },
         });

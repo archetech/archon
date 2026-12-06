@@ -5,7 +5,7 @@ import CipherNode from '@didcid/cipher/node';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
-import { Blocklists, MemeplexIndex } from '@didcid/memeplex';
+import { Blocklists, MemeplexIndex, validateObject } from '@didcid/memeplex';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import type { FeedGatekeeper } from '../../services/memeplex-indexer/src/sync.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
@@ -53,6 +53,7 @@ function feed(): FeedGatekeeper & { exported: string[][] } {
         // Looked up at each call, so that the feed follows a Gatekeeper that restarts.
         getDIDs: () => gatekeeper.getDIDs() as Promise<string[]>,
         listChanges: options => gatekeeper.listChanges(options),
+        queryDocs: where => gatekeeper.queryDocs(where),
         resolveVersions: async dids => {
             exported.push(dids);
             return JSON.parse(JSON.stringify(await gatekeeper.resolveVersions(dids)));
@@ -81,7 +82,7 @@ beforeEach(async () => {
 });
 
 describe('Sync', () => {
-    it('fills an index from every DID the node has, and keeps only objects and grants', async () => {
+    it('fills an index from every DID the node has at a rebuild, and keeps only objects and grants', async () => {
         const first = await post('First.');
         const other = await client.createAsset({ note: 'not a Memeplex object' }, { registry: REGISTRY });
         await anchor(200);
@@ -91,7 +92,7 @@ describe('Sync', () => {
         const sync = syncing(index, source);
 
         expect(sync.complete).toBe(false);
-        expect(await sync.poll()).toStrictEqual({ rebuilt: true, histories: 5 });
+        expect(await sync.rebuild()).toStrictEqual({ pass: 'rebuild', histories: 5 });
 
         expect(sync.complete).toBe(true);
         expect(index.publication(first)).toMatchObject({ state: 'published', did: first });
@@ -113,7 +114,7 @@ describe('Sync', () => {
         await client.mergeData(first, { memeplex: { v: 1, kind: 'post', author: userDid, grant, text: 'First, edited.' } });
         await client.revokeDID(second);
         await anchor(300);
-        expect((await sync.poll()).rebuilt).toBe(false);
+        expect((await sync.poll()).pass).toBe('changes');
         expect(index.timeline([userDid]).map(each => each.memeplex!.text)).toStrictEqual(['First, edited.']);
         expect(index.publication(second)!.state).toBe('withdrawn');
 
@@ -139,11 +140,11 @@ describe('Sync', () => {
         const second = await post('Second.');
         await anchor(300);
 
-        expect(await sync.poll()).toStrictEqual({ rebuilt: false, histories: 1 });
+        expect(await sync.poll()).toStrictEqual({ pass: 'changes', histories: 1 });
         expect(source.exported).toStrictEqual([[second]]);
 
         source.exported.length = 0;
-        expect(await sync.poll()).toStrictEqual({ rebuilt: false, histories: 0 });
+        expect(await sync.poll()).toStrictEqual({ pass: 'changes', histories: 0 });
         expect(source.exported).toStrictEqual([]);
     }, 60_000);
 
@@ -189,7 +190,7 @@ describe('Sync', () => {
         })) as never);
         await gatekeeper.processEvents();
 
-        expect((await sync.poll()).rebuilt).toBe(false);
+        expect((await sync.poll()).pass).toBe('changes');
         expect(index.publication(late)).toMatchObject({ state: 'published' });
     }, 60_000);
 
@@ -202,7 +203,7 @@ describe('Sync', () => {
         expect(index.publication(first)).toMatchObject({ state: 'published' });
 
         await gatekeeper.removeDIDs([first]);
-        expect((await sync.poll()).rebuilt).toBe(false);
+        expect((await sync.poll()).pass).toBe('changes');
 
         expect(index.publication(first)).toBeUndefined();
         expect(index.dids()).toStrictEqual([grant]);
@@ -231,12 +232,12 @@ describe('Sync', () => {
         expect((await gatekeeper.listChanges({ since: 0 })).changes).toStrictEqual([]);
 
         source.exported.length = 0;
-        expect((await sync.poll()).rebuilt).toBe(true);
+        expect((await sync.poll()).pass).toBe('rebuild');
         expect(index.publication(second)).toMatchObject({ state: 'published' });
         expect(index.publication(first)).toBeUndefined();
 
         // And follows the new run from there.
-        expect(await sync.poll()).toStrictEqual({ rebuilt: false, histories: 0 });
+        expect(await sync.poll()).toStrictEqual({ pass: 'changes', histories: 0 });
     }, 60_000);
 
     // A poll that could not export is not over: the next one asks for the same.
@@ -252,7 +253,7 @@ describe('Sync', () => {
         expect(sync.complete).toBe(false);
 
         source.resolveVersions = resolveVersions;
-        expect((await sync.poll()).rebuilt).toBe(true);
+        expect((await sync.poll()).pass).toBe('start');
         expect(sync.complete).toBe(true);
 
         const first = await post('First.');
@@ -262,30 +263,30 @@ describe('Sync', () => {
         expect(index.publication(first)).toBeUndefined();
 
         source.resolveVersions = resolveVersions;
-        expect((await sync.poll()).rebuilt).toBe(false);
+        expect((await sync.poll()).pass).toBe('changes');
         expect(index.publication(first)).toMatchObject({ state: 'published' });
     }, 60_000);
 
     it('takes in what changes while it is reading everything', async () => {
         const index = new MemeplexIndex();
         const source = feed();
-        const getDIDs = source.getDIDs;
+        const queryDocs = source.queryDocs;
         let during = '';
 
-        // A post is anchored after the node's DIDs were listed and before the
+        // A post is anchored after the candidates were listed and before the
         // read of them ends.
-        source.getDIDs = async () => {
-            const dids = await getDIDs();
+        source.queryDocs = async where => {
+            const dids = await queryDocs(where);
             during = await post('During.');
             await anchor(200);
             return dids;
         };
         const sync = syncing(index, source);
         await sync.poll();
-        source.getDIDs = getDIDs;
+        source.queryDocs = queryDocs;
 
         expect(index.publication(during)).toBeUndefined();
-        expect((await sync.poll()).rebuilt).toBe(false);
+        expect((await sync.poll()).pass).toBe('changes');
         expect(index.publication(during)).toMatchObject({ state: 'published' });
     }, 60_000);
 
@@ -309,7 +310,9 @@ describe('Sync', () => {
         await sync.poll();
 
         const fresh = new MemeplexIndex();
-        await syncing(fresh).poll();
+        const starting = syncing(fresh);
+        await starting.poll();
+        await starting.scan();
 
         expect(fresh.snapshot()).toStrictEqual(running.snapshot());
         expect(fresh.thread(first)).toStrictEqual(running.thread(first));
@@ -424,6 +427,302 @@ describe('Sync', () => {
     }, 60_000);
 });
 
+describe('a start', () => {
+    const versionOf = async (did: string) => (await gatekeeper.resolveDID(did)).didDocumentMetadata!.versionId!;
+    const rebuilt = async () => {
+        const index = new MemeplexIndex();
+
+        await syncing(index).rebuild();
+        return index;
+    };
+
+    it('is complete after reading only the Memeplex objects and grants the node has data for, and the DIDs they name', async () => {
+        const first = await post('First.');
+        const other = await client.createAsset({ note: 'not a Memeplex object' }, { registry: REGISTRY });
+        await anchor(200);
+
+        const index = new MemeplexIndex();
+        const source = feed();
+        const sync = syncing(index, source);
+
+        expect(await sync.poll()).toStrictEqual({ pass: 'start', histories: 3 });
+        expect(sync.complete).toBe(true);
+        expect(sync.needsScan).toBe(true);
+        expect(index.publication(first)).toMatchObject({ state: 'published', did: first });
+        // The author is read for its name. The client's agent and the other
+        // asset are left to the scan.
+        expect(source.exported.flat().sort()).toStrictEqual([first, grant, userDid].sort());
+        expect(source.exported.flat()).not.toContain(other);
+        expect(source.exported.flat()).not.toContain(clientDid);
+        expect(index.snapshot()).toStrictEqual((await rebuilt()).snapshot());
+    }, 60_000);
+
+    it('reads a withdrawn object or a revoked grant that a live object names', async () => {
+        // A withdrawn post with a live reply to it.
+        const target = await post('Target.');
+        await anchor(200);
+        const reply = await client.createAsset({
+            memeplex: { v: 1, kind: 'reply', author: userDid, grant, target, targetVersion: await versionOf(target), text: 'Reply.' },
+        }, { registry: REGISTRY });
+        await anchor(210);
+        await client.revokeDID(target);
+        // A withdrawn post continued under the author's own key.
+        const original = await post('Original.');
+        await anchor(220);
+        const continued = await user.createAsset({
+            memeplex: { v: 1, kind: 'post', author: userDid, text: 'Continued.', continues: original, continuesVersion: await versionOf(original) },
+        }, { registry: REGISTRY });
+        await anchor(230);
+        await client.revokeDID(original);
+        // A grant revoked after a post was published under it.
+        const ended = await user.createAsset({ memeplexGrant: { v: 1, client: clientDid } }, { registry: REGISTRY });
+        await anchor(240);
+        const under = await post('Under a grant that ended.', { grant: ended });
+        await anchor(250);
+        await user.revokeDID(ended);
+        await anchor(260);
+
+        expect(await gatekeeper.queryDocs({ '$.*': { $in: ['memeplex', 'memeplexGrant'] } })).not.toContain(target);
+
+        const index = new MemeplexIndex();
+        const source = feed();
+        const sync = syncing(index, source);
+
+        expect((await sync.poll()).pass).toBe('start');
+        expect(index.holds(target) && index.holds(original) && index.holds(ended)).toBe(true);
+        expect(index.publication(target)).toMatchObject({ state: 'withdrawn' });
+        expect(index.publication(continued)).toMatchObject({ did: original, head: continued });
+        expect(index.publication(under)).toMatchObject({ state: 'published' });
+        expect(index.publication(reply)).toMatchObject({ state: 'published' });
+        expect(source.exported.flat()).not.toContain(clientDid);
+        expect(index.snapshot()).toStrictEqual((await rebuilt()).snapshot());
+    }, 60_000);
+
+    it('leaves to the scan a withdrawn object that nothing names, and then holds what a rebuild holds', async () => {
+        const first = await post('First.');
+        const lone = await post('Lone.');
+        await anchor(200);
+        await client.revokeDID(lone);
+        await anchor(210);
+
+        const index = new MemeplexIndex();
+        const sync = syncing(index);
+
+        await sync.poll();
+        expect(index.holds(lone)).toBe(false);
+        expect(index.publication(first)).toMatchObject({ state: 'published' });
+        expect(sync.scanState).toStrictEqual({ running: false });
+
+        const scanning = sync.scan();
+
+        expect(sync.scanState.running).toBe(true);
+        expect(sync.scan()).toBe(scanning);
+        expect(await scanning).toStrictEqual({ pass: 'scan', histories: 5 });
+        expect(sync.scanState).toStrictEqual({ running: false, finished: expect.any(String) });
+        expect(sync.needsScan).toBe(false);
+        expect(index.publication(lone)).toMatchObject({ state: 'withdrawn' });
+        expect(index.snapshot()).toStrictEqual((await rebuilt()).snapshot());
+    }, 60_000);
+
+    it('follows only what a valid object names', async () => {
+        const named = await client.createAsset({ note: 'named by a valid object' }, { registry: REGISTRY });
+        const ignored = await client.createAsset({ note: 'named by an invalid object' }, { registry: REGISTRY });
+        await anchor(200);
+        const relation = async (target: string) => [{ relation: 'uses', target, targetVersion: await versionOf(target) }];
+        const valid = await post('Valid.', { relations: await relation(named) });
+        const invalid = await client.createAsset({
+            memeplex: { v: 99, kind: 'post', author: userDid, grant, text: 'Invalid.', relations: await relation(ignored) },
+        }, { registry: REGISTRY });
+        await anchor(210);
+
+        expect(validateObject(((await gatekeeper.resolveDID(valid)).didDocumentData as { memeplex?: unknown }).memeplex)).toBe('valid');
+        expect(validateObject(((await gatekeeper.resolveDID(invalid)).didDocumentData as { memeplex?: unknown }).memeplex)).not.toBe('valid');
+
+        const source = feed();
+
+        expect((await syncing(new MemeplexIndex(), source).poll()).pass).toBe('start');
+        expect(source.exported.flat()).toContain(named);
+        expect(source.exported.flat()).not.toContain(ignored);
+    }, 60_000);
+
+    it('lets a running scan finish before a rebuild lists the DIDs', async () => {
+        await post('First.');
+        await anchor(200);
+
+        const source = feed();
+        const sync = syncing(new MemeplexIndex(), source);
+        await sync.poll();
+
+        const getDIDs = source.getDIDs;
+        const resolveVersions = source.resolveVersions;
+        let listed = 0;
+        let release!: () => void;
+        let asked!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const read = new Promise<void>(resolve => { asked = resolve; });
+
+        source.getDIDs = () => { listed += 1; return getDIDs(); };
+        source.resolveVersions = async dids => {
+            source.resolveVersions = resolveVersions;
+            asked();
+            await held;
+            return resolveVersions(dids);
+        };
+
+        const scanning = sync.scan();
+        await read;
+        const rebuilding = sync.rebuild();
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        expect(listed).toBe(1);
+        release();
+        await scanning;
+        expect((await rebuilding).pass).toBe('rebuild');
+        expect(listed).toBe(2);
+    }, 60_000);
+
+    it('does not let the scan write over a poll with an older history', async () => {
+        const first = await post('First.');
+        await anchor(200);
+
+        const index = new MemeplexIndex();
+        const source = feed();
+        const sync = syncing(index, source);
+        await sync.poll();
+
+        // The scan reads the post as it is, and is held before it hands it over.
+        const resolveVersions = source.resolveVersions;
+        let release!: () => void;
+        let asked!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const read = new Promise<void>(resolve => { asked = resolve; });
+
+        source.resolveVersions = async dids => {
+            const histories = await resolveVersions(dids);
+
+            source.resolveVersions = resolveVersions;
+            asked();
+            await held;
+            return histories;
+        };
+
+        const scanning = sync.scan();
+        await read;
+
+        // A poll takes in an edit meanwhile.
+        await client.mergeData(first, { memeplex: { v: 1, kind: 'post', author: userDid, grant, text: 'First, edited.' } });
+        await anchor(300);
+        expect((await sync.poll()).pass).toBe('changes');
+        expect(index.publication(first)!.memeplex!.text).toBe('First, edited.');
+
+        release();
+        await scanning;
+        expect(index.publication(first)!.memeplex!.text).toBe('First, edited.');
+        expect(index.snapshot()).toStrictEqual((await rebuilt()).snapshot());
+    }, 60_000);
+
+    it('stays ready and answers while it reads everything after the Gatekeeper restarts', async () => {
+        const first = await post('First.');
+        await anchor(200);
+
+        const index = new MemeplexIndex();
+        const source = feed();
+        const sync = syncing(index, source);
+        await sync.poll();
+        await sync.scan();
+
+        const second = await post('Second.');
+        await anchor(300);
+        const db = (gatekeeper as unknown as { db: DbJsonMemory }).db;
+        gatekeeper = new Gatekeeper({
+            db, ipfs: new MemoryClient(), registries: ['hyperswarm', REGISTRY],
+            console: { log: () => undefined, error: () => undefined, time: () => undefined, timeEnd: () => undefined } as never,
+        });
+
+        const resolveVersions = source.resolveVersions;
+        let release!: () => void;
+        let asked!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const reading = new Promise<void>(resolve => { asked = resolve; });
+
+        source.resolveVersions = async dids => {
+            asked();
+            await held;
+            return resolveVersions(dids);
+        };
+
+        const app = createIndexerApp({ index, status: () => ({ ready: sync.complete, ...index.size }), version: { version: 'test', commit: 'test' } });
+        const polling = sync.poll();
+        await reading;
+
+        expect((await request(app).get('/api/v1/ready')).body).toBe(true);
+        expect((await request(app).get(`/api/v1/publications/${first}`)).status).toBe(200);
+        expect((await request(app).get(`/api/v1/publications/${second}`)).status).toBe(404);
+
+        release();
+        expect((await polling).pass).toBe('rebuild');
+        expect((await request(app).get(`/api/v1/publications/${second}`)).status).toBe(200);
+    }, 60_000);
+
+    it('asks for batches of versions with the concurrency set', async () => {
+        const dids = [];
+        for (let n = 0; n < 7; n++) dids.push(await post(`Post ${n}.`));
+        await anchor(200);
+
+        const source = feed();
+        const resolveVersions = source.resolveVersions;
+        let inFlight = 0;
+        let most = 0;
+
+        source.resolveVersions = async list => {
+            inFlight += 1;
+            most = Math.max(most, inFlight);
+            await new Promise(resolve => setTimeout(resolve, 20));
+            try {
+                return await resolveVersions(list);
+            }
+            finally {
+                inFlight -= 1;
+            }
+        };
+
+        const index = new MemeplexIndex();
+
+        expect(await syncing(index, source, { exportSize: 1, concurrency: 3 }).rebuild()).toStrictEqual({ pass: 'rebuild', histories: 10 });
+        expect(most).toBe(3);
+        expect(source.exported).toHaveLength(10);
+        expect(index.timeline([userDid]).map(each => each.did).sort()).toStrictEqual([...dids].sort());
+    }, 60_000);
+
+    it('passes on a failed batch only once every batch in flight has finished', async () => {
+        for (let n = 0; n < 4; n++) await post(`Post ${n}.`);
+        await anchor(200);
+
+        const source = feed();
+        const resolveVersions = source.resolveVersions;
+        let calls = 0;
+        let inFlight = 0;
+
+        source.resolveVersions = async list => {
+            const call = ++calls;
+            inFlight += 1;
+            try {
+                if (call === 1) {
+                    throw new Error('boom');
+                }
+                await new Promise(resolve => setTimeout(resolve, 50));
+                return await resolveVersions(list);
+            }
+            finally {
+                inFlight -= 1;
+            }
+        };
+
+        await expect(syncing(new MemeplexIndex(), source, { exportSize: 1, concurrency: 3 }).rebuild()).rejects.toThrow('boom');
+        expect(inFlight).toBe(0);
+    }, 60_000);
+});
+
 describe('block lists', () => {
     let logged: string[];
     let failing: boolean;
@@ -476,7 +775,7 @@ describe('block lists', () => {
         // Listing the author blocks everything of theirs.
         await user.addGroupMember(list, userDid);
         reads.length = 0;
-        expect((await sync.poll()).rebuilt).toBe(false);
+        expect((await sync.poll()).pass).toBe('changes');
         expect(reads).toStrictEqual([list]);
         expect(index.publication(first)).toBeUndefined();
         expect(index.timeline([userDid])).toStrictEqual([]);

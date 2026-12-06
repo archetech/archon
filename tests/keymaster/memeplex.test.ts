@@ -119,6 +119,7 @@ beforeEach(async () => {
         gatekeeper: {
             getDIDs: () => gatekeeper.getDIDs() as Promise<string[]>,
             listChanges: options => gatekeeper.listChanges(options),
+            queryDocs: where => gatekeeper.queryDocs(where),
             resolveVersions: async dids => JSON.parse(JSON.stringify(await gatekeeper.resolveVersions(dids))),
         },
     });

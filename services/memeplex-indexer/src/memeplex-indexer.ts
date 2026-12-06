@@ -13,6 +13,7 @@ import type { FeedGatekeeper } from './sync.js';
 
 const index = new MemeplexIndex();
 const state: { ready: boolean; lastPoll?: string; lastRebuild?: string } = { ready: false };
+let sync: Sync | undefined;
 
 const serviceVersionInfo = new promClient.Gauge({
     name: 'service_version_info',
@@ -32,8 +33,19 @@ const syncErrors = new promClient.Counter({
 });
 
 function status(): IndexerStatus {
-    return { ...state, ...index.size, bodies: index.bodies, documents: index.documents };
+    const scan = sync?.scanState;
+
+    return {
+        ...state,
+        ...index.size,
+        bodies: index.bodies,
+        documents: index.documents,
+        scanning: scan?.running ?? false,
+        ...(scan?.finished ? { lastScan: scan.finished } : {}),
+    };
 }
+
+const seconds = (started: number) => `${((Date.now() - started) / 1000).toFixed(1)} s`;
 
 async function main(startupComplete: () => void): Promise<void> {
     const commit = (process.env.GIT_COMMIT || 'unknown').slice(0, 7);
@@ -62,6 +74,7 @@ async function main(startupComplete: () => void): Promise<void> {
         getDIDs: async () => await gatekeeper.getDIDs() as string[],
         resolveVersions: dids => gatekeeper.resolveVersions(dids),
         listChanges: options => gatekeeper.listChanges(options),
+        queryDocs: where => gatekeeper.queryDocs(where),
     };
     const blocklists = new Blocklists({
         lists: config.blocklists,
@@ -71,7 +84,33 @@ async function main(startupComplete: () => void): Promise<void> {
     const source = { getText: (cid: string, limit: number) => gatekeeper.getText(cid, limit) };
     const bodies = new Bodies({ index, source });
     const documents = new Documents({ index, source });
-    const sync = new Sync({ gatekeeper: feed, index, blocklists, bodies, documents });
+    const syncing = new Sync({ gatekeeper: feed, index, blocklists, bodies, documents, log: message => console.log(message) });
+
+    sync = syncing;
+
+    const counted = () => {
+        heldGauge.set(index.size.dids);
+        publicationsGauge.set(index.size.publications);
+    };
+
+    // The scan that reads every DID after a start, while polls go on. One
+    // that fails is started again after the next poll.
+    const scan = async (): Promise<void> => {
+        const started = Date.now();
+
+        try {
+            const result = await syncing.scan();
+
+            console.log(`scan: ${result.histories} histories, ${index.size.publications} publications in ${seconds(started)}`);
+        }
+        catch (error) {
+            syncErrors.inc();
+            console.error(`scan failed: ${error}`);
+        }
+        finally {
+            counted();
+        }
+    };
 
     // One poll at a time. A poll that finds one running is dropped: another
     // follows shortly, and takes in whatever that one did not.
@@ -83,19 +122,23 @@ async function main(startupComplete: () => void): Promise<void> {
         running = true;
 
         const end = syncDuration.startTimer();
+        const started = Date.now();
 
         try {
-            const result = await sync.poll();
+            const result = await syncing.poll();
             const now = new Date().toISOString();
 
             state.lastPoll = now;
-            if (result.rebuilt) {
+            if (result.pass === 'rebuild') {
                 state.lastRebuild = now;
             }
-            state.ready = sync.complete;
+            state.ready = syncing.complete;
 
-            if (result.rebuilt || result.histories > 0) {
-                console.log(`${result.rebuilt ? 'rebuild' : 'poll'}: ${result.histories} histories, ${index.size.publications} publications`);
+            if (result.pass !== 'changes') {
+                console.log(`${result.pass}: ${result.histories} histories, ${index.size.publications} publications in ${seconds(started)}`);
+            }
+            else if (result.histories > 0) {
+                console.log(`poll: ${result.histories} histories, ${index.size.publications} publications`);
             }
         }
         catch (error) {
@@ -104,9 +147,12 @@ async function main(startupComplete: () => void): Promise<void> {
         }
         finally {
             end();
-            heldGauge.set(index.size.dids);
-            publicationsGauge.set(index.size.publications);
+            counted();
             running = false;
+        }
+
+        if (syncing.needsScan) {
+            void scan();
         }
     };
 
@@ -130,7 +176,8 @@ async function main(startupComplete: () => void): Promise<void> {
     // logged, and the passes that follow try again.
     startupComplete();
 
-    // The first poll reads everything, and the index answers once it has.
+    // The first poll reads the Memeplex objects and grants the node has data
+    // for, and the index answers once it has; a scan then reads the rest.
     await poll();
     setInterval(() => void poll(), config.pollInterval * 1000);
 }
