@@ -305,6 +305,10 @@ export interface Api {
     // never will be. A continuation that will not count says why (`continuation`).
     // Nothing when the service cannot say.
     state(did: string): Promise<{ state: Publication['state']; registry?: string; continuation?: string } | undefined>;
+    // The object a change to one of the reader's publications would be made
+    // to now: a continuation the service made that waits, in any browser, or
+    // else the publication's head. Nothing when the service cannot say.
+    target(did: string): Promise<string | undefined>;
     // What the service holds for the user, and where it can move it; with
     // `did`, of that one object.
     moves(did?: string): Promise<Moves>;
@@ -590,6 +594,11 @@ export function createApi(
             const response = await call(bases.memepool, `/objects/${encodeURIComponent(did)}/state`).catch(() => undefined);
 
             return response?.ok ? response.json() : undefined;
+        },
+        async target(did) {
+            const response = await call(bases.memepool, `/objects/${encodeURIComponent(did)}/target`).catch(() => undefined);
+
+            return response?.ok ? changedIn(await response.json().catch(() => undefined)) : undefined;
         },
         async timeline(authors, offset = 0, kinds, titled) {
             if (feed && authors && authors.length > 1) {

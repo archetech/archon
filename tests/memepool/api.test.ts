@@ -1066,6 +1066,8 @@ describe('a publication another site holds', () => {
     let reader: MemeplexClient;
     // The CIDs the service read from the node to store again.
     let read: string[];
+    // Whether the indexer answers.
+    let offline: boolean;
 
     // The indexer, from an index filled with every DID the node has, as the
     // indexer fills one.
@@ -1081,6 +1083,7 @@ describe('a publication another site holds', () => {
 
     beforeEach(async () => {
         read = [];
+        offline = false;
         const { keymaster: readerKeymaster } = await keymasterFor('reader');
 
         reader = new MemeplexClient({ keymaster: readerKeymaster, gatekeeper, identity: 'reader' });
@@ -1089,7 +1092,15 @@ describe('a publication another site holds', () => {
             sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock,
             content: { ...content, text: async (cid: string) => { read.push(cid); return gatekeeper.getText(cid).catch(() => null); } },
             files: { ...files, data: async (cid: string) => { read.push(cid); return gatekeeper.getData(cid).catch(() => null); } },
-            indexer: { publication: async (did: string) => (await indexed()).publication(did) },
+            indexer: {
+                publication: async (did: string) => {
+                    if (offline) {
+                        throw new Error('the indexer did not answer');
+                    }
+
+                    return (await indexed()).publication(did);
+                },
+            },
         });
     });
 
@@ -1112,11 +1123,17 @@ describe('a publication another site holds', () => {
         const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
         await anchor();
         const version = (await client.publication(post)).versions[0].opid;
+        const target = async () => (await agent.get(`/api/v1/objects/${post}/target`)).body;
+
+        expect(await target()).toStrictEqual({ did: post });
 
         const edited = await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' });
 
         expect(edited.body).toStrictEqual({ did: expect.any(String), continued: true });
         const made = edited.body.did;
+
+        // Any browser of the user's learns that a change is made to the continuation, which waits.
+        expect(await target()).toStrictEqual({ did: made, continued: true });
 
         expect(await objectOf(made)).toStrictEqual({
             v: 1, kind: 'post', author: aliceDid, grant: grantDid, text: 'Edited here.', continues: post, continuesVersion: version,
@@ -1314,6 +1331,63 @@ describe('a publication another site holds', () => {
             v: 1, kind: 'post', author: aliceDid, grant: expect.any(String), title: 'Elsewhere', content: body,
             continues: article, continuesVersion: expect.any(String),
         });
+    }, 120_000);
+
+    it('continues the last attributed version of the head when the indexer does not answer, and not a later one its holder wrote', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'Attributed.' });
+        await anchor();
+        const version = (await client.publication(post)).versions[0].opid;
+
+        // The reader's grant ends, and the reader edits all the same: that version is not attributed.
+        expect(await alice.revokeDID(theirs.did)).toBe(true);
+        await anchor();
+        await reader.edit(post, theirs, { kind: 'post', text: 'Not attributed.' });
+        await anchor();
+        expect((await client.publication(post)).memeplex).toMatchObject({ text: 'Attributed.' });
+
+        offline = true;
+        const edited = await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' });
+
+        expect(edited.body).toMatchObject({ continued: true });
+        expect(await objectOf(edited.body.did)).toMatchObject({ continues: post, continuesVersion: version, text: 'Edited here.' });
+    }, 120_000);
+
+    it('refuses to continue a feed another client holds, which is changed only through the feed it was published from', async () => {
+        const { agent, theirs } = await readerHolds();
+        const document = { cid: await gatekeeper.addText('{"feed":1}'), type: 'application/json', bytes: 10 };
+        const feed = await reader.publish(theirs, { kind: 'feed', title: 'Their feed', content: document });
+        await anchor();
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        for (const answer of [
+            await agent.put(`/api/v1/objects/${feed}`).send({ kind: 'feed', title: 'Renamed', content: document }),
+            await agent.delete(`/api/v1/objects/${feed}`),
+        ]) {
+            expect(answer).toMatchObject({ status: 400, body: { error: 'a feed is changed only through the feed it was published from, so one held elsewhere is not continued here' } });
+        }
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+        expect(await client.continuationsOf(feed)).toStrictEqual([]);
+    }, 120_000);
+
+    it('lists a continuation that will never count as one that cannot move, and does not move it', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+        await reader.continue(post, theirs, { text: 'The reader\'s edit.' });
+        const ours = (await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' })).body.did;
+
+        // While both wait, the service's continuation may still count, and may move.
+        expect((await agent.get('/api/v1/moves').query({ did: ours })).body.destinations).toContainEqual({ to: 'own', objects: [ours], left: [] });
+        await anchor();
+        expect(await stateOf(agent, ours)).toMatchObject({ state: 'none', continuation: 'not-successor' });
+
+        const own = { to: 'own', objects: [], left: [{ did: ours, reason: 'unpublished' }] };
+
+        expect((await agent.get('/api/v1/moves')).body.destinations).toContainEqual(own);
+        expect((await agent.get('/api/v1/moves').query({ did: ours })).body.destinations).toContainEqual(own);
+        expect((await agent.post('/api/v1/moves').send({ to: 'own', dids: [ours] })).body).toStrictEqual({ results: [{ did: ours, moved: false, reason: 'unpublished' }] });
+        expect(await objectOf(ours)).toMatchObject({ grant: expect.any(String) });
     }, 120_000);
 
     it('changes only a continuation of the head that can still count, and never another object that names it', async () => {

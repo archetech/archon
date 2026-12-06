@@ -1116,7 +1116,23 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             }
         }
 
-        return { did: await client.head(did).catch(() => did) };
+        // The verifier reads the publication from the node: its head, and the
+        // head's last attributed version that is not a deletion, which is
+        // what a continuation continues. A later version the head's holder
+        // wrote that is not attributed is not continued.
+        const read = await client.publication(did).catch(() => undefined);
+
+        if (read?.current === undefined) {
+            return { did: read?.head ?? did };
+        }
+
+        let at = read.current;
+
+        while (at > 0 && (read.versions[at].outcome !== 'attributed' || read.versions[at].type === 'delete')) {
+            at -= 1;
+        }
+
+        return { did: read.head ?? read.did ?? did, version: read.versions[at].opid, state: read.state };
     };
 
     // Whether the service holds an object for a user under one of their
@@ -1243,8 +1259,16 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // the head's registry, and allowing its kind, since a continuation is a
     // creation. With the version continued and the client's DID, as
     // `continueAt` takes it.
+    //
+    // A feed is not continued: it is published, edited and withdrawn only
+    // through the user's private feed that names it (`/feeds/:did/publish`),
+    // and a continuation would be an object that no private feed names.
     const continuing = async (user: string, did: string, version: string | undefined) => {
         const continued = await continuedOf(did, version);
+
+        if (continued.memeplex.kind === 'feed') {
+            throw new FeedRefusal(400, 'a feed is changed only through the feed it was published from, so one held elsewhere is not continued here');
+        }
         const grant = await grantFor(user, continued.memeplex.kind, undefined, continued.registry);
 
         if (grant instanceof FeedRefusal) {
@@ -1279,6 +1303,34 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                 res.status(refusal.status).json({ error: refusal.message });
             }
         };
+
+    // The object a change to the publication `did` would be made to now, as
+    // `PUT` and `DELETE` answer: `{ did }`, with `continued` where it is not
+    // the head the indexer or the node knows. Where the service has a
+    // continuation of the head that waits to be anchored, that is the one, so
+    // a page in any browser can read the edit that waits there before the
+    // user writes another on top of it. Nothing is written.
+    router.get('/objects/:did/target', async (req: Request, res: Response) => {
+        const { user } = req as Signed;
+
+        if (!isDid(String(req.params.did))) {
+            res.status(404).json({ error: 'no publication with that DID' });
+            return;
+        }
+
+        try {
+            res.json(changed(await targetOf(user, String(req.params.did))));
+        }
+        catch (error) {
+            const refusal = refusalOf(error);
+
+            if (!refusal) {
+                res.status(502).json({ error: 'the node could not be read' });
+                return;
+            }
+            res.status(refusal.status).json({ error: refusal.message });
+        }
+    });
 
     // Edits a publication of the user's through any DID of it. Where the
     // service holds the object it is made to, the edit is a new version of it,
@@ -1429,9 +1481,22 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             const named = await Promise.all(namedGrants(versions).map(grantVersions));
             const { state, versions: outcomes } = attribute(versions, named);
             const last = outcomes.at(-1)?.outcome;
-            const stuck = state === 'none' || state === 'unsupported' || state === 'withdrawn' ? 'unpublished'
+            let stuck: MoveRefusal | undefined = state === 'none' || state === 'unsupported' || state === 'withdrawn' ? 'unpublished'
                 : last === 'unattributed' || last === 'unsupported' ? 'unattributed'
                     : undefined;
+
+            // A continuation counts only as part of the publication it
+            // continues, which the verifier reads from the whole chain: one
+            // that never will, such as one that another continuation of the
+            // same version was anchored before, is never published, though
+            // its own versions are attributed. One that waits stays as it is.
+            if (!stuck && typeof (versions[0]?.didDocumentData as { memeplex?: { continues?: unknown } } | undefined)?.memeplex?.continues === 'string') {
+                const chained = await client.publication(did);
+
+                if (chained.continuation !== undefined || chained.state === 'none' || chained.state === 'unsupported') {
+                    stuck = 'unpublished';
+                }
+            }
 
             held.push({ did, kind, registry: holder.registry, grant: holder.grant, ...(stuck ? { stuck } : {}) });
         }

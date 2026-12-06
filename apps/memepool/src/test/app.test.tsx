@@ -151,6 +151,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         known: {} as Record<string, Publication>,
         // Where the service says each of the reader's objects stands, by DID.
         states: {} as Record<string, { state: Publication['state']; registry?: string }>,
+        // The object the service would change for a publication, where it is not the one asked about.
+        targets: {} as Record<string, string>,
         // Publications as they were at a version, by DID and version.
         revisions: {} as Record<string, Publication>,
         // The DID each version belongs to, as the node finds it, beside the
@@ -266,6 +268,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         responses: vi.fn(async () => state.responses),
         publication: vi.fn(async (did: string) => state.known[did]),
         state: vi.fn(async (did: string) => state.states[did]),
+        target: vi.fn(async (did: string): Promise<string | undefined> => state.targets[did]),
         upload: vi.fn(async () => ({ did: 'did:cid:bagaaieraimage', versionId: 'bagaaieraimagestoredversion' })),
         file: vi.fn(async (kind: 'pdf' | 'source', file: Blob) => ({ cid: `bafy${kind}`, type: kind === 'pdf' ? 'application/pdf' : 'application/x-tex', bytes: file.size })),
         download: (file: { cid: string }, name: string) => `/api/v1/ipfs/stream/${file.cid}?filename=${encodeURIComponent(name)}`,
@@ -5628,6 +5631,57 @@ describe('a publication another site holds', () => {
         expect(await api.edit('did:cid:1', { kind: 'post', text: 'A.' })).toBe(CONTINUED);
         expect(await api.withdraw('did:cid:1')).toBe(CONTINUED);
         expect(await api.withdraw('did:cid:1')).toBeUndefined();
+    });
+
+    it('learns from the service of a continuation that waits, made in another browser, and edits from it', async () => {
+        const publication = theirs();
+        const made = services({ me: granted, timeline: [publication] });
+
+        made.state.known[publication.did!] = publication;
+        made.state.targets[publication.did!] = CONTINUED;
+        made.state.unanchored[CONTINUED] = {
+            versionId: 'op-continued',
+            memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', text: 'Edited in another browser.' } as NonNullable<Publication['memeplex']>,
+        };
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        expect(await screen.findByText('Edited in another browser.')).toBeTruthy();
+        expect(made.api.target).toHaveBeenCalledWith(publication.did);
+        expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({ [publication.did!]: CONTINUED });
+
+        // The editor starts from the edit that waits, and the service changes that continuation.
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('Edited in another browser.');
+    });
+
+    it('reads the open post again in place when an edit of it is put away, keeping what is being written', async () => {
+        localStorage.setItem(`memepool.continued.${ALICE}`, JSON.stringify({ 'did:cid:1': CONTINUED }));
+        const publication = theirs();
+        const made = services({ me: granted, timeline: [publication] });
+
+        made.state.known[publication.did!] = publication;
+        made.state.states[CONTINUED] = { state: 'pending', registry: 'BTC:mainnet' };
+        made.state.unanchored[CONTINUED] = {
+            versionId: 'op-continued',
+            memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', text: 'Mine, lost.' } as NonNullable<Publication['memeplex']>,
+        };
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        expect(await screen.findByText('Mine, lost.')).toBeTruthy();
+        await user.type(screen.getByLabelText('Reply'), 'A reply in progress.');
+
+        // Another site continued the post first.
+        made.state.states[CONTINUED] = { state: 'none', registry: 'BTC:mainnet' };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+        expect(await screen.findByText('Your edit was not published: another site continued this publication first.')).toBeTruthy();
+        expect(await screen.findByText('Held elsewhere.')).toBeTruthy();
+        expect(screen.queryByText('Mine, lost.')).toBeNull();
+        expect((screen.getByLabelText('Reply') as HTMLTextAreaElement).value).toBe('A reply in progress.');
     });
 
     it('saves an edit of a post held here with no question', async () => {

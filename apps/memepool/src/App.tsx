@@ -3303,8 +3303,11 @@ function Edit({ api, publication, continuing, onDone }: {
     );
 }
 
-function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, marked, onlyAtFirst = false }: {
+function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, marked, onlyAtFirst = false, reread = 0 }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
+    // Changes when what the reader has waiting may have changed elsewhere, such
+    // as a continuation of theirs put away: the thread is read again in place.
+    reread?: number;
     // The reply the thread was opened at, which is marked and scrolled to.
     marked?: string;
     // Whether the latest version opens showing only the responses to it, as the user prefers.
@@ -3394,10 +3397,28 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             const own = (each: Publication) => each.did !== undefined && each.memeplex?.author === me.did && each.state === 'published';
             const last = (each: Publication) => lastOf(api, me.did, each);
             // The last version is read at the head the indexer gives now: the
-            // publication may have been continued since it was opened.
+            // publication may have been continued since it was opened. The
+            // service is asked first whether a change would go to a
+            // continuation of it that waits, which another browser may have
+            // made, so that the edit there is the one shown and edited.
+            const mine = async (found?: Publication) => {
+                const shown = found ?? opened;
+
+                if (!own(shown)) {
+                    return undefined;
+                }
+
+                const target = await api.target(shown.did!).catch(() => undefined);
+
+                if (target && target !== (shown.head ?? shown.did)) {
+                    keepContinued(me.did, shown.did!, target);
+                }
+
+                return last(shown);
+            };
             const [thread, [latest, mineLast]] = await Promise.all([
                 api.thread(opened.did!),
-                api.publication(opened.did!).then(async found => [found, own(found ?? opened) ? await last(found ?? opened) : undefined] as const),
+                api.publication(opened.did!).then(async found => [found, await mine(found)] as const),
             ]);
 
             // The reader's own replies are read apart, each for itself, so
@@ -3444,6 +3465,17 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
         return () => { reads.current += 1; };
     }, [load]);
+
+    // Read again in place, so that drafts are kept, when the reader's own
+    // pending edits may have changed.
+    const readAt = useRef(reread);
+
+    useEffect(() => {
+        if (reread !== readAt.current) {
+            readAt.current = reread;
+            load();
+        }
+    }, [reread, load]);
 
     // A reply the indexer shows is a publication, and no longer waits.
     const shown = new Set(replies?.map(each => each.publication.did));
@@ -8402,6 +8434,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         return () => { current = false; };
     }, [api, me.did, withdrawnHeld, tookBackHeld, refreshes, change, keepTaken, settle]);
 
+    // How many continuations of the reader's have been put away, which an open
+    // thread reads its pending edit again for.
+    const [putAway, setPutAway] = useState(0);
+
     // Each continuation the service made to edit a publication of the reader's
     // waits until the indexer shows it as the publication's head. One the
     // service says will never count is put away, and the reader told: another
@@ -8441,6 +8477,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             if (answers.includes('lost')) {
                 setTold(said => [...said, ...answers.filter(each => each === 'lost').map(() => 'Your edit was not published: another site continued this publication first.')]);
                 setRefreshes(count => count + 1);
+                setPutAway(count => count + 1);
             }
         });
 
@@ -8592,6 +8629,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
                 {guide ? <WalletGuide /> : nowhere ? null : open ? (
                     <>
+                        {/* What the reader is told of their own changes, such as an edit another site
+                            continued first, is shown with an open post as with the timeline. */}
+                        {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                         {/* Keyed by the publication, so that one post's boosts are never shown under another. */}
                         {listingBoosts && (
                             <BoostList key={open.did} api={api} me={me} target={open} shown={listingBoosts.shown} version={listingBoosts.version} onBack={() => setBoostsOf(null)} />
@@ -8622,6 +8662,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 marked={marked?.reply}
                                 onlyAtFirst={preferences.onlyThisVersion === true}
                                 onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
+                                reread={putAway}
                             />
                         </div>
                     </>
