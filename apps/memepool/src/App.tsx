@@ -4163,7 +4163,17 @@ const wholeVersion = (responses: Responses): Responses => ({
     }),
 });
 
-function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated, onTags, tagging, onTagged, untagging }: {
+// How the reader's tags on a passage, which are shown at their marks, are
+// taken back: which of them can be (the same objects that a badge would take
+// back), whether a response is being made or taken back now, and the way to
+// take some back.
+interface Untag {
+    removable: ReadonlySet<string>;
+    busy: boolean;
+    remove: (dids: string[], what: string, tag: string) => void;
+}
+
+function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated, onTags, tagging, onTagged, onUntag }: {
     api: Api; me: Me; grants: Set<string>; target: Publication;
     // Told the tags on the object, with the reader's that wait, each time they change.
     onTags?: (tags: Responses['tags']) => void;
@@ -4171,9 +4181,8 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     // and how they are done with it.
     tagging?: { passage: Passage; version: string };
     onTagged?: () => void;
-    // Given the way to take back the reader's tags on a passage, which are
-    // shown at their marks and not here.
-    untagging?: { current?: (dids: string[], what: string, tag: string) => void };
+    // Told how to take back the reader's tags on a passage, each time that changes.
+    onUntag?: (untag: Untag) => void;
     // Opens the list of boosts, of the version whose responses alone are counted where there is one.
     onBoosts?: (version?: string) => void;
     // Opens the list of the publications that state a relation to the object.
@@ -4488,9 +4497,18 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
         });
     };
 
-    if (untagging) {
-        untagging.current = (dids, what, tag) => { undo(dids, what, tag); };
-    }
+    const undoing = useRef(undo);
+
+    undoing.current = undo;
+    // Every tag of the reader's that can be taken back, on a passage or not.
+    const removable = (all?.tags ?? []).flatMap(own);
+    const toldRemovable = removable.join(' ');
+
+    useEffect(() => {
+        onUntag?.({ removable: new Set(removable), busy, remove: (dids, what, tag) => { void undoing.current(dids, what, tag); } });
+        // `removable` is made anew at each render; what it says is in `toldRemovable`.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [toldRemovable, busy, onUntag]);
 
     // Whether the user can add or remove responses here.
     const acting = Boolean(me.grant) && !past;
@@ -5048,7 +5066,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const [focused, setFocused] = useState<{ ids: string[]; n: number } | null>(null);
     const composing = useRef<HTMLDivElement>(null);
     // How Respond takes back the reader's tags on a passage.
-    const untagging = useRef<(dids: string[], what: string, tag: string) => void>(undefined);
+    const [untag, setUntag] = useState<Untag>();
     const thread = useRef<HTMLElement>(null);
 
     // A reply that gives a verdict is a review of the revision it answers. A
@@ -5430,6 +5448,32 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const focusedTags = onFocused.flatMap(each => each.tags);
     const focusedLabels = [...new Set(onFocused.flatMap(each => each.labels))];
 
+    // What is on the passages last chosen, under whichever version is shown.
+    // Only the latest offers to take back the reader's own tags, as a badge
+    // does, and not while a response is being made or taken back.
+    const onPassage = (focusedTags.length > 0 || focusedLabels.length > 0) && (
+        <p className="muted note on-passage">
+            {focusedTags.length > 0 && <>Tagged here: {focusedTags.map((each, index) => {
+                const removing = looking || !untag ? [] : each.dids.filter(did => untag.removable.has(did));
+
+                return (
+                    <span key={`${each.tag} ${each.author}`}>
+                        {index > 0 && '; '}<span className="tag">{each.tag}</span> by <Identity did={each.author} />
+                        {removing.length > 0 && (
+                            <>
+                                {' '}
+                                <button className="quiet" aria-label={`Remove tag ${each.tag} from this passage`} disabled={untag!.busy} onClick={() => untag!.remove(removing, `Your tag ${each.tag} of a passage`, each.tag)}>
+                                    Remove
+                                </button>
+                            </>
+                        )}
+                    </span>
+                );
+            })}. </>}
+            {focusedLabels.length > 0 && <>Labelled here: {focusedLabels.join(', ')}.</>}
+        </p>
+    );
+
     // The latest version, with all that is made of it; or an earlier one: the
     // post as it was and what was made of it then, of which nothing is made
     // from here and nothing is changed. What the reader has made of the post
@@ -5457,6 +5501,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     <Passages.Provider value={passageView}>
                         <Post publication={asGone(then)} full={api} past opened onRelate={relating && (relation => relating(relation, then))} />
                     </Passages.Provider>
+                    {onPassage}
                     {/* What the author stated about the publication is of the publication, whichever version is shown. */}
                     {(then.related ?? root.related) && <AuthorRelated related={(then.related ?? root.related)!} />}
                     <InCollections publishedIn={then.publishedIn ?? root.publishedIn} />
@@ -5500,25 +5545,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                                 )}
                         </div>
                     )}
-                    {(focusedTags.length > 0 || focusedLabels.length > 0) && (
-                        <p className="muted note on-passage">
-                            {focusedTags.length > 0 && <>Tagged here: {focusedTags.map((each, index) => (
-                                <span key={`${each.tag} ${each.author}`}>
-                                    {index > 0 && '; '}<span className="tag">{each.tag}</span> by <Identity did={each.author} />
-                                    {/* The reader's own tag on a passage is taken back here, where it is shown. */}
-                                    {each.author === me.did && me.grant && !looking && (
-                                        <>
-                                            {' '}
-                                            <button className="quiet" aria-label={`Remove tag ${each.tag} from this passage`} onClick={() => untagging.current?.(each.dids, `Your tag ${each.tag} of a passage`, each.tag)}>
-                                                Remove
-                                            </button>
-                                        </>
-                                    )}
-                                </span>
-                            ))}. </>}
-                            {focusedLabels.length > 0 && <>Labelled here: {focusedLabels.join(', ')}.</>}
-                        </p>
-                    )}
+                    {!looking && onPassage}
                     {root.related && <AuthorRelated related={root.related} />}
                     <InCollections publishedIn={root.publishedIn} />
                 </Reads.Provider>
@@ -5606,7 +5633,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         : asGone(current)))}
                     onRelated={onRelated && (() => onRelated(looking && then && then !== 'no-revision' ? asGone(then) : asGone(current)))}
                     onTags={setTags}
-                    untagging={untagging}
+                    onUntag={setUntag}
                     tagging={looking ? undefined : tagging}
                     onTagged={() => setTagging(undefined)}
                 />
@@ -5640,7 +5667,9 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             ))}
             <div hidden={Boolean(looking)}>
                 {waiting.filter(each => each.target === root.did && !shown.has(each.did)).map(each => (
-                    <Awaited key={each.did} entry={each} author={me.did} onDismiss={onDismiss} quote={quoteOf(each.did)} />
+                    <div key={each.did} className={focusedReplies.has(each.did) ? 'marked' : undefined} data-focused={focusedReplies.has(each.did) ? 'true' : undefined}>
+                        <Awaited entry={each} author={me.did} onDismiss={onDismiss} quote={quoteOf(each.did)} />
+                    </div>
                 ))}
                 {may(me, 'memeplex:reply') && !gone && (
                     <div ref={composing}>

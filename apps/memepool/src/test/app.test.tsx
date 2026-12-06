@@ -9488,6 +9488,58 @@ describe('the services\' client', () => {
         expect(await api.body('bafkreinone')).toBeUndefined();
     });
 
+    it('asks again for a body the node did not have or could not give, and keeps a newer request in place', async () => {
+        const asked: string[] = [];
+        // The node has the body from the third request on; the second fails.
+        const fetcher = (async (url: string) => {
+            asked.push(url);
+            if (asked.length === 2) {
+                throw new Error('offline');
+            }
+
+            return asked.length >= 3 ? new Response('found', { status: 200 }) : new Response('no such content', { status: 404 });
+        }) as unknown as typeof fetch;
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex', node: 'https://node.example' }, fetcher);
+
+        expect(await api.body('bafkreilate')).toBeUndefined();
+        await expect(api.body('bafkreilate')).rejects.toThrow('offline');
+        // Settles first, then the read made after it is the one kept.
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const found = await api.body('bafkreilate');
+
+        expect(new TextDecoder().decode(found)).toBe('found');
+        expect(await api.body('bafkreilate')).toBe(found);
+        expect(asked).toHaveLength(3);
+    });
+
+    it('does not drop a newer read of a body when an older read of it misses', async () => {
+        const answers: Array<(response: Response) => void> = [];
+        const asked: string[] = [];
+        const fetcher = ((url: string) => {
+            asked.push(url);
+
+            return new Promise<Response>(resolve => answers.push(resolve));
+        }) as unknown as typeof fetch;
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex', node: 'https://node.example' }, fetcher);
+
+        const older = api.body('bafkreisame');
+
+        // Four other bodies push the first out of what is kept, so it is read again.
+        for (const cid of ['bafkreia', 'bafkreib', 'bafkreic', 'bafkreid']) {
+            void api.body(cid);
+        }
+        const newer = api.body('bafkreisame');
+
+        expect(asked).toHaveLength(6);
+        answers[0](new Response('no such content', { status: 404 }));
+        expect(await older).toBeUndefined();
+        const again = api.body('bafkreisame');
+
+        expect(asked).toHaveLength(6);
+        answers[5](new Response('found', { status: 200 }));
+        expect(await again).toBe(await newer);
+    });
+
     it('reads a publication at a version, and takes no other version for it', async () => {
         const at = (opid: string) => ({ ...post('did:cid:1', ALICE, 'First.'), current: 0, versions: [{ opid, type: 'create', outcome: 'attributed' }] });
         const path = (version: string) => `GET /memeplex/api/v1/publications/did%3Acid%3A1?versionId=${version}`;
@@ -14934,6 +14986,107 @@ describe('passages', () => {
         await user.click(screen.getByRole('button', { name: 'Remove tag disputed from this passage' }));
         expect(vi.mocked(api.withdraw).mock.calls.map(([did]) => did)).toStrictEqual(['did:cid:t2', 'did:cid:t1']);
         await waitFor(() => expect(screen.queryByRole('button', { name: /from this passage$/ })).toBeNull());
+    });
+
+    it('does not take back a tag on a passage while a response is being made', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await select('is a DID');
+        await user.click(await screen.findByRole('button', { name: 'Tag this' }));
+        // The service has not answered: the tag has no DID yet.
+        vi.mocked(api.publish).mockImplementationOnce(() => new Promise(() => {}));
+        const tagging = screen.getByRole('group', { name: 'Tag the passage' });
+        await user.type(within(tagging).getByLabelText('Tag'), 'disputed');
+        await user.click(within(tagging).getByRole('button', { name: 'Add tag' }));
+
+        await waitFor(() => expect(marked()).toStrictEqual(['is a DID']));
+        await user.click(document.querySelector('mark.passage')!);
+        const remove = screen.getByRole('button', { name: 'Remove tag disputed from this passage' }) as HTMLButtonElement;
+        expect(remove.disabled).toBe(true);
+        fireEvent.click(remove);
+        expect(api.withdraw).not.toHaveBeenCalled();
+    });
+
+    it('offers to take back a tag on a passage only where its badge would', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        // A grant that allows no tags, so a tag held under another grant cannot be continued here.
+        const { api, state } = services({ me: { ...granted, actions: ['memeplex:post', 'memeplex:reply'] }, timeline: [post('did:cid:1', BOB, TEXT)] });
+        const onPassage = passageOf(TEXT, 'is a DID');
+        state.responses = {
+            boosts: [],
+            tags: [
+                { tag: 'disputed', authors: [ALICE], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'did:cid:elsewhere', version: 'op-did:cid:1', passage: onPassage }] },
+                { tag: 'sharp', authors: [ALICE], applied: [{ did: 'did:cid:t2', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1', passage: onPassage }] },
+            ],
+        };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await waitFor(() => expect(marked()).toStrictEqual(['is a DID']));
+        await user.click(document.querySelector('mark.passage')!);
+        expect(document.querySelector('.on-passage')!.textContent).toMatch(/^Tagged here: disputed by .*; sharp by /);
+        expect(screen.getAllByRole('button', { name: /from this passage$/ }).map(each => each.getAttribute('aria-label'))).toStrictEqual(['Remove tag sharp from this passage']);
+    });
+
+    it('shows what is on a passage of an earlier version, and offers to take nothing back there', async () => {
+        const old = 'Old words, and more.';
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const root: Publication = {
+            ...post('did:cid:1', BOB, TEXT),
+            current: 1,
+            versions: [
+                { opid: 'v1', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'v2', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+            ],
+        };
+        const { api, state } = services({ me: granted, timeline: [root] });
+        state.known['did:cid:1'] = root;
+        state.revisions['did:cid:1 v1'] = { ...root, current: 0, memeplex: { kind: 'post', author: BOB, text: old } };
+        state.responses = {
+            boosts: [],
+            tags: [{
+                tag: 'dated', authors: [ALICE, CAROL], applied: [
+                    { did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'v1', passage: passageOf(old, 'Old words') },
+                    { did: 'did:cid:t2', author: CAROL, grant: 'did:cid:other', version: 'v1', passage: passageOf(old, 'Old words') },
+                ],
+            }],
+        };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.selectOptions(await screen.findByLabelText('Version'), 'v1');
+        await waitFor(() => expect(marked()).toStrictEqual(['Old words']));
+        await user.click([...document.querySelectorAll('mark.passage')].find(each => !each.closest('[hidden]'))!);
+
+        const details = [...document.querySelectorAll('.on-passage')].filter(each => !each.closest('[hidden]'));
+        expect(details.map(each => each.textContent)).toStrictEqual([expect.stringMatching(/^Tagged here: dated by .*; dated by /)]);
+        expect(screen.queryByRole('button', { name: /from this passage$/ })).toBeNull();
+    });
+
+    it('outlines and scrolls to a reply on a passage that waits to be anchored when its mark is chosen', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await select('is a DID');
+        await user.click(await screen.findByRole('button', { name: 'Reply to this' }));
+        await user.type(screen.getByLabelText('Reply'), 'About that.');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await waitFor(() => expect(marked()).toStrictEqual(['is a DID']));
+
+        scrolled.length = 0;
+        await user.click(document.querySelector('mark.passage')!);
+        const wrapper = screen.getByText('About that.').closest('.marked');
+        expect(wrapper).not.toBeNull();
+        expect(scrolled).toStrictEqual([wrapper]);
     });
 
     it('reviews a selected passage of a paper, taking in all of math the selection starts in', async () => {

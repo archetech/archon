@@ -209,6 +209,23 @@ describe('a passage marked in the text', () => {
         fireEvent.click(container.querySelectorAll('mark.passage')[1]);
         expect(onMark).toHaveBeenLastCalledWith(['a', 'b']);
     });
+
+    it('takes Enter and Space on a mark, and leaves them to a link inside one', () => {
+        // An image is marked whole, and is shown as a link.
+        const text = 'See ![the chart](https://example.com/chart.png) here.';
+        const onMark = vi.fn();
+        const { container } = render(<Markdown text={text} marks={[{ id: 'a', start: 0, end: text.length }]} onMark={onMark} />);
+        const link = container.querySelector('a')!;
+
+        expect(link.closest('mark.passage')).not.toBeNull();
+        // fireEvent returns false where the default was prevented.
+        expect(fireEvent.keyDown(link, { key: 'Enter' })).toBe(true);
+        expect(fireEvent.keyDown(link, { key: ' ' })).toBe(true);
+        expect(onMark).not.toHaveBeenCalled();
+
+        expect(fireEvent.keyDown(link.closest('mark.passage')!, { key: 'Enter' })).toBe(false);
+        expect(onMark).toHaveBeenCalledWith(['a']);
+    });
 });
 
 // Selects from one place to another in what is shown and lets the text be told.

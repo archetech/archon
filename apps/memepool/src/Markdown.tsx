@@ -811,7 +811,11 @@ export default function Markdown({ text, className = 'text', embeds = true, mark
                 }
             } : undefined}
             onKeyDown={onMark ? event => {
-                const ids = marked(event.target, event.currentTarget);
+                // Only a key pressed on the mark itself: one pressed on a link or
+                // a control inside a marked image or embed keeps its own action.
+                const ids = event.target instanceof HTMLElement && event.target.matches('mark[data-marks]')
+                    ? marked(event.target, event.currentTarget)
+                    : undefined;
 
                 if (ids && (event.key === 'Enter' || event.key === ' ')) {
                     event.preventDefault();

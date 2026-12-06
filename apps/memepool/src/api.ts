@@ -840,8 +840,16 @@ export function createApi(
                 .then(async response => (response.ok ? new Uint8Array(await response.arrayBuffer()) : undefined));
 
             bodies.set(cid, reading);
-            // A failure is not kept, so that the body is asked for again.
-            reading.catch(() => bodies.delete(cid));
+            // A failure or a miss is not kept, so that the body is asked for
+            // again: the node may have it later. A newer request for the same
+            // CID is left in place.
+            const forget = () => {
+                if (bodies.get(cid) === reading) {
+                    bodies.delete(cid);
+                }
+            };
+
+            reading.then(read => { if (read === undefined) forget(); }, forget);
             while (bodies.size > BODIES_KEPT) {
                 bodies.delete(bodies.keys().next().value!);
             }
