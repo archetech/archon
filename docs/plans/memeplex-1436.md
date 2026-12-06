@@ -441,7 +441,13 @@ which names the same version by its version ID alone, since a version ID
 determines its DID. A client resolves a `v:` embed when it shows it. `v:` is
 for a text only: a response still names its `target` by DID beside its
 `targetVersion`, and no field takes the short form. An embed is a reference in
-a text and does not make the object that holds it a response. A response
+a text and does not make the object that holds it a response. An embed may name
+a version of an image asset, of a file asset or of a Memeplex object. An
+embedded asset attributes nothing: its owner is not an author of the
+publication, and the publication that embeds it is what is attributed. A
+dataset is therefore an article that describes the data and embeds its files,
+and a paper that uses the data states `uses` to the version of that article it
+used. A response
 continues to mean the revision it assessed when the target changes. Reviews and ratings prominently identify older revisions.
 
 Sequence numbers and times are not substitutes for content identity. If replay

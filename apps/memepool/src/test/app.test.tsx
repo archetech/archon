@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, collectionProblem, namesOf, relationTargetIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
-import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
+import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 import { passageAgain } from '../passage';
 
@@ -186,6 +186,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         publishes: [] as { feed: string; did: string }[],
         // The user's preferences at the service.
         preferences: {} as Preferences,
+        // The file assets the service describes, by DID and version.
+        fileAssets: {} as Record<string, EmbeddedFile>,
         // What the admin routes answer.
         adminStatus: {
             did: 'did:cid:bagaaieraservice', registries: ['BTC:mainnet'], version: { version: '0.16.0', commit: 'abcdef0' }, indexer: 'ready', failures: [],
@@ -293,6 +295,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         state: vi.fn(async (did: string) => state.states[did]),
         target: vi.fn(async (did: string): Promise<string | undefined> => state.targets[did]),
         upload: vi.fn(async () => ({ did: 'did:cid:bagaaieraimage', versionId: 'bagaaieraimagestoredversion' })),
+        attach: vi.fn(async (file: Blob, filename: string, type: string) => ({ did: 'did:cid:bagaaierafile', versionId: 'bagaaierafilestoredversion', filename, type: type || 'application/octet-stream', bytes: file.size, cid: 'bafyfile' })),
+        fileAsset: vi.fn(async (did: string, version: string) => state.fileAssets[`${did} ${version}`]),
         file: vi.fn(async (kind: 'pdf' | 'source', file: Blob) => ({ cid: `bafy${kind}`, type: kind === 'pdf' ? 'application/pdf' : 'application/x-tex', bytes: file.size })),
         download: (file: { cid: string }, name: string) => `/api/v1/ipfs/stream/${file.cid}?filename=${encodeURIComponent(name)}`,
         revision: vi.fn(async (did: string, version: string) => state.revisions[`${did} ${version}`] ?? (state.known[did] ? 'no-revision' as const : undefined)),
@@ -5155,6 +5159,182 @@ describe('adding an image to what is written', () => {
     });
 });
 
+// A file a publication embeds, such as the data behind it, is stored by the
+// service as a file asset and offered to readers as a download.
+describe('a file embedded in what is written', () => {
+    const DATA = 'did:cid:bagaaieradatadatadatadatadatadatadatadatadatadatadatadat';
+    const RAW = 'did:cid:bagaaierarawrawrawrawrawrawrawrawrawrawrawrawrawrawrawraw';
+    const SHORT = 'bagaaieradataversionshort';
+    const COUNTS: EmbeddedFile = { filename: 'counts.csv', type: 'text/csv', bytes: 4_000, cid: 'bafycounts' };
+    const PARQUET: EmbeddedFile = { filename: 'raw.parquet', type: 'application/vnd.apache.parquet', bytes: 3_200_000, cid: 'bafyraw' };
+    const TEXT = [
+        'The data behind the chart.',
+        `![counts.csv](v:${SHORT})`,
+        `![raw.parquet](${RAW}?versionId=bafyraw)`,
+        'The same file again, in full:',
+        `![counts again](${DATA}?versionId=${SHORT})`,
+        '```',
+        `![in code](${DATA}?versionId=bafycode)`,
+        '```',
+    ].join('\n\n');
+    const file = (name: string, type: string, bytes = 100) => new File([new Uint8Array(bytes)], name, { type });
+    const fileChooser = (label: string) => screen.getByLabelText('A file to add to ' + label) as HTMLInputElement;
+    const EMBED = '![counts.csv](v:bagaaierafilestoredversion)';
+    const withFiles = (state: ReturnType<typeof services>['state']) => {
+        state.owners[SHORT] = DATA;
+        state.fileAssets[`${DATA} ${SHORT}`] = COUNTS;
+        state.fileAssets[`${RAW} bafyraw`] = PARQUET;
+        state.fileAssets[`${DATA} bafycode`] = { ...COUNTS, filename: 'never.csv' };
+    };
+
+    it('is shown in the text as a card with its name, type and size, and a link that downloads it from the node', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, TEXT)] });
+        withFiles(state);
+        render(<App api={api} />);
+
+        const links = await screen.findAllByRole('link', { name: 'Download counts.csv' });
+        const card = links[0].closest('.embed.card') as HTMLElement;
+
+        expect(card.textContent).toContain('counts.csv');
+        expect(card.textContent).toContain('text/csv');
+        expect(card.textContent).toContain('4 kB');
+        expect(links[0].getAttribute('href')).toBe('/api/v1/ipfs/stream/bafycounts?filename=counts.csv');
+        expect(links[0].getAttribute('download')).toBe('counts.csv');
+        expect((await screen.findByRole('link', { name: 'Download raw.parquet' })).getAttribute('href')).toBe('/api/v1/ipfs/stream/bafyraw?filename=raw.parquet');
+        expect(document.querySelector('.embed img')).toBeNull();
+        // A list shows the text alone, with no list of its files.
+        expect(screen.queryByRole('region', { name: 'Files' })).toBeNull();
+    });
+
+    it('is listed after the text of an open post with the other files, each once, in the order the text embeds them', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, TEXT)] });
+        withFiles(state);
+        state.known['did:cid:1'] = state.timeline[0];
+        window.history.replaceState(null, '', '/p/did:cid:1');
+        render(<App api={api} />);
+
+        const files = await screen.findByRole('region', { name: 'Files' });
+
+        await waitFor(() => expect(within(files).getAllByRole('link').map(link => link.getAttribute('aria-label'))).toStrictEqual(['Download counts.csv', 'Download raw.parquet']));
+        expect(within(files).getAllByRole('link').map(link => link.getAttribute('href'))).toStrictEqual([
+            '/api/v1/ipfs/stream/bafycounts?filename=counts.csv', '/api/v1/ipfs/stream/bafyraw?filename=raw.parquet',
+        ]);
+        // After the text.
+        const text = screen.getByText('The data behind the chart.');
+        expect(text.compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(files.textContent).toContain('application/vnd.apache.parquet · 3.2 MB');
+        // What is written as code embeds nothing.
+        expect(api.fileAsset).not.toHaveBeenCalledWith(DATA, 'bafycode');
+    });
+
+    it('is listed after the body of an open article', async () => {
+        const article: Publication = { ...post('did:cid:1', ALICE, ''), memeplex: { kind: 'post', author: ALICE, title: 'A dataset', content: { cid: 'bafkreibody', type: 'text/markdown', bytes: TEXT.length } } };
+        const { api, state } = services({ me: granted, timeline: [article] });
+        withFiles(state);
+        state.bodies.bafkreibody = TEXT;
+        state.known['did:cid:1'] = article;
+        window.history.replaceState(null, '', '/p/did:cid:1');
+        render(<App api={api} />);
+
+        const files = await screen.findByRole('region', { name: 'Files' });
+
+        await waitFor(() => expect(within(files).getAllByRole('link')).toHaveLength(2));
+    });
+
+    it('lists nothing after a text that embeds no file', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, '![a chart](v:bagaaieraimagestoredversion)')] });
+        state.known['did:cid:1'] = state.timeline[0];
+        window.history.replaceState(null, '', '/p/did:cid:1');
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelector('.embed img')).not.toBeNull());
+        await waitFor(() => expect(api.fileAsset).toHaveBeenCalledWith('did:cid:bagaaieraimage', 'bagaaieraimagestoredversion'));
+        expect(screen.queryByRole('region', { name: 'Files' })).toBeNull();
+    });
+
+    it('is added with Add file, which has the service store it and puts its embed where the reader was writing', async () => {
+        const { api, state } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const area = await screen.findByLabelText('Post') as HTMLTextAreaElement;
+
+        expect(screen.getByRole('button', { name: 'Add file' })).toBeTruthy();
+        expect(fileChooser('Post').hidden).toBe(true);
+        await user.type(area, 'Before. After.');
+        area.setSelectionRange(7, 7);
+        await user.upload(fileChooser('Post'), file('counts.csv', 'text/csv'));
+
+        await waitFor(() => expect(area.value).toBe('Before.\n\n' + EMBED + '\n\n After.'));
+        expect(vi.mocked(api.attach).mock.calls[0].slice(1)).toStrictEqual(['counts.csv', 'text/csv']);
+        expect(vi.mocked(api.attach).mock.calls[0][0]).toBeInstanceOf(File);
+        expect(api.upload).not.toHaveBeenCalled();
+
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await waitFor(() => expect(state.published).toStrictEqual([{ kind: 'post', text: 'Before.\n\n' + EMBED + '\n\n After.' }]));
+    });
+
+    it('takes a file that is not an image when it is dropped or pasted, and an image as an image', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const area = await screen.findByLabelText('Post') as HTMLTextAreaElement;
+        const dropped = (given: File) => fireEvent.drop(area, { dataTransfer: { files: [given], types: ['Files'] } });
+
+        expect(dropped(file('counts.csv', 'text/csv'))).toBe(false);
+        await waitFor(() => expect(area.value).toBe(EMBED));
+        expect(api.upload).not.toHaveBeenCalled();
+
+        expect(dropped(file('a chart.png', 'image/png'))).toBe(false);
+        await waitFor(() => expect(area.value).toContain('![a chart](v:bagaaieraimagestoredversion)'));
+        expect(api.attach).toHaveBeenCalledTimes(1);
+
+        // A file pasted from a file manager, with no words beside it.
+        fireEvent.paste(area, { clipboardData: { items: [{ kind: 'file', getAsFile: () => file('notes.txt', 'text/plain') }] } });
+        await waitFor(() => expect(api.attach).toHaveBeenCalledTimes(2));
+        expect(vi.mocked(api.attach).mock.calls[1].slice(1)).toStrictEqual(['notes.txt', 'text/plain']);
+        await waitFor(() => expect(area.value).toContain('![notes.txt](v:bagaaierafilestoredversion)'));
+    });
+
+    it('shows the file being stored, holds back what is written meanwhile, and says when it was not stored', async () => {
+        const { api, state } = services({ me: granted });
+        // Each file being stored, for the test to refuse.
+        const refusing: ((error: Error) => void)[] = [];
+        vi.mocked(api.attach).mockImplementation(() => new Promise((_resolve, reject) => { refusing.push(reject); }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const area = await screen.findByLabelText('Post') as HTMLTextAreaElement;
+
+        await user.type(area, 'Kept.');
+        await user.upload(fileChooser('Post'), file('counts.csv', 'text/csv'));
+
+        expect(await screen.findByRole('button', { name: 'Storing the file…' })).toBeTruthy();
+        expect((screen.getByRole('button', { name: 'Add image' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true);
+
+        refusing.shift()?.(new ApiError(400, 'a file\'s name is one path segment of printable characters'));
+        expect((await screen.findByRole('alert')).textContent).toMatch(/The file was not stored: a file's name is one path segment/);
+        expect(area.value).toBe('Kept.');
+        expect((screen.getByRole('button', { name: 'Add file' }) as HTMLButtonElement).disabled).toBe(false);
+        expect(state.published).toStrictEqual([]);
+    });
+
+    it('sends no file larger than the service stores, and says why', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByLabelText('Post');
+        await user.upload(fileChooser('Post'), file('huge.bin', '', 10_000_001));
+        expect((await screen.findByRole('alert')).textContent).toMatch(/A file may be 10 MB at most/);
+        expect(api.attach).not.toHaveBeenCalled();
+    });
+
+    it('is not offered to anybody who has not granted the service', async () => {
+        render(<App api={services({ me: { did: ALICE, link: 'archon://auth?grant=x' } }).api} />);
+        await screen.findByRole('link', { name: 'Settings' });
+        expect(screen.queryByRole('button', { name: 'Add file' })).toBeNull();
+    });
+});
+
 describe('a post embedded in another', () => {
     const QUOTED = 'did:cid:bagaaieraquotedquotedquotedquotedquotedquotedquotedquote';
     // A version is named by the CID of the operation that made it.
@@ -9594,6 +9774,30 @@ describe('the services\' client', () => {
         expect(await api.upload(image)).toMatchObject({ did: 'did:cid:image', versionId: 'bafyv1' });
         expect(asked[0].init).toMatchObject({ method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream' } });
         expect(asked[0].init?.body).toBe(image);
+    });
+
+    it('sends a file to embed to the service as bytes, with its name and type in the query', async () => {
+        const stored = { did: 'did:cid:file', versionId: 'bafyv1', filename: 'counts & totals.csv', type: 'text/csv', bytes: 4, cid: 'bafyfile' };
+        const { api, asked } = answering({ [`POST /memepool/api/v1/file-assets?filename=counts+%26+totals.csv&type=text%2Fcsv`]: { status: 200, body: stored } });
+        const file = new Blob([new Uint8Array(4)], { type: 'text/csv' });
+
+        expect(await api.attach(file, 'counts & totals.csv', 'text/csv')).toStrictEqual(stored);
+        expect(asked[0].init).toMatchObject({ method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream' } });
+        expect(asked[0].init?.body).toBe(file);
+    });
+
+    it('reads what a file asset is at a version from the service, and nothing for what is none', async () => {
+        const described = { filename: 'counts.csv', type: 'text/csv', bytes: 40, cid: 'bafyfile' };
+        const { api } = answering({
+            'GET /memepool/api/v1/file-assets/did%3Acid%3Afile?versionId=bafyv1': { status: 200, body: described },
+            'GET /memepool/api/v1/file-assets/did%3Acid%3Aodd?versionId=bafyv1': { status: 200, body: { ...described, cid: '../x' } },
+            'GET /memepool/api/v1/file-assets/did%3Acid%3Abroken?versionId=bafyv1': { status: 502, body: { error: 'down' } },
+        });
+
+        expect(await api.fileAsset('did:cid:file', 'bafyv1')).toStrictEqual(described);
+        expect(await api.fileAsset('did:cid:image', 'bafyv1')).toBeUndefined();
+        expect(await api.fileAsset('did:cid:odd', 'bafyv1')).toBeUndefined();
+        await expect(api.fileAsset('did:cid:broken', 'bafyv1')).rejects.toMatchObject({ status: 502 });
     });
 
     it('asks the indexer for a timeline of several authors, and for none asks nothing', async () => {

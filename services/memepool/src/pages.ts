@@ -111,7 +111,8 @@ export function wordsOf(markdown: string): string {
 }
 
 // What a text embeds, in the order it does: each a DID at a version, which is
-// an image or a publication, or a version alone, whose DID the node knows.
+// an image, a file or a publication, or a version alone, whose DID the node
+// knows. Only an image asset gives a page its image.
 // Code is not read, since what is written in it is shown as it is written and
 // embeds nothing.
 //
@@ -197,7 +198,7 @@ async function publicationAt(did: string, site: string, previews: Previews): Pro
     const words = wordsOf(written);
     let image: string | undefined;
 
-    // The first of what it embeds that is an image, and not a publication.
+    // The first of what it embeds that is an image asset, and not a file asset or a publication.
     for (const embed of previews.image ? embedsIn(written) : []) {
         const did = embed.did ?? await previews.owner?.(embed.version).catch(() => undefined);
 

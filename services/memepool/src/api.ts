@@ -36,6 +36,9 @@ export interface LoginKeymaster {
     // Makes an image asset of the bytes, which the node's IPFS pins. Needed
     // only by a service that takes images.
     createImage?(buffer: Buffer, options?: { registry?: string; filename?: string }): Promise<string>;
+    // Makes a file asset of the bytes with the name and type given, which the
+    // node's IPFS pins. Needed only by a service that takes files to embed.
+    createFileStream?(stream: AsyncIterable<Uint8Array>, options?: { registry?: string; filename?: string; contentType?: string; bytes?: number }): Promise<string>;
 }
 
 // Where the service keeps the content of what it publishes: its node's IPFS,
@@ -701,12 +704,12 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // What a publication is shown with is read by anyone, as the publication
     // itself is from the indexer: who its author says they are, their avatar,
-    // and the images its text embeds. So are a published feed and the reads
+    // and the images and files its text embeds. So are a published feed and the reads
     // through one, which answer a visitor only for a published feed, and
     // finding publications and authors through one.
     // Everything else is for a user who has signed in.
     const open = (req: Request): boolean => (req.method === 'GET' || req.method === 'HEAD')
-        && (/^\/(identities|avatars|images|published|publications|threads|boosts|tags|relations)\/[^/]+$/.test(req.path) || /^\/(timeline|activity)$/.test(req.path)
+        && (/^\/(identities|avatars|images|file-assets|published|publications|threads|boosts|tags|relations)\/[^/]+$/.test(req.path) || /^\/(timeline|activity)$/.test(req.path)
             || /^\/(search|tagged|recent|authors)$/.test(req.path));
 
     // The DID signed in with a request's session cookie, which marks the
@@ -2145,6 +2148,95 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
     });
 
+    // Takes a file a user means to embed, such as the data behind a
+    // publication, and makes a file asset of it, as an image is made an image
+    // asset: the service stores it and owns the asset, on the same registry.
+    // The file is never read, served or shown by the pages; they offer it as
+    // a download from the node.
+    //
+    // The name and type are the user's to give, in the query. The name must be
+    // one path segment of printable characters, and is refused otherwise. A
+    // type that is not a well-formed media type is stored as
+    // `application/octet-stream`.
+    router.post('/file-assets', express.raw({ type: 'application/octet-stream', limit: FILE_LIMIT }), async (req: Request, res: Response) => {
+        const { user } = req as Signed;
+        const refuse = (status: number, error: string) => { res.status(status).json({ error }); };
+        const filename = fileNameOf(req.query.filename);
+        const type = mediaTypeOf(req.query.type);
+
+        if (!keymaster.createFileStream) {
+            refuse(501, 'this service stores no files to embed');
+            return;
+        }
+        if (!filename) {
+            refuse(400, `a file's name is one path segment of printable characters, at most ${FILE_NAME_LIMIT} long: give it as \`filename\``);
+            return;
+        }
+        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+            refuse(400, 'expected the bytes of a file, as application/octet-stream');
+            return;
+        }
+
+        const data: Buffer = req.body;
+
+        try {
+            if (liveGrants(await client.grantsFrom(user), new Date(now())).length === 0) {
+                refuse(403, 'no grant to publish under');
+                return;
+            }
+            if (!room(user)) {
+                refuse(429, 'too many files and images; try again within the hour');
+                return;
+            }
+
+            const did = await keymaster.createFileStream((async function* () { yield data; })(), {
+                registry: options.imageRegistry ?? 'hyperswarm', filename, contentType: type, bytes: data.length,
+            });
+
+            uploadedBy(user);
+            const versionId = (await keymaster.resolveDID(did)).didDocumentMetadata?.versionId;
+
+            if (typeof versionId !== 'string') {
+                throw new Error('the file has no version');
+            }
+            res.json({ did, versionId, filename, type, bytes: data.length });
+        }
+        catch {
+            refuse(502, 'the node did not store the file');
+        }
+    });
+
+    // What a file asset embedded in text is, at one version: its name, type,
+    // size and CID, which the pages show and offer as a download from the
+    // node. The asset is whatever its owner made it, so a name or type that
+    // the service would not take is given as the service would store it. An
+    // image asset is none: text shows it as the image.
+    router.get('/file-assets/:did', async (req, res) => {
+        const none = () => { res.status(404).json({ error: 'no file asset at that version' }); };
+        const did = String(req.params.did);
+        const versionId = typeof req.query.versionId === 'string' ? req.query.versionId : undefined;
+
+        if (!versionId || !isDid(did) || blocked(did)) {
+            none();
+            return;
+        }
+
+        try {
+            const file = embeddedFile(await keymaster.resolveDID(did, { versionId }));
+
+            if (!file) {
+                none();
+                return;
+            }
+
+            res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+            res.json(file);
+        }
+        catch {
+            none();
+        }
+    });
+
     // Withdraws a publication of the user's through any DID of it, as an edit
     // is made: the object the service holds is withdrawn, or the head is
     // continued here and the continuation withdrawn at once, which withdraws
@@ -2454,6 +2546,57 @@ export function imageFile(
 
 // What the service serves as an image embedded in text, as Text formatting bounds it.
 export const EMBEDDED = { types: IMAGE_TYPES, limit: IMAGE_LIMIT, pixels: IMAGE_PIXELS };
+
+// The longest name of a file asset the service stores, in characters.
+export const FILE_NAME_LIMIT = 200;
+
+// A file asset's name as the service stores and shows it: one path segment,
+// so that a browser saves the download under that name and in no other
+// directory, of printable characters, so that nothing in it is hidden or
+// changes the direction of the text around it. Space at either end is
+// removed. Anything else is no name.
+export function fileNameOf(name: unknown): string | undefined {
+    if (typeof name !== 'string') {
+        return undefined;
+    }
+
+    const trimmed = name.trim();
+
+    return trimmed && [...trimmed].length <= FILE_NAME_LIMIT && /^[^\p{C}\p{Zl}\p{Zp}/\\]+$/u.test(trimmed) && !/^\.+$/.test(trimmed)
+        ? trimmed
+        : undefined;
+}
+
+// A media type as the service stores it: `type/subtype`, in the characters
+// RFC 6838 allows in each, with no parameters, in lower case. Anything else,
+// and none, is `application/octet-stream`.
+export function mediaTypeOf(type: unknown): string {
+    const name = '[a-z0-9][a-z0-9!#$&^_.+-]{0,126}';
+
+    return typeof type === 'string' && new RegExp(`^${name}/${name}$`, 'i').test(type.trim())
+        ? type.trim().toLowerCase()
+        : 'application/octet-stream';
+}
+
+// What a file asset that text embeds is, by what the asset says of itself,
+// where it is a file asset and not an image asset: its name and type as the
+// service would store them, its size and its CID. An image asset, an asset
+// with no file or with a CID or size that is not one, and a deactivated
+// asset have none.
+export function embeddedFile(
+    asset: { didDocumentData?: unknown; didDocumentMetadata?: { deactivated?: boolean } },
+): { filename: string; type: string; bytes: number; cid: string } | null {
+    const held = asset.didDocumentData as { file?: { cid?: unknown; filename?: unknown; type?: unknown; bytes?: unknown }; image?: unknown } | undefined;
+    const file = held?.file;
+
+    if (asset.didDocumentMetadata?.deactivated || !file || typeof file !== 'object' || held?.image !== undefined
+        || typeof file.cid !== 'string' || !/^[A-Za-z0-9]{1,128}$/.test(file.cid)
+        || typeof file.bytes !== 'number' || !Number.isSafeInteger(file.bytes) || file.bytes < 0) {
+        return null;
+    }
+
+    return { filename: fileNameOf(file.filename) ?? 'file', type: mediaTypeOf(file.type), bytes: file.bytes, cid: file.cid };
+}
 
 // Whether a string has the shape of a DID. One from a request or from a
 // stranger's document is asked of the node only where it has: the node's

@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import type { EmbeddedFile } from './api';
 
 // Text as Memeplex says a client shows it: docs/plans/memeplex-reference-1436.md,
 // "Text formatting". It is GitHub Flavored Markdown, and it is written by
@@ -24,8 +25,10 @@ import { unified } from 'unified';
 // `![words](v:…)`. The short form is resolved through the node, which gives
 // the DID that version belongs to. What an embed shows depends on what the DID is.
 // An object is shown as a card, with what that version said. An image asset is
-// shown as the image, which the pages' own service serves. Anything else, and
-// a DID with no version, is shown by its words.
+// shown as the image, which the pages' own service serves. A file asset is
+// shown as a card with its name, type and size, and a link that downloads it;
+// nothing in the file is read or shown. Anything else, and a DID with no
+// version, is shown by its words.
 //
 // Math is written as it is in Pandoc, Jupyter and GitHub: between single
 // dollars in a line, between double dollars set apart, and in a fenced block
@@ -74,6 +77,12 @@ export interface Embedding {
     // Nothing where the node has no such version or cannot be reached. Without
     // it, a short-form embed cannot be shown.
     owner?: (version: string) => Promise<string | undefined>;
+    // What a file asset at a version is, and nothing where the DID at that
+    // version is no file asset, such as an image asset. Without it, an embed
+    // that is no object is taken to be an image.
+    file?: (did: string, version: string) => Promise<EmbeddedFile | undefined>;
+    // Where a file asset is downloaded from, under its name.
+    download?: (file: EmbeddedFile) => string;
     // The card for an object that `object` gave.
     card: (object: unknown) => ReactNode;
     // Counts the reads of what the text is shown in. An embed is read anew at
@@ -191,6 +200,28 @@ const DOLLAR = String.fromCharCode(36);
 // closes inside the span. Math set apart is found by reading it with math.
 const plain = unified().use(remarkParse).use(remarkGfm);
 const withMath = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
+
+// The embeds of a text that are shown as what they are, in the order they are
+// written: those `liftEmbeds` lifts, read as the text is read to be shown.
+export function embedsShown(text: string): { did?: string; version: string }[] {
+    const tree = withMath.parse(settled(text).text) as Node;
+    const found: { did?: string; version: string }[] = [];
+    const walk = (node: Node) => {
+        const lifted = node.type === 'image' ? node.data?.hProperties?.['data-embed'] : undefined;
+        const embed = typeof lifted === 'string' ? embedOf(lifted) : undefined;
+
+        if (embed) {
+            found.push(embed);
+        }
+        node.children?.forEach(walk);
+    };
+
+    liftEmbeds(EMBED_LIMIT)()(tree);
+    walk(tree);
+
+    return found;
+}
+
 const BACKSLASH = String.fromCharCode(92);
 
 export function settleDollars(text: string): string {
@@ -664,6 +695,24 @@ function PassageMark(props: Record<string, unknown> & { children?: ReactNode }) 
     );
 }
 
+// A size in bytes, as a reader reads one.
+export const sized = (bytes: number) => (bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`);
+
+// A file asset, as a card: its name, its type and its size, which are what its
+// owner says of it and are shown as text, and a link that downloads it under
+// its name. Nothing is read from the file until the reader follows the link,
+// and then the browser saves it and shows none of it.
+export function FileCard({ file, href }: { file: EmbeddedFile; href: string }) {
+    return (
+        <div className="file-card">
+            <span className="file-name">{file.filename}</span>
+            <span className="muted"> {file.type} · {sized(file.bytes)}</span>
+            {' '}
+            <a href={href} download={file.filename} aria-label={`Download ${file.filename}`}>Download</a>
+        </div>
+    );
+}
+
 // One embed, as what its DID turns out to be. `named` is the DID the embed
 // gives, which the short form does not: the node is then asked which DID the
 // version belongs to.
@@ -672,29 +721,34 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
     // What was found for the embed named: the DID, where one is known, and an
     // object, a version that is not in an object's history, or no object,
     // which may be an image.
-    const [held, setHeld] = useState<{ of: string; did?: string; found: unknown } | undefined>(undefined);
+    const [held, setHeld] = useState<{ of: string; did?: string; found: unknown; file?: EmbeddedFile } | undefined>(undefined);
     const [imageless, setImageless] = useState(false);
     const of = `${named ?? ''} ${version}`;
     const read = embeds?.read;
     const object = embeds?.object;
     const owner = embeds?.owner;
+    const fileAt = embeds?.file;
 
     useEffect(() => {
         let current = true;
         const finding = named !== undefined ? Promise.resolve(named) : owner ? owner(version) : Promise.resolve(undefined);
+        // What is no object may be a file asset. What cannot be asked is
+        // taken for an image, as it is without a way to ask.
+        const fileOf = (did: string) => (fileAt ? fileAt(did, version).catch(() => undefined) : Promise.resolve(undefined));
 
         setImageless(false);
         finding
             .then((did): { did?: string; found: unknown } | Promise<{ did?: string; found: unknown }> => (did === undefined || !object
                 ? { did, found: undefined }
                 : object(did, version).then(found => ({ did, found }), () => ({ did, found: undefined }))))
+            .then(({ did, found }) => (did !== undefined && found === undefined ? fileOf(did).then(file => ({ did, found, file })) : { did, found }))
             .then(
-                ({ did, found }) => { if (current) setHeld({ of, did, found }); },
+                ({ did, found, file }: { did?: string; found: unknown; file?: EmbeddedFile }) => { if (current) setHeld({ of, did, found, file }); },
                 () => { if (current) setHeld({ of, did: undefined, found: undefined }); },
             );
 
         return () => { current = false; };
-    }, [object, owner, read, named, version, of]);
+    }, [object, owner, fileAt, read, named, version, of]);
 
     const address = named !== undefined ? `${named}?versionId=${version}` : `v:${version}`;
     const byWords = <span className="muted" title={address}>{words}</span>;
@@ -710,6 +764,9 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
     }
     if (held.found !== undefined) {
         return <div className="embed card">{embeds.card(held.found)}</div>;
+    }
+    if (held.file && embeds.download) {
+        return <div className="embed card"><FileCard file={held.file} href={embeds.download(held.file)} /></div>;
     }
     // Neither an object this reader can see nor an image: a post whose author
     // the feed blocks is one of these. A short-form embed whose version the

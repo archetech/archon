@@ -5,8 +5,8 @@ import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
-import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
-import Markdown, { Embeds } from './Markdown';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
+import Markdown, { Embeds, FileCard, embedsShown, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
 import type { Passage, PassageRange } from './passage';
@@ -1164,7 +1164,64 @@ function Article({ api, cid, source, marking }: { api: Api; cid: string; source?
 
     return source
         ? <pre className="source">{body.text}</pre>
-        : <Markdown text={body.text} className="text article" {...(body.exact ? markingOf(marking, body.text) : {})} />;
+        : (
+            <>
+                <Markdown text={body.text} className="text article" {...(body.exact ? markingOf(marking, body.text) : {})} />
+                <EmbeddedFiles text={body.text} />
+            </>
+        );
+}
+
+// The files an open publication's text embeds, listed after the text, each
+// once and in the order the text first embeds it, with a link that downloads
+// each, as the embed itself has. An embed that is no file asset is left out.
+function EmbeddedFiles({ text }: { text: string }) {
+    const embeds = useContext(Embeds);
+    const [files, setFiles] = useState<EmbeddedFile[]>([]);
+
+    useEffect(() => {
+        const { file, owner, download } = embeds ?? {};
+
+        if (!file || !download) {
+            setFiles([]);
+            return;
+        }
+
+        let current = true;
+
+        Promise.all(embedsShown(text).map(async embed => {
+            const did = embed.did ?? await owner?.(embed.version).catch(() => undefined);
+            const found = did === undefined ? undefined : await file(did, embed.version).catch(() => undefined);
+
+            return found && { key: `${did} ${embed.version}`, found };
+        })).then(all => {
+            const listed = new Map<string, EmbeddedFile>();
+
+            for (const each of all) {
+                if (each && !listed.has(each.key)) {
+                    listed.set(each.key, each.found);
+                }
+            }
+            if (current) {
+                setFiles([...listed.values()]);
+            }
+        });
+
+        return () => { current = false; };
+    }, [embeds, text]);
+
+    if (files.length === 0 || !embeds?.download) {
+        return null;
+    }
+
+    return (
+        <section className="files" aria-label="Files">
+            <h4>Files</h4>
+            <ul>
+                {files.map(each => <li key={`${each.cid} ${each.filename}`}><FileCard file={each} href={embeds.download!(each)} /></li>)}
+            </ul>
+        </section>
+    );
 }
 
 // `full` shows the body of an article, where a list shows its summary alone.
@@ -1186,6 +1243,8 @@ function Body({ object, full, embeds = true, source, marking }: {
             {/* A post's text is Markdown. An article's or a collection's summary is a line about it, shown as it is. */}
             {words && (article || collection) && <p className="text summary">{words}</p>}
             {words && !article && !collection && (source ? <pre className="source">{words}</pre> : <Markdown text={words} embeds={embeds} {...markingOf(marking, words)} />)}
+            {/* An open post lists the files its text embeds; a list shows only the text. */}
+            {words && !article && !collection && !source && full && embeds && <EmbeddedFiles text={words} />}
             {article && (full && typeof cid === 'string' ? <Article api={full} cid={cid} source={source} marking={marking} /> : <p className="muted">Open it to read the full text.</p>)}
             {!words && !article && !collection && object.target && (
                 <p className="muted">A boost of <span className="mono" title={object.target}>{short(object.target)}</span></p>
@@ -1229,8 +1288,13 @@ const asItIs = async (read: Reading | undefined, did: string): Promise<Publicati
     return now?.state === 'published' && now.memeplex ? now : undefined;
 };
 
-// How a reader has the service store an image to embed, where they may.
-const Uploads = createContext<((image: Blob) => Promise<{ did: string; versionId: string }>) | undefined>(undefined);
+// How a reader has the service store an image or a file to embed, where they may.
+interface Uploading {
+    image: (image: Blob) => Promise<{ did: string; versionId: string }>;
+    file: (file: Blob, filename: string, type: string) => Promise<{ did: string; versionId: string; filename: string }>;
+}
+
+const Uploads = createContext<Uploading | undefined>(undefined);
 
 // The images text may embed, as Text formatting bounds them.
 const IMAGE_KINDS = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
@@ -1249,7 +1313,7 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
     moving: { where: ReadonlyMap<string, string>; add: (moved: Moved[], ended?: boolean) => void };
-    upload?: (image: Blob) => Promise<{ did: string; versionId: string }>; blocking: Blocking; reading: Reading; children: ReactNode;
+    upload?: Uploading; blocking: Blocking; reading: Reading; children: ReactNode;
     // How an admin blocks a DID on the site, where they can.
     siteBlocking?: SiteBlocking;
 }) {
@@ -3028,11 +3092,8 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
     );
 }
 
-// The largest file of a paper the service stores.
+// The largest file the service stores, for a paper or to embed.
 const FILE_BYTES = 10_000_000;
-
-// A size as a reader is told it.
-const sized = (bytes: number) => (bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`);
 
 // What a paper says of one of its files, where it is one that can be asked
 // for: the paper is a stranger's, and so is what it says.
@@ -3371,8 +3432,8 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
     label: string;
     value: string;
     onChange: (value: string) => void;
-    // Told while an image is being stored for this text: what is written is
-    // not whole until its embed is in it, so it is not yet to be published.
+    // Told while an image or a file is being stored for this text: what is
+    // written is not whole until its embed is in it, so it is not yet to be published.
     onStoring?: (storing: boolean) => void;
     disabled?: boolean;
     rows: number;
@@ -3385,6 +3446,7 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
     const upload = useContext(Uploads);
     const area = useRef<HTMLTextAreaElement | null>(null);
     const chooser = useRef<HTMLInputElement | null>(null);
+    const fileChooser = useRef<HTMLInputElement | null>(null);
     // Where the reader was writing, kept apart from the text box: the box is
     // gone while the preview is shown, and comes back without its place.
     const caret = useRef<number | undefined>(undefined);
@@ -3396,9 +3458,10 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
         }
         area.current = element;
     }, []);
-    const [storing, setStoring] = useState(false);
+    // What is being stored for the text, if anything.
+    const [storing, setStoring] = useState<'image' | 'file' | false>(false);
     const [problem, setProblem] = useState('');
-    // The text as it is when an image has been stored, which may be later than when it was chosen.
+    // The text as it is when an image or a file has been stored, which may be later than when it was chosen.
     const latest = useRef(value);
 
     latest.current = value;
@@ -3411,12 +3474,54 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
 
         return () => { here.current = false; };
     }, []);
-    useEffect(() => { onStoring?.(storing); }, [onStoring, storing]);
+    useEffect(() => { onStoring?.(storing !== false); }, [onStoring, storing]);
 
-    // Has the service store the image chosen, and puts its embed where the
-    // reader was writing. The words of the embed are the file's name, for the
-    // reader to change to what the image shows.
-    const add = async (image: File) => {
+    // Puts an embed where the reader is writing once what it embeds has been
+    // stored, in the text as it then is: they may have gone on writing meanwhile.
+    const insert = (words: string, versionId: string) => {
+        const text = latest.current;
+        const place = Math.min(area.current?.selectionStart ?? caret.current ?? text.length, text.length);
+        const before = text.slice(0, place);
+        const after = text.slice(place);
+
+        onChange([
+            before,
+            before.trim() && !/\n\s*$/.test(before) ? '\n\n' : '',
+            `![${words}](v:${versionId})`,
+            after.trim() && !/^\s*\n/.test(after) ? '\n\n' : '',
+            after,
+        ].join(''));
+    };
+    // The words of an embed made from a name, with nothing in them that would end the embed.
+    const wordsFrom = (name: string, otherwise: string) => name.replace(/[[\]\\\n]/g, ' ').trim() || otherwise;
+
+    // Has the service store what is given and puts its embed where the reader
+    // was writing, or says why it was not stored.
+    const storeAs = async (what: 'image' | 'file', store: () => Promise<{ versionId: string; words: string }>) => {
+        setStoring(what);
+        try {
+            const { versionId, words } = await store();
+
+            if (here.current) {
+                insert(words, versionId);
+            }
+        }
+        catch (failure) {
+            if (here.current) {
+                setProblem(`The ${what} was not stored: ${message(failure)}`);
+            }
+        }
+        finally {
+            if (here.current) {
+                setStoring(false);
+            }
+        }
+    };
+
+    // Has the service store the image chosen as an image asset. The words of
+    // the embed are the file's name, for the reader to change to what the
+    // image shows.
+    const addImage = async (image: File) => {
         setProblem('');
         if (!IMAGE_KINDS.includes(image.type)) {
             setProblem('An image is PNG, JPEG, WebP or GIF.');
@@ -3427,41 +3532,29 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
             return;
         }
 
-        setStoring(true);
-        try {
-            const { versionId } = await upload!(image);
-
-            if (!here.current) {
-                return;
-            }
-
-            const words = image.name.replace(/\.[^.]*$/, '').replace(/[[\]\\\n]/g, ' ').trim() || 'image';
-            // Where the reader is writing when the image has been stored, in
-            // the text as it then is: they may have gone on writing meanwhile.
-            const text = latest.current;
-            const place = Math.min(area.current?.selectionStart ?? caret.current ?? text.length, text.length);
-            const before = text.slice(0, place);
-            const after = text.slice(place);
-
-            onChange([
-                before,
-                before.trim() && !/\n\s*$/.test(before) ? '\n\n' : '',
-                `![${words}](v:${versionId})`,
-                after.trim() && !/^\s*\n/.test(after) ? '\n\n' : '',
-                after,
-            ].join(''));
-        }
-        catch (failure) {
-            if (here.current) {
-                setProblem(`The image was not stored: ${message(failure)}`);
-            }
-        }
-        finally {
-            if (here.current) {
-                setStoring(false);
-            }
-        }
+        await storeAs('image', async () => ({ versionId: (await upload!.image(image)).versionId, words: wordsFrom(image.name.replace(/\.[^.]*$/, ''), 'image') }));
     };
+
+    // Has the service store the file chosen as a file asset, under its name
+    // and type, which a reader is offered it as a download by. The words of
+    // the embed are its name as the service stored it.
+    const addFile = async (file: File) => {
+        setProblem('');
+        if (file.size > FILE_BYTES) {
+            setProblem('A file may be 10 MB at most.');
+            return;
+        }
+
+        await storeAs('file', async () => {
+            const stored = await upload!.file(file, file.name || 'file', file.type);
+
+            return { versionId: stored.versionId, words: wordsFrom(stored.filename, 'file') };
+        });
+    };
+
+    // A file given by a paste or a drop: an image text may embed is embedded
+    // as an image, and any other file as a file.
+    const addGiven = (file: File) => (IMAGE_KINDS.includes(file.type) ? addImage(file) : addFile(file));
 
     const tab = (view: 'write' | 'preview', name: string) => (
         <button
@@ -3507,6 +3600,23 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
                                 caret.current = event.target.selectionStart;
                                 onChange(event.target.value);
                             }}
+                            onDragOver={event => {
+                                // A file may be dropped here, where the browser would otherwise open it.
+                                if (upload && !storing && event.dataTransfer.types.includes('Files')) {
+                                    event.preventDefault();
+                                }
+                            }}
+                            onDrop={event => {
+                                const [given] = event.dataTransfer.files;
+
+                                if (!upload || !given) {
+                                    return;
+                                }
+                                event.preventDefault();
+                                if (!storing) {
+                                    addGiven(given);
+                                }
+                            }}
                             onPaste={event => {
                                 if (!upload || storing) {
                                     return;
@@ -3518,15 +3628,16 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
                                     return;
                                 }
                                 // The first file on the clipboard, which is an image copied from
-                                // a page or another app, or a screenshot. Pasting more than one
-                                // at a time is left to the Add image button, one at a time.
+                                // a page or another app, a screenshot, or a file copied from
+                                // a file manager. Pasting more than one at a time is left to
+                                // the Add image and Add file buttons, one at a time.
                                 for (const item of event.clipboardData.items) {
                                     if (item.kind === 'file') {
-                                        const image = item.getAsFile();
+                                        const given = item.getAsFile();
 
-                                        if (image) {
+                                        if (given) {
                                             event.preventDefault();
-                                            add(image);
+                                            addGiven(given);
                                             return;
                                         }
                                     }
@@ -3548,12 +3659,30 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
                                     // The same image may be chosen once more.
                                     event.target.value = '';
                                     if (image) {
-                                        add(image);
+                                        addImage(image);
                                     }
                                 }}
                             />
-                            <button type="button" className="quiet" disabled={disabled || storing} onClick={() => chooser.current?.click()}>
-                                {storing ? 'Storing the image…' : 'Add image'}
+                            <input
+                                ref={fileChooser}
+                                type="file"
+                                hidden
+                                aria-label={`A file to add to ${label}`}
+                                onChange={event => {
+                                    const [file] = event.target.files ?? [];
+
+                                    event.target.value = '';
+                                    if (file) {
+                                        addFile(file);
+                                    }
+                                }}
+                            />
+                            <button type="button" className="quiet" disabled={disabled || storing !== false} onClick={() => chooser.current?.click()}>
+                                {storing === 'image' ? 'Storing the image…' : 'Add image'}
+                            </button>
+                            {' '}
+                            <button type="button" className="quiet" disabled={disabled || storing !== false} onClick={() => fileChooser.current?.click()}>
+                                {storing === 'file' ? 'Storing the file…' : 'Add file'}
                             </button>
                             {problem && <span role="alert" className="error"> {problem}</span>}
                         </p>
@@ -10717,10 +10846,13 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         return () => { current = false; };
     }, [api, me.did, taken, refreshes]);
 
+    const uploads = useMemo<Uploading | undefined>(() => (me.grant ? { image: api.upload, file: api.attach } : undefined), [api, me.grant]);
     const embedding = useMemo<Embedding>(() => ({
         object: api.revision,
         image: api.image,
         owner: api.owner,
+        file: api.fileAsset,
+        download: file => api.download(file, file.filename),
         card: object => <Quoted publication={object as Publication} />,
         read: refreshes,
     }), [api, refreshes]);
@@ -10789,7 +10921,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage && !finding;
 
     return (
-        <Ways visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
+        <Ways visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main

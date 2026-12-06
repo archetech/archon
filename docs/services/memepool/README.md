@@ -42,7 +42,7 @@ and this service's place in it. The rules are in [the Memeplex plan](../../plans
 
 All routes are under `/api/v1`. Those after the sign-in routes need a session,
 except `GET /identities/:did`, `GET /avatars/:did`, `GET /images/:did`,
-`GET /published/:did`, and the reads with `feed=`, which a visitor can make
+`GET /file-assets/:did`, `GET /published/:did`, and the reads with `feed=`, which a visitor can make
 through a published feed.
 
 | Route | Answer |
@@ -71,6 +71,8 @@ through a published feed.
 | `POST /images` | Stores an image the user means to embed, sent as `application/octet-stream`, and makes an image asset of it; returns its `did`, `versionId`, `type`, `bytes`, `width` and `height` |
 | `POST /files?kind=pdf\|source` | Stores a paper's PDF or its source, sent as `application/octet-stream`, 10 MB at most, and returns the reference `{ cid, type, bytes }` that a paper of the user's may carry within the hour. What it is comes from its bytes: a PDF, a gzip archive, or LaTeX as text. Counted with the user's images in the hour |
 | `GET /images/:did?versionId=` | An image asset at a version, as the image it is, for text that embeds it; 404 for anything else |
+| `POST /file-assets?filename=&type=` | Stores a file the user means to embed, sent as `application/octet-stream`, 10 MB at most, and makes a file asset of it under that name and type; returns its `did`, `versionId`, `filename`, `type` and `bytes`. Counted with the user's images and paper files in the hour |
+| `GET /file-assets/:did?versionId=` | What a file asset at a version is, `{ filename, type, bytes, cid }`, for text that embeds it; 404 for an image asset and anything else |
 | `GET /avatars/:did` | An identity's avatar, as the image it is, or 404 when it has none the service serves |
 | `GET /feeds` | The user's feeds, as `{ feeds: [{ did, title, version }], current }`: each feed's title and version, without its document (both `null` if the document cannot be read), and `current`, the DID of the current feed or `null`. Creates the user's settings vault on first use |
 | `GET /feeds/:did` | One of the user's feeds, as `{ feed, version, unavailable }`, where `unavailable` lists the DIDs in its `includes`, transitively, that were left out of its effective lists. `404` when the DID is not one of the user's feeds, and `502` when its document cannot be read |
@@ -225,6 +227,40 @@ ID alone, `![words](v:<versionId>)`.
   on whole.
 
 The service does not count an animation's frames.
+
+### Storing a file to embed
+
+A publication refers to a file, such as the data its results come from, by
+embedding a version of a file asset, as it embeds an image. `POST /file-assets`
+takes the bytes and makes a file asset of them (`{ file: { cid, filename, type, bytes } }`),
+which the node's IPFS pins, and answers with the DID and version of the asset.
+The pages embed it by the version ID alone, `![<file name>](v:<versionId>)`. A
+dataset is an article that describes the data and embeds its files.
+
+- **The asset is the service's own**, made on `hyperswarm`, as an embedded image is.
+- **The name is the user's, and must be one path segment of printable
+  characters**: it is given in the query as `filename`, space at either end is
+  removed, and it is at most 200 characters, with no `/` or `\`, no control or
+  format characters (which includes those that change the direction of text), and
+  not only dots. A name that breaks a rule is refused with 400 and nothing is
+  stored; the service does not change a name to make it fit.
+- **The type is the user's claim**, given as `type`. It is stored in lower case
+  where it is a media type, `type/subtype` in the characters RFC 6838 allows and
+  with no parameters, and as `application/octet-stream` otherwise. The service does
+  not read the bytes to say what they are.
+- **It is for a user who has granted the service**, counted with their images and
+  paper files in the hour, and sent as `application/octet-stream`, at most
+  10,000,000 bytes.
+
+The pages read what an embedded file asset is from `GET /file-assets/:did?versionId=`,
+which anyone may read, as an embedded image. It answers for an asset whose data
+has `file` and no `image`, with a CID and a size; a name or type that the service
+would not take is given as `file` or `application/octet-stream`. The pages show the
+asset as a card with its name, type and size and a Download link to the node's
+`GET /api/v1/ipfs/stream/:cid`, which asks for it under its name as
+`application/octet-stream` so that the browser saves it. Nothing in the file is
+read until the reader follows the link, and nothing in it is shown. An open
+publication lists the files its text embeds after the text, under "Files".
 
 ### Embedded images
 
@@ -546,13 +582,13 @@ For a DID on any list, the service:
 
 - answers 403 to every request from a listed author that publishes or stores
   something (`POST`, `PUT` and `DELETE` on `/objects`, `POST /images`,
-  `POST /files`, and every write to `/feeds` and `/settings` except
+  `POST /files`, `POST /file-assets`, and every write to `/feeds` and `/settings` except
   `DELETE /settings`), so the site does not pay to anchor or store anything of
   theirs. `DELETE /settings` is allowed so that a listed author can remove what
   the site keeps about them;
-- answers 404 from `GET /identities/:did`, `GET /avatars/:did` and
-  `GET /images/:did`, and `GET /addresses/:address` does not return a listed DID. An image is an asset of the service that stored it, not of
-  the post's author, so an image is blocked by listing the image's own DID.
+- answers 404 from `GET /identities/:did`, `GET /avatars/:did`,
+  `GET /images/:did` and `GET /file-assets/:did`, and `GET /addresses/:address` does not return a listed DID. An image or a file is an asset of the service that stored it, not of
+  the post's author, so it is blocked by listing the asset's own DID.
   `GET /avatars/:did` also answers 404 when the image the identity names is listed;
 - writes the head of an author's page (`a/<DID>` and the pages under it) without
   the author's name or avatar;
