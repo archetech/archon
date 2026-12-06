@@ -210,6 +210,26 @@ describe('a passage marked in the text', () => {
         expect(onMark).toHaveBeenLastCalledWith(['a', 'b']);
     });
 
+    it('splits a long text among many passages without looking at every passage for each character', () => {
+        const text = 'word '.repeat(20000);
+        let reads = 0;
+        // Each passage counts how often its start is read.
+        const marks = Array.from({ length: 200 }, (_, index) => {
+            const start = index * 400;
+
+            return {
+                id: `m${index}`,
+                get start() { reads += 1; return start; },
+                end: start + 300,
+            };
+        });
+        const { container } = render(<Markdown text={text} marks={marks} />);
+
+        expect(container.querySelectorAll('mark.passage')).toHaveLength(200);
+        // A scan of every passage at each character reads a start millions of times.
+        expect(reads).toBeLessThan(10000);
+    });
+
     it('takes Enter and Space on a mark, and leaves them to a link inside one', () => {
         // An image is marked whole, and is shown as a link.
         const text = 'See ![the chart](https://example.com/chart.png) here.';
@@ -277,6 +297,17 @@ describe('a selection in the text', () => {
         });
 
         expect(got).toBe('😀 and €');
+    });
+
+    it('ends at the end of the last character selected, before an escape that follows it', () => {
+        const text = 'a\\*b';
+        const got = selected(text, root => {
+            const node = textIn(root, 'a*b');
+
+            selecting(root, [node, 0], [node, 1]);
+        });
+
+        expect(got).toBe('a');
     });
 
     it('takes the backslashes the author wrote and none that were added', () => {

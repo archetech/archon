@@ -15033,6 +15033,64 @@ describe('passages', () => {
         expect(screen.getAllByRole('button', { name: /from this passage$/ }).map(each => each.getAttribute('aria-label'))).toStrictEqual(['Remove tag sharp from this passage']);
     });
 
+    it('offers to take back the reader\'s tag on a passage that has no mark in the version shown', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        state.responses = {
+            boosts: [],
+            tags: [{
+                tag: 'disputed', authors: [ALICE, CAROL], applied: [
+                    // Words that are not at those offsets, so nothing is marked.
+                    { did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1', passage: { start: 0, end: 8, exact: 'Not here' } },
+                    { did: 'did:cid:t2', author: CAROL, grant: 'did:cid:other', version: 'op-did:cid:1', passage: { start: 0, end: 8, exact: 'Not here' } },
+                ],
+            }],
+        };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        const remove = await screen.findByRole('button', { name: 'Remove tag disputed from “Not here”' });
+        expect(marked()).toStrictEqual([]);
+        // Not counted in a badge.
+        expect(screen.queryByRole('button', { name: /^(Add|Remove) tag disputed, / })).toBeNull();
+        await user.click(remove);
+        expect(vi.mocked(api.withdraw).mock.calls.map(([did]) => did)).toStrictEqual(['did:cid:t1']);
+        await waitFor(() => expect(screen.queryByRole('button', { name: /from “Not here”/ })).toBeNull());
+    });
+
+    it('does not mark the passage of a reply the reader withdrew', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify(['did:cid:r1']));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        vi.mocked(api.thread).mockResolvedValue([
+            { publication: replyTo('did:cid:r1', 'Taken back.', 'op-did:cid:1', passageOf(TEXT, 'is a DID')), depth: 1 },
+            { publication: replyTo('did:cid:r2', 'Still here.', 'op-did:cid:1', passageOf(TEXT, 'Memepool')), depth: 1 },
+        ]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('Still here.');
+        await waitFor(() => expect(marked()).toStrictEqual(['Memepool']));
+    });
+
+    it('quotes the passage of a reply to a continuation of the reply it answers', async () => {
+        const parent = 'Parent words, and the rest.';
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        vi.mocked(api.thread).mockResolvedValue([
+            { publication: { ...replyTo('did:cid:r1', parent, 'op-did:cid:1'), chain: ['did:cid:r1', 'did:cid:r1c'], head: 'did:cid:r1c' }, depth: 1 },
+            { publication: replyTo('did:cid:r2', 'On those words.', 'op-did:cid:r1c', passageOf(parent, 'Parent words'), 'did:cid:r1c'), depth: 2 },
+        ]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('On those words.');
+        expect(quotes()).toStrictEqual(['Parent words']);
+    });
+
     it('shows what is on a passage of an earlier version, and offers to take nothing back there', async () => {
         const old = 'Old words, and more.';
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));

@@ -528,19 +528,47 @@ const markPassages = (marking: Marking) => () => (tree: Hast) => {
                 return [holding(ids, [child], positions ? { dataS: range[0], dataE: range[1] } : {})];
             }
 
-            // The text split where the passages covering it change, of those that touch it.
+            // The text split where the passages covering it change, of those
+            // that touch it. Each passage covers the characters from the first
+            // that starts at or after its start to the last that starts before
+            // its end, found by a binary search, since `at` increases; so the
+            // work is in the passages, not in the length of the text.
             const parts: Hast[] = [];
-            const touching = marks.filter(each => each.start < range[1] && range[0] < each.end);
-            const coveringAt = (index: number) => touching.filter(each => each.start <= at[index] && at[index] < each.end).map(each => each.id);
+            const firstFrom = (offset: number) => {
+                let low = 0;
+                let high = value.length;
+
+                while (low < high) {
+                    const middle = (low + high) >> 1;
+
+                    if (at[middle] < offset) {
+                        low = middle + 1;
+                    }
+                    else {
+                        high = middle;
+                    }
+                }
+
+                return low;
+            };
+            const spans = marks
+                .filter(each => each.start < range[1] && range[0] < each.end)
+                .map(each => ({ id: each.id, from: firstFrom(each.start), to: firstFrom(each.end) }));
+            const cuts = [...new Set([0, value.length, ...spans.flatMap(each => [each.from, each.to])])].sort((a, b) => a - b);
+            const coveringFrom = (index: number) => spans.filter(each => each.from <= index && index < each.to).map(each => each.id);
             let from = 0;
+            // The cut after `from`: `cuts` starts at 0.
+            let next = 1;
 
             while (from < value.length) {
-                const ids = coveringAt(from);
+                const ids = coveringFrom(from);
                 const key = ids.join(' ');
-                let to = from + 1;
+                let to = cuts[next];
 
-                while (to < value.length && coveringAt(to).join(' ') === key) {
-                    to += 1;
+                // Runs that the same passages cover are one.
+                while (to < value.length && coveringFrom(to).join(' ') === key) {
+                    next += 1;
+                    to = cuts[next];
                 }
 
                 const run: Hast = { type: 'text', value: value.slice(from, to) };
@@ -548,6 +576,7 @@ const markPassages = (marking: Marking) => () => (tree: Hast) => {
 
                 parts.push(ids.length > 0 || positions ? holding(ids, [run], place) : run);
                 from = to;
+                next += 1;
             }
 
             return parts;
@@ -586,13 +615,18 @@ export function selectionIn(root: HTMLElement, pieces: readonly Piece[]): { star
     const first = placed[0];
     const final = placed[placed.length - 1];
     const pieceOf = (element: HTMLElement) => (element.dataset.t !== undefined ? pieces[Number(element.dataset.t)] : undefined);
-    // An end in a run of text is where its character was written.
-    const within = (element: HTMLElement, node: globalThis.Node, offset: number, piece?: Piece) =>
-        (piece && node.nodeType === globalThis.Node.TEXT_NODE && node.parentNode === element ? piece[Math.min(offset, piece.length - 1)] : undefined);
+    // An end in a run of text: a start is where the character after it was
+    // written, and an end is where the character before it ends there, so
+    // that an escape before the next character is not taken in.
+    const inRun = (element: HTMLElement, node: globalThis.Node, piece?: Piece) =>
+        piece !== undefined && node.nodeType === globalThis.Node.TEXT_NODE && node.parentNode === element;
     const firstPiece = pieceOf(first);
     const finalPiece = pieceOf(final);
-    const start = within(first, range.startContainer, range.startOffset, firstPiece) ?? firstPiece?.[0] ?? Number(first.dataset.s);
-    const end = within(final, range.endContainer, range.endOffset, finalPiece) ?? finalPiece?.[finalPiece.length - 1] ?? Number(final.dataset.e);
+    const start = (inRun(first, range.startContainer, firstPiece) ? firstPiece![Math.min(range.startOffset, firstPiece!.length - 1)] : undefined)
+        ?? firstPiece?.[0] ?? Number(first.dataset.s);
+    const end = (inRun(final, range.endContainer, finalPiece) && range.endOffset > 0 ? finalPiece![Math.min(range.endOffset, finalPiece!.length - 1) - 1] + 1 : undefined)
+        ?? (inRun(final, range.endContainer, finalPiece) ? finalPiece![0] : undefined)
+        ?? finalPiece?.[finalPiece.length - 1] ?? Number(final.dataset.e);
 
     return Number.isInteger(start) && Number.isInteger(end) && start < end ? { start, end } : undefined;
 }

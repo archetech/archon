@@ -5291,7 +5291,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
         for (const each of replies ?? []) {
             const object = each.publication.memeplex;
-            const placed = each.depth === 1 && object?.passage !== undefined && each.publication.did ? place(object.passage, object.targetVersion) : undefined;
+            // A reply the reader withdrew is not on its passage, though the indexer lists it for a while.
+            const placed = each.depth === 1 && object?.passage !== undefined && each.publication.did && !taken.dids.has(each.publication.did)
+                ? place(object.passage, object.targetVersion)
+                : undefined;
 
             if (placed) {
                 placed.on.replies.push(each.publication.did!);
@@ -5330,7 +5333,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         }
 
         return { ranges, quotes };
-    }, [source, viewedVersion, only, replies, waiting, root.did, tags, viewed?.labels]);
+    }, [source, viewedVersion, only, replies, waiting, root.did, tags, viewed?.labels, taken.dids]);
 
     // The marks, where the source is text whose offsets can be counted.
     const marks = useMemo(() => (offsets ? [...placing.ranges].flatMap(([id, { range, labels }]): Mark[] => {
@@ -5376,7 +5379,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // A reply to a reply quotes that reply's text, which is shown in the thread.
     const nestedQuote = (each: Reply) => {
         const object = each.publication.memeplex;
-        const parent = each.depth > 1 ? replies?.find(other => other.publication.did === object?.target)?.publication : undefined;
+        // The target can be any object of the parent's chain.
+        const parent = each.depth > 1 && typeof object?.target === 'string'
+            ? replies?.find(other => other.publication.did === object.target || other.publication.chain?.includes(object.target as string))?.publication
+            : undefined;
         const text = parent?.memeplex?.text;
 
         if (!parent || typeof text !== 'string' || object?.passage === undefined) {
@@ -5474,6 +5480,33 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         </p>
     );
 
+    // The reader's tags on a passage that has no mark in the latest version,
+    // because an edit removed or repeated its words, or because only the
+    // responses to this version are shown. They are not counted in the badges
+    // either, so they are taken back here. Listed once the passages are placed.
+    const placedTags = new Set([...placing.ranges.values()].flatMap(each => each.tags.flatMap(on => on.dids)));
+    const placingKnown = !viewed || !bodied || bodyRead?.cid === viewedCid;
+    const unplaced = looking || !untag || !placingKnown ? [] : tags.flatMap(group => (group.applied ?? [])
+        .filter(made => made.passage !== undefined && untag.removable.has(made.did) && !placedTags.has(made.did))
+        .map(made => ({ tag: group.tag, did: made.did, exact: String((made.passage as { exact?: unknown }).exact ?? '') })));
+    const offPassage = unplaced.length > 0 && (
+        <p className="muted note off-passage">
+            Your tags on passages not marked here:{' '}
+            {unplaced.map((each, index) => {
+                const words = [...each.exact].length > 60 ? `${[...each.exact].slice(0, 60).join('')}…` : each.exact;
+
+                return (
+                    <span key={each.did}>
+                        {index > 0 && '; '}<span className="tag">{each.tag}</span> on “{words}”{' '}
+                        <button className="quiet" aria-label={`Remove tag ${each.tag} from “${words}”`} disabled={untag!.busy} onClick={() => untag!.remove([each.did], `Your tag ${each.tag} of a passage`, each.tag)}>
+                            Remove
+                        </button>
+                    </span>
+                );
+            })}
+        </p>
+    );
+
     // The latest version, with all that is made of it; or an earlier one: the
     // post as it was and what was made of it then, of which nothing is made
     // from here and nothing is changed. What the reader has made of the post
@@ -5546,6 +5579,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         </div>
                     )}
                     {!looking && onPassage}
+                    {offPassage}
                     {root.related && <AuthorRelated related={root.related} />}
                     <InCollections publishedIn={root.publishedIn} />
                 </Reads.Provider>
