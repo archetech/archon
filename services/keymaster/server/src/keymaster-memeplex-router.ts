@@ -85,7 +85,7 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *       or under the current identity's own key on a registry, with the current identity as the author. A
      *       response that names a `target` and no `targetVersion` is given the target's latest version on the node.
      *       A `body` is stored on the node and the object's `content` refers to it. Refuses an object that is not
-     *       valid, a feed, a registry Memeplex does not permit, a grant that is not to the current identity, is
+     *       valid, a feed or a collection, a registry Memeplex does not permit, a grant that is not to the current identity, is
      *       revoked or is not anchored yet, and a kind the grant's scope does not allow.
      *     requestBody:
      *       required: true

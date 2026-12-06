@@ -468,9 +468,11 @@ class Memeplex:
     def _fields(fields: Any) -> dict[str, Any]:
         if not isinstance(fields, dict) or not isinstance(fields.get("kind"), str):
             raise _invalid_parameter("object: an object with a kind is needed")
-        if fields["kind"] == "feed":
+        # A feed's lists and a collection's contents are in a document that
+        # the object refers to, which has to be built and stored first.
+        if fields["kind"] in ("feed", "collection"):
             raise _invalid_parameter(
-                "object: a feed is not published this way, since its document has to be built and stored first"
+                f"object: a {fields['kind']} is not published this way, since its document has to be built and stored first"
             )
         return fields
 
@@ -760,7 +762,7 @@ class Memeplex:
         unchanged = await self._run(client.check_continuation(did, at))
         if not unchanged:
             raise _keymaster_error("the node did not accept the object")
-        # A feed is refused as the other commands refuse it.
+        # A feed or a collection is refused as the other commands refuse it.
         self._fields(unchanged["memeplex"])
         await self._supported(unchanged["registry"])
 

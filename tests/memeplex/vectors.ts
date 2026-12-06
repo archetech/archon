@@ -3,7 +3,7 @@ import { generateCID } from '@didcid/ipfs/utils';
 import type { EcdsaJwkPair } from '@didcid/cipher/types';
 import type { Validity } from '@didcid/memeplex';
 
-export const SCHEMAS = ['post', 'paper', 'reply', 'rating', 'tag', 'feed', 'grant', 'grant-request'] as const;
+export const SCHEMAS = ['post', 'paper', 'reply', 'rating', 'tag', 'feed', 'collection', 'grant', 'grant-request'] as const;
 export type SchemaName = typeof SCHEMAS[number];
 
 // Builds tests/fixtures/memeplex-v1-vectors.json: signed operations that create
@@ -159,6 +159,10 @@ export const KINDS: Record<string, { allowed: string[]; required: string[] }> = 
         allowed: ['title', 'content', ...CONTINUES],
         required: ['author', 'title', 'content'],
     },
+    collection: {
+        allowed: ['title', 'subtitle', 'summary', 'content', 'relations', ...CONTINUES],
+        required: ['author', 'title', 'content'],
+    },
 };
 
 export async function build(): Promise<Vectors> {
@@ -201,6 +205,7 @@ export async function build(): Promise<Vectors> {
     const grant = { v: 1, client: memepool.did, request: asked(5) };
     await grantCase('an unknown field is ignored', alice, 'valid', { ...grant, label: 'phone' });
     await grantCase('the feed action', alice, 'valid', { ...grant, actions: ['memeplex:feed'] });
+    await grantCase('the collection action', alice, 'valid', { ...grant, actions: ['memeplex:post', 'memeplex:collection'] });
     await grantCase('lacks client', alice, 'schema', without(grant, 'client'));
     await grantCase('client is not a DID', alice, 'schema', { ...grant, client: 'memepool' });
     await grantCase('no actions listed', alice, 'schema', { ...grant, actions: [] });
@@ -454,6 +459,31 @@ export async function build(): Promise<Vectors> {
     await objectCase('feed: the lists in place of a reference', memepool, 'schema', { ...feed, content: { follows: [bob.did] } });
     await objectCase('feed: a later v', memepool, 'unsupported', { ...feed, v: 2 });
 
+    // A collection holds its contents in the document `content` refers to, as
+    // a feed holds its lists.
+    const contents = { cid: await cid(7), type: 'application/json', bytes: 2048 };
+    const collection = { ...by(alice, aliceGrant), kind: 'collection', title: 'The Book of Signed Histories', content: contents };
+    await objectCase('collection: a title and its contents', memepool, 'valid', collection);
+    await objectCase('collection: a subtitle and a summary at their limits', memepool, 'valid', {
+        ...collection, title: codePoints(300), subtitle: codePoints(300), summary: codePoints(5000),
+    });
+    // An issue is a collection that is part of its periodical.
+    await objectCase('collection: part of another collection', memepool, 'valid', {
+        ...collection, title: 'Issue 1', relations: [{ relation: 'part-of', ...aimed }],
+    });
+    await objectCase('collection: the contents in the object are an unknown field, and ignored', memepool, 'valid', {
+        ...collection, entries: [{ did: alicePost.did }],
+    });
+    await objectCase('collection: a title of 301 code points', memepool, 'schema', { ...collection, title: codePoints(301) });
+    await objectCase('collection: a subtitle of 301 code points', memepool, 'schema', { ...collection, subtitle: codePoints(301) });
+    await objectCase('collection: a summary of 5,001 code points', memepool, 'schema', { ...collection, summary: codePoints(5001) });
+    await objectCase('collection: content that is Markdown', memepool, 'schema', { ...collection, content: markdown });
+    await objectCase('collection: the contents in place of a reference', memepool, 'schema', { ...collection, content: { collection: 1, entries: [] } });
+    await objectCase('collection: a relation without its targetVersion', memepool, 'schema', {
+        ...collection, relations: [without({ relation: 'part-of', ...aimed }, 'targetVersion')],
+    });
+    await objectCase('collection: a later v', memepool, 'unsupported', { ...collection, v: 2 });
+
     // The strictness rule, for every kind: each required field, and each field
     // another kind defines.
     const whole: Record<string, { client: Signer; value: Record<string, unknown> }> = {
@@ -463,6 +493,7 @@ export async function build(): Promise<Vectors> {
         rating: { client: memepool, value: rating },
         tag: { client: widget, value: tag },
         feed: { client: memepool, value: feed },
+        collection: { client: memepool, value: collection },
     };
     for (const [kind, { allowed, required }] of Object.entries(KINDS)) {
         const { client, value } = whole[kind];
@@ -476,7 +507,7 @@ export async function build(): Promise<Vectors> {
 
     // An object of any kind may name no grant, which is how its author
     // publishes it under their own key. The author creates it.
-    const authorOf: Record<string, Signer> = { post: alice, paper: alice, reply: bob, rating: carol, tag: dave, feed: alice };
+    const authorOf: Record<string, Signer> = { post: alice, paper: alice, reply: bob, rating: carol, tag: dave, feed: alice, collection: alice };
     for (const kind of Object.keys(KINDS)) {
         await objectCase(`${kind}: no grant, published by its author`, authorOf[kind], 'valid', without(whole[kind].value, 'grant'));
     }

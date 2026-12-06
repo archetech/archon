@@ -1,7 +1,7 @@
 import express from 'express';
 import { ACTIVITY_KINDS, TIMELINE_KINDS } from '@didcid/memeplex';
 import { FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, RELATIONS, queryWords } from '@didcid/memeplex';
-import type { MemeplexIndex, Publication } from '@didcid/memeplex';
+import type { ContentsEntry, MemeplexIndex, Publication } from '@didcid/memeplex';
 
 // The indexer's views over HTTP. Every answer is read from the index as it
 // stands; nothing here reaches a Gatekeeper.
@@ -15,6 +15,8 @@ export interface IndexerStatus {
     publications: number;
     /** Bodies of articles and papers that publications refer to, read for search, and that could not be read. */
     bodies?: { referenced: number; read: number; failed: number };
+    /** Documents of published collections, read and following the rules, and that could not be read or used. */
+    documents?: { referenced: number; read: number; failed: number };
     lastPoll?: string;
     /** When every DID the node has was last read. */
     lastRebuild?: string;
@@ -210,7 +212,10 @@ type Read = (index: MemeplexIndex, params: Params, did: string) => Answer;
 
 // With `versionId`, the object as it was at that version, which is what a
 // response to it cites. Either way, `related` lists the relations its own
-// author stated about it in other publications. A publication whose author is
+// author stated about it in other publications, and `publishedIn` the
+// collections it is published in. Without `versionId`, a collection whose
+// document has been read and follows the rules has `contents`, each member
+// labelled as the publication is. A publication whose author is
 // in `hides` answers 404, as a blocked one does. Any DID of a chain gives the
 // chain's publication, which names its objects (`chain`) and the one that
 // holds the version shown (`head`), and a `versionId` of any object in the
@@ -239,7 +244,20 @@ const publication: Read = (index, params, did) => {
         return { status: 404, body: { error: 'no such attributed version in the history', reason: 'no-revision' } };
     }
 
-    return ok({ ...labelling(index, params)(found), related: index.related(did, hides) });
+    const label = labelling(index, params);
+    const contents = params.versionId === undefined ? index.contents(did, hides) : undefined;
+    const labelled = (entries: ContentsEntry[]): ContentsEntry[] => entries.map(entry => ({
+        ...entry,
+        ...(entry.publication ? { publication: label(entry.publication) } : {}),
+        ...(entry.entries ? { entries: labelled(entry.entries) } : {}),
+    }));
+
+    return ok({
+        ...label(found),
+        related: index.related(did, hides),
+        publishedIn: index.publishedIn(did, hides),
+        ...(contents ? { contents: params.labellers ? labelled(contents) : contents } : {}),
+    });
 };
 
 const timeline: Read = (index, params) => {
@@ -482,6 +500,22 @@ export function createIndexerRouter({ index, status, version }: ApiOptions): exp
         const feeds = index.feeds(authors[0]);
 
         res.json({ total: feeds.length, publications: feeds.slice(offset, offset + limit) });
+    });
+
+    // The collections one author has published and not withdrawn, newest first.
+    router.get('/collections', (req, res) => {
+        const authors = strings(req.query.author);
+        const limit = count(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT);
+        const offset = count(req.query.offset, 0, Number.MAX_SAFE_INTEGER);
+
+        if (!authors || authors.length !== 1 || !limit || offset === undefined) {
+            res.status(400).json({ error: `expected one author parameter, limit 1 to ${MAX_LIMIT}, and offset` });
+            return;
+        }
+
+        const collections = index.collections(authors[0]);
+
+        res.json({ total: collections.length, publications: collections.slice(offset, offset + limit) });
     });
 
     // The grants one user has created, to any client, each as the verifier
