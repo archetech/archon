@@ -5484,26 +5484,23 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // because an edit removed or repeated its words, or because only the
     // responses to this version are shown. They are not counted in the badges
     // either, so they are taken back here. Listed once the passages are placed.
+    // The passage's words are not shown, because nothing has checked them.
     const placedTags = new Set([...placing.ranges.values()].flatMap(each => each.tags.flatMap(on => on.dids)));
     const placingKnown = !viewed || !bodied || bodyRead?.cid === viewedCid;
     const unplaced = looking || !untag || !placingKnown ? [] : tags.flatMap(group => (group.applied ?? [])
         .filter(made => made.passage !== undefined && untag.removable.has(made.did) && !placedTags.has(made.did))
-        .map(made => ({ tag: group.tag, did: made.did, exact: String((made.passage as { exact?: unknown }).exact ?? '') })));
+        .map(made => ({ tag: group.tag, did: made.did })));
     const offPassage = unplaced.length > 0 && (
         <p className="muted note off-passage">
             Your tags on passages not marked here:{' '}
-            {unplaced.map((each, index) => {
-                const words = [...each.exact].length > 60 ? `${[...each.exact].slice(0, 60).join('')}…` : each.exact;
-
-                return (
-                    <span key={each.did}>
-                        {index > 0 && '; '}<span className="tag">{each.tag}</span> on “{words}”{' '}
-                        <button className="quiet" aria-label={`Remove tag ${each.tag} from “${words}”`} disabled={untag!.busy} onClick={() => untag!.remove([each.did], `Your tag ${each.tag} of a passage`, each.tag)}>
-                            Remove
-                        </button>
-                    </span>
-                );
-            })}
+            {unplaced.map((each, index) => (
+                <span key={each.did}>
+                    {index > 0 && '; '}<span className="tag">{each.tag}</span>{' '}
+                    <button className="quiet" aria-label={`Remove your tag ${each.tag} on a passage`} disabled={untag!.busy} onClick={() => untag!.remove([each.did], `Your tag ${each.tag} of a passage`, each.tag)}>
+                        Remove
+                    </button>
+                </span>
+            ))}
         </p>
     );
 

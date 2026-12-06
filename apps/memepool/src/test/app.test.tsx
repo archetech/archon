@@ -15050,13 +15050,16 @@ describe('passages', () => {
         const user = userEvent.setup();
 
         await user.click(await toOpen());
-        const remove = await screen.findByRole('button', { name: 'Remove tag disputed from “Not here”' });
+        const remove = await screen.findByRole('button', { name: 'Remove your tag disputed on a passage' });
         expect(marked()).toStrictEqual([]);
+        // Its words are unchecked, so they are not shown.
+        expect(document.querySelector('.off-passage')!.textContent).toContain('disputed');
+        expect(document.body.textContent).not.toContain('Not here');
         // Not counted in a badge.
         expect(screen.queryByRole('button', { name: /^(Add|Remove) tag disputed, / })).toBeNull();
         await user.click(remove);
         expect(vi.mocked(api.withdraw).mock.calls.map(([did]) => did)).toStrictEqual(['did:cid:t1']);
-        await waitFor(() => expect(screen.queryByRole('button', { name: /from “Not here”/ })).toBeNull());
+        await waitFor(() => expect(screen.queryByRole('button', { name: /on a passage$/ })).toBeNull());
     });
 
     it('does not mark the passage of a reply the reader withdrew', async () => {
