@@ -4194,7 +4194,8 @@ const wholeVersion = (responses: Responses): Responses => ({
 interface Untag {
     removable: ReadonlySet<string>;
     busy: boolean;
-    remove: (dids: string[], what: string, tag: string) => void;
+    // Whether they were taken back, and not left to the reader to confirm.
+    remove: (dids: string[], what: string, tag: string) => Promise<boolean>;
 }
 
 function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated, onTags, tagging, onTagged, onUntag }: {
@@ -4428,8 +4429,20 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     const tag = (value: string, what: string) => make(what, { tag: value }, () => api.publish({ kind: 'tag', ...about, tag: value }));
     // A tag on a passage is made on the version the passage was selected in.
     const taggingNow = useRef(tagging);
+    const taggingPanel = useRef<HTMLDivElement>(null);
 
     taggingNow.current = tagging;
+    // The panel is where the keyboard is when a passage is chosen to tag.
+    useEffect(() => {
+        const field = taggingPanel.current?.querySelector('input');
+
+        if (field && !field.disabled) {
+            field.focus();
+        }
+        else {
+            taggingPanel.current?.focus();
+        }
+    }, [tagging]);
     const tagPassage = async (value: string, what: string) => {
         if (!tagging) {
             return;
@@ -4536,7 +4549,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     const toldRemovable = removable.join(' ');
 
     useEffect(() => {
-        onUntag?.({ removable: new Set(removable), busy, remove: (dids, what, tag) => { void undoing.current(dids, what, tag); } });
+        onUntag?.({ removable: new Set(removable), busy, remove: (dids, what, tag) => undoing.current(dids, what, tag) });
         // `removable` is made anew at each render; what it says is in `toldRemovable`.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [toldRemovable, busy, onUntag]);
@@ -4647,7 +4660,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                 </Ask>
             )}
             {acting && tagging && may(me, 'memeplex:tag') && (
-                <div className="passage-tag" role="group" aria-label="Tag the passage">
+                <div className="passage-tag" role="group" aria-label="Tag the passage" tabIndex={-1} ref={taggingPanel}>
                     <Quote exact={tagging.passage.exact} />
                     {REACTIONS.map(reaction => (
                         <button key={reaction.tag} className="quiet" disabled={busy} onClick={() => tagPassage(reaction.tag, `${reaction.what} of a passage`)} aria-label={reaction.offer}>{reaction.tag}</button>
@@ -5372,20 +5385,39 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     }, [source, viewedVersion, only, replies, waiting, root.did, tags, viewed?.labels, taken.dids, looking]);
 
     // The marks, where the source is text whose offsets can be counted.
-    const marks = useMemo(() => (offsets ? [...placing.ranges].flatMap(([id, { range, labels }]): Mark[] => {
+    // Each named for what pressing it shows.
+    const marks = useMemo(() => (offsets ? [...placing.ranges].flatMap(([id, { range, replies: on, tags: tagged, labels }]): Mark[] => {
         const start = offsets.toUtf16(range.start);
         const end = offsets.toUtf16(range.end);
+        const counted = (count: number, one: string, many: string) => (count === 0 ? [] : [`${count} ${count === 1 ? one : many}`]);
+        const what = [...counted(on.length, 'reply', 'replies'), ...counted(tagged.length, 'tag', 'tags'), ...counted(labels.length, 'label', 'labels')].join(' and ');
 
-        return start !== undefined && end !== undefined ? [{ id, start, end, ...(labels.length > 0 ? { labels } : {}) }] : [];
+        return start !== undefined && end !== undefined
+            ? [{ id, start, end, name: `Show ${what || 'what is'} on this passage`, ...(labels.length > 0 ? { labels } : {}) }]
+            : [];
     }) : []), [offsets, placing]);
 
-    // Whether a mark shown from a quote is taken as one the reader chose.
-    const quiet = useRef(false);
+    // A mark is opened by a click, Enter or Space, never by focus alone.
     const onMark = useCallback((ids: string[]) => {
-        if (!quiet.current) {
-            setFocused(now => ({ ids, n: (now?.n ?? 0) + 1 }));
-        }
+        setFocused(now => ({ ids, n: (now?.n ?? 0) + 1 }));
     }, []);
+
+    // Where the keyboard goes back to when what it was on goes away: the
+    // first mark of a passage, or the thread where the passage has none.
+    const [returnTo, setReturnTo] = useState<{ id?: string; n: number }>();
+    const backTo = (id?: string) => setReturnTo(now => ({ ...(id ? { id } : {}), n: (now?.n ?? 0) + 1 }));
+
+    useEffect(() => {
+        if (!returnTo) {
+            return;
+        }
+
+        const found = returnTo.id
+            ? [...thread.current?.querySelectorAll<HTMLElement>('mark.passage[tabindex]') ?? []].find(each => each.dataset.marks?.split(' ').includes(returnTo.id!))
+            : undefined;
+
+        (found ?? thread.current)?.focus({ preventScroll: Boolean(found) });
+    }, [returnTo]);
     const focusedReplies = new Set(focused?.ids.flatMap(id => placing.ranges.get(id)?.replies ?? []) ?? []);
 
     // The first reply on a mark chosen is scrolled to.
@@ -5400,9 +5432,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         const found = [...thread.current?.querySelectorAll<HTMLElement>('mark.passage') ?? []].find(each => each.dataset.marks?.split(' ').includes(id));
 
         if (found) {
-            quiet.current = true;
             found.focus({ preventScroll: true });
-            quiet.current = false;
             found.scrollIntoView({ block: 'center' });
         }
     };
@@ -5515,7 +5545,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         {removing.length > 0 && (
                             <>
                                 {' '}
-                                <button className="quiet" aria-label={`Remove tag ${each.tag} from this passage`} disabled={untag!.busy} onClick={() => untag!.remove(removing, `Your tag ${each.tag} of a passage`, each.tag)}>
+                                <button className="quiet" aria-label={`Remove tag ${each.tag} from this passage`} disabled={untag!.busy} onClick={() => void untag!.remove(removing, `Your tag ${each.tag} of a passage`, each.tag).then(done => { if (done) backTo(focused?.ids[0]); })}>
                                     Remove
                                 </button>
                             </>
@@ -5543,7 +5573,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             {unplaced.map((each, index) => (
                 <span key={each.did}>
                     {index > 0 && '; '}<span className="tag">{each.tag}</span>{' '}
-                    <button className="quiet" aria-label={`Remove your tag ${each.tag} on a passage`} disabled={untag!.busy} onClick={() => untag!.remove([each.did], `Your tag ${each.tag} of a passage`, each.tag)}>
+                    <button className="quiet" aria-label={`Remove your tag ${each.tag} on a passage`} disabled={untag!.busy} onClick={() => void untag!.remove([each.did], `Your tag ${each.tag} of a passage`, each.tag).then(done => { if (done) backTo(); })}>
                         Remove
                     </button>
                 </span>
@@ -5556,7 +5586,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // from here and nothing is changed. What the reader has made of the post
     // and is waiting on is kept between the two.
     return (
-        <section ref={thread}>
+        <section ref={thread} tabIndex={-1}>
             <button className="quiet" onClick={onBack}>Back</button>{' '}
             {looking
                 ? <button className="quiet" onClick={() => see(null)}>Latest version</button>
@@ -5578,7 +5608,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     <Passages.Provider value={passageView}>
                         <Post publication={asGone(then)} full={api} past opened onRelate={relating && (relation => relating(relation, then))} />
                     </Passages.Provider>
-                    {onPassage}
+                    <div aria-live="polite">{onPassage}</div>
                     {/* What the author stated about the publication is of the publication, whichever version is shown. */}
                     {(then.related ?? root.related) && <AuthorRelated related={(then.related ?? root.related)!} />}
                     <InCollections publishedIn={then.publishedIn ?? root.publishedIn} />
@@ -5612,7 +5642,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     {selected && (
                         <div className="selection-menu" role="group" aria-label="Selected passage">
                             {'refused' in selected
-                                ? <span className="muted">{selected.refused}</span>
+                                ? <span className="muted" role="status">{selected.refused}</span>
                                 : (
                                     <>
                                         {may(me, 'memeplex:reply') && <button className="quiet" onClick={() => respondTo('reply')}>Reply to this</button>}
@@ -5622,7 +5652,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                                 )}
                         </div>
                     )}
-                    {!looking && onPassage}
+                    <div aria-live="polite">{!looking && onPassage}</div>
                     {offPassage}
                     {root.related && <AuthorRelated related={root.related} />}
                     <InCollections publishedIn={root.publishedIn} />
@@ -5713,7 +5743,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     onTags={setTags}
                     onUntag={setUntag}
                     tagging={looking ? undefined : tagging}
-                    onTagged={done => setTagging(now => (now === done ? undefined : now))}
+                    onTagged={done => {
+                        setTagging(now => (now === done ? undefined : now));
+                        backTo(`${done.passage.start}-${done.passage.end}`);
+                    }}
                 />
             )}
             {!looking && error && <p role="alert" className="error">{error}</p>}
@@ -5725,6 +5758,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     className={(marked && each.publication.did === marked) || focusedReplies.has(each.publication.did ?? '') ? 'marked' : undefined}
                     ref={marked && each.publication.did === marked ? toMarked : undefined}
                     data-focused={focusedReplies.has(each.publication.did ?? '') ? 'true' : undefined}
+                    aria-current={focusedReplies.has(each.publication.did ?? '') ? 'true' : undefined}
                 >
                     {/* An answer is to the version it names, which may not be the one shown. */}
                     {each.depth === 1 && typeof each.publication.memeplex?.targetVersion === 'string' && each.publication.memeplex.targetVersion !== (looking ?? latest) && (
@@ -5745,7 +5779,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             ))}
             <div hidden={Boolean(looking)}>
                 {waiting.filter(each => each.target === root.did && !shown.has(each.did)).map(each => (
-                    <div key={each.did} className={focusedReplies.has(each.did) ? 'marked' : undefined} data-focused={focusedReplies.has(each.did) ? 'true' : undefined}>
+                    <div key={each.did} className={focusedReplies.has(each.did) ? 'marked' : undefined} data-focused={focusedReplies.has(each.did) ? 'true' : undefined} aria-current={focusedReplies.has(each.did) ? 'true' : undefined}>
                         <Awaited entry={each} author={me.did} onDismiss={onDismiss} quote={quoteOf(each.did)} />
                     </div>
                 ))}

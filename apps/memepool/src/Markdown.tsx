@@ -382,6 +382,8 @@ export interface Mark {
     start: number;
     end: number;
     labels?: string[];
+    // What pressing the passage's mark shows, as its accessible name.
+    name?: string;
 }
 
 interface Hast {
@@ -402,6 +404,9 @@ interface Marking {
     // Whether every run of text is given its place, so that a selection can
     // be read.
     positions: boolean;
+    // Whether a mark can be pressed: then the first mark of each passage is a
+    // button, one tab stop for the passage, and the rest are plain marks.
+    interactive: boolean;
     writtenAt: (offset: number) => number;
     text: string;
     // Filled as the text is rendered, numbered by `data-t`.
@@ -461,9 +466,10 @@ const isBlock = (node: Hast) => node.tagName === 'pre'
     || (node.tagName === 'img' && (node.properties?.['data-embed'] !== undefined || node.properties?.dataEmbed !== undefined));
 
 const markPassages = (marking: Marking) => () => (tree: Hast) => {
-    const { marks, positions, writtenAt, text, pieces, shown } = marking;
+    const { marks, positions, interactive, writtenAt, text, pieces, shown } = marking;
     // The last element of each mark, where its labels are shown.
     const last = new Map<string, Hast>();
+    const names = new Map(marks.map(each => [each.id, each.name ?? 'Show what is on this passage']));
 
     pieces.length = 0;
 
@@ -476,8 +482,12 @@ const markPassages = (marking: Marking) => () => (tree: Hast) => {
     const covering = (from: number, to: number) => marks.filter(each => each.start < to && from < each.end).map(each => each.id);
     // An element holding what is given, a mark where passages cover it, with its place given where asked.
     const holding = (ids: string[], children: Hast[], place: Record<string, unknown>, block = false): Hast => {
+        const firsts = ids.filter(id => !last.has(id));
+        const pressed = interactive && firsts.length > 0
+            ? { tabIndex: 0, role: 'button', ariaLabel: firsts.map(id => names.get(id)).join('; ') }
+            : {};
         const made: Hast = ids.length > 0
-            ? { type: 'element', tagName: 'mark', properties: { className: block ? ['passage', 'block'] : ['passage'], dataMarks: ids.join(' '), tabIndex: 0, ...place }, children }
+            ? { type: 'element', tagName: 'mark', properties: { className: block ? ['passage', 'block'] : ['passage'], dataMarks: ids.join(' '), ...pressed, ...place }, children }
             : { type: 'element', tagName: 'span', properties: { ...place }, children };
 
         for (const id of ids) {
@@ -816,25 +826,60 @@ export default function Markdown({ text, className = 'text', embeds = true, mark
 
         // Marked before KaTeX renders, which replaces each element of math
         // with what it renders: a mark around one stays around what replaces it.
-        return [[markPassages({ marks: marks ?? [], positions: Boolean(onSelect), writtenAt, text, pieces: pieces.current, shown: shown.current })], ...MATH];
-    }, [marking, marks, onSelect, read, text]);
+        return [[markPassages({ marks: marks ?? [], positions: Boolean(onSelect), writtenAt, text, pieces: pieces.current, shown: shown.current, interactive: Boolean(onMark) })], ...MATH];
+    }, [marking, marks, onSelect, onMark, read, text]);
     // After every render, since the text is marked at each one.
     useEffect(() => {
         onMarked?.(marking ? [...shown.current] : []);
     });
     const labels = useMemo(() => new Map((marks ?? []).filter(each => each.labels?.length).map(each => [each.id, each.labels!])), [marks]);
-    // Whether the pointer is down, so that a mark focused by it is not taken
-    // as one focused from the keyboard: a click says so itself.
+    // Whether the pointer is down in the text, while a selection is being made with it.
     const pressing = useRef(false);
+    const root = useRef<HTMLDivElement>(null);
     const marked = (target: EventTarget, root: HTMLElement) => {
         const found = target instanceof Element ? target.closest<HTMLElement>('[data-marks]') : null;
 
         return found && root.contains(found) ? found.dataset.marks!.split(' ') : undefined;
     };
-    const report = (root: HTMLElement) => onSelect?.(selectionIn(root, pieces.current));
+    const report = (within: HTMLElement) => onSelect?.(selectionIn(within, pieces.current));
+    const reporting = useRef(report);
+
+    reporting.current = report;
+    // A selection changed in any way, by the keyboard, by a click elsewhere or
+    // by a selection in another text, is told again, so that what is offered is
+    // for the selection there is. One being made with the pointer is told when
+    // the pointer is let go.
+    useEffect(() => {
+        if (!onSelect) {
+            return undefined;
+        }
+
+        const changed = () => {
+            if (!pressing.current && root.current) {
+                reporting.current(root.current);
+            }
+        };
+
+        // The pointer let go outside the text ends a selection made with it too.
+        const released = () => {
+            if (pressing.current) {
+                pressing.current = false;
+                changed();
+            }
+        };
+
+        document.addEventListener('selectionchange', changed);
+        document.addEventListener('mouseup', released);
+
+        return () => {
+            document.removeEventListener('selectionchange', changed);
+            document.removeEventListener('mouseup', released);
+        };
+    }, [onSelect]);
 
     return (
         <div
+            ref={root}
             className={`${className} markdown`}
             onMouseDown={marking ? () => { pressing.current = true; } : undefined}
             onMouseUp={marking ? event => {
@@ -847,13 +892,6 @@ export default function Markdown({ text, className = 'text', embeds = true, mark
 
                 // A click that ends a selection selects; it does not open what is marked.
                 if (ids && event.currentTarget.ownerDocument.getSelection()?.isCollapsed !== false) {
-                    onMark(ids);
-                }
-            } : undefined}
-            onFocus={onMark ? event => {
-                const ids = marked(event.target, event.currentTarget);
-
-                if (ids && !pressing.current) {
                     onMark(ids);
                 }
             } : undefined}

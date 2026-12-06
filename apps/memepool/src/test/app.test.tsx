@@ -15312,6 +15312,111 @@ describe('passages', () => {
         expect(scrolled).toStrictEqual([wrapper]);
     });
 
+    it('follows the selection as it changes, and drops what it offers when the selection leaves the text', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        vi.mocked(api.thread).mockResolvedValue([{ publication: replyTo('did:cid:r1', 'A plain reply.', 'op-did:cid:1'), depth: 1 }]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        // Moves the selection as the keyboard or a click elsewhere does: no pointer is let go in the text.
+        const moveTo = (node: globalThis.Node, from: number, to: number) => {
+            const range = document.createRange();
+
+            range.setStart(node, from);
+            range.setEnd(node, to);
+            document.getSelection()!.removeAllRanges();
+            document.getSelection()!.addRange(range);
+            act(() => { document.dispatchEvent(new Event('selectionchange')); });
+        };
+
+        await user.click(await toOpen());
+        await screen.findByText('A plain reply.');
+        await select('is a DID');
+        await screen.findByRole('group', { name: 'Selected passage' });
+
+        // Extended with Shift+Arrow, which the text never sees a key go up for.
+        const node = [...(await openText()).querySelectorAll('[data-t]')].map(each => each.firstChild as Text).find(each => each.data.includes('is a DID'))!;
+        moveTo(node, node.data.indexOf('is a DID'), node.data.indexOf('is a DID') + 'is a DID, and'.length);
+        await user.click(screen.getByRole('button', { name: 'Reply to this' }));
+        expect(screen.getByLabelText('Reply').closest('.composer')!.querySelector('.passage-quote')!.textContent).toBe('is a DID, and');
+
+        // A selection in a reply is not one in the post.
+        await select('Memepool');
+        await screen.findByRole('group', { name: 'Selected passage' });
+        const inReply = screen.getByText('A plain reply.').firstChild as Text;
+        moveTo(inReply, 0, 7);
+        expect(screen.queryByRole('group', { name: 'Selected passage' })).toBeNull();
+    });
+
+    it('says, as a status, that a selection is too long to respond to', async () => {
+        const long = `${'word '.repeat(250)}end.`;
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, long)] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await select(long.trim());
+        expect((await screen.findByRole('status')).textContent).toMatch(/^A passage can be at most 1,000 characters/);
+    });
+
+    it('names each mark for what pressing it shows, marks the replies on it as current and says what is on it politely', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        const on = passageOf(TEXT, 'is a DID');
+        state.responses = {
+            boosts: [],
+            tags: [{ tag: 'disputed', authors: [CAROL], applied: [{ did: 'did:cid:t1', author: CAROL, grant: 'did:cid:other', version: 'op-did:cid:1', passage: on }] }],
+        };
+        vi.mocked(api.thread).mockResolvedValue([
+            { publication: replyTo('did:cid:r1', 'On it.', 'op-did:cid:1', on), depth: 1 },
+            { publication: replyTo('did:cid:r2', 'Also on it.', 'op-did:cid:1', on), depth: 1 },
+        ]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        const mark = await screen.findByRole('button', { name: 'Show 2 replies and 1 tag on this passage' });
+        expect(document.querySelector('[aria-current]')).toBeNull();
+
+        await user.click(mark);
+        expect([...document.querySelectorAll('[aria-current="true"]')].map(each => each.textContent)).toStrictEqual([
+            expect.stringContaining('On it.'), expect.stringContaining('Also on it.'),
+        ]);
+        expect(document.querySelector('.on-passage')!.closest('[aria-live="polite"]')).not.toBeNull();
+    });
+
+    it('puts the keyboard in the tag panel when it opens, and back on the passage or the thread when it closes or a tag is removed', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await select('Memepool');
+        await user.click(await screen.findByRole('button', { name: 'Tag this' }));
+        const panel = screen.getByRole('group', { name: 'Tag the passage' });
+        expect(document.activeElement).toBe(within(panel).getByLabelText('Tag'));
+
+        // Given up on: there is no mark to go back to, so the thread.
+        await user.click(within(panel).getByRole('button', { name: 'Cancel' }));
+        const thread = screen.getByRole('button', { name: 'Back' }).closest('section');
+        expect(document.activeElement).toBe(thread);
+
+        await select('is a DID');
+        await user.click(await screen.findByRole('button', { name: 'Tag this' }));
+        await user.type(within(screen.getByRole('group', { name: 'Tag the passage' })).getByLabelText('Tag'), 'disputed');
+        await user.click(within(screen.getByRole('group', { name: 'Tag the passage' })).getByRole('button', { name: 'Add tag' }));
+        // Tagged: back on its mark.
+        await waitFor(() => expect(document.activeElement).toBe(document.querySelector('mark.passage[tabindex]')));
+
+        await user.keyboard('{Enter}');
+        await user.click(await screen.findByRole('button', { name: 'Remove tag disputed from this passage' }));
+        // Its mark is gone with it, so the thread.
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove tag disputed from this passage' })).toBeNull());
+        await waitFor(() => expect(document.activeElement).toBe(thread));
+    });
+
     it('reviews a selected passage of a paper, taking in all of math the selection starts in', async () => {
         const body = 'We prove $a+b$ converges, as the text says.';
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));

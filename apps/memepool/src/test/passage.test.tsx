@@ -230,6 +230,37 @@ describe('a passage marked in the text', () => {
         expect(reads).toBeLessThan(10000);
     });
 
+    it('opens a mark on a click or a key, and not when it is only focused', () => {
+        const text = 'Every post is a DID.';
+        const onMark = vi.fn();
+        const { container } = render(<Markdown text={text} marks={[{ id: 'a', start: 0, end: 5 }]} onMark={onMark} />);
+        const mark = container.querySelector<HTMLElement>('mark.passage')!;
+
+        mark.focus();
+        expect(document.activeElement).toBe(mark);
+        expect(onMark).not.toHaveBeenCalled();
+        fireEvent.keyDown(mark, { key: ' ' });
+        expect(onMark).toHaveBeenCalledWith(['a']);
+    });
+
+    it('makes the first mark of a passage a named button, one tab stop, and the rest plain marks', () => {
+        const text = 'One *two* three.';
+        const marks = [{ id: 'a', start: 1, end: 13, name: 'Show 2 replies on this passage' }];
+        const pressable = render(<Markdown text={text} marks={marks} onMark={vi.fn()} />).container;
+        const all = [...pressable.querySelectorAll('mark.passage')];
+
+        expect(all.map(each => each.textContent)).toStrictEqual(['ne ', 'two', ' thr']);
+        expect(all.map(each => [each.getAttribute('role'), each.getAttribute('tabindex'), each.getAttribute('aria-label')])).toStrictEqual([
+            ['button', '0', 'Show 2 replies on this passage'],
+            [null, null, null],
+            [null, null, null],
+        ]);
+
+        // Marks that cannot be pressed are plain marks.
+        const plain = render(<Markdown text={text} marks={marks} />).container;
+        expect([...plain.querySelectorAll('mark.passage')].some(each => each.hasAttribute('role') || each.hasAttribute('tabindex'))).toBe(false);
+    });
+
     it('takes Enter and Space on a mark, and leaves them to a link inside one', () => {
         // An image is marked whole, and is shown as a link.
         const text = 'See ![the chart](https://example.com/chart.png) here.';

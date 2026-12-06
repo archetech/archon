@@ -385,6 +385,7 @@ svg.qr { background: #fff; padding: 0.5rem; border-radius: 0.375rem; }
 mark.passage { background: color-mix(in srgb, var(--accent) 18%, transparent); color: inherit; border-radius: 2px; cursor: pointer; }
 mark.passage mark.passage { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 mark.passage.block { display: block; }
+section[tabindex="-1"]:focus { outline: none; }
 mark.passage:focus-visible, mark.passage:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .passage-label {
     display: inline-block; margin: 0 0.2rem; padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 999px;
