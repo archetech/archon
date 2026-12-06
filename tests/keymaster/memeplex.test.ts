@@ -334,6 +334,38 @@ describe('changing an object', () => {
         expect(await agent.memeplexStatus(translation)).toMatchObject({ state: 'published', current: 2, memeplex: { text: 'Sans relation.' } });
     });
 
+    it('publishes and edits the passage a response names, and refuses a passage that is not valid', async () => {
+        const original = await agent.memeplexPublish({ kind: 'post', text: 'Every post on Memepool is a DID.' }, { registry: REGISTRY });
+        const passage = { start: 0, end: 22, exact: 'Every post on Memepool' };
+        const later = { start: 26, end: 31, exact: 'a DID' };
+
+        const reply = await agent.memeplexPublish({ kind: 'reply', target: original, text: 'Every one?', passage }, { registry: REGISTRY });
+        expect(await memeplexOf(reply)).toMatchObject({ passage });
+        const tag = await agent.memeplexPublish({ kind: 'tag', target: original, tag: 'disputed', passage: later }, { registry: REGISTRY });
+        expect(await memeplexOf(tag)).toMatchObject({ tag: 'disputed', passage: later });
+        const quote = await agent.memeplexPublish({ kind: 'post', target: original, text: 'This part.', passage: later }, { registry: REGISTRY });
+        expect(await memeplexOf(quote)).toMatchObject({ passage: later });
+
+        expect(await agent.memeplexEdit(reply, { kind: 'reply', target: original, text: 'This one?', passage: later })).toBe(true);
+        expect(await memeplexOf(reply)).toMatchObject({ text: 'This one?', passage: later });
+        // An edit that does not name the passage removes it, as it does any other field.
+        expect(await agent.memeplexEdit(reply, { kind: 'reply', target: original, text: 'All of it.' })).toBe(true);
+        expect(await memeplexOf(reply)).not.toHaveProperty('passage');
+
+        await expect(agent.memeplexPublish({ kind: 'reply', target: original, text: 'Nothing.', passage: { ...passage, start: 22 } }, { registry: REGISTRY }))
+            .rejects.toThrow('not a valid reply: passage-bounds');
+        await expect(agent.memeplexPublish({ kind: 'rating', target: original, rating: 1, min: 0, max: 1, passage: { start: 0, end: 22 } }, { registry: REGISTRY }))
+            .rejects.toThrow('not a valid rating: schema');
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'No target.', passage }, { registry: REGISTRY }))
+            .rejects.toThrow('not a valid post: schema');
+        await expect(agent.memeplexEdit(reply, { kind: 'reply', target: original, text: 'Upside down.', passage: { ...passage, start: 30 } }))
+            .rejects.toThrow('not a valid reply: passage-bounds');
+
+        await anchor();
+        expect(await agent.memeplexStatus(reply)).toMatchObject({ state: 'published', current: 2, memeplex: { text: 'All of it.' } });
+        expect(await agent.memeplexStatus(tag)).toMatchObject({ state: 'published', memeplex: { passage: later } });
+    });
+
     it('refuses an object it does not hold, one held under a grant to another client, and a change to what is fixed', async () => {
         const { keymaster: reader, did: readerDid } = await keymasterFor('reader');
         const theirs = await grantFor(reader);

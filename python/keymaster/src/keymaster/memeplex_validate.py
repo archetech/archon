@@ -323,6 +323,8 @@ def validate_object(memeplex: Any) -> str:
         return "paper-authors"
     if "firstPublished" in memeplex and not _is_date(memeplex["firstPublished"]):
         return "first-published"
+    if "passage" in memeplex and memeplex["passage"]["start"] >= memeplex["passage"]["end"]:
+        return "passage-bounds"
 
     return "valid"
 

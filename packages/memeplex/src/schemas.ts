@@ -36,6 +36,9 @@ export const schemas = {
             "targetVersion": {
                 "$ref": "#/$defs/versionId"
             },
+            "passage": {
+                "$ref": "#/$defs/passage"
+            },
             "tags": {
                 "$ref": "#/$defs/tags"
             },
@@ -86,6 +89,9 @@ export const schemas = {
                 "targetVersion"
             ],
             "targetVersion": [
+                "target"
+            ],
+            "passage": [
                 "target"
             ],
             "subtitle": [
@@ -219,6 +225,31 @@ export const schemas = {
                 "items": {
                     "$ref": "#/$defs/relation"
                 }
+            },
+            "passage": {
+                "type": "object",
+                "required": [
+                    "start",
+                    "end",
+                    "exact"
+                ],
+                "properties": {
+                    "start": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483648
+                    },
+                    "end": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483648
+                    },
+                    "exact": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                    }
+                }
             }
         }
     },
@@ -290,6 +321,7 @@ export const schemas = {
             "text": false,
             "target": false,
             "targetVersion": false,
+            "passage": false,
             "verdict": false,
             "rating": false,
             "min": false,
@@ -484,6 +516,9 @@ export const schemas = {
             "targetVersion": {
                 "$ref": "#/$defs/versionId"
             },
+            "passage": {
+                "$ref": "#/$defs/passage"
+            },
             "tags": {
                 "$ref": "#/$defs/tags"
             },
@@ -597,6 +632,31 @@ export const schemas = {
             "text": {
                 "type": "string",
                 "maxLength": 10000
+            },
+            "passage": {
+                "type": "object",
+                "required": [
+                    "start",
+                    "end",
+                    "exact"
+                ],
+                "properties": {
+                    "start": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483648
+                    },
+                    "end": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483648
+                    },
+                    "exact": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                    }
+                }
             }
         }
     },
@@ -628,6 +688,9 @@ export const schemas = {
             },
             "targetVersion": {
                 "$ref": "#/$defs/versionId"
+            },
+            "passage": {
+                "$ref": "#/$defs/passage"
             },
             "rating": {
                 "type": "integer",
@@ -686,6 +749,31 @@ export const schemas = {
             "versionId": {
                 "type": "string",
                 "pattern": "^b[a-z2-7]{20,}$"
+            },
+            "passage": {
+                "type": "object",
+                "required": [
+                    "start",
+                    "end",
+                    "exact"
+                ],
+                "properties": {
+                    "start": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483648
+                    },
+                    "end": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483648
+                    },
+                    "exact": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                    }
+                }
             }
         }
     },
@@ -717,6 +805,9 @@ export const schemas = {
             },
             "targetVersion": {
                 "$ref": "#/$defs/versionId"
+            },
+            "passage": {
+                "$ref": "#/$defs/passage"
             },
             "tag": {
                 "type": "string",
@@ -771,6 +862,31 @@ export const schemas = {
             "pinnedDidUrl": {
                 "type": "string",
                 "pattern": "^did:[a-z0-9]+:[A-Za-z0-9._:%-]+\\?versionId=b[a-z2-7]{20,}$"
+            },
+            "passage": {
+                "type": "object",
+                "required": [
+                    "start",
+                    "end",
+                    "exact"
+                ],
+                "properties": {
+                    "start": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483648
+                    },
+                    "end": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483648
+                    },
+                    "exact": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                    }
+                }
             }
         }
     },
@@ -807,6 +923,7 @@ export const schemas = {
             "text": false,
             "target": false,
             "targetVersion": false,
+            "passage": false,
             "tags": false,
             "subtitle": false,
             "summary": false,
@@ -920,6 +1037,7 @@ export const schemas = {
             "text": false,
             "target": false,
             "targetVersion": false,
+            "passage": false,
             "tags": false,
             "authors": false,
             "source": false,

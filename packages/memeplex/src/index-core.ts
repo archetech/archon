@@ -7,6 +7,7 @@ import { readGrant } from './grant.js';
 import type { Grant, ResolvedVersion } from './grant.js';
 import type { Coauthor } from './views.js';
 import type { Relation } from './validate.js';
+import type { Passage } from './passage.js';
 import { entryDids, readCollection } from './collection.js';
 import type { CollectionDocument, CollectionEntry } from './collection.js';
 import { FIND_KINDS, bodyOf, bodyText, claimedName, isBoost, matcher, nameText, searchTextOf } from './find.js';
@@ -39,11 +40,15 @@ export interface Reply {
 }
 
 // A word tag applied to a publication by one of the labellers a reader trusts.
-// `hides` is set, to true, only when the reader named the tag among the labels
-// that hide a publication.
+// `passage` is the tag's `passage` as published, where it names one: the
+// indexer does not check it against the publication's text. `hides` is set, to
+// true, only when the reader named the tag among the labels that hide a
+// publication, and never on a label on a passage, since hiding labels act on
+// the whole version.
 export interface Label {
     tag: string;
     author: string;
+    passage?: Passage;
     hides?: true;
 }
 
@@ -52,6 +57,21 @@ export interface Label {
 export type Hidden = ReadonlySet<string>;
 
 const NONE: Hidden = new Set();
+
+function compare<T extends string | number>(a: T, b: T): number {
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Labels by tag, then author, then passage, a label on the whole version first.
+function byLabel(a: Label, b: Label): number {
+    if (a.tag !== b.tag || a.author !== b.author) {
+        return compare(a.tag, b.tag) || compare(a.author, b.author);
+    }
+    if (!a.passage || !b.passage) {
+        return (a.passage ? 1 : 0) - (b.passage ? 1 : 0);
+    }
+    return compare(a.passage.start, b.passage.start) || compare(a.passage.end, b.passage.end) || compare(a.passage.exact, b.passage.exact);
+}
 
 // A tag value that is a reaction rather than a word: exactly one RGI emoji.
 // The `v` flag is passed at run time because the compile target predates it.
@@ -1031,9 +1051,11 @@ export class MemeplexIndex {
 
     // The word tags that the given labellers applied to the version of a
     // publication that it shows (`current`), published and not withdrawn: one
-    // entry per tag and author, sorted by tag and then author. Tags by a blocked
-    // author are left out like any blocked object, and so are tags by an author
-    // in `hides`. A label whose tag is in `hideLabels` is marked `hides: true`.
+    // entry per tag, author and passage, sorted by tag, then author, then
+    // passage, a label on the whole version first. Tags by a blocked author are
+    // left out like any blocked object, and so are tags by an author in `hides`.
+    // A label on the whole version whose tag is in `hideLabels` is marked
+    // `hides: true`.
     labels(publication: Publication, labellers: ReadonlySet<string>, hides: Hidden = NONE, hideLabels: ReadonlySet<string> = NONE): Label[] {
         const version = publication.versions[publication.current ?? -1]?.opid;
         const found = new Map<string, Label>();
@@ -1046,13 +1068,20 @@ export class MemeplexIndex {
 
             if (each.state === 'published' && kindOf(each) === 'tag' && labellers.has(object.author)
                 && object.targetVersion === version && isWordTag(object)) {
-                found.set(JSON.stringify([object.tag, object.author]), hideLabels.has(object.tag)
-                    ? { tag: object.tag, author: object.author, hides: true }
-                    : { tag: object.tag, author: object.author });
+                const passage: Passage | undefined = object.passage;
+                const label: Label = { tag: object.tag, author: object.author };
+
+                if (passage !== undefined) {
+                    label.passage = passage;
+                }
+                else if (hideLabels.has(object.tag)) {
+                    label.hides = true;
+                }
+                found.set(JSON.stringify([object.tag, object.author, passage ? [passage.start, passage.end, passage.exact] : null]), label);
             }
         }
 
-        return [...found.values()].sort((a, b) => (a.tag !== b.tag ? (a.tag < b.tag ? -1 : 1) : a.author < b.author ? -1 : a.author > b.author ? 1 : 0));
+        return [...found.values()].sort(byLabel);
     }
 
     // A copy of a publication with its `labels` from the given labellers, an

@@ -1238,3 +1238,106 @@ describe('relations', () => {
         expect((await send(`/relations/${first}`, { relation: 3 })).status).toBe(400);
     }, 60_000);
 });
+
+describe('passages', () => {
+    const version = { version: '1.2.3', commit: 'abcdef0' };
+    let app: ReturnType<typeof createIndexerApp>;
+    let bobDid: string;
+    let first: string, reply: string, quote: string, rating: string, wholeTag: string, passageTag: string, disputed: string, empty: string;
+
+    const passage = { start: 0, end: 22, exact: 'Every post on Memepool' };
+    // A passage that does not hold in the post, which the indexer returns as
+    // published, since it does not check passages against their targets.
+    const elsewhere = { start: 26, end: 31, exact: 'a CID' };
+
+    // Alice's post, and Bob's reply, quote post, rating and tags on passages of
+    // it, with a tag of his on the whole post too.
+    beforeEach(async () => {
+        const bob = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: 'bob' });
+        await bob.loadOrCreateWallet();
+        bobDid = await bob.createId('bob', { registry: 'hyperswarm' });
+        const bobGrant = await bob.createAsset({ memeplexGrant: { v: 1, client: clientDid } }, { registry: REGISTRY });
+
+        first = await post('Every post on Memepool is a DID.');
+        await anchor(200);
+        const targetVersion = (await gatekeeper.resolveDID(first)).didDocumentMetadata!.versionId!;
+        const by = (more: Record<string, unknown>) =>
+            client.createAsset({ memeplex: { v: 1, author: bobDid, grant: bobGrant, target: first, targetVersion, ...more } }, { registry: REGISTRY });
+
+        reply = await by({ kind: 'reply', text: 'Every one?', passage });
+        quote = await by({ kind: 'post', text: 'This part.', passage: elsewhere });
+        rating = await by({ kind: 'rating', rating: 1, min: 0, max: 1, passage });
+        wholeTag = await by({ kind: 'tag', tag: 'spam' });
+        passageTag = await by({ kind: 'tag', tag: 'spam', passage });
+        disputed = await by({ kind: 'tag', tag: 'disputed', passage: elsewhere });
+        empty = await by({ kind: 'reply', text: 'Nothing.', passage: { ...passage, start: 22 } });
+        await anchor(300);
+
+        const index = new MemeplexIndex();
+        await syncing(index).rebuild();
+        app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+    }, 60_000);
+
+    const get = (path: string, query: Record<string, unknown> = {}) => request(app).get(`/api/v1${path}`).query(query);
+    const send = (path: string, body: Record<string, unknown> = {}) => request(app).post(`/api/v1${path}`).send(body);
+
+    it('returns a response\'s passage as published, whether or not it holds in the target', async () => {
+        expect((await get(`/publications/${reply}`)).body.memeplex.passage).toStrictEqual(passage);
+        expect((await get(`/threads/${first}`)).body.map((each: { publication: { did: string; memeplex: { passage?: unknown } } }) =>
+            [each.publication.did, each.publication.memeplex.passage])).toStrictEqual([[reply, passage]]);
+        expect((await get(`/boosts/${first}`)).body.map((each: { did: string; memeplex: { passage?: unknown } }) =>
+            [each.did, each.memeplex.passage])).toStrictEqual([[quote, elsewhere]]);
+        expect((await get(`/ratings/${first}`)).body.ratings.map((each: { did: string; memeplex: { passage?: unknown } }) =>
+            [each.did, each.memeplex.passage])).toStrictEqual([[rating, passage]]);
+        expect((await get('/activity', { author: userDid })).body.publications.find((each: { did: string }) => each.did === reply).memeplex.passage)
+            .toStrictEqual(passage);
+        // A passage that does not have start < end makes the object invalid.
+        expect((await get(`/publications/${empty}`)).status).toBe(404);
+    }, 60_000);
+
+    it('lists a tag on a passage as a tag, with its passage on each object that applies it', async () => {
+        const answer = (await get(`/tags/${first}`)).body;
+
+        expect(answer.map((each: { tag: string; authors: string[] }) => [each.tag, each.authors])).toStrictEqual([['disputed', [bobDid]], ['spam', [bobDid]]]);
+        expect(answer[0].applied).toMatchObject([{ did: disputed, passage: elsewhere }]);
+        const spam = Object.fromEntries(answer[1].applied.map((each: { did: string; passage?: unknown }) => [each.did, each]));
+        expect(spam[passageTag].passage).toStrictEqual(passage);
+        expect('passage' in spam[wholeTag]).toBe(false);
+    }, 60_000);
+
+    it('gives a label on a passage with its passage, and never marks it as hiding', async () => {
+        const labels = [
+            { tag: 'disputed', author: bobDid, passage: elsewhere },
+            { tag: 'spam', author: bobDid, hides: true },
+            { tag: 'spam', author: bobDid, passage },
+        ];
+        const labelsOf = (publications: { did: string; labels: unknown }[]) => publications.find(each => each.did === first)!.labels;
+
+        expect((await get(`/publications/${first}`, { labellers: bobDid, hideLabels: 'spam,disputed' })).body.labels).toStrictEqual(labels);
+        expect(labelsOf((await get('/timeline', { author: userDid, labellers: bobDid, hideLabels: 'spam,disputed' })).body.publications)).toStrictEqual(labels);
+        expect((await get(`/publications/${first}`, { labellers: bobDid })).body.labels).toStrictEqual([
+            { tag: 'disputed', author: bobDid, passage: elsewhere },
+            { tag: 'spam', author: bobDid },
+            { tag: 'spam', author: bobDid, passage },
+        ]);
+        // A label on a passage is a label of the publication's, for `/tagged`.
+        expect((await get('/tagged', { tag: 'disputed', labellers: bobDid })).body.publications.map((each: { did: string }) => each.did)).toStrictEqual([first]);
+    }, 60_000);
+
+    it('gives the same answer to a POST as to a GET', async () => {
+        const cases: [string, Record<string, unknown>, Record<string, unknown>][] = [
+            [`/publications/${first}`, { labellers: bobDid, hideLabels: 'spam,disputed' }, { labellers: [bobDid], hideLabels: ['spam', 'disputed'] }],
+            [`/publications/${reply}`, {}, {}],
+            [`/threads/${first}`, { labellers: bobDid }, { labellers: [bobDid] }],
+            [`/tags/${first}`, {}, {}],
+            [`/boosts/${first}`, {}, {}],
+            [`/ratings/${first}`, {}, {}],
+        ];
+
+        for (const [path, query, body] of cases) {
+            const [byQuery, byBody] = [await get(path, query), await send(path, body)];
+
+            expect([path, body, byBody.status, byBody.text]).toStrictEqual([path, body, byQuery.status, byQuery.text]);
+        }
+    }, 60_000);
+});

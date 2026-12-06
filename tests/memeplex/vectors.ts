@@ -108,6 +108,7 @@ const FOREIGN: Record<string, unknown> = {
     content: { cid: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', type: 'text/markdown', bytes: 1 },
     target: 'did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq',
     targetVersion: 'bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq',
+    passage: { start: 0, end: 4, exact: 'text' },
     tags: ['archon'],
     title: 'A title',
     subtitle: 'A subtitle',
@@ -136,7 +137,7 @@ const CONTINUES = ['continues', 'continuesVersion'];
 // The fields each kind may carry and the ones it must, from the field table.
 export const KINDS: Record<string, { allowed: string[]; required: string[] }> = {
     post: {
-        allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'title', 'subtitle', 'summary', 'firstPublished', 'original', 'relations', ...CONTINUES],
+        allowed: ['text', 'content', 'target', 'targetVersion', 'passage', 'tags', 'title', 'subtitle', 'summary', 'firstPublished', 'original', 'relations', ...CONTINUES],
         required: ['author'],
     },
     paper: {
@@ -144,15 +145,15 @@ export const KINDS: Record<string, { allowed: string[]; required: string[] }> = 
         required: ['author', 'title', 'summary', 'authors', 'content'],
     },
     reply: {
-        allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'verdict', ...CONTINUES],
+        allowed: ['text', 'content', 'target', 'targetVersion', 'passage', 'tags', 'verdict', ...CONTINUES],
         required: ['author', 'target', 'targetVersion'],
     },
     rating: {
-        allowed: ['target', 'targetVersion', 'rating', 'min', 'max', ...CONTINUES],
+        allowed: ['target', 'targetVersion', 'passage', 'rating', 'min', 'max', ...CONTINUES],
         required: ['author', 'target', 'targetVersion', 'rating', 'min', 'max'],
     },
     tag: {
-        allowed: ['target', 'targetVersion', 'tag', 'image', ...CONTINUES],
+        allowed: ['target', 'targetVersion', 'passage', 'tag', 'image', ...CONTINUES],
         required: ['author', 'target', 'targetVersion', 'tag'],
     },
     feed: {
@@ -413,6 +414,39 @@ export async function build(): Promise<Vectors> {
     await objectCase('reply: text and content', memepool, 'schema', { ...reply, content: markdown });
     await objectCase('reply: a verdict of 301 code points', memepool, 'schema', { ...reply, verdict: codePoints(301) });
 
+    // A response names a passage of its target's source text by byte offsets
+    // and the text between them. Whether the passage holds in the target is for
+    // a reader to check; validity is its shape and `start < end`.
+    const passage = { start: 0, end: 22, exact: 'Every post on Memepool' };
+    await objectCase('reply: about a passage', memepool, 'valid', { ...reply, passage });
+    await objectCase('reply: a review of a passage', memepool, 'valid', {
+        ...by(carol, carolGrant), kind: 'reply', ...revision, verdict: 'minor revisions',
+        passage: { start: 1520, end: 1555, exact: 'Section 4 assumes a settled prefix.' },
+        text: 'This needs an argument.',
+    });
+    await objectCase('reply: a passage that does not hold in its target', memepool, 'valid', { ...reply, passage: { ...passage, exact: 'Not in the post' } });
+    await objectCase('reply: a passage with a quote of 1,000 code points', memepool, 'valid', { ...reply, passage: { start: 0, end: 4000, exact: codePoints(1000) } });
+    await objectCase('reply: a passage that ends at the largest offset', memepool, 'valid', { ...reply, passage: { ...passage, end: 2 ** 31 } });
+    await objectCase('reply: a passage with an unknown field is ignored', memepool, 'valid', { ...reply, passage: { ...passage, prefix: 'The ' } });
+    await objectCase('reply: a passage that ends past the largest offset', memepool, 'schema', { ...reply, passage: { ...passage, end: 2 ** 31 + 1 } });
+    await objectCase('reply: a passage that starts before the text', memepool, 'schema', { ...reply, passage: { ...passage, start: -1 } });
+    await objectCase('reply: a passage with an offset that is not an integer', memepool, 'schema', { ...reply, passage: { ...passage, end: 21.5 } });
+    await objectCase('reply: a passage with offsets that are strings', memepool, 'schema', { ...reply, passage: { ...passage, start: '0', end: '22' } });
+    await objectCase('reply: a passage with a quote of 1,001 code points', memepool, 'schema', { ...reply, passage: { start: 0, end: 4004, exact: codePoints(1001) } });
+    await objectCase('reply: a passage with an empty quote', memepool, 'schema', { ...reply, passage: { ...passage, exact: '' } });
+    await objectCase('reply: a passage without its quote', memepool, 'schema', { ...reply, passage: without(passage, 'exact') });
+    await objectCase('reply: a passage without its start', memepool, 'schema', { ...reply, passage: without(passage, 'start') });
+    await objectCase('reply: a passage without its end', memepool, 'schema', { ...reply, passage: without(passage, 'end') });
+    await objectCase('reply: a passage that is not an object', memepool, 'schema', { ...reply, passage: 'Every post on Memepool' });
+    await objectCase('reply: a passage that starts where it ends', memepool, 'passage-bounds', { ...reply, passage: { ...passage, start: 22 } });
+    await objectCase('reply: a passage upside down', memepool, 'passage-bounds', { ...reply, passage: { ...passage, start: 22, end: 0 } });
+    await objectCase('post: a quote post about a passage', memepool, 'valid', {
+        ...by(bob, bobGrant), kind: 'post', ...aimed, passage, text: 'This is the clearest sentence of it.',
+    });
+    await objectCase('post: a boost of a passage', memepool, 'valid', { ...by(bob, bobGrant), kind: 'post', ...aimed, passage });
+    await objectCase('post: a passage without a target', memepool, 'schema', { ...post, passage });
+    await objectCase('post: a passage upside down', memepool, 'passage-bounds', { ...by(bob, bobGrant), kind: 'post', ...aimed, passage: { ...passage, start: 30 } });
+
     const rating = { ...by(carol, carolGrant), kind: 'rating', ...revision, rating: 3, min: 1, max: 5 };
     await objectCase('rating: three stars of five', memepool, 'valid', rating);
     await objectCase('rating: a thumbs up', memepool, 'valid', { ...rating, rating: 1, min: 0, max: 1 });
@@ -428,6 +462,8 @@ export async function build(): Promise<Vectors> {
     await objectCase('rating: below its scale', memepool, 'rating-bounds', { ...rating, rating: 0 });
     await objectCase('rating: a scale of one point', memepool, 'rating-bounds', { ...rating, rating: 3, min: 3, max: 3 });
     await objectCase('rating: a scale upside down', memepool, 'rating-bounds', { ...rating, min: 5, max: 1 });
+    await objectCase('rating: of a passage', memepool, 'valid', { ...rating, passage: { start: 1520, end: 1555, exact: 'Section 4 assumes a settled prefix.' } });
+    await objectCase('rating: of a passage that starts where it ends', memepool, 'passage-bounds', { ...rating, passage: { start: 1520, end: 1520, exact: 'S' } });
 
     const tag = { ...by(dave, daveGrant), kind: 'tag', ...aimed, tag: 'cryptography' };
     await objectCase('tag: a word', widget, 'valid', tag);
@@ -441,6 +477,9 @@ export async function build(): Promise<Vectors> {
     await objectCase('tag: 65 code points', widget, 'schema', { ...tag, tag: codePoints(65) });
     await objectCase('tag: an image that is not pinned', widget, 'schema', { ...tag, tag: ':catjam:', image: image.did });
     await objectCase('tag: an image by URL', widget, 'schema', { ...tag, tag: ':catjam:', image: 'https://example.com/catjam.png' });
+    await objectCase('tag: a word on a passage', widget, 'valid', { ...tag, tag: 'disputed', passage: { start: 0, end: 22, exact: 'Every post on Memepool' } });
+    await objectCase('tag: a reaction on a passage', widget, 'valid', { ...tag, tag: '❤️', passage: { start: 0, end: 22, exact: 'Every post on Memepool' } });
+    await objectCase('tag: a passage upside down', widget, 'passage-bounds', { ...tag, passage: { start: 22, end: 0, exact: 'Every post on Memepool' } });
 
     const lists = { cid: await cid(6), type: 'application/json', bytes: 5120 };
     const feed = { ...by(alice, aliceGrant), kind: 'feed', title: 'Bitcoin researchers', content: lists };

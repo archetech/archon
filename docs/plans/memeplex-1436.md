@@ -457,6 +457,24 @@ assessed bytes to survive keeps and pins their content CID. The [reference's
 content rules](memeplex-reference-1436.md#content-availability) cover this separately
 from attribution.
 
+## Passages
+
+A response can name the passage of its target that it is about, with `passage`:
+the byte offsets `start` and `end` of the passage in the target version's source
+text, and `exact`, the text between them. The source text is the version's body
+where it has one, and its `text` otherwise, as its author wrote it. A version's
+text never changes, so a passage of it stays correct, and the quote keeps the
+response readable without the target and lets a reader find the passage again
+in a later version, where the quote occurs exactly once.
+
+A passage is written by whoever wrote the response and may name text the target
+does not have. It plays no part in attribution, and validation checks only its
+shape. A reader uses it only where it holds: where the bytes it names are valid
+UTF-8 equal to `exact`. Otherwise the response is one on the whole version, as
+it is for a reader that ignores the field. A label on a passage marks that
+passage and does not hide the publication. The reference's
+[Passages](memeplex-reference-1436.md#passages) gives the rule.
+
 ## Relations
 
 A post or a paper can state how it relates to one version of another object, in

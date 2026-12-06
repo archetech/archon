@@ -27,6 +27,9 @@
         "targetVersion": {
             "$ref": "#/$defs/versionId"
         },
+        "passage": {
+            "$ref": "#/$defs/passage"
+        },
         "tag": {
             "type": "string",
             "minLength": 1,
@@ -80,6 +83,31 @@
         "pinnedDidUrl": {
             "type": "string",
             "pattern": "^did:[a-z0-9]+:[A-Za-z0-9._:%-]+\\?versionId=b[a-z2-7]{20,}$"
+        },
+        "passage": {
+            "type": "object",
+            "required": [
+                "start",
+                "end",
+                "exact"
+            ],
+            "properties": {
+                "start": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483648
+                },
+                "end": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483648
+                },
+                "exact": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                }
+            }
         }
     }
 }

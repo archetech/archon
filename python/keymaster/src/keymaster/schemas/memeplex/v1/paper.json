@@ -66,6 +66,7 @@
         "text": false,
         "target": false,
         "targetVersion": false,
+        "passage": false,
         "verdict": false,
         "rating": false,
         "min": false,

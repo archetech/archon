@@ -39,6 +39,7 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `pdf` | `{ cid, type, bytes }` | paper |
 | `firstPublished` | date, `YYYY-MM-DD`: when the work first appeared, for work that appeared before it was published here | post, paper |
 | `original` | `https` URL, at most 2,000 characters: where the work first appeared | post, paper |
+| `passage` | `{ start, end, exact }`: a passage of the target version's source text, by byte offsets and a quote of 1–1,000 code points (see [Passages](#passages)) | post with a `target`; reply, rating, tag |
 | `relations` | 1–16 distinct entries, each `{ relation, target, targetVersion }`: a relation (`translation-of`, `corrects`, `retracts`, `uses` or `part-of`), a DID and a `versionId` (see [Relations](memeplex-1436.md#relations)) | post, paper, collection |
 | `verdict` | string, at most 300 code points | reply |
 | `rating`, `min`, `max` | integers from −100 to 100 (see Ratings) | rating; required |
@@ -59,6 +60,11 @@ defined in the core. Examples below show asset data with abbreviated identifiers
   ([Continuing a publication](memeplex-1436.md#continuing-a-publication)). A
   continuation keeps its original's `author`, `kind` and `target`, and no version
   of it may change either field.
+- **Passage.** `passage` names the passage of the target version that a response
+  is about: `start` and `end` are byte offsets into the UTF-8 bytes of the target
+  version's source text, with `start < end`, and `exact` is the text between them.
+  It is checked by readers, not by validation, and a passage that does not hold
+  leaves a response on the whole version (see [Passages](#passages)).
 - **Relations.** Each entry of `relations` states how this object relates to one
   version of another: it is a translation of it (`translation-of`), corrects it
   (`corrects`), retracts it (`retracts`, which leaves it readable), uses it
@@ -205,6 +211,15 @@ and grants, valid and invalid, each with the outcome these rules give it.
     }
   },
   "relations": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/relation"}},
+  "passage": {
+    "type": "object",
+    "required": ["start", "end", "exact"],
+    "properties": {
+      "start": {"type": "integer", "minimum": 0, "maximum": 2147483648},
+      "end": {"type": "integer", "minimum": 0, "maximum": 2147483648},
+      "exact": {"type": "string", "minLength": 1, "maxLength": 1000}
+    }
+  },
   "action": {
     "anyOf": [
       {"enum": ["memeplex:post", "memeplex:reply", "memeplex:rate", "memeplex:tag", "memeplex:feed", "memeplex:collection"]},
@@ -242,6 +257,7 @@ ignored, as the strictness rule requires.
     "content": {"$ref": "#/$defs/markdown"},
     "target": {"$ref": "#/$defs/did"},
     "targetVersion": {"$ref": "#/$defs/versionId"},
+    "passage": {"$ref": "#/$defs/passage"},
     "tags": {"$ref": "#/$defs/tags"},
     "title": {"type": "string", "maxLength": 300},
     "subtitle": {"type": "string", "maxLength": 300},
@@ -258,6 +274,7 @@ ignored, as the strictness rule requires.
     "continuesVersion": ["continues"],
     "target": ["targetVersion"],
     "targetVersion": ["target"],
+    "passage": ["target"],
     "subtitle": ["title"],
     "summary": ["title"]
   },
@@ -304,8 +321,9 @@ ignored, as the strictness rule requires.
     "firstPublished": {"$ref": "#/$defs/date"},
     "original": {"$ref": "#/$defs/link"},
     "relations": {"$ref": "#/$defs/relations"},
-    "text": false, "target": false, "targetVersion": false, "verdict": false,
-    "rating": false, "min": false, "max": false, "tag": false, "image": false
+    "text": false, "target": false, "targetVersion": false, "passage": false,
+    "verdict": false, "rating": false, "min": false, "max": false, "tag": false,
+    "image": false
   },
   "required": ["v", "kind", "author", "title", "summary", "authors", "content"],
   "dependentRequired": {
@@ -332,6 +350,7 @@ ignored, as the strictness rule requires.
     "content": {"$ref": "#/$defs/markdown"},
     "target": {"$ref": "#/$defs/did"},
     "targetVersion": {"$ref": "#/$defs/versionId"},
+    "passage": {"$ref": "#/$defs/passage"},
     "tags": {"$ref": "#/$defs/tags"},
     "verdict": {"type": "string", "maxLength": 300},
     "title": false, "subtitle": false, "summary": false, "authors": false,
@@ -371,6 +390,7 @@ ignored, as the strictness rule requires.
     "kind": {"const": "rating"},
     "target": {"$ref": "#/$defs/did"},
     "targetVersion": {"$ref": "#/$defs/versionId"},
+    "passage": {"$ref": "#/$defs/passage"},
     "rating": {"type": "integer", "minimum": -100, "maximum": 100},
     "min": {"type": "integer", "minimum": -100, "maximum": 100},
     "max": {"type": "integer", "minimum": -100, "maximum": 100},
@@ -402,6 +422,7 @@ ignored, as the strictness rule requires.
     "kind": {"const": "tag"},
     "target": {"$ref": "#/$defs/did"},
     "targetVersion": {"$ref": "#/$defs/versionId"},
+    "passage": {"$ref": "#/$defs/passage"},
     "tag": {"type": "string", "minLength": 1, "maxLength": 64},
     "image": {"$ref": "#/$defs/pinnedDidUrl"},
     "text": false, "content": false, "tags": false, "title": false,
@@ -432,8 +453,8 @@ ignored, as the strictness rule requires.
     "kind": {"const": "feed"},
     "title": {"type": "string", "maxLength": 300},
     "content": {"$ref": "#/$defs/json"},
-    "text": false, "target": false, "targetVersion": false, "tags": false,
-    "subtitle": false, "summary": false, "authors": false, "source": false,
+    "text": false, "target": false, "targetVersion": false, "passage": false,
+    "tags": false, "subtitle": false, "summary": false, "authors": false, "source": false,
     "firstPublished": false, "original": false, "relations": false,
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
     "tag": false, "image": false
@@ -464,8 +485,8 @@ ignored, as the strictness rule requires.
     "summary": {"type": "string", "maxLength": 5000},
     "content": {"$ref": "#/$defs/json"},
     "relations": {"$ref": "#/$defs/relations"},
-    "text": false, "target": false, "targetVersion": false, "tags": false,
-    "authors": false, "source": false, "firstPublished": false, "original": false,
+    "text": false, "target": false, "targetVersion": false, "passage": false,
+    "tags": false, "authors": false, "source": false, "firstPublished": false, "original": false,
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
     "tag": false, "image": false
   },
@@ -527,6 +548,10 @@ schema, and a version that fails one is invalid in the same way.
 
 4. **First publication date:** a `firstPublished` is a real calendar date, such as
    `2019-03-12`. The schema's pattern checks only the shape.
+
+5. **Passage bounds:** a `passage` has `start < end`. Whether the passage holds
+   in its target is not a check of validity, since that needs the target's text
+   (see [Passages](#passages)).
 
 No check depends on Unicode data: tag values are validated structurally, and how
 they are normalized and classified is up to readers (see Tags and reactions).
@@ -600,6 +625,19 @@ shortened.
                 "target": "did:cid:…paper", "targetVersion": "bafyreirev2…",
                 "verdict": "minor revisions",
                 "text": "The convergence argument holds, but section 4 assumes …" } }
+```
+
+**reply on a passage**: Carol's review of one sentence of the paper's body, at the
+revision she read
+
+```jsonc
+{ "memeplex": { "v": 1, "kind": "reply", "author": "did:cid:…carol",
+                "grant": "did:cid:…carol-grant",
+                "target": "did:cid:…paper", "targetVersion": "bafyreirev2…",
+                "passage": { "start": 1520, "end": 1555,
+                             "exact": "Section 4 assumes a settled prefix." },
+                "verdict": "minor revisions",
+                "text": "This needs an argument: a prefix can be reorganized." } }
 ```
 
 **tag with an emoji (a reaction)**
@@ -825,6 +863,45 @@ from a set, are a client feature built on `image`; they need no protocol change.
 Word tags are signed, attributed judgments like any other object, so their
 weight depends on who applied them. Moderation labels are tags too (see Memepool:
 Moderation).
+
+### Passages
+
+A response can name the passage of its target that it is about, with `passage`:
+`{ "start": 1520, "end": 1555, "exact": "Section 4 assumes a settled prefix." }`.
+A reply, a rating, a tag and a post with a `target` may carry one; a post without
+a target, a paper, a feed and a collection may not. This is the W3C Web
+Annotation pairing of a position selector with a quote selector, with positions
+counted in bytes.
+
+- **The source text** of a version is the bytes of its body (`content`) where it
+  has one, an article's or a paper's, and the UTF-8 encoding of its `text`
+  otherwise. It is the text as its author wrote it, Markdown and all, not the
+  rendered text.
+- **Offsets count bytes.** `start` and `end` are byte offsets into the source
+  text, with `start < end` (a check beyond the schema), and `exact` is the text
+  between them, 1 to 1,000 code points. Bytes are counted the same in every
+  language and are what the body's CID names; JavaScript and Python count
+  characters differently.
+- **Validity is the shape.** Validation does not read the target, so a passage
+  that names text the target does not have is valid, and attribution is the same
+  with or without one. A reader or indexer that ignores `passage` sees a response
+  on the whole version.
+- **A reader checks a passage before using it.** The passage holds where
+  `0 ≤ start < end ≤` the length of the target version's source text in bytes,
+  and the bytes from `start` to `end` are valid UTF-8 (so neither end splits a
+  character) that decodes to exactly `exact`. A leading U+FEFF is part of the
+  text, not a byte order mark to skip. Where the passage does not hold, the
+  response is one on the whole version and its quote is never shown as the
+  target's words; where a reader cannot check it, it shows nothing of the quote.
+  `passageIn` in `@didcid/memeplex` (`passage_in` in the Python Keymaster) is
+  this rule, and both run `tests/fixtures/passage-vectors.json`.
+- **In a later version** the passage is placed only where its `exact` occurs in
+  that version's source text exactly once, counting occurrences that overlap
+  (`passageAgain`, `passage_again`). Otherwise the response is listed as one made
+  on another version.
+- **A label on a passage** marks that passage, not the publication: hiding labels
+  act on the whole version, so a label with a `passage` never collapses it (see
+  Memepool: Moderation).
 
 ### Content and size
 
@@ -1192,6 +1269,10 @@ names, as it files responses. A publication's view lists, as `related`, the rela
 about it by publications of its own author; `/relations/:did` lists every author's,
 through the reader's block lists, hidden authors and labels.
 
+A response's [passage](#passages) is returned as published wherever the response
+is. The indexer does not keep the text of a target and does not check a passage
+against it; a reader that shows a passage checks it first.
+
 The indexer reads the document of each published [collection](#collections) in
 the background, as it reads the bodies of articles and papers: a few at a time,
 at most 1,000,000 bytes of each, again when the collection changes, and without
@@ -1218,8 +1299,9 @@ There is no central moderator. Viewers choose which judgments to apply:
   separate mechanism. Memepool asks its indexer for the word tags of the labellers
   of the reader's current feed (for a visitor, the site's) with `labellers=`,
   and collapses what is labelled with one of the feed's hiding labels (by default
-  `spam` and `nsfw`). A block list is an Archon group of DIDs that a site applies
-  by its DID (see `memepool-moderation.md`).
+  `spam` and `nsfw`). A label on a [passage](#passages) is shown on that
+  passage and collapses nothing. A block list is an Archon group of DIDs that a
+  site applies by its DID (see `memepool-moderation.md`).
 - **Reviews** are replies, so a review's own reputation is visible: who wrote it, who
   replied, whether it was retracted.
 - **Unattributed versions** are hidden or marked separately; an earlier attributed

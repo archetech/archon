@@ -31,6 +31,8 @@ export type Validity =
     // A paper's `authors` does not include its `author`.
     | 'paper-authors'
     | 'first-published'
+    // A response's `passage` does not have `start < end`.
+    | 'passage-bounds'
     // A grant's or a grant request's `expiresAt` is not a real instant.
     | 'expiry-instant';
 
@@ -84,6 +86,7 @@ export function validateObject(memeplex: unknown): Validity {
     }
     if (kind === 'paper' && !value.authors.includes(value.author)) return 'paper-authors';
     if (value.firstPublished !== undefined && !isDate(value.firstPublished)) return 'first-published';
+    if (value.passage !== undefined && value.passage.start >= value.passage.end) return 'passage-bounds';
 
     return 'valid';
 }

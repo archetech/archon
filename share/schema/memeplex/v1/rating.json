@@ -27,6 +27,9 @@
         "targetVersion": {
             "$ref": "#/$defs/versionId"
         },
+        "passage": {
+            "$ref": "#/$defs/passage"
+        },
         "rating": {
             "type": "integer",
             "minimum": -100,
@@ -84,6 +87,31 @@
         "versionId": {
             "type": "string",
             "pattern": "^b[a-z2-7]{20,}$"
+        },
+        "passage": {
+            "type": "object",
+            "required": [
+                "start",
+                "end",
+                "exact"
+            ],
+            "properties": {
+                "start": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483648
+                },
+                "end": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483648
+                },
+                "exact": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                }
+            }
         }
     }
 }
