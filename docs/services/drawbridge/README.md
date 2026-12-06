@@ -213,7 +213,7 @@ each route's contract.
 | `POST/GET` | `/api/v1/ipfs/json[/:cid]` |
 | `POST/GET` | `/api/v1/ipfs/text[/:cid]` |
 | `POST/GET` | `/api/v1/ipfs/data[/:cid]` |
-| `POST/GET` | `/api/v1/ipfs/stream[/:cid]` (true streaming both directions; no body buffering) |
+| `POST/GET` | `/api/v1/ipfs/stream[/:cid]` (true streaming both directions; no body buffering). The GET passes `Range`, `If-Range`, `type` and `filename` to the Gatekeeper and passes back its status (`200`, `206` or `416`) and its `Accept-Ranges`, `Content-Range`, `Content-Length`, `Content-Type` and `Content-Disposition` unchanged; `HEAD` is passed on as `HEAD`, and the Gatekeeper answers it with the whole file's headers. |
 | `GET` | `/api/v1/block/:registry/latest` |
 | `GET` | `/api/v1/block/:registry/:blockId` |
 | `GET` | `/api/v1/search?q=` |
@@ -361,10 +361,12 @@ against the request path with the `/api/v1` prefix stripped:
 
 - Exact matches (any method): `/ready`, `/version`, `/status`, `/metrics`, `/capabilities`, `/didcomm-endpoint`
 - Prefix matches (any method): anything under `/l402/`
-- GET-only prefix matches: anything under `/did/`, `/ipfs/` or `/block/`.
-  Block reads are free because every create operation names a recent block,
+- GET and HEAD prefix matches: anything under `/did/`, `/ipfs/` or `/block/`.
+  Express answers a HEAD request from the GET route, so it is free as the GET
+  is. Block reads are free because every create operation names a recent block,
   so pricing them would make creating a DID cost two payments; adding a
-  block (`POST /block/:registry`) stays paid.
+  block (`POST /block/:registry`) stays paid. A range read of
+  `/ipfs/stream/:cid` is a read like any other, so it is free too.
 
 (Auth is also applied per-route — only the protected proxy routes spread
 the auth middleware into their handler chain — so the public routes

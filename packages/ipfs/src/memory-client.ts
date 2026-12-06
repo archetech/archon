@@ -1,6 +1,6 @@
 import * as jsonCodec from 'multiformats/codecs/json';
 import { ArchonError, ContentTooLargeError } from '@didcid/common/errors';
-import { IPFSClient, JSONEncodingOptions } from './types.js';
+import { DataRange, IPFSClient, JSONEncodingOptions } from './types.js';
 import { generateCID, encodeJSON } from './utils.js';
 
 export class BlockNotFoundError extends ArchonError {
@@ -97,8 +97,20 @@ export default class MemoryClient implements IPFSClient {
 
     // Copied out for the same reason getData copies: a consumer that writes
     // through the chunk it was yielded would edit the stored block.
-    async *getDataStream(cid: string): AsyncIterable<Uint8Array> {
-        yield Uint8Array.from(this.require(cid));
+    async *getDataStream(cid: string, range?: DataRange): AsyncIterable<Uint8Array> {
+        const bytes = this.require(cid);
+
+        if (range === undefined) {
+            yield Uint8Array.from(bytes);
+            return;
+        }
+
+        const end = range.length === undefined ? bytes.length : range.offset + range.length;
+        yield bytes.slice(range.offset, end);
+    }
+
+    async getDataSize(cid: string): Promise<number> {
+        return this.require(cid).length;
     }
 
     async addJSON(json: any, options?: JSONEncodingOptions): Promise<string> {

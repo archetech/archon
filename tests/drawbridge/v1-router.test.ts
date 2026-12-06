@@ -31,6 +31,14 @@ function createMockGatekeeper() {
         getData: jest.fn<any>().mockResolvedValue(Buffer.from('bytes')),
         addDataStream: jest.fn<any>().mockResolvedValue('cid-stream'),
         getDataStream: jest.fn(() => (async function* () { yield 'streamed'; })()),
+        streamData: jest.fn(async (_cid: string, asked: { type?: string; filename?: string }) => ({
+            status: 200,
+            headers: {
+                'content-type': asked.type ?? 'application/octet-stream',
+                ...(asked.filename ? { 'content-disposition': `attachment; filename="${asked.filename}"` } : {}),
+            } as Record<string, string>,
+            body: (async function* () { yield 'streamed'; })(),
+        })),
         getBlock: jest.fn<any>().mockResolvedValue({ hash: 'abc', height: 7 }),
         searchDocs: jest.fn<any>().mockResolvedValue(['did:cid:abc']),
         queryDocs: jest.fn<any>().mockResolvedValue(['did:cid:abc']),
@@ -373,11 +381,15 @@ describe('drawbridge v1 gatekeeper proxy routes', () => {
 
     it('reports a mid-stream read failure as 502', async () => {
         const { app, gatekeeper } = mount();
-        gatekeeper.getDataStream = jest.fn(() => (async function* () {
-            throw new Error('stream died');
-            // eslint-disable-next-line no-unreachable
-            yield 'never';
-        })()) as any;
+        gatekeeper.streamData = jest.fn(async () => ({
+            status: 200,
+            headers: { 'content-type': 'application/octet-stream' },
+            body: (async function* () {
+                throw new Error('stream died');
+                // eslint-disable-next-line no-unreachable
+                yield 'never';
+            })(),
+        })) as any;
 
         const response = await request(app).get('/api/v1/ipfs/stream/cid');
 

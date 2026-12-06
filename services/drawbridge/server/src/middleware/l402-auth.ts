@@ -38,9 +38,10 @@ import type {
 // Routes that bypass L402 auth
 const UNPROTECTED_PATHS = ['/ready', '/version', '/status', '/metrics', '/capabilities', '/didcomm-endpoint'];
 const UNPROTECTED_PREFIXES = ['/l402/'];
-// GET-only prefixes: read operations that should be publicly accessible.
-// Block reads are among them: every create operation names a recent block, so
-// charging for them would make creating a DID cost two payments.
+// Read-only prefixes: read operations that should be publicly accessible, by
+// GET or by HEAD, which Express answers from the GET route. Block reads are
+// among them: every create operation names a recent block, so charging for
+// them would make creating a DID cost two payments.
 const UNPROTECTED_GET_PREFIXES = ['/did/', '/ipfs/', '/block/'];
 
 // The request's path from the application root, as the paywall's lookups see
@@ -57,7 +58,7 @@ function isProtectedRoute(method: string, path: string): boolean {
     const basePath = path.replace(/^\/api\/v1/, '');
     if (UNPROTECTED_PATHS.includes(basePath)) return false;
     if (UNPROTECTED_PREFIXES.some(prefix => basePath.startsWith(prefix))) return false;
-    if (method === 'GET' && UNPROTECTED_GET_PREFIXES.some(prefix => basePath.startsWith(prefix))) return false;
+    if ((method === 'GET' || method === 'HEAD') && UNPROTECTED_GET_PREFIXES.some(prefix => basePath.startsWith(prefix))) return false;
     return true;
 }
 

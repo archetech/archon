@@ -108,6 +108,7 @@ describe('the Gatekeeper client', () => {
         await tried(() => gatekeeper.getText('x/../../did/did:cid:y'));
         await tried(() => gatekeeper.resolveVersionId('x/../../did/did:cid:y?versionSequence=1'));
         await tried(() => gatekeeper.getData('x?limit=0'));
+        await tried(() => gatekeeper.streamData('x/../../version', { type: 'text/plain' }));
         await tried(() => gatekeeper.getQueue('BTC:mainnet/../../version'));
         await tried(() => gatekeeper.getBlock('BTC:mainnet', '../../../version' as never));
 
@@ -115,6 +116,7 @@ describe('the Gatekeeper client', () => {
             'GET /api/v1/ipfs/text/x%2F..%2F..%2Fdid%2Fdid:cid:y',
             'GET /api/v1/versions/x%2F..%2F..%2Fdid%2Fdid:cid:y%3FversionSequence%3D1',
             'GET /api/v1/ipfs/data/x%3Flimit%3D0',
+            'GET /api/v1/ipfs/stream/x%2F..%2F..%2Fversion?type=text%2Fplain',
             'GET /api/v1/queue/BTC:mainnet%2F..%2F..%2Fversion',
             'GET /api/v1/block/BTC:mainnet/..%2F..%2F..%2Fversion',
         ]);

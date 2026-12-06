@@ -109,7 +109,7 @@ unhandled paths.
 | `POST` | `/api/v1/ipfs/data` | no | Body: `application/octet-stream` up to `ARCHON_GATEKEEPER_UPLOAD_LIMIT`. Returns CID. |
 | `GET` | `/api/v1/ipfs/data/:cid` | no | Returns binary, under the same limit. |
 | `POST` | `/api/v1/ipfs/stream` | no | Body: streamed; **no server-side size cap**. Returns CID. |
-| `GET` | `/api/v1/ipfs/stream/:cid` | no | Streams the content. Query `type` overrides Content-Type (default `application/octet-stream`); `filename` adds `Content-Disposition: attachment; filename="..."`. |
+| `GET` | `/api/v1/ipfs/stream/:cid` | no | Streams the content. Query `type` overrides Content-Type (default `application/octet-stream`); `filename` adds `Content-Disposition: attachment; filename="..."`. Serves a single byte range (RFC 9110): `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` answers `206` with `Content-Range` and only those bytes, read from IPFS with `cat`'s `offset` and `length`; a range starting at or past the end, or `bytes=-0`, answers `416` with `Content-Range: bytes */<size>`. A malformed `Range`, another unit or several ranges are ignored and the whole file is sent; `If-Range` is ignored, since a CID's bytes never change. Every answer has `Accept-Ranges: bytes` and, where `files/stat` gives the size, `Content-Length`. Where the size cannot be found (a CID that is not a file, or one the node cannot find), `Range` is ignored and the content is read as without it. `HEAD` ignores `Range` (RFC 9110 applies it to `GET` alone) and answers the headers of a `GET` of the whole file. Both ports read `Range` by `tests/gatekeeper/byte-range-vectors.json`. |
 | `GET` | `/api/v1/block/:registry/latest` | no | Latest known block for the registry. |
 | `GET` | `/api/v1/block/:registry/:blockId` | no | Block lookup. Numeric `blockId` is treated as height; otherwise as hash. |
 | `POST` | `/api/v1/block/:registry` | yes | Body: `BlockInfo`. Returns boolean. |
@@ -1682,7 +1682,8 @@ The Gatekeeper expects a Kubo-compatible HTTP API at `ARCHON_IPFS_URL`
 | `addData` | `POST` | `/add` | `pin=true&cid-version=1` | multipart `file` part with binary bytes |
 | `addStream` | `POST` | `/add` | `pin=true&cid-version=1` | multipart `file` part fed from the streamed request body |
 | `getJSON` | `POST` | `/block/get` | `arg=<cid>` | (none) |
-| `getText` / `getData` / `getStream` | `POST` | `/cat` | `arg=<cid>` | (none) |
+| `getText` / `getData` / `getStream` | `POST` | `/cat` | `arg=<cid>`, and for a range `offset=<first byte>&length=<bytes>` | (none) |
+| `getStream` (size) | `POST` | `/files/stat` | `arg=/ipfs/<cid>` (10 s timeout; `Type` must be `file`, and `Size` is the size) | (none) |
 
 The CID returned by `/add` and `/block/put` is parsed out of the JSON
 response (`Hash` / `Key` / `Cid./` field; Kubo's exact key has varied

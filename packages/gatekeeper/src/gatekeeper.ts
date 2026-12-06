@@ -8,7 +8,7 @@ import {
     InvalidParameterError,
     InvalidOperationError
 } from '@didcid/common/errors';
-import { IPFSClient } from '@didcid/ipfs/types';
+import { DataRange, IPFSClient } from '@didcid/ipfs/types';
 import { EcdsaJwkPublic } from '@didcid/cipher/types';
 import { base64url } from 'multiformats/bases/base64';
 import {
@@ -2737,8 +2737,12 @@ export default class Gatekeeper implements GatekeeperInterface {
         return this.ipfs.addDataStream(stream);
     }
 
-    getDataStream(cid: string): AsyncIterable<Uint8Array> {
-        return this.ipfs.getDataStream(cid);
+    getDataStream(cid: string, range?: DataRange): AsyncIterable<Uint8Array> {
+        return this.ipfs.getDataStream(cid, range);
+    }
+
+    async getDataSize(cid: string): Promise<number> {
+        return this.ipfs.getDataSize(cid);
     }
 
     async addJSON(json: object): Promise<string> {

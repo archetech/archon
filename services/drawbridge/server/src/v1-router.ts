@@ -337,20 +337,41 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
         }
     });
 
+    // The Gatekeeper's answer is passed on with its status (200, 206 or 416)
+    // and these headers unchanged, so that a range request is answered as the
+    // Gatekeeper answers it. The body is streamed, not buffered.
+    const STREAM_HEADERS = ['accept-ranges', 'content-range', 'content-length', 'content-type', 'content-disposition'];
+
     v1router.get('/ipfs/stream/:cid', ...authMiddleware, async (req, res) => {
         try {
-            const contentType = (req.query.type as string) || 'application/octet-stream';
-            const filename = req.query.filename as string;
-            if (filename) {
-                res.attachment(filename);
+            const answer = await gatekeeper.streamData(req.params.cid as string, {
+                method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+                range: req.get('range'),
+                ifRange: req.get('if-range'),
+                type: typeof req.query.type === 'string' ? req.query.type : undefined,
+                filename: typeof req.query.filename === 'string' ? req.query.filename : undefined,
+            });
+            res.status(answer.status);
+            for (const name of STREAM_HEADERS) {
+                if (answer.headers[name] !== undefined) {
+                    res.setHeader(name, answer.headers[name]);
+                }
             }
-            res.setHeader('Content-Type', contentType);
-            for await (const chunk of gatekeeper.getDataStream(req.params.cid as string)) {
+            for await (const chunk of answer.body) {
                 res.write(chunk);
             }
             res.end();
         } catch (error: any) {
             logger.error({ err: error }, 'Gatekeeper proxy error');
+            // Once the headers are sent, the status cannot change; the
+            // connection is closed so that the client sees a short body.
+            if (res.headersSent) {
+                res.destroy();
+                return;
+            }
+            for (const name of STREAM_HEADERS) {
+                res.removeHeader(name);
+            }
             res.status(502).json({ error: 'Upstream gatekeeper error' });
         }
     });
