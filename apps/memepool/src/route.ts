@@ -6,7 +6,9 @@
 // by `feeds/<DID>`, and a published feed by `f/<DID>`.
 //
 // The thread of a publication can also be opened at one of its replies, which
-// is marked and scrolled to: `p/<DID>/r/<reply DID>`.
+// is marked and scrolled to: `p/<DID>/r/<reply DID>`. Its boosts are listed at
+// `p/<DID>/boosts`, and the publications that state a relation to it at
+// `p/<DID>/related`.
 //
 // The search page is `search`, with what is searched for as `?q=`, and the
 // publications with one tag are at `t/<tag>`.
@@ -27,8 +29,9 @@ export const TABS = ['posts', 'articles', 'papers'] as const;
 export type Tab = typeof TABS[number];
 
 export type Route =
-    // A publication, the list of its boosts with `boosts`, or its thread with a reply in it marked.
-    | { publication: string; boosts?: true; reply?: string }
+    // A publication, the list of its boosts with `boosts`, the list of what
+    // states a relation to it with `related`, or its thread with a reply in it marked.
+    | { publication: string; boosts?: true; related?: true; reply?: string }
     | { author: string; list?: Listing }
     // The articles or papers of the reader's timeline, or of what a visitor is shown first.
     | { timeline: Tab }
@@ -96,6 +99,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (kind === 'p' && rest === 'boosts') {
         return { publication: did as string, boosts: true };
+    }
+    if (kind === 'p' && rest === 'related') {
+        return { publication: did as string, related: true };
     }
     if (kind === 'p' && rest === 'r' && more.length === 1 && DID.test(more[0] ?? '')) {
         return { publication: did as string, reply: more[0] };
@@ -175,7 +181,7 @@ export function pathOf(route: Route): string {
     }
 
     if ('publication' in route) {
-        const at = route.reply ? `/r/${route.reply}` : route.boosts ? '/boosts' : '';
+        const at = route.reply ? `/r/${route.reply}` : route.boosts ? '/boosts' : route.related ? '/related' : '';
 
         return `${root}p/${route.publication}${at}`;
     }

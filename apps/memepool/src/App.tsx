@@ -4,8 +4,8 @@ import type { Listing, Tab } from './route';
 import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import { FeedChanged, FeedConflict, MOVE_LIMIT, StillPublished } from './api';
-import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Reply, Responses, Seen, SeenState } from './api';
+import { FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
 import type { Embedding } from './Markdown';
 import type { FindRoute } from './route';
@@ -1161,8 +1161,10 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, children }: {
+function Ways({ visit, open, showVersion, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
+    // How a link to a publication asks for one of its versions to be shown.
+    showVersion?: (did: string, version: string) => void;
     withdrawals: { dids: ReadonlySet<string>; add: (did: string) => void; settle: (dids: string[]) => void };
     responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void };
     moving: { where: ReadonlyMap<string, string>; add: (moved: Moved[], ended?: boolean) => void };
@@ -1180,7 +1182,11 @@ function Ways({ visit, open, gone, withdrawals, responding, moving, embedding, u
                                 <Pendings.Provider value={responding}>
                                     <Moving.Provider value={moving}>
                                         <Embeds.Provider value={embedding}>
-                                            <Blocks.Provider value={blocking}><SiteBlocks.Provider value={siteBlocking}>{children}</SiteBlocks.Provider></Blocks.Provider>
+                                            <Blocks.Provider value={blocking}>
+                                                <SiteBlocks.Provider value={siteBlocking}>
+                                                    <ShowsVersion.Provider value={showVersion}>{children}</ShowsVersion.Provider>
+                                                </SiteBlocks.Provider>
+                                            </Blocks.Provider>
                                         </Embeds.Provider>
                                     </Moving.Provider>
                                 </Pendings.Provider>
@@ -1254,6 +1260,7 @@ function Quoted({ publication }: { publication: Publication }) {
                         : <time title={anchoredWhen(publication)}>{when(publication)}</time>}
                 </header>
                 <Labels publication={publication} />
+                <Stated object={object} />
                 <Titled object={object} />
                 <Body object={object} embeds={false} />
                 {withdrawn && <p className="muted note">Its author has since withdrawn this.</p>}
@@ -1392,6 +1399,7 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
                             <a className="when" href={pathOf({ publication: address })} title="Link to this"><time title={anchoredWhen(shown)}>{when(shown)}</time></a>
                         </header>
                         <Labels publication={shown} />
+                        <Stated object={shown.memeplex!} />
                         <Titled object={shown.memeplex!} />
                         <Body object={shown.memeplex!} />
                         {withdrawn && <p className="muted note">Its author has since withdrawn this post.</p>}
@@ -1483,10 +1491,14 @@ const blockItems = ({ me, hides, block }: Blocking, author: string) => (block &&
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, onMove, undo, full, answers, waiting, reader, past, unread }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, undo, full, answers, waiting, reader, past, unread }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
     // Offers to move the post to another holder, where it is the reader's.
     onMove?: () => void;
+    // Offers to write a publication that states a relation to the version
+    // shown, where the reader can publish: a translation, a correction, one
+    // that uses it, and a retraction of the reader's own.
+    onRelate?: (relation: Relation) => void;
     // How a boost of the reader's own is undone, where it is listed.
     undo?: () => void; full?: Api; answers?: boolean;
     // Who is reading, where the post is open to them: a paper that lists them
@@ -1538,6 +1550,13 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, undo, full, ans
             : []),
         { label: 'Copy DID', act: copying(publication.did, `Could not copy. The DID is ${publication.did}`) },
         ...(written ? [{ label: source ? 'Hide source' : 'View source', act: () => setSource(!source) }] : []),
+        // A relation names the version shown, so none is offered while an edit of the reader's waits.
+        ...(onRelate && shownVersion(publication) && !waiting ? [
+            { label: 'Write a translation', act: () => onRelate('translation-of') },
+            { label: 'Write a correction', act: () => onRelate('corrects') },
+            { label: 'Write something that uses this', act: () => onRelate('uses') },
+            ...(object.author === blocking.me ? [{ label: 'Retract', act: () => onRelate('retracts') }] : []),
+        ] : []),
         ...blockItems(blocking, object.author),
         ...siteBlockItems(siteBlocking, object.author, blocking.me),
     ] : null;
@@ -1572,6 +1591,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, undo, full, ans
                     {more && <Menu items={more} />}
                 </header>
                 <Labels publication={publication} />
+                <Stated object={object} open={opened} />
                 {answers && object.kind === 'reply' && typeof object.target === 'string' && (
                     <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} />
                 )}
@@ -1620,6 +1640,284 @@ function OwnTags({ object }: { object: NonNullable<Publication['memeplex']> }) {
         </p>
     );
 }
+
+// What a relation states, before the object it names: "Translation of" a
+// publication, "Corrects" one, and so on.
+const RELATION_WORDS: Record<Relation, string> = {
+    'translation-of': 'Translation of',
+    corrects: 'Corrects',
+    retracts: 'Retracts',
+    uses: 'Uses',
+    'part-of': 'Part of',
+};
+
+// The relations a post or a paper states, as far as they have the shape the
+// schema gives them. Any other kind states none.
+const relationsIn = (object: NonNullable<Publication['memeplex']> | undefined): RelationEntry[] =>
+    ((object?.kind === 'post' || object?.kind === 'paper') && Array.isArray(object.relations)
+        ? object.relations.filter((each): each is RelationEntry => typeof each?.target === 'string' && typeof each?.targetVersion === 'string'
+            && (RELATIONS as readonly unknown[]).includes(each?.relation))
+        : []);
+
+// How a link to an object asks for one of its versions to be shown when the
+// link is followed. The address names the object alone.
+const ShowsVersion = createContext<((did: string, version: string) => void) | undefined>(undefined);
+
+// What a publication is called where another names it: its title, or its
+// shortened DID where it has none or cannot be read.
+const nameOf = (did: string, found?: Publication) => {
+    const title = found?.memeplex?.title;
+
+    return typeof title === 'string' && title.trim() ? title.trim() : short(did);
+};
+
+// The object a relation names, as it is now: read when the list it is in is
+// read. Undefined until it has been read, null where it cannot be.
+function useNow(did: string): Publication | null | undefined {
+    const read = useContext(Publications);
+    const reads = useContext(Reads);
+    const [held, setHeld] = useState<{ of: string; found: Publication | null } | undefined>(undefined);
+
+    useEffect(() => {
+        let current = true;
+
+        (read ? read.now(did) : Promise.resolve(undefined)).then(
+            found => { if (current) setHeld({ of: did, found: found?.memeplex ? found : null }); },
+            () => { if (current) setHeld({ of: did, found: null }); },
+        );
+
+        return () => { current = false; };
+    }, [read, reads, did]);
+
+    return held?.of === did ? held.found : undefined;
+}
+
+// The object a relation names, by its title, and whether the version named is
+// an earlier one than the object shows now. As a link, it opens the object,
+// at the version named where that is an earlier one.
+function RelationTarget({ did, version, linked = true }: { did: string; version: string; linked?: boolean }) {
+    const now = useNow(did);
+    const showVersion = useContext(ShowsVersion);
+    const earlier = now ? shownVersion(now) !== version : false;
+    const name = `${earlier ? 'an earlier version of ' : ''}${nameOf(did, now ?? undefined)}`;
+
+    if (!linked) {
+        return <span title={did}>{name}</span>;
+    }
+
+    return (
+        <a
+            className="own"
+            href={pathOf({ publication: did })}
+            title={did}
+            // The pages follow the link; the version to show is said first.
+            onClick={event => { if (earlier && plainClick(event)) { showVersion?.(did, version); } }}
+        >
+            {name}
+        </a>
+    );
+}
+
+// The relations a publication states, each in plain words with a link to what
+// it names: one line each where the publication is open, and all on one line
+// where it is listed or in a card.
+function Stated({ object, open = false }: { object: NonNullable<Publication['memeplex']>; open?: boolean }) {
+    const relations = relationsIn(object);
+
+    if (relations.length === 0) {
+        return null;
+    }
+
+    const entry = (each: RelationEntry) => <>{RELATION_WORDS[each.relation]} <RelationTarget did={each.target} version={each.targetVersion} /></>;
+
+    return open
+        ? <>{relations.map(each => <p key={`${each.relation} ${each.target} ${each.targetVersion}`} className="muted note relation">{entry(each)}</p>)}</>
+        : (
+            <p className="muted note relation">
+                {relations.map((each, index) => <span key={`${each.relation} ${each.target} ${each.targetVersion}`}>{index > 0 && '; '}{entry(each)}</span>)}
+            </p>
+        );
+}
+
+// A publication that another names, by its title, as a link to it.
+function PublicationLink({ did }: { did: string }) {
+    const now = useNow(did);
+
+    return <a className="own" href={pathOf({ publication: did })} title={did}>{nameOf(did, now ?? undefined)}</a>;
+}
+
+// What the author of a publication stated about it in other publications of
+// theirs, shown on it: its translations and its corrections. A retraction is
+// shown apart, at the top (`Retracted`). Uses and parts are listed only with
+// everyone else's relations.
+function AuthorRelated({ related }: { related: Related[] }) {
+    const of = (relation: Relation) => [...new Set(related.filter(each => each.relation === relation).map(each => each.did))];
+    const line = (words: string, dids: string[]) => dids.length > 0 && (
+        <p className="muted note related">
+            {words}{' '}
+            {dids.map((did, index) => <span key={did}>{index > 0 && ', '}<PublicationLink did={did} /></span>)}
+        </p>
+    );
+
+    return (
+        <>
+            {line('Translations:', of('translation-of'))}
+            {line('Corrected in', of('corrects'))}
+        </>
+    );
+}
+
+// The notice that a publication's own author retracted it, with a link to the
+// retraction. The publication stays readable.
+function Retracted({ related }: { related: Related[] }) {
+    const by = [...new Set(related.filter(each => each.relation === 'retracts').map(each => each.did))];
+
+    return by.length > 0
+        ? (
+            <p role="note" className="retracted">
+                The author retracted this:{' '}
+                {by.map((did, index) => <span key={did}>{index > 0 && ', '}<PublicationLink did={did} /></span>)}
+            </p>
+        )
+        : null;
+}
+
+// The DID or the version a pasted link to a publication names: a DID, an
+// address of these pages (`p/<DID>`, on any site), or an embed's short form,
+// `v:<versionId>`, alone or as Markdown. Nothing for anything else.
+export function relationTargetIn(written: string, base = window.location.href): { did: string } | { versionId: string } | undefined {
+    const text = written.trim();
+    const version = /^v:(b[a-z2-7]{20,})$/.exec(text) ?? /^!\[[^\]\n]*\]\(v:(b[a-z2-7]{20,})\)$/.exec(text);
+
+    if (version) {
+        return { versionId: version[1] };
+    }
+    if (FEED_DID.test(text)) {
+        return { did: text };
+    }
+
+    let path: string;
+
+    try {
+        path = decodeURIComponent(new URL(text, base).pathname);
+    }
+    catch {
+        return undefined;
+    }
+
+    const did = /(?:^|\/)p\/([^/]+)(?:\/[^/]*)*$/.exec(path)?.[1];
+
+    return did !== undefined && FEED_DID.test(did) ? { did } : undefined;
+}
+
+// The relations a publication being written or edited states, each with
+// Remove, and a way to add one: a link to a publication, a DID or an embed,
+// and the relation. The version named is the one the indexer shows now, read
+// when the entry is added, or the one an embed names.
+function RelationsField({ api, value, onChange, disabled = false }: {
+    api: Api; value: RelationEntry[]; onChange: (relations: RelationEntry[]) => void; disabled?: boolean;
+}) {
+    const [written, setWritten] = useState('');
+    const [relation, setRelation] = useState<Relation>('translation-of');
+    const [adding, setAdding] = useState(false);
+    const [problem, setProblem] = useState('');
+    const full = value.length >= MAX_RELATIONS;
+
+    const add = async () => {
+        setProblem('');
+        if (full) {
+            setProblem(`A publication states ${MAX_RELATIONS} relations at most.`);
+            return;
+        }
+
+        const named = relationTargetIn(written);
+
+        if (!named) {
+            setProblem('That is not a link to a publication, a DID or an embed.');
+            return;
+        }
+        setAdding(true);
+        try {
+            let entry: RelationEntry | undefined;
+
+            if ('versionId' in named) {
+                const did = await api.owner(named.versionId);
+
+                entry = did ? { relation, target: did, targetVersion: named.versionId } : undefined;
+            }
+            else {
+                const found = await api.publication(named.did);
+                const version = found?.state === 'published' ? shownVersion(found) : undefined;
+
+                entry = version ? { relation, target: named.did, targetVersion: version } : undefined;
+            }
+            if (!entry) {
+                setProblem('Nothing published could be found there.');
+                return;
+            }
+            if (value.some(each => each.relation === entry.relation && each.target === entry.target && each.targetVersion === entry.targetVersion)) {
+                setProblem('That relation is listed already.');
+                return;
+            }
+            onChange([...value, entry]);
+            setWritten('');
+        }
+        catch (failure) {
+            setProblem(message(failure));
+        }
+        finally {
+            setAdding(false);
+        }
+    };
+
+    return (
+        <fieldset className="relations">
+            <legend>Relations</legend>
+            {value.length > 0 && (
+                <ul>
+                    {value.map((each, index) => (
+                        <li key={`${each.relation} ${each.target} ${each.targetVersion}`}>
+                            {RELATION_WORDS[each.relation]} <RelationTarget did={each.target} version={each.targetVersion} linked={false} />{' '}
+                            <button
+                                type="button"
+                                className="quiet"
+                                disabled={disabled}
+                                aria-label={`Remove relation ${index + 1}`}
+                                onClick={() => onChange(value.filter(other => other !== each))}
+                            >
+                                Remove
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <p className="adding">
+                <label className="inline">
+                    Relation
+                    <select value={relation} disabled={disabled || adding} onChange={event => setRelation(event.target.value as Relation)}>
+                        {RELATIONS.map(each => <option key={each} value={each}>{RELATION_WORDS[each]}</option>)}
+                    </select>
+                </label>{' '}
+                <label className="inline">
+                    Publication
+                    <input value={written} disabled={disabled || adding} placeholder="A link, a DID or an embed" onChange={event => setWritten(event.target.value)} />
+                </label>{' '}
+                <button type="button" className="quiet" disabled={disabled || adding || full || !written.trim()} onClick={add}>Add relation</button>
+            </p>
+            {full && <p className="muted">A publication states {MAX_RELATIONS} relations at most.</p>}
+            {problem && <p role="alert" className="error">{problem}</p>}
+        </fieldset>
+    );
+}
+
+// The relations as an object's field: none is no field.
+const relationsField = (relations: RelationEntry[]) => {
+    if (relations.length > MAX_RELATIONS) {
+        throw new Error(`A publication states ${MAX_RELATIONS} relations at most.`);
+    }
+
+    return relations.length > 0 ? { relations } : {};
+};
 
 // The largest file of a paper the service stores.
 const FILE_BYTES = 10_000_000;
@@ -2173,14 +2471,19 @@ function Verdict({ verdict }: { verdict: string }) {
     return <p className="verdict"><span className="badge">Review</span> {verdict}</p>;
 }
 
-function Composer({ label, onPublish, reviewing = false }: {
-    label: string; onPublish: (text: string, verdict?: string) => Promise<void>;
+function Composer({ label, onPublish, onCancel, reviewing = false, relating }: {
+    label: string; onPublish: (text: string, verdict?: string, relations?: RelationEntry[]) => Promise<void>;
+    // Puts away what was begun, where there is something to put away.
+    onCancel?: () => void;
     // Whether a verdict may be given with what is written.
     reviewing?: boolean;
+    // Where what is written may state relations, and those it starts with.
+    relating?: { api: Api; initial: RelationEntry[] };
 }) {
     // Whether an image is being stored for what is written.
     const [storing, setStoring] = useState(false);
     const [text, setText] = useState('');
+    const [relations, setRelations] = useState<RelationEntry[]>(relating?.initial ?? []);
     const [verdict, setVerdict] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -2189,9 +2492,10 @@ function Composer({ label, onPublish, reviewing = false }: {
         setBusy(true);
         setError('');
         try {
-            await onPublish(text.trim(), ...(reviewing && verdict.trim() ? [verdict.trim()] : []));
+            await onPublish(text.trim(), reviewing && verdict.trim() ? verdict.trim() : undefined, ...(relating ? [relations] : []));
             setText('');
             setVerdict('');
+            setRelations([]);
         }
         catch (failure) {
             setError(message(failure));
@@ -2225,8 +2529,10 @@ function Composer({ label, onPublish, reviewing = false }: {
                 before={reviewing && verdict.trim() ? <Verdict verdict={verdict.trim()} /> : undefined}
                 onStoring={setStoring}
             />
+            {relating && <RelationsField api={relating.api} value={relations} onChange={setRelations} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
             <button disabled={busy || storing || !text.trim()} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : 'Publish'}</button>
+            {onCancel && <>{' '}<button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></>}
         </div>
     );
 }
@@ -2248,16 +2554,19 @@ const AUTHORS = 100;
 // An article, or a paper: a paper has an abstract, and lists who wrote it with
 // its publisher. Listing someone is the publisher's claim, which each of them
 // confirms for themselves.
-function ArticleComposer({ onPublish, onCancel, paper = false, store }: {
+function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }: {
     onPublish: (article: {
         title: string; subtitle?: string; body: string; summary?: string; coauthors?: string[]; pdf?: FileRef; source?: FileRef;
-        firstPublished?: string; original?: string;
+        firstPublished?: string; original?: string; relations?: RelationEntry[];
     }) => Promise<void>;
     onCancel: () => void;
     paper?: boolean;
     // How a paper's files are stored, where the reader may have them stored.
     store?: (kind: 'pdf' | 'source', file: Blob) => Promise<FileRef>;
+    // Where what is written may state relations, and those it starts with.
+    relating?: { api: Api; initial: RelationEntry[] };
 }) {
+    const [relations, setRelations] = useState<RelationEntry[]>(relating?.initial ?? []);
     const [pdf, setPdf] = useState<(FileRef & { name: string }) | null>(null);
     const [source, setSource] = useState<(FileRef & { name: string }) | null>(null);
     // How many of the paper's files are being stored.
@@ -2289,6 +2598,7 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store }: {
                 ...(paper && source ? { source: reference(source) } : {}),
                 ...(first ? { firstPublished: first } : {}),
                 ...(original.trim() ? { original: original.trim() } : {}),
+                ...(relating ? { relations } : {}),
             });
         }
         catch (failure) {
@@ -2365,6 +2675,7 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store }: {
                 onStoring={setStoring}
             />
             <FirstFields date={first} original={original} disabled={busy} onDate={setFirst} onOriginal={setOriginal} />
+            {relating && <RelationsField api={relating.api} value={relations} onChange={setRelations} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
             <button
                 disabled={busy || storing || filing > 0 || !title.trim() || !body.trim() || Boolean(original.trim() && !isOriginal(original.trim()))
@@ -2708,10 +3019,12 @@ export function responsesAt(all: Responses, version: string): Responses {
     };
 }
 
-function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
+function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated }: {
     api: Api; me: Me; grants: Set<string>; target: Publication;
     // Opens the list of boosts, of the version whose responses alone are counted where there is one.
     onBoosts?: (version?: string) => void;
+    // Opens the list of the publications that state a relation to the object.
+    onRelated?: () => void;
     // A version whose responses alone are counted, where the reader asks for
     // one version's and not all that were made of the object.
     version?: string;
@@ -2719,6 +3032,9 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
     past?: boolean;
 }) {
     const [read, setResponses] = useState<Responses | null>(null);
+    // How many publications, by anyone, state a relation to the object, read
+    // with the responses. Undefined where that could not be read.
+    const [related, setRelated] = useState<number | undefined>(undefined);
     const pending = useContext(Pendings);
     const { change } = pending;
     const { settle } = useContext(Withdrawn);
@@ -2759,10 +3075,14 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
         const reading = staleNow.current;
 
         try {
-            const answer = await api.responses(target.did!);
+            const [answer, relating] = await Promise.all([
+                api.responses(target.did!),
+                api.relations(target.did!).then(page => page.total, () => undefined),
+            ]);
 
             if (mine === reads.current) {
                 setResponses(answer);
+                setRelated(relating);
                 if (reading.size > 0) {
                     setStale(kept => new Set([...kept].filter(did => !reading.has(did))));
                 }
@@ -3021,6 +3341,21 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts }: {
                             </a>
                         )
                         : <span>0 boosts</span>}
+                    {/* The count of what states a relation to the object links to that list, and is left out at 0. */}
+                    {related !== undefined && related > 0 && target.did && (
+                        <a
+                            className="tag related"
+                            href={pathOf({ publication: target.did, related: true })}
+                            onClick={event => {
+                                if (onRelated && plainClick(event)) {
+                                    event.preventDefault();
+                                    onRelated();
+                                }
+                            }}
+                        >
+                            {related} related
+                        </a>
+                    )}
                     {responses.tags.map(each => {
                         // Only what is counted in this badge: the view may be of one version.
                         const mine = own(each);
@@ -3172,6 +3507,10 @@ function Edit({ api, publication, continuing, onDone }: {
     };
     const [first, setFirst] = useState(was.first);
     const [original, setOriginal] = useState(was.original);
+    // A post or a paper states relations; a reply states none.
+    const relatable = object.kind === 'post' || object.kind === 'paper';
+    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsIn(object));
+    const sameRelations = JSON.stringify(relations) === JSON.stringify(relationsIn(object));
     // A summary is a paper's. An article that was given one keeps the place to change it.
     const summarized = object.kind === 'paper' || typeof object.summary === 'string';
     // The body as the service holds it, once it has been read.
@@ -3216,7 +3555,9 @@ function Edit({ api, publication, continuing, onDone }: {
         setBusy(true);
         setError('');
         try {
-            const { v: _v, author: _author, grant: _grant, ...fields } = object;
+            const { v: _v, author: _author, grant: _grant, relations: _relations, ...unrelated } = object;
+            // The relations as the editor leaves them, which an edit without any removes.
+            const fields: Record<string, unknown> = { ...unrelated, ...(relatable ? relationsField(relations) : _relations === undefined ? {} : { relations: _relations }) };
 
             void _v; void _author; void _grant;
             if (!article) {
@@ -3256,7 +3597,7 @@ function Edit({ api, publication, continuing, onDone }: {
         const unchanged = title.trim() === object.title && body === held
             && subtitle.trim() === (typeof object.subtitle === 'string' ? object.subtitle : '')
             && summary.trim() === (typeof object.summary === 'string' ? object.summary : '')
-            && first === was.first && original.trim() === was.original;
+            && first === was.first && original.trim() === was.original && sameRelations;
 
         return (
             <div className="composer">
@@ -3284,6 +3625,7 @@ function Edit({ api, publication, continuing, onDone }: {
                     onStoring={setStoring}
                 />
                 <FirstFields date={first} original={original} disabled={busy} onDate={setFirst} onOriginal={setOriginal} />
+                {relatable && <RelationsField api={api} value={relations} onChange={setRelations} disabled={busy} />}
                 {error && <p role="alert" className="error">{error}</p>}
                 {ask}
                 <button disabled={busy || storing || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
@@ -3295,16 +3637,23 @@ function Edit({ api, publication, continuing, onDone }: {
     return (
         <div className="composer">
             <Draft label="Edit" value={text} onChange={setText} disabled={busy} rows={3} published={text.trim()} onStoring={setStoring} />
+            {relatable && <RelationsField api={api} value={relations} onChange={setRelations} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
             {ask}
-            <button disabled={busy || storing || !text.trim() || text.trim() === object.text} onClick={saving}>Save</button>{' '}
+            <button disabled={busy || storing || !text.trim() || (text.trim() === object.text && sameRelations)} onClick={saving}>Save</button>{' '}
             <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
         </div>
     );
 }
 
-function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, marked, onlyAtFirst = false, reread = 0 }: {
+function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, onRelated, onRelate, showing, marked, onlyAtFirst = false, reread = 0 }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
+    // Opens the list of the publications that state a relation to the post.
+    onRelated?: () => void;
+    // Opens a composer for a publication that states a relation to the version of the post shown.
+    onRelate?: (relation: Relation, shown: Publication) => void;
+    // A version of the post that a link asked to show, each time it asked (`n`).
+    showing?: { version: string; n: number };
     // Changes when what the reader has waiting may have changed elsewhere, such
     // as a continuation of theirs put away: the thread is read again in place.
     reread?: number;
@@ -3499,6 +3848,15 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const looking = at !== null && at !== latest ? at : null;
     const then = looking && earlier?.of === looking ? earlier.found : undefined;
 
+    // A link that names a version of the post shows that version, or the latest where it is the one shown.
+    useEffect(() => {
+        if (showing) {
+            see(showing.version === latest ? null : showing.version);
+        }
+        // Each time a link asks, and not when the post is read again.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [showing?.n]);
+
     useEffect(() => {
         if (!looking) {
             return undefined;
@@ -3548,6 +3906,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // A post the reader withdrew is shown as the indexer will show it once
     // that is anchored, at any version, with nothing to answer or change.
     const gone = root.state === 'withdrawn' || taken.dids.has(root.did ?? '');
+    // How a publication stating a relation to a version shown is begun, where the reader may publish one.
+    const relating = onRelate && may(me, 'memeplex:post') && !gone ? onRelate : undefined;
     // Where the post is being moved to, where it is.
     const movingTo = moving.where.get(root.did ?? '');
 
@@ -3622,11 +3982,15 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             {marked && replies !== null && !listed.some(each => each.publication.did === marked) && (
                 <p className="muted note">The reply you opened is not shown in this thread.</p>
             )}
+            {/* A retraction by the post's own author is said first, whichever version is shown. */}
+            {root.related && <Retracted related={root.related} />}
             {looking && <p className="muted note">An earlier version of this.</p>}
             {looking && then === undefined && <p className="muted">Reading that version.</p>}
             {looking && then === null && <p role="alert" className="error">That version could not be read.</p>}
             {looking && then === 'no-revision' && <p className="muted">That version is no longer in its history.</p>}
-            {looking && then && then !== 'no-revision' && <Post publication={asGone(then)} full={api} past opened />}
+            {looking && then && then !== 'no-revision' && (
+                <Post publication={asGone(then)} full={api} past opened onRelate={relating && (relation => relating(relation, then))} />
+            )}
             {/* The latest is put out of sight while an earlier version is looked at, and
                 not put away: what the reader was writing of it, and what they have
                 made of it that waits, is there when they come back. */}
@@ -3647,7 +4011,9 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         // Offered for a post of the reader's own that is not being moved: whether
                         // this site holds it, under which grant, is asked of the service when chosen.
                         onMove={root.memeplex?.author === me.did && root.state === 'published' && !gone && !movingTo ? () => setMoveShown(true) : undefined}
+                        onRelate={relating && (relation => relating(relation, root))}
                     />
+                    {root.related && <AuthorRelated related={root.related} />}
                 </Reads.Provider>
                 {askingWithdrawal && (
                     <Ask label="Withdraw this publication" busy={withdrawing} onContinue={withdrawAsked} onCancel={() => setAskingWithdrawal(false)}>
@@ -3711,6 +4077,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     onBoosts={onBoosts && (version => onBoosts(version, looking && then && then !== 'no-revision'
                         ? asGone(then)
                         : asGone(current)))}
+                    onRelated={onRelated}
                 />
             )}
             {!looking && error && <p role="alert" className="error">{error}</p>}
@@ -3868,6 +4235,77 @@ function BoostList({ api, me, target, shown, version, onBack }: {
                         <LabelledQuote key={each.did} api={api} me={me} publication={each} onOpen={open} />
                     );
             })}
+        </section>
+    );
+}
+
+// The publications, by any author, that state a relation to one publication,
+// newest first, under a card of the publication. Each shows what it states.
+// They are read through the reader's feed, so its hidden authors are left out
+// and its hiding labels collapse them, as anywhere else.
+function RelatedList({ api, me, target, shown, onBack }: {
+    api: Api; me: Me; target: Publication; onBack: () => void;
+    // The publication as the thread showed it when the list was opened from it.
+    shown?: Publication;
+}) {
+    const open = useContext(Opens);
+    const [read, setRead] = useState<{ total: number; publications: Publication[] } | null>(null);
+    const [error, setError] = useState('');
+    const [more, setMore] = useState(false);
+    // Opened by its address, the list has no thread to say what it showed. The
+    // user's own publication is then shown as their pending edit leaves it.
+    const [edit, setEdit] = useState<NonNullable<Publication['memeplex']> | undefined>(undefined);
+    const own = !shown && target.memeplex?.author === me.did;
+
+    useEffect(() => {
+        let current = true;
+
+        if (own) {
+            lastOf(api, me.did, target).then(
+                last => { if (current) setEdit(awaited(target, last) ?? undefined); },
+                () => undefined,
+            );
+        }
+
+        return () => { current = false; };
+    }, [api, me.did, own, target]);
+
+    useEffect(() => {
+        let current = true;
+
+        api.relations(target.did!).then(
+            answer => { if (current) { setRead(answer); setError(''); } },
+            failure => { if (current) setError(message(failure)); },
+        );
+
+        return () => { current = false; };
+    }, [api, target.did]);
+
+    const later = async () => {
+        setMore(true);
+        try {
+            const page = await api.relations(target.did!, read!.publications.length);
+
+            setRead(now => now && { total: page.total, publications: [...now.publications, ...page.publications.filter(each => !now.publications.some(had => had.did === each.did))] });
+        }
+        catch (failure) {
+            setError(message(failure));
+        }
+        finally {
+            setMore(false);
+        }
+    };
+
+    return (
+        <section className="related-list">
+            <button className="quiet" onClick={onBack}>Back</button>
+            <h2>Related</h2>
+            <div className="embed card"><Quoted publication={shown ?? (own && edit ? { ...target, memeplex: edit } : target)} /></div>
+            {error && <p role="alert" className="error">{error}</p>}
+            {!read && !error && <p className="muted">Loading…</p>}
+            {read && read.publications.length === 0 && <p className="muted">Nothing states a relation to this yet.</p>}
+            {read?.publications.map(each => <Post key={each.did} publication={each} onOpen={open && each.did ? () => open(each) : undefined} />)}
+            {read && read.publications.length < read.total && <button className="quiet" disabled={more} onClick={later}>More</button>}
         </section>
     );
 }
@@ -7398,6 +7836,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const dismiss = useCallback((did: string) => setWaiting(current => current.filter(each => each.did !== did)), []);
     // Whether the reader is writing an article, which has a form of its own.
     const [writing, setWriting] = useState<false | 'article' | 'paper'>(false);
+    // What the composer was opened with from a publication's menu: the
+    // relation to the version shown, and, for a retraction, that its text is
+    // the reason. `n` counts the times, so that each opens a new composer.
+    const [drafting, setDrafting] = useState<{ relations: RelationEntry[]; retraction: boolean; n: number } | null>(null);
     const [open, setOpened] = useState<Publication | null>(null);
     // The reply the open thread was opened at. It applies only while that root is open.
     const [focus, setFocus] = useState<{ root: string; reply: string } | null>(null);
@@ -7406,11 +7848,23 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // version they are of where the count it was opened from was of one version.
     const [boostsOf, setBoostsOf] = useState<{ of: string; version?: string; shown?: Publication } | null>(null);
     const listingBoosts = boostsOf !== null && boostsOf.of === open?.did ? boostsOf : null;
-    // Opens a publication by itself: at no reply, and with its thread, not its list of boosts.
+    // The publication whose list of what states a relation to it is shown in place of its thread.
+    const [relatedOf, setRelatedOf] = useState<{ of: string; shown?: Publication } | null>(null);
+    const listingRelated = relatedOf !== null && relatedOf.of === open?.did ? relatedOf : null;
+    // The version of the open publication that a link asked to show. A link
+    // says it (`askedVersion`) before the pages follow it, and the version is
+    // kept for the publication the address then opens.
+    const askedVersion = useRef<{ of: string; version: string } | null>(null);
+    const [atVersion, setAtVersion] = useState<{ of: string; version: string; n: number } | null>(null);
+    const showVersion = useCallback((did: string, version: string) => { askedVersion.current = { of: did, version }; }, []);
+    // Opens a publication by itself: at no reply, at its latest version, and
+    // with its thread, not one of its lists.
     const setOpen = useCallback((publication: Publication | null) => {
         setOpened(publication);
         setFocus(null);
         setBoostsOf(null);
+        setRelatedOf(null);
+        setAtVersion(null);
     }, []);
     // The author whose posts alone are shown, where the reader went to one,
     // and whether it is the author's replies that are shown in their place. A
@@ -7583,7 +8037,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : marked ? { reply: marked.reply } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : listingRelated ? { related: true as const } : marked ? { reply: marked.reply } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -7767,7 +8221,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         if (boostsOf && boostsOf.of !== open?.did) {
             setBoostsOf(null);
         }
-    }, [boostsOf, open?.did]);
+        if (relatedOf && relatedOf.of !== open?.did) {
+            setRelatedOf(null);
+        }
+    }, [boostsOf, relatedOf, open?.did]);
 
     // Before anything else can happen: were it left for later, the reader
     // going back in between would have the address of what was shown put
@@ -7799,6 +8256,13 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const arrive = useCallback(async () => {
         const mine = arrivals.current += 1;
         const route = routeOf(window.location);
+        // The version a link that was followed asked to show, which applies to the publication it names.
+        const asked = askedVersion.current;
+
+        askedVersion.current = null;
+        const version = (did: string) => (asked && route && 'publication' in route && asked.of === route.publication
+            ? { of: did, version: asked.version, n: mine }
+            : null);
         // Shows a list: an author's, or the reader's timeline.
         const list = (to: string | null, listed: Listing) => {
             const now = shown.current;
@@ -7918,11 +8382,16 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         // The list of boosts is opened by its address, and closed by the post's.
         // Its version is not part of the address, so the list it opens is of every version.
         const listed = route.boosts ? { of: route.publication } : null;
+        const relating = route.related ? { of: route.publication } : null;
 
         if (shown.current.open?.did === route.publication) {
             setArriving(false);
             setGuide(false);
             setBoostsOf(current => (listed && current?.of === listed.of ? current : listed));
+            setRelatedOf(current => (relating && current?.of === relating.of ? current : relating));
+            if (asked) {
+                setAtVersion(version(route.publication));
+            }
             // The same thread, at another reply or at none.
             if (shown.current.marked?.reply !== route.reply) {
                 setFocus(route.reply ? { root: route.publication, reply: route.reply } : null);
@@ -7950,6 +8419,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setOpened(found);
             setFocus(route.reply ? { root: route.publication, reply: route.reply } : null);
             setBoostsOf(listed);
+            setRelatedOf(relating);
+            setAtVersion(version(found.did ?? route.publication));
             return;
         }
         // The address stays the one followed, over the reader's timeline, so
@@ -7992,6 +8463,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         setOpened(root);
         setFocus({ root: root.did, reply: reply.did });
         setBoostsOf(null);
+        setRelatedOf(null);
+        setAtVersion(null);
     }, [reading, setOpen]);
     const opening = useCallback((publication: Publication, inThread?: boolean) => {
         if (inThread && publication.memeplex?.kind === 'reply') {
@@ -8052,6 +8525,28 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         setListing('posts');
         setAuthor(did);
     };
+
+    // Goes to the reader's timeline with its composer opened on a publication
+    // that states a relation to the version of `publication` shown. A
+    // translation takes the shape of what it translates: an article, a paper
+    // or a post. Anything else starts as a post.
+    const relate = useCallback(async (relation: Relation, publication: Publication) => {
+        const version = shownVersion(publication);
+
+        if (!publication.did || !version) {
+            return;
+        }
+
+        const object = publication.memeplex;
+        const shape = relation !== 'translation-of' ? false
+            : object?.kind === 'paper' ? 'paper' as const
+                : typeof object?.title === 'string' && object.title.trim() ? 'article' as const : false;
+
+        window.history.pushState(null, '', pathOf(null));
+        await arrive();
+        setWriting(shape);
+        setDrafting(now => ({ relations: [{ relation, target: publication.did!, targetVersion: version }], retraction: relation === 'retracts', n: (now?.n ?? 0) + 1 }));
+    }, [arrive]);
 
     // Shows an author's posts, or the author's replies. What was shown is the
     // other list, so it is put away until this one is read.
@@ -8559,7 +9054,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage && !finding;
 
     return (
-        <Ways visit={visit} open={opening} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
+        <Ways visit={visit} open={opening} showVersion={showVersion} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={me.grant ? api.upload : undefined} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -8639,9 +9134,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         {listingBoosts && (
                             <BoostList key={open.did} api={api} me={me} target={open} shown={listingBoosts.shown} version={listingBoosts.version} onBack={() => setBoostsOf(null)} />
                         )}
-                        {/* The thread is hidden, not unmounted, while the list of boosts is shown,
-                            so that what the user was writing in it is kept. */}
-                        <div hidden={Boolean(listingBoosts)}>
+                        {listingRelated && !listingBoosts && (
+                            <RelatedList key={open.did} api={api} me={me} target={open} shown={listingRelated.shown} onBack={() => setRelatedOf(null)} />
+                        )}
+                        {/* The thread is hidden, not unmounted, while a list of boosts or of
+                            related publications is shown, so that what the user was writing in it is kept. */}
+                        <div hidden={Boolean(listingBoosts || listingRelated)}>
                             <Thread
                                 key={open.did}
                                 api={api}
@@ -8665,6 +9163,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 marked={marked?.reply}
                                 onlyAtFirst={preferences.onlyThisVersion === true}
                                 onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
+                                onRelated={() => setRelatedOf({ of: open.did! })}
+                                onRelate={visitor ? undefined : relate}
+                                showing={atVersion && atVersion.of === open.did ? atVersion : undefined}
                                 reread={putAway}
                             />
                         </div>
@@ -8783,11 +9284,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         {!author && may(me, 'memeplex:post') && !writing && (
                             <>
                                 <Composer
-                                    label="Post"
-                                    onPublish={async text => {
-                                        const did = await api.publish({ kind: 'post', text });
+                                    key={drafting?.n ?? 0}
+                                    label={drafting?.retraction ? 'Reason for the retraction' : 'Post'}
+                                    relating={{ api, initial: drafting?.relations ?? [] }}
+                                    onCancel={drafting ? () => setDrafting(null) : undefined}
+                                    onPublish={async (text, _verdict, relations = []) => {
+                                        const did = await api.publish({ kind: 'post', text, ...relationsField(relations) });
 
                                         setWaiting(current => [...current, { did, text }]);
+                                        setDrafting(null);
                                         // What waits is shown on the tab it belongs to.
                                         list('posts');
                                     }}
@@ -8800,18 +9305,20 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         )}
                         {!author && may(me, 'memeplex:post') && writing && (
                             <ArticleComposer
-                                key={writing}
+                                key={`${writing} ${drafting?.n ?? 0}`}
                                 paper={writing === 'paper'}
                                 store={api.file}
-                                onCancel={() => setWriting(false)}
-                                onPublish={async ({ coauthors, ...article }) => {
+                                relating={{ api, initial: drafting?.relations ?? [] }}
+                                onCancel={() => { setWriting(false); setDrafting(null); }}
+                                onPublish={async ({ coauthors, relations = [], ...article }) => {
                                     // A paper lists its authors, its publisher first.
                                     const did = await api.publish(writing === 'paper'
-                                        ? { kind: 'paper', ...article, authors: [me.did, ...(coauthors ?? []).filter(each => each !== me.did)] }
-                                        : { kind: 'post', ...article });
+                                        ? { kind: 'paper', ...article, authors: [me.did, ...(coauthors ?? []).filter(each => each !== me.did)], ...relationsField(relations) }
+                                        : { kind: 'post', ...article, ...relationsField(relations) });
 
                                     setWaiting(current => [...current, { did, title: article.title, ...(article.subtitle ? { subtitle: article.subtitle } : {}), ...(writing === 'paper' ? { paper: true } : {}) }]);
                                     setWriting(false);
+                                    setDrafting(null);
                                     list(writing === 'paper' ? 'papers' : 'articles');
                                 }}
                             />

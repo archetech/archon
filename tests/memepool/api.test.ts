@@ -1333,6 +1333,27 @@ describe('a publication another site holds', () => {
         });
     }, 120_000);
 
+    it('carries an edit\'s relations into the continuation, and leaves them out when the edit does', async () => {
+        const { agent, theirs } = await readerHolds();
+        const target = await reader.publish(theirs, { kind: 'post', text: 'The original.' });
+        await anchor();
+        const targetVersion = (await client.publication(target)).versions[0].opid!;
+        const translation = { relation: 'translation-of', target, targetVersion };
+        const use = { relation: 'uses', target, targetVersion };
+        const post = await reader.publish(theirs, { kind: 'post', text: 'A translation.', relations: [translation] });
+        await anchor();
+
+        const kept = await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'A better translation.', relations: [translation, use] });
+
+        expect(kept.body).toMatchObject({ continued: true });
+        expect((await objectOf(kept.body.did)).relations).toStrictEqual([translation, use]);
+
+        // The next edit is made to the continuation, held here, and one without relations removes them.
+        await anchor();
+        expect((await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'On its own.' })).body.did).toBe(kept.body.did);
+        expect(await objectOf(kept.body.did)).not.toHaveProperty('relations');
+    }, 120_000);
+
     it('continues the last attributed version of the head when the indexer does not answer, and not a later one its holder wrote', async () => {
         const { agent, theirs } = await readerHolds();
         const post = await reader.publish(theirs, { kind: 'post', text: 'Attributed.' });
@@ -1513,6 +1534,38 @@ describe('an article', () => {
         // A body at the limit, counted in bytes and not in characters.
         expect((await agent.post('/api/v1/objects').send({ ...article, body: 'é'.repeat(BODY_LIMIT / 2) })).status).toBe(200);
         expect((await agent.post('/api/v1/objects').send({ ...article, body: `${'é'.repeat(BODY_LIMIT / 2)}x` })).status).toBe(400);
+    }, 120_000);
+
+    it('publishes and edits the relations a post or a paper states, and an edit without them removes them', async () => {
+        const { agent, grantDid } = await granted(alice);
+        const target = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'The original.' })).body.did;
+        await anchor();
+        const targetVersion = (await client.publication(target)).versions[0].opid!;
+        const correction = { relation: 'corrects', target, targetVersion };
+        const retraction = { relation: 'retracts', target, targetVersion };
+
+        const { did } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'A correction.', relations: [correction] })).body;
+
+        expect(await objectOf(did)).toStrictEqual({ v: 1, kind: 'post', author: aliceDid, grant: grantDid, text: 'A correction.', relations: [correction] });
+
+        await anchor();
+        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'A retraction.', relations: [retraction] })).status).toBe(200);
+        expect((await objectOf(did)).relations).toStrictEqual([retraction]);
+
+        await anchor();
+        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Neither.' })).status).toBe(200);
+        expect(await objectOf(did)).toStrictEqual({ v: 1, kind: 'post', author: aliceDid, grant: grantDid, text: 'Neither.' });
+
+        // A relation the protocol does not have, more than 16, the same entry twice, and relations on a reply are refused.
+        for (const relations of [
+            [{ relation: 'replaces', target, targetVersion }],
+            Array.from({ length: 17 }, (_, index) => ({ relation: 'uses', target, targetVersion: `${targetVersion}${'abcdefghijklmnopq'[index]}` })),
+            [correction, correction],
+            [],
+        ]) {
+            expect([relations.length, (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Refused.', relations })).status]).toStrictEqual([relations.length, 400]);
+        }
+        expect((await agent.post('/api/v1/objects').send({ kind: 'reply', target, targetVersion, text: 'A reply.', relations: [correction] })).status).toBe(400);
     }, 120_000);
 
     it('keeps the body when an edit leaves it alone, and stores another when it changes', async () => {

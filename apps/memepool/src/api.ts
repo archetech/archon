@@ -16,6 +16,34 @@ export interface Publication {
     // The word tags the labellers in effect applied to the version shown, when
     // the indexer was asked with labellers.
     labels?: Label[];
+    // On a publication read by itself: the relations its own author stated
+    // about it in other publications, newest first.
+    related?: Related[];
+    // In a list of what states a relation to a publication: the relations
+    // this one states to it.
+    stated?: { relation: Relation; targetVersion: string }[];
+}
+
+// What a post or a paper can state about one version of another object
+// (`relations`): docs/plans/memeplex-1436.md, "Relations".
+export const RELATIONS = ['translation-of', 'corrects', 'retracts', 'uses', 'part-of'] as const;
+export type Relation = typeof RELATIONS[number];
+// The most relations one version states.
+export const MAX_RELATIONS = 16;
+
+// One entry of a publication's `relations`.
+export interface RelationEntry {
+    relation: Relation;
+    target: string;
+    targetVersion: string;
+}
+
+// A relation stated about a publication by a publication of its own author:
+// `did` is the publication that states it.
+export interface Related {
+    relation: Relation;
+    did: string;
+    targetVersion: string;
 }
 
 // `hides` is true when the tag is one of the labels the read named as hiding a
@@ -337,6 +365,10 @@ export interface Api {
     // How each coauthor a paper lists stands towards the revision shown.
     coauthors(did: string): Promise<Coauthor[]>;
     responses(did: string): Promise<Responses>;
+    // One page of the publications, by any author, that state a relation to
+    // an object, newest first, each with what it states (`stated`), and how
+    // many there are in all.
+    relations(did: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
     publication(did: string): Promise<Publication | undefined>;
     // A publication as it was at one of its versions, which is what a response
     // to it cites. 'no-revision' when that version is not in its history: no
@@ -373,13 +405,13 @@ export interface Api {
     // says, or nothing when it gives none. For a signed-in user.
     addressOwner(address: string): Promise<string | undefined>;
     // The same services, with every read of publications from the indexer
-    // (timeline, activity, thread, publication and revision) asking for the
+    // (timeline, activity, thread, publication, revision and relations) asking for the
     // labels these DIDs applied, with those in `hideLabels` marked. With no
     // labellers, nothing is asked for.
     labelledBy(labellers: string[], hideLabels?: string[]): Api;
     // The same services, with every read the Memepool service offers through
-    // a feed (timeline, activity, thread, publication, revision and
-    // responses) made through the user's feed with this DID. The service
+    // a feed (timeline, activity, thread, publication, revision, responses
+    // and relations) made through the user's feed with this DID. The service
     // applies the feed's lists, so the reads carry no lists of their own.
     through(feed: string): Api;
     // The user's feeds, by title, and which one is current.
@@ -654,6 +686,7 @@ export function createApi(
 
             return { boosts, tags };
         },
+        relations: async (did, offset = 0) => json(await call(reader, `/relations/${encodeURIComponent(did)}${querying(reading(paging([], offset)))}`)),
         async publication(did) {
             const response = await call(reader, `/publications/${encodeURIComponent(did)}${querying(reading(new URLSearchParams()))}`);
 

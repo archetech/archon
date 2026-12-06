@@ -159,8 +159,17 @@ describe('the page at the address of a publication', () => {
         expect(answer.text).toContain('src="../../assets/index-abc.js"');
     });
 
+    it('is served at the address of the list of what states a relation to it, described as the publication is', async () => {
+        const answer = await request(app()).get(`/p/${ARTICLE}/related`);
+
+        expect(answer.status).toBe(200);
+        expect(answer.text).toContain('<title>Rights Do Not Dilute</title>');
+        expect(tag(answer.text, 'og:url')).toBe(`https://node.example/memepool/p/${ARTICLE}/related`);
+        expect(answer.text).toContain('src="../../assets/index-abc.js"');
+    });
+
     it('is no page with a slash after its address, from which its files would not be found', async () => {
-        for (const path of [`/p/${ARTICLE}/`, `/p/${ARTICLE}/boosts/`, `/a/${ALICE}/`, `/a/${ALICE}/replies/`]) {
+        for (const path of [`/p/${ARTICLE}/`, `/p/${ARTICLE}/boosts/`, `/p/${ARTICLE}/related/`, `/a/${ALICE}/`, `/a/${ALICE}/replies/`]) {
             const answer = await request(app()).get(path);
 
             expect([path, answer.status]).toStrictEqual([path, 404]);

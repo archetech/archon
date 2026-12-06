@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import App, { coauthorsIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
+import App, { coauthorsIn, relationTargetIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
 import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
@@ -139,6 +139,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         published: [] as Record<string, unknown>[],
         edited: [] as { did: string; object: Record<string, unknown> }[],
         responses: { boosts: [], tags: [] } as Responses,
+        // The publications that state a relation to each object, newest first, by the object's DID.
+        relations: {} as Record<string, Publication[]>,
         // The bodies the node has, by CID.
         bodies: {} as Record<string, string>,
         // How each coauthor a paper lists stands, by the paper's DID.
@@ -266,6 +268,11 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         thread: vi.fn(async () => []),
         coauthors: vi.fn(async (did: string) => state.coauthors[did] ?? []),
         responses: vi.fn(async () => state.responses),
+        relations: vi.fn(async (did: string, offset = 0) => {
+            const all = state.relations[did] ?? [];
+
+            return { total: all.length, publications: all.slice(offset, offset + PAGE) };
+        }),
         publication: vi.fn(async (did: string) => state.known[did]),
         state: vi.fn(async (did: string) => state.states[did]),
         target: vi.fn(async (did: string): Promise<string | undefined> => state.targets[did]),
@@ -546,6 +553,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
 
                     return found && shown(doc)(found) ? labelled(doc)(found) : undefined;
                 },
+                relations: async (...args: Parameters<Api['relations']>) => finding(docOf(), await api.relations(...args)),
                 search: async (...args: Parameters<Api['search']>) => finding(docOf(), await api.search(...args)),
                 tagged: async (...args: Parameters<Api['tagged']>) => finding(docOf(), await api.tagged(...args)),
                 recent: async (...args: Parameters<Api['recent']>) => finding(docOf(), await api.recent(...args)),
@@ -3177,11 +3185,11 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click(more);
         expect(more.getAttribute('aria-expanded')).toBe('true');
-        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Copy link', 'Copy embed', 'Copy DID', 'View source']);
+        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Retract']);
         // The first is where the keyboard is, and the arrows go round.
         expect(document.activeElement?.textContent).toBe('Withdraw');
         await user.keyboard('{ArrowUp}');
-        expect(document.activeElement?.textContent).toBe('View source');
+        expect(document.activeElement?.textContent).toBe('Retract');
         await user.keyboard('{ArrowDown}{ArrowDown}');
         expect(document.activeElement?.textContent).toBe('Move…');
 
@@ -3245,7 +3253,7 @@ describe('a post that is listed, and what an open one offers', () => {
         // An earlier version is there to copy, and is not withdrawn by itself.
         await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
         await screen.findByText('As it was at first.');
-        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source']);
+        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Retract']);
     });
 
     it('shows the text of a post as its author wrote it, and renders none of it', async () => {
@@ -3370,7 +3378,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
         await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:2'));
-        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Block']);
+        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Block']);
     });
 
     it('opens a reply from the thread it is in, and what a reply answers from the card above it', async () => {
@@ -3478,7 +3486,7 @@ describe('blocking an author', () => {
         const user = userEvent.setup();
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
-        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Block']));
+        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Block']));
         await choose(user, 'Block');
         await waitFor(() => expect(hidesOf(state, HOME)).toStrictEqual([BOB]));
         cleanup();
@@ -10774,7 +10782,7 @@ describe('feeds', () => {
         // The mock counts a read through the feed before it asks the indexer, and every read was one.
         const direct = vi.mocked(api.timeline).mock.calls.length + vi.mocked(api.activity).mock.calls.length
             + vi.mocked(api.thread).mock.calls.length + vi.mocked(api.responses).mock.calls.length
-            + vi.mocked(api.publication).mock.calls.length + vi.mocked(api.revision).mock.calls.length;
+            + vi.mocked(api.publication).mock.calls.length + vi.mocked(api.revision).mock.calls.length + vi.mocked(api.relations).mock.calls.length;
         expect(state.feedReads).toHaveLength(direct);
         expect(new Set(state.feedReads)).toStrictEqual(new Set([HOME]));
     });
@@ -12180,7 +12188,8 @@ describe('the feed a site names', () => {
 
         // The mock counts a read through the feed before it asks the indexer, and every read was one.
         const direct = vi.mocked(api.timeline).mock.calls.length + vi.mocked(api.thread).mock.calls.length
-            + vi.mocked(api.responses).mock.calls.length + vi.mocked(api.publication).mock.calls.length + vi.mocked(api.revision).mock.calls.length;
+            + vi.mocked(api.responses).mock.calls.length + vi.mocked(api.publication).mock.calls.length + vi.mocked(api.revision).mock.calls.length
+            + vi.mocked(api.relations).mock.calls.length;
         expect(state.feedReads).toHaveLength(direct);
         expect(new Set(state.feedReads)).toStrictEqual(new Set([SITE]));
         expect(api.labelledBy).not.toHaveBeenCalled();
@@ -13312,5 +13321,329 @@ describe('moving publications', () => {
         await user.click(await screen.findByRole('button', { name: /^Unlike/ }));
         expect(await screen.findByRole('alertdialog', { name: 'Take this back' })).toBeTruthy();
         expect(api.withdraw).not.toHaveBeenCalled();
+    });
+});
+
+describe('relations between publications', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+    const ORIGINAL = 'did:cid:bagaaieraoriginal';
+    const go = (path: string) => window.history.replaceState(null, '', `/${path}`);
+    // Bob's article, edited once: `o1` is its first version and `o2` the one it shows.
+    const original = (more: Partial<Publication> = {}): Publication => ({
+        state: 'published',
+        did: ORIGINAL,
+        current: 1,
+        versions: [
+            { opid: 'o1', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+            { opid: 'o2', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+        ],
+        memeplex: { kind: 'post', author: BOB, title: 'On Anchors', text: 'Anchors, as they are.' },
+        ...more,
+    });
+    // A post that states these relations.
+    const stating = (did: string, author: string, text: string, relations: { relation: string; target: string; targetVersion: string }[], more: Partial<Publication> = {}) =>
+        post(did, author, text, { memeplex: { kind: 'post', author, text, relations }, ...more });
+    const lines = () => [...document.querySelectorAll('.relation')].filter(each => !each.closest('[hidden]')).map(each => each.textContent);
+
+    function reading(timeline: Publication[], me: Me = granted) {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB, CAROL]));
+        const made = services({ me, timeline });
+
+        made.state.known[ORIGINAL] = original();
+        made.state.revisions[`${ORIGINAL} o1`] = original({ current: 0, memeplex: { kind: 'post', author: BOB, title: 'On Anchors', text: 'Anchors, as they were.' } });
+        made.state.revisions[`${ORIGINAL} o2`] = original();
+        for (const each of timeline) {
+            made.state.known[each.did!] = each;
+        }
+
+        return made;
+    }
+
+    it('says in plain words what each relation of a listed publication states, on one line, with a link to what it names', async () => {
+        const targets = ['a', 'b', 'c', 'd', 'e'].map(letter => post(`did:cid:bagaaiera${letter}`, BOB, `Target ${letter}.`, {
+            memeplex: { kind: 'post', author: BOB, title: `Title ${letter.toUpperCase()}`, text: '' },
+        }));
+        const all = stating('did:cid:bagaaieraall', CAROL, 'States all five.', ['translation-of', 'corrects', 'retracts', 'uses', 'part-of']
+            .map((relation, index) => ({ relation, target: targets[index].did!, targetVersion: targets[index].versions[0].opid! })));
+        const { api, state } = reading([all]);
+
+        for (const each of targets) {
+            state.known[each.did!] = each;
+        }
+        render(<App api={api} />);
+
+        await waitFor(() => expect(lines()).toStrictEqual(['Translation of Title A; Corrects Title B; Retracts Title C; Uses Title D; Part of Title E']));
+        expect(screen.getByRole('link', { name: 'Title A' }).getAttribute('href')).toBe('/p/did:cid:bagaaieraa');
+    });
+
+    it('names what a relation is to by its short DID where it has no title or cannot be read', async () => {
+        const unknown = 'did:cid:bagaaieranobodyknowsthisoneatallnobodyknowsthisone';
+        const { api } = reading([stating('did:cid:bagaaierauses', CAROL, 'Uses something.', [{ relation: 'uses', target: unknown, targetVersion: 'bafyx' }])]);
+
+        render(<App api={api} />);
+
+        await waitFor(() => expect(lines()).toStrictEqual([`Uses ${short(unknown)}`]));
+    });
+
+    it('opens what a relation names at the version it names where that is an earlier one, and at its latest otherwise', async () => {
+        const corrects = stating('did:cid:bagaaieracorrects', CAROL, 'A correction.', [{ relation: 'corrects', target: ORIGINAL, targetVersion: 'o1' }]);
+        const translates = stating('did:cid:bagaaieratranslates', CAROL, 'Une traduction.', [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o2' }]);
+        const { api } = reading([corrects, translates]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('A correction.')).closest('article')!);
+        await waitFor(() => expect(lines()).toStrictEqual(['Corrects an earlier version of On Anchors']));
+        await user.click(screen.getByRole('link', { name: 'an earlier version of On Anchors' }));
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ORIGINAL}`));
+        expect(await screen.findByText('Anchors, as they were.')).toBeTruthy();
+        expect(screen.getByText('An earlier version of this.')).toBeTruthy();
+        expect(api.revision).toHaveBeenCalledWith(ORIGINAL, 'o1');
+
+        // The translation names the version shown, so the link opens the latest.
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+        await user.click((await screen.findByText('Une traduction.')).closest('article')!);
+        await user.click(await screen.findByRole('link', { name: 'On Anchors' }));
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ORIGINAL}`));
+        expect(await screen.findByText('Anchors, as they are.')).toBeTruthy();
+        expect(screen.queryByText('An earlier version of this.')).toBeNull();
+    });
+
+    it('shows on a publication its author\'s retraction at the top, and its translations and corrections, and leaves it readable', async () => {
+        const by = (did: string, title: string) => post(did, BOB, '', { memeplex: { kind: 'post', author: BOB, title, text: 'Something.' } });
+        const { api, state } = reading([]);
+
+        state.known[ORIGINAL] = original({
+            related: [
+                { relation: 'retracts', did: 'did:cid:bagaaieraretraction', targetVersion: 'o2' },
+                { relation: 'translation-of', did: 'did:cid:bagaaierafrench', targetVersion: 'o2' },
+                { relation: 'translation-of', did: 'did:cid:bagaaieragerman', targetVersion: 'o1' },
+                { relation: 'corrects', did: 'did:cid:bagaaierafix', targetVersion: 'o1' },
+                { relation: 'uses', did: 'did:cid:bagaaierauser', targetVersion: 'o2' },
+                { relation: 'part-of', did: 'did:cid:bagaaierabook', targetVersion: 'o2' },
+            ],
+        });
+        state.known['did:cid:bagaaieraretraction'] = by('did:cid:bagaaieraretraction', 'Why I withdraw On Anchors');
+        state.known['did:cid:bagaaierafrench'] = by('did:cid:bagaaierafrench', 'Sur les ancres');
+        state.known['did:cid:bagaaieragerman'] = by('did:cid:bagaaieragerman', 'Über Anker');
+        state.known['did:cid:bagaaierafix'] = by('did:cid:bagaaierafix', 'A fix');
+        go(`p/${ORIGINAL}`);
+        render(<App api={api} />);
+
+        const notice = await screen.findByRole('note');
+        expect(notice.textContent).toBe('The author retracted this: Why I withdraw On Anchors');
+        expect(within(notice).getByRole('link', { name: 'Why I withdraw On Anchors' }).getAttribute('href')).toBe('/p/did:cid:bagaaieraretraction');
+        // The notice comes before the post, which is still there to read.
+        expect(notice.compareDocumentPosition(screen.getByText('Anchors, as they are.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await waitFor(() => expect([...document.querySelectorAll('.related')].map(each => each.textContent))
+            .toStrictEqual(['Translations: Sur les ancres, Über Anker', 'Corrected in A fix']));
+        expect(screen.getByRole('link', { name: 'Sur les ancres' }).getAttribute('href')).toBe('/p/did:cid:bagaaierafrench');
+        // Uses and parts are not said on the publication itself.
+        expect(document.body.textContent).not.toMatch(/Used in|Part of/);
+    });
+
+    it('counts what states a relation to a publication, and lists it newest first with what each states, under a card of the publication', async () => {
+        const translates = stating('did:cid:bagaaieratranslates', CAROL, 'Une traduction.', [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o2' }]);
+        const corrects = stating('did:cid:bagaaieracorrects', BOB, 'My own correction.', [{ relation: 'corrects', target: ORIGINAL, targetVersion: 'o1' }]);
+        const spam = stating('did:cid:bagaaieraspam', CAROL, 'Buy anchors.', [{ relation: 'uses', target: ORIGINAL, targetVersion: 'o2' }], {
+            labels: [{ tag: 'spam', author: BOB, hides: true }],
+        });
+        const { api, state } = reading([original()]);
+
+        state.relations[ORIGINAL] = [translates, corrects, spam];
+        go(`p/${ORIGINAL}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const count = await screen.findByRole('link', { name: '3 related' });
+
+        expect(count.getAttribute('href')).toBe(`/p/${ORIGINAL}/related`);
+        await user.click(count);
+
+        expect(await screen.findByRole('heading', { name: 'Related' })).toBeTruthy();
+        expect(window.location.pathname).toBe(`/p/${ORIGINAL}/related`);
+        const list = document.querySelector<HTMLElement>('.related-list')!;
+        expect(within(list.querySelector<HTMLElement>('.embed.card')!).getByText('Anchors, as they are.')).toBeTruthy();
+        await waitFor(() => expect(lines()).toStrictEqual(['Translation of On Anchors', 'Corrects an earlier version of On Anchors']));
+        expect(within(list).getByText('Une traduction.')).toBeTruthy();
+        expect(within(list).getByText('My own correction.')).toBeTruthy();
+        // A hiding label collapses one as it does anywhere else.
+        expect(within(list).queryByText('Buy anchors.')).toBeNull();
+        expect(within(list).getByText(/Post labelled/)).toBeTruthy();
+        expect(api.relations).toHaveBeenCalledWith(ORIGINAL);
+
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ORIGINAL}`));
+        expect(screen.queryByRole('heading', { name: 'Related' })).toBeNull();
+    });
+
+    it('offers no related count at 0, and opens the list by its address', async () => {
+        const translates = stating('did:cid:bagaaieratranslates', CAROL, 'Une traduction.', [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o2' }]);
+        const first = reading([original()]);
+
+        go(`p/${ORIGINAL}`);
+        render(<App api={first.api} />);
+        await screen.findByText(/^0 boosts$/);
+        expect(screen.queryByRole('link', { name: /related$/ })).toBeNull();
+        cleanup();
+
+        const { api, state } = reading([]);
+        state.relations[ORIGINAL] = [translates];
+        go(`p/${ORIGINAL}/related`);
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('heading', { name: 'Related' })).toBeTruthy();
+        expect(await within(document.querySelector<HTMLElement>('.related-list')!).findByText('Une traduction.')).toBeTruthy();
+    });
+
+    it('opens the composer from the menu of an open post with the relation to the version shown, as one entry', async () => {
+        const { api, state } = reading([original(), post('did:cid:bagaaierashort', BOB, 'A short post.')]);
+        go(`p/${ORIGINAL}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const entries = () => [...document.querySelectorAll('.relations li')].map(each => each.textContent);
+
+        // A translation of an article is an article.
+        await screen.findByText('Anchors, as they are.');
+        await choose(user, 'Write a translation');
+        await waitFor(() => expect(window.location.pathname).toBe('/'));
+        expect(await screen.findByLabelText('Title')).toBeTruthy();
+        await waitFor(() => expect(entries()).toStrictEqual(['Translation of On Anchors Remove']));
+        await user.type(screen.getByLabelText('Title'), 'Sur les ancres');
+        await user.type(screen.getByLabelText('Article'), 'Les ancres.');
+        await user.click(screen.getByRole('button', { name: 'Publish article' }));
+        await waitFor(() => expect(state.published).toHaveLength(1));
+        expect(state.published[0]).toMatchObject({ kind: 'post', title: 'Sur les ancres', relations: [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o2' }] });
+
+        // A correction, and anything that uses a publication, is a post.
+        await user.click(await screen.findByRole('tab', { name: /^Posts/ }));
+        for (const [item, relation] of [['Write a correction', 'corrects'], ['Write something that uses this', 'uses']]) {
+            await user.click((await screen.findByText('A short post.')).closest('article')!);
+            await choose(user, item);
+            await waitFor(() => expect(entries()).toHaveLength(1));
+            await user.type(screen.getByLabelText('Post'), `About it: ${relation}.`);
+            await user.click(screen.getByRole('button', { name: 'Publish' }));
+            await waitFor(() => expect(state.published[state.published.length - 1]).toStrictEqual({
+                kind: 'post', text: `About it: ${relation}.`, relations: [{ relation, target: 'did:cid:bagaaierashort', targetVersion: 'op-did:cid:bagaaierashort' }],
+            }));
+            expect(entries()).toStrictEqual([]);
+        }
+    });
+
+    it('offers Retract on the user\'s own publication, which asks for the reason as the text', async () => {
+        const mine = under(post('did:cid:bagaaieramine', ALICE, 'What I said.'), 'did:cid:grant');
+        const { api, state } = reading([mine]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('What I said.')).closest('article')!);
+        await choose(user, 'Retract');
+        await user.type(await screen.findByLabelText('Reason for the retraction'), 'It was wrong.');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+        await waitFor(() => expect(state.published).toStrictEqual([
+            { kind: 'post', text: 'It was wrong.', relations: [{ relation: 'retracts', target: 'did:cid:bagaaieramine', targetVersion: 'op-did:cid:bagaaieramine' }] },
+        ]));
+    });
+
+    it('adds a relation by a link to a publication, by a DID and by an embed, removes one, and sends what is listed', async () => {
+        const short_ = post('did:cid:bagaaierashort', BOB, 'A short post.');
+        const { api, state } = reading([short_]);
+
+        state.owners.bagaaieraembeddedversionnnn = 'did:cid:bagaaieraembedded';
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const entries = () => [...document.querySelectorAll('.relations li')].map(each => each.textContent);
+        const add = async (relation: string, written: string) => {
+            await user.selectOptions(screen.getByLabelText('Relation'), relation);
+            fireEvent.change(screen.getByLabelText('Publication'), { target: { value: written } });
+            await user.click(screen.getByRole('button', { name: 'Add relation' }));
+        };
+
+        await screen.findByLabelText('Post');
+        await add('Uses', `https://elsewhere.example/memepool/p/${ORIGINAL}`);
+        await waitFor(() => expect(entries()).toStrictEqual(['Uses On Anchors Remove']));
+        await add('Part of', 'did:cid:bagaaierashort');
+        await add('Corrects', '![a chart](v:bagaaieraembeddedversionnnn)');
+        await waitFor(() => expect(entries()).toHaveLength(3));
+        // Something that names no publication is said to be so, and nothing is added.
+        await add('Uses', 'just words');
+        expect(screen.getByRole('alert').textContent).toBe('That is not a link to a publication, a DID or an embed.');
+        await add('Uses', 'did:cid:bagaaieranothingpublishedhere');
+        expect((await screen.findByRole('alert')).textContent).toBe('Nothing published could be found there.');
+        expect(entries()).toHaveLength(3);
+
+        await user.click(screen.getByRole('button', { name: 'Remove relation 2' }));
+        await user.type(screen.getByLabelText('Post'), 'With relations.');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+        await waitFor(() => expect(state.published).toStrictEqual([{
+            kind: 'post',
+            text: 'With relations.',
+            relations: [
+                { relation: 'uses', target: ORIGINAL, targetVersion: 'o2' },
+                { relation: 'corrects', target: 'did:cid:bagaaieraembedded', targetVersion: 'bagaaieraembeddedversionnnn' },
+            ],
+        }]));
+    });
+
+    it('adds no more than 16 relations', async () => {
+        const targets = Array.from({ length: 17 }, (_, index) => post(`did:cid:bagaaieratarget${'abcdefghijklmnopq'[index]}`, BOB, `Target ${index}.`));
+        const { api, state } = reading([]);
+
+        for (const each of targets) {
+            state.known[each.did!] = each;
+        }
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByLabelText('Post');
+        for (const each of targets.slice(0, 16)) {
+            fireEvent.change(screen.getByLabelText('Publication'), { target: { value: each.did } });
+            await user.click(screen.getByRole('button', { name: 'Add relation' }));
+        }
+        await waitFor(() => expect(document.querySelectorAll('.relations li')).toHaveLength(16));
+        fireEvent.change(screen.getByLabelText('Publication'), { target: { value: targets[16].did } });
+
+        expect((screen.getByRole('button', { name: 'Add relation' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(screen.getByText('A publication states 16 relations at most.')).toBeTruthy();
+        expect(api.publication).not.toHaveBeenCalledWith(targets[16].did);
+    });
+
+    it('lists the relations of the user\'s own post in the editor, and an edit that removes them sends none', async () => {
+        const mine = under(stating('did:cid:bagaaieramine', ALICE, 'A translation.', [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o2' }]), 'did:cid:grant');
+        const services_ = reading([mine]);
+        const { api, state } = services_;
+        nodeTakesEdits(services_);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('A translation.')).closest('article')!);
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await waitFor(() => expect([...document.querySelectorAll('.relations li')].map(each => each.textContent)).toStrictEqual(['Translation of On Anchors Remove']));
+        // Removing a relation is a change, which can be saved by itself.
+        await user.click(screen.getByRole('button', { name: 'Remove relation 1' }));
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(state.edited).toStrictEqual([{ did: 'did:cid:bagaaieramine', object: { kind: 'post', text: 'A translation.' } }]));
+    });
+
+    it('reads a link to a publication, a DID or an embed as what a relation names', () => {
+        expect(relationTargetIn(`https://elsewhere.example/memepool/p/${ORIGINAL}`)).toStrictEqual({ did: ORIGINAL });
+        expect(relationTargetIn(`/p/${ORIGINAL}/boosts`)).toStrictEqual({ did: ORIGINAL });
+        expect(relationTargetIn(` ${ORIGINAL} `)).toStrictEqual({ did: ORIGINAL });
+        expect(relationTargetIn('v:bagaaieraembeddedversionnnn')).toStrictEqual({ versionId: 'bagaaieraembeddedversionnnn' });
+        expect(relationTargetIn('![words](v:bagaaieraembeddedversionnnn)')).toStrictEqual({ versionId: 'bagaaieraembeddedversionnnn' });
+        for (const nothing of ['', 'just words', 'https://example.org/a/did:cid:x', 'v:short', '![words](v:bagaaieraembeddedversionnnn', '/p/not-a-did']) {
+            expect([nothing, relationTargetIn(nothing)]).toStrictEqual([nothing, undefined]);
+        }
+    });
+
+    it('names the list of what states a relation to a publication by its address', () => {
+        expect(routeOf({ pathname: `/p/${ORIGINAL}/related` })).toStrictEqual({ publication: ORIGINAL, related: true });
+        expect(pathOf({ publication: ORIGINAL, related: true })).toBe(`/p/${ORIGINAL}/related`);
+        expect(routeOf({ pathname: `/p/${ORIGINAL}/related/more` })).toBeNull();
     });
 });
