@@ -406,6 +406,8 @@ interface Marking {
     text: string;
     // Filled as the text is rendered, numbered by `data-t`.
     pieces: Piece[];
+    // Filled as the text is rendered: the IDs of the passages that have a mark.
+    shown: string[];
 }
 
 const PUNCTUATION = /[!-/:-@[-`{-~]/;
@@ -459,7 +461,7 @@ const isBlock = (node: Hast) => node.tagName === 'pre'
     || (node.tagName === 'img' && (node.properties?.['data-embed'] !== undefined || node.properties?.dataEmbed !== undefined));
 
 const markPassages = (marking: Marking) => () => (tree: Hast) => {
-    const { marks, positions, writtenAt, text, pieces } = marking;
+    const { marks, positions, writtenAt, text, pieces, shown } = marking;
     // The last element of each mark, where its labels are shown.
     const last = new Map<string, Hast>();
 
@@ -584,6 +586,8 @@ const markPassages = (marking: Marking) => () => (tree: Hast) => {
     };
 
     walk(tree);
+    shown.length = 0;
+    shown.push(...last.keys());
     for (const [id, element] of last) {
         element.properties = { ...element.properties, dataEnds: [element.properties?.dataEnds, id].filter(Boolean).join(' ') };
     }
@@ -771,13 +775,18 @@ const components: Components = {
 // `onSelect`, each place in what is shown is related to the text as written,
 // and `onSelect` is told the range of the text as written that is selected
 // when a selection is made, or nothing when it is put away.
-export default function Markdown({ text, className = 'text', embeds = true, marks, onMark, onSelect }: {
+export default function Markdown({ text, className = 'text', embeds = true, marks, onMark, onSelect, onMarked }: {
     text: string; className?: string; embeds?: boolean;
     marks?: readonly Mark[]; onMark?: (ids: string[]) => void; onSelect?: (range: { start: number; end: number } | undefined) => void;
+    // Told, after each render, the IDs of the passages that have a mark. A
+    // passage that covers only what is not shown, such as a link's address
+    // or the `##` of a heading, has none.
+    onMarked?: (ids: string[]) => void;
 }) {
     const plugins = useMemo(() => [remarkGfm, remarkMath, markMath, liftEmbeds(embeds ? EMBED_LIMIT : 0)], [embeds]);
     const read = useMemo(() => settled(text), [text]);
     const pieces = useRef<Piece[]>([]);
+    const shown = useRef<string[]>([]);
     const marking = Boolean(marks?.length) || Boolean(onSelect);
     const rehype = useMemo(() => {
         if (!marking) {
@@ -807,8 +816,12 @@ export default function Markdown({ text, className = 'text', embeds = true, mark
 
         // Marked before KaTeX renders, which replaces each element of math
         // with what it renders: a mark around one stays around what replaces it.
-        return [[markPassages({ marks: marks ?? [], positions: Boolean(onSelect), writtenAt, text, pieces: pieces.current })], ...MATH];
+        return [[markPassages({ marks: marks ?? [], positions: Boolean(onSelect), writtenAt, text, pieces: pieces.current, shown: shown.current })], ...MATH];
     }, [marking, marks, onSelect, read, text]);
+    // After every render, since the text is marked at each one.
+    useEffect(() => {
+        onMarked?.(marking ? [...shown.current] : []);
+    });
     const labels = useMemo(() => new Map((marks ?? []).filter(each => each.labels?.length).map(each => [each.id, each.labels!])), [marks]);
     // Whether the pointer is down, so that a mark focused by it is not taken
     // as one focused from the keyboard: a click says so itself.

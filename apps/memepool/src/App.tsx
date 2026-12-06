@@ -1089,13 +1089,15 @@ interface PassageView {
     onMark: (ids: string[]) => void;
     // Where a passage can be selected to respond to.
     onSelect?: (range: { start: number; end: number } | undefined) => void;
+    // Told which passages have a mark in the text shown.
+    onMarked?: (ids: string[]) => void;
 }
 
 const Passages = createContext<PassageView | undefined>(undefined);
 
 // The Markdown properties that mark a text, where the view is of that text.
 const markingOf = (view: PassageView | undefined, text: string) => (view && view.text === text
-    ? { marks: view.marks, onMark: view.onMark, onSelect: view.onSelect }
+    ? { marks: view.marks, onMark: view.onMark, onSelect: view.onSelect, onMarked: view.onMarked }
     : {});
 
 // Shows a body whose bytes are not UTF-8, with each sequence that is not in
@@ -4180,7 +4182,8 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     // A passage of the version it was selected in that the reader is tagging,
     // and how they are done with it.
     tagging?: { passage: Passage; version: string };
-    onTagged?: () => void;
+    // Told which passage was tagged, or given up on.
+    onTagged?: (done: { passage: Passage; version: string }) => void;
     // Told how to take back the reader's tags on a passage, each time that changes.
     onUntag?: (untag: Untag) => void;
     // Opens the list of boosts, of the version whose responses alone are counted where there is one.
@@ -4402,6 +4405,9 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
 
     const tag = (value: string, what: string) => make(what, { tag: value }, () => api.publish({ kind: 'tag', ...about, tag: value }));
     // A tag on a passage is made on the version the passage was selected in.
+    const taggingNow = useRef(tagging);
+
+    taggingNow.current = tagging;
     const tagPassage = async (value: string, what: string) => {
         if (!tagging) {
             return;
@@ -4409,9 +4415,12 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
 
         const { passage, version: of } = tagging;
 
-        if (await make(what, { tag: value, version: of, passage }, () => api.publish({ kind: 'tag', target: target.did, targetVersion: of, tag: value, passage }))) {
+        const done = tagging;
+
+        // A passage chosen while this was being published is kept, with the word typed for it.
+        if (await make(what, { tag: value, version: of, passage }, () => api.publish({ kind: 'tag', target: target.did, targetVersion: of, tag: value, passage })) && taggingNow.current === done) {
             setPassageWord('');
-            onTagged?.();
+            onTagged?.(done);
         }
     };
     const boost = () => make('Your boost', { boost: true }, () => api.publish({ kind: 'post', ...about }));
@@ -4628,7 +4637,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                     <button className="quiet" disabled={busy || !tagWord(passageWord)} onClick={() => tagPassage(tagWord(passageWord), `Your tag ${tagWord(passageWord)} of a passage`)}>
                         Add tag
                     </button>
-                    <button className="quiet" disabled={busy} onClick={onTagged}>Cancel</button>
+                    <button className="quiet" disabled={busy} onClick={() => onTagged?.(tagging)}>Cancel</button>
                 </div>
             )}
             {error && <p role="alert" className="error">{error}</p>}
@@ -5072,12 +5081,14 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // A reply that gives a verdict is a review of the revision it answers. A
     // reply about a passage is made on the version the passage was selected in.
     const reply = async (text: string, verdict?: string) => {
-        const targetVersion = quoting?.version ?? root.versions[root.current ?? 0]?.opid;
-        const passage = quoting?.passage;
+        const quoted = quoting;
+        const targetVersion = quoted?.version ?? root.versions[root.current ?? 0]?.opid;
+        const passage = quoted?.passage;
         const did = await api.publish({ kind: 'reply', target: root.did, targetVersion, text, ...(verdict ? { verdict } : {}), ...(passage ? { passage } : {}) });
 
         onPublished({ did, text, target: root.did, ...(verdict ? { verdict } : {}), ...(passage ? { passage, ...(targetVersion ? { version: targetVersion } : {}) } : {}) });
-        setQuoting(null);
+        // A passage chosen while this was being published is kept for the next reply.
+        setQuoting(now => (now === quoted ? null : now));
     };
 
     // The versions of the post a reader may look at: each one that was
@@ -5292,7 +5303,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         for (const each of replies ?? []) {
             const object = each.publication.memeplex;
             // A reply the reader withdrew is not on its passage, though the indexer lists it for a while.
-            const placed = each.depth === 1 && object?.passage !== undefined && each.publication.did && !taken.dids.has(each.publication.did)
+            // Only a published reply: a withdrawn one keeps its last object, passage and all.
+            const placed = each.depth === 1 && each.publication.state === 'published' && object?.passage !== undefined && each.publication.did && !taken.dids.has(each.publication.did)
                 ? place(object.passage, object.targetVersion)
                 : undefined;
 
@@ -5301,7 +5313,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 quotes.set(each.publication.did!, { exact: placed.exact, id: placed.id });
             }
         }
-        for (const each of waiting) {
+        // The reader's own that wait are shown only under the latest version.
+        for (const each of looking ? [] : waiting) {
             const placed = each.target === root.did && each.passage ? place(each.passage, each.version) : undefined;
 
             if (placed) {
@@ -5333,7 +5346,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         }
 
         return { ranges, quotes };
-    }, [source, viewedVersion, only, replies, waiting, root.did, tags, viewed?.labels, taken.dids]);
+    }, [source, viewedVersion, only, replies, waiting, root.did, tags, viewed?.labels, taken.dids, looking]);
 
     // The marks, where the source is text whose offsets can be counted.
     const marks = useMemo(() => (offsets ? [...placing.ranges].flatMap(([id, { range, labels }]): Mark[] => {
@@ -5370,8 +5383,19 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             found.scrollIntoView({ block: 'center' });
         }
     };
+    // The passages that have a mark in the version shown, as the text last
+    // told. One placed with no mark (it covers only what is not shown, such as
+    // a link's address) is treated as not placed.
+    const [rendered, setRendered] = useState<{ version?: string; ids: string }>({ ids: '' });
+    const onMarked = useCallback((ids: string[]) => {
+        const key = ids.join(' ');
+
+        setRendered(now => (now.version === viewedVersion && now.ids === key ? now : { version: viewedVersion, ids: key }));
+    }, [viewedVersion]);
+    const withMark = new Set(rendered.version === viewedVersion ? rendered.ids.split(' ').filter(Boolean) : []);
     const quoteOf = (did: string | undefined) => {
-        const quoted = did ? placing.quotes.get(did) : undefined;
+        const found = did ? placing.quotes.get(did) : undefined;
+        const quoted = found && withMark.has(found.id) ? found : undefined;
 
         return quoted && { exact: quoted.exact, onShow: showMark(quoted.id) };
     };
@@ -5419,7 +5443,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         setSelected(passage && passageIn(source.bytes, passage) ? { passage, version: viewedVersion } : undefined);
     }, [source, offsets, viewedVersion]);
     const passageView: PassageView | undefined = viewed?.did && viewedVersion && source?.text !== undefined
-        ? { did: viewed.did, version: viewedVersion, text: source.text, marks, onMark, ...(responding ? { onSelect } : {}) }
+        ? { did: viewed.did, version: viewedVersion, text: source.text, marks, onMark, onMarked, ...(responding ? { onSelect } : {}) }
         : undefined;
     const respondTo = (how: 'reply' | 'review' | 'tag') => {
         if (!selected || !('passage' in selected)) {
@@ -5485,7 +5509,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // responses to this version are shown. They are not counted in the badges
     // either, so they are taken back here. Listed once the passages are placed.
     // The passage's words are not shown, because nothing has checked them.
-    const placedTags = new Set([...placing.ranges.values()].flatMap(each => each.tags.flatMap(on => on.dids)));
+    const placedTags = new Set([...placing.ranges].filter(([id]) => withMark.has(id)).flatMap(([, each]) => each.tags.flatMap(on => on.dids)));
     const placingKnown = !viewed || !bodied || bodyRead?.cid === viewedCid;
     const unplaced = looking || !untag || !placingKnown ? [] : tags.flatMap(group => (group.applied ?? [])
         .filter(made => made.passage !== undefined && untag.removable.has(made.did) && !placedTags.has(made.did))
@@ -5666,7 +5690,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     onTags={setTags}
                     onUntag={setUntag}
                     tagging={looking ? undefined : tagging}
-                    onTagged={() => setTagging(undefined)}
+                    onTagged={done => setTagging(now => (now === done ? undefined : now))}
                 />
             )}
             {!looking && error && <p role="alert" className="error">{error}</p>}

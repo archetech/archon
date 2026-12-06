@@ -15062,6 +15062,112 @@ describe('passages', () => {
         await waitFor(() => expect(screen.queryByRole('button', { name: /on a passage$/ })).toBeNull());
     });
 
+    it('does not mark the passage of a reply the indexer shows withdrawn', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        vi.mocked(api.thread).mockResolvedValue([
+            { publication: { ...replyTo('did:cid:r1', 'Gone now.', 'op-did:cid:1', passageOf(TEXT, 'is a DID')), state: 'withdrawn' }, depth: 1 },
+            { publication: replyTo('did:cid:r2', 'Still here.', 'op-did:cid:1', passageOf(TEXT, 'Memepool')), depth: 1 },
+        ]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('Still here.');
+        await waitFor(() => expect(marked()).toStrictEqual(['Memepool']));
+    });
+
+    it('does not mark the reader\'s waiting reply under an earlier version, where it is not shown', async () => {
+        const old = 'Old text: Memepool is here.';
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const root: Publication = {
+            ...post('did:cid:1', BOB, TEXT),
+            current: 1,
+            versions: [
+                { opid: 'v1', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'v2', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+            ],
+        };
+        const { api, state } = services({ me: granted, timeline: [root] });
+        state.known['did:cid:1'] = root;
+        state.revisions['did:cid:1 v1'] = { ...root, current: 0, memeplex: { kind: 'post', author: BOB, text: old } };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await select('Memepool');
+        await user.click(await screen.findByRole('button', { name: 'Reply to this' }));
+        await user.type(screen.getByLabelText('Reply'), 'About that.');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await waitFor(() => expect(marked()).toStrictEqual(['Memepool']));
+
+        await user.selectOptions(screen.getByLabelText('Version'), 'v1');
+        await screen.findByText(old);
+        // Every response, so that one made on another version would be placed by its words.
+        const only = screen.getByLabelText('Only responses to this version') as HTMLInputElement;
+        if (only.checked) {
+            await user.click(only);
+        }
+        await waitFor(() => expect(only.checked).toBe(false));
+        expect(marked()).toStrictEqual([]);
+    });
+
+    it('treats a passage that covers only what is not shown as unmarked, for tags and replies', async () => {
+        const text = 'See [the docs](https://example.com/docs) now.';
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, text)] });
+        const address = passageOf(text, 'https://example.com/docs');
+        state.responses = {
+            boosts: [],
+            tags: [{ tag: 'dead-link', authors: [ALICE], applied: [{ did: 'did:cid:t1', author: ALICE, grant: 'did:cid:grant', version: 'op-did:cid:1', passage: address }] }],
+        };
+        vi.mocked(api.thread).mockResolvedValue([
+            { publication: replyTo('did:cid:r1', 'That address is gone.', 'op-did:cid:1', address), depth: 1 },
+        ]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('That address is gone.');
+        // The tag can still be taken back, and the reply is shown without a quote.
+        expect(await screen.findByRole('button', { name: 'Remove your tag dead-link on a passage' })).toBeTruthy();
+        expect(marked()).toStrictEqual([]);
+        expect(quotes()).toStrictEqual([]);
+    });
+
+    it('keeps a passage chosen while a tag or reply on another is being published', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        let answer: ((did: string) => void) | undefined;
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await select('is a DID');
+        await user.click(await screen.findByRole('button', { name: 'Tag this' }));
+        vi.mocked(api.publish).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+        await user.type(within(screen.getByRole('group', { name: 'Tag the passage' })).getByLabelText('Tag'), 'disputed');
+        await user.click(within(screen.getByRole('group', { name: 'Tag the passage' })).getByRole('button', { name: 'Add tag' }));
+        await select('Memepool');
+        await user.click(await screen.findByRole('button', { name: 'Tag this' }));
+        await act(async () => { answer!('did:cid:t9'); });
+        await waitFor(() => expect(api.publish).toHaveBeenCalledTimes(1));
+        expect(screen.getByRole('group', { name: 'Tag the passage' }).querySelector('.passage-quote')!.textContent).toBe('Memepool');
+        await user.click(within(screen.getByRole('group', { name: 'Tag the passage' })).getByRole('button', { name: 'Cancel' }));
+
+        await select('naïve 😀 readers');
+        await user.click(await screen.findByRole('button', { name: 'Reply to this' }));
+        vi.mocked(api.publish).mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+        await user.type(screen.getByLabelText('Reply'), 'About them.');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await select('Memepool');
+        await user.click(await screen.findByRole('button', { name: 'Reply to this' }));
+        await act(async () => { answer!('did:cid:r9'); });
+        const composer = screen.getByLabelText('Reply').closest('.composer')!;
+        await waitFor(() => expect(api.publish).toHaveBeenCalledTimes(2));
+        expect(composer.querySelector('.passage-quote')?.textContent).toBe('Memepool');
+    });
+
     it('does not mark the passage of a reply the reader withdrew', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify(['did:cid:r1']));
