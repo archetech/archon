@@ -60,6 +60,9 @@
         "original": {
             "$ref": "#/$defs/link"
         },
+        "relations": {
+            "$ref": "#/$defs/relations"
+        },
         "text": false,
         "target": false,
         "targetVersion": false,
@@ -185,6 +188,40 @@
             "type": "string",
             "maxLength": 2000,
             "pattern": "^https://[^\\s]+$"
+        },
+        "relation": {
+            "type": "object",
+            "required": [
+                "relation",
+                "target",
+                "targetVersion"
+            ],
+            "properties": {
+                "relation": {
+                    "enum": [
+                        "translation-of",
+                        "corrects",
+                        "retracts",
+                        "uses",
+                        "part-of"
+                    ]
+                },
+                "target": {
+                    "$ref": "#/$defs/did"
+                },
+                "targetVersion": {
+                    "$ref": "#/$defs/versionId"
+                }
+            }
+        },
+        "relations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+                "$ref": "#/$defs/relation"
+            }
         }
     }
 }

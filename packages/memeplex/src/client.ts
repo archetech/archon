@@ -2,12 +2,13 @@ import { attribute, namedGrants } from './attribution.js';
 import type { Publication } from './attribution.js';
 import { chains, continuesOf } from './chain.js';
 import type { Attributed } from './chain.js';
-import type { Label } from './index-core.js';
+import type { Label, Related, Stated } from './index-core.js';
 import { PERMITTED_REGISTRIES, actionFor, readGrant } from './grant.js';
 import type { Grant, ResolvedVersion } from './grant.js';
 import { grantLink } from './grant-link.js';
 import { validateGrantRequest } from './validate.js';
 import { validateObject } from './validate.js';
+import type { Relation } from './validate.js';
 
 // What a Memeplex client does with a Keymaster that holds its identity and a
 // Gatekeeper it reads from: ask a user for a grant, find the grant, and publish
@@ -853,6 +854,10 @@ export function usable(found: FoundGrant[], now: Date = new Date()): UsableGrant
 // A publication as an indexer returns it when asked with `labellers`.
 export type Labelled = Publication & { labels?: Label[] };
 
+// A publication as the indexer's `/publications` view returns it, with the
+// relations its own author stated about it in other publications.
+export type Shown = Labelled & { related: Related[] };
+
 // The lists a read can name: whose word tags to give as labels, which authors to
 // leave out, and which labels to mark as hiding a publication.
 export interface ReadLists {
@@ -904,6 +909,7 @@ interface ReadParams extends ReadLists {
     versionId?: string;
     q?: string;
     tag?: string;
+    relation?: string;
 }
 
 // A list in a query is one parameter of comma-separated entries, given only when
@@ -958,6 +964,7 @@ export class IndexerClient {
             if (params.versionId !== undefined) body.versionId = params.versionId;
             if (params.q !== undefined) body.q = params.q;
             if (params.tag !== undefined) body.tag = params.tag;
+            if (params.relation !== undefined) body.relation = params.relation;
 
             return await this.get(path, absent, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         }
@@ -976,6 +983,7 @@ export class IndexerClient {
         if (params.versionId !== undefined) query.set('versionId', params.versionId);
         if (params.q !== undefined) query.set('q', params.q);
         if (params.tag !== undefined) query.set('tag', params.tag);
+        if (params.relation !== undefined) query.set('relation', params.relation);
 
         const text = String(query);
 
@@ -996,9 +1004,10 @@ export class IndexerClient {
     //
     // With `versionId`, the object as it was at that version. A version the
     // object's history does not have is an IndexerError with the reason
-    // `no-revision`.
-    async publication(did: string, options: ReadLists & { versionId?: string } = {}): Promise<Labelled | undefined> {
-        return await this.read(`/publications/${encodeURIComponent(did)}`, options, true) as Labelled | undefined;
+    // `no-revision`. Either way, `related` lists the relations the object's
+    // own author stated about it in other publications.
+    async publication(did: string, options: ReadLists & { versionId?: string } = {}): Promise<Shown | undefined> {
+        return await this.read(`/publications/${encodeURIComponent(did)}`, options, true) as Shown | undefined;
     }
 
     // The posts, papers and replies of some authors, newest first. `kinds`
@@ -1040,6 +1049,16 @@ export class IndexerClient {
     // The boosts of an object, leaving out those by the authors in `hides`.
     async boosts(did: string, options: Pick<ReadLists, 'hides'> = {}): Promise<Publication[]> {
         return await this.read(`/boosts/${encodeURIComponent(did)}`, { hides: options.hides }) as Publication[];
+    }
+
+    // The publications, by any author, that state a relation to an object,
+    // newest first, each with the relations it states to it (`stated`), or
+    // with `relation` only those that state that one.
+    async relations(
+        did: string,
+        page: { limit?: number; offset?: number; relation?: Relation } & ReadLists = {},
+    ): Promise<{ total: number; publications: (Labelled & { stated: Stated[] })[] }> {
+        return await this.read(`/relations/${encodeURIComponent(did)}`, page) as { total: number; publications: (Labelled & { stated: Stated[] })[] };
     }
 
     // The tags on an object, not counting those applied by the authors in `hides`.

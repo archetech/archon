@@ -306,6 +306,34 @@ describe('changing an object', () => {
         await expect(agent.memeplexEdit(own, { kind: 'post', text: 'Back.' })).rejects.toThrow(`${own} is not a published object`);
     });
 
+    it('publishes and edits the relations a post or a paper states, and refuses a relation that is not valid', async () => {
+        const original = await agent.memeplexPublish({ kind: 'post', text: 'An original.' }, { registry: REGISTRY });
+        const targetVersion = (await alice.resolveDID(original)).didDocumentMetadata!.versionId!;
+        const translationOf = { relation: 'translation-of', target: original, targetVersion };
+        const uses = { relation: 'uses', target: original, targetVersion };
+
+        const translation = await agent.memeplexPublish({ kind: 'post', text: 'Une traduction.', relations: [translationOf] }, { registry: REGISTRY });
+        expect(await memeplexOf(translation)).toMatchObject({ relations: [translationOf] });
+
+        expect(await agent.memeplexEdit(translation, { kind: 'post', text: 'Une traduction, revue.', relations: [translationOf, uses] })).toBe(true);
+        expect(await memeplexOf(translation)).toMatchObject({ text: 'Une traduction, revue.', relations: [translationOf, uses] });
+        // An edit that does not state the relations removes them, as it does any other field.
+        expect(await agent.memeplexEdit(translation, { kind: 'post', text: 'Sans relation.' })).toBe(true);
+        expect(await memeplexOf(translation)).not.toHaveProperty('relations');
+
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Replaces it.', relations: [{ ...uses, relation: 'replaces' }] }, { registry: REGISTRY }))
+            .rejects.toThrow('not a valid post: schema');
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'No version.', relations: [{ relation: 'uses', target: original }] }, { registry: REGISTRY }))
+            .rejects.toThrow('not a valid post: schema');
+        await expect(agent.memeplexEdit(translation, { kind: 'post', text: 'Replaces it.', relations: [{ ...uses, relation: 'replaces' }] }))
+            .rejects.toThrow('not a valid post: schema');
+        await expect(agent.memeplexPublish({ kind: 'reply', target: original, text: 'A reply.', relations: [uses] }, { registry: REGISTRY }))
+            .rejects.toThrow('not a valid reply: schema');
+
+        await anchor();
+        expect(await agent.memeplexStatus(translation)).toMatchObject({ state: 'published', current: 2, memeplex: { text: 'Sans relation.' } });
+    });
+
     it('refuses an object it does not hold, one held under a grant to another client, and a change to what is fixed', async () => {
         const { keymaster: reader, did: readerDid } = await keymasterFor('reader');
         const theirs = await grantFor(reader);

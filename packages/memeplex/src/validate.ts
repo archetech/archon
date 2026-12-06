@@ -8,6 +8,11 @@ import * as validators from './validators.generated.js';
 export const KINDS = ['post', 'paper', 'reply', 'rating', 'tag', 'feed'] as const;
 export type Kind = typeof KINDS[number];
 
+// The relations a post or a paper can state to a version of another object
+// (`relations`): docs/plans/memeplex-1436.md, "Relations".
+export const RELATIONS = ['translation-of', 'corrects', 'retracts', 'uses', 'part-of'] as const;
+export type Relation = typeof RELATIONS[number];
+
 // 'valid', or the first thing that makes the value invalid.
 //
 // 'unsupported' is neither: the value states an integer `v` these rules do not

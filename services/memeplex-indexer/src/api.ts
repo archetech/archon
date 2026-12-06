@@ -1,6 +1,6 @@
 import express from 'express';
 import { ACTIVITY_KINDS, TIMELINE_KINDS } from '@didcid/memeplex';
-import { FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, queryWords } from '@didcid/memeplex';
+import { FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, RELATIONS, queryWords } from '@didcid/memeplex';
 import type { MemeplexIndex, Publication } from '@didcid/memeplex';
 
 // The indexer's views over HTTP. Every answer is read from the index as it
@@ -101,6 +101,8 @@ interface Params {
     // tag asks for. Null when not a string.
     q: string | undefined | null;
     tag: string | undefined | null;
+    // The relation a list of relations asks for. Null when not a string.
+    relation: string | undefined | null;
 }
 
 // A string parameter, undefined when absent and null when anything else.
@@ -123,6 +125,7 @@ function fromQuery(query: Record<string, unknown>): Params {
         hideLabels: commaList(query.hideLabels, MAX_LABELS, isLabel),
         q: text(query.q),
         tag: text(query.tag),
+        relation: text(query.relation),
     };
 }
 
@@ -156,6 +159,7 @@ function fromBody(body: unknown): Params | undefined {
         hideLabels: arrayList(fields.hideLabels, isLabel),
         q: text(fields.q),
         tag: text(fields.tag),
+        relation: text(fields.relation),
     };
 }
 
@@ -205,10 +209,12 @@ function paged(list: Publication[], limit: number, offset: number, label: (publi
 type Read = (index: MemeplexIndex, params: Params, did: string) => Answer;
 
 // With `versionId`, the object as it was at that version, which is what a
-// response to it cites. A publication whose author is in `hides` answers 404,
-// as a blocked one does. Any DID of a chain gives the chain's publication, which
-// names its objects (`chain`) and the one that holds the version shown (`head`),
-// and a `versionId` of any object in the chain.
+// response to it cites. Either way, `related` lists the relations its own
+// author stated about it in other publications. A publication whose author is
+// in `hides` answers 404, as a blocked one does. Any DID of a chain gives the
+// chain's publication, which names its objects (`chain`) and the one that
+// holds the version shown (`head`), and a `versionId` of any object in the
+// chain.
 const publication: Read = (index, params, did) => {
     const error = listsError(params);
 
@@ -233,7 +239,7 @@ const publication: Read = (index, params, did) => {
         return { status: 404, body: { error: 'no such attributed version in the history', reason: 'no-revision' } };
     }
 
-    return ok(labelling(index, params)(found));
+    return ok({ ...labelling(index, params)(found), related: index.related(did, hides) });
 };
 
 const timeline: Read = (index, params) => {
@@ -311,6 +317,30 @@ const tags: Read = (index, params, did) => {
     return ok([...index.tags(did, hides)].map(([tag, authors]) => ({ tag, authors, applied: applied.get(tag) ?? [] })));
 };
 
+// The publications that state a relation to an object or to any object of its
+// publication, by any author, newest first, each with the relations it states
+// to it (`stated`); with `relation`, those that state that one.
+const relations: Read = (index, params, did) => {
+    const limit = count(params.limit, DEFAULT_LIMIT, MAX_LIMIT);
+    const offset = count(params.offset, 0, Number.MAX_SAFE_INTEGER);
+    const { relation } = params;
+
+    if (!limit || offset === undefined || relation === null || (relation !== undefined && !(RELATIONS as readonly string[]).includes(relation))) {
+        return refused(`expected limit 1 to ${MAX_LIMIT}, offset, and relation among ${RELATIONS.join(', ')}`);
+    }
+
+    const error = listsError(params);
+
+    if (error) {
+        return error;
+    }
+
+    const label = labelling(index, params);
+    const list = index.relations(did, relation, params.hides ?? NONE);
+
+    return ok({ total: list.length, publications: list.slice(offset, offset + limit).map(({ publication, stated }) => ({ ...label(publication), stated })) });
+};
+
 // The views that find publications: by text, by their own tags, and
 // everything recent. Each takes `kind` among posts and papers, `titled`,
 // paging and the three lists as a timeline does, and lists newest first by
@@ -383,6 +413,7 @@ const READS: [string, Read][] = [
     ['/boosts/:did', boosts],
     ['/ratings/:did', ratings],
     ['/tags/:did', tags],
+    ['/relations/:did', relations],
     ['/search', search],
     ['/tagged', tagged],
     ['/recent', recent],

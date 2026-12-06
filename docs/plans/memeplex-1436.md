@@ -455,6 +455,30 @@ assessed bytes to survive keeps and pins their content CID. The [reference's
 content rules](memeplex-reference-1436.md#content-availability) cover this separately
 from attribution.
 
+## Relations
+
+A post or a paper can state how it relates to one version of another object, in
+`relations`: it is a translation of it (`translation-of`), corrects it (`corrects`),
+retracts it (`retracts`), uses it (`uses`) or is part of it (`part-of`). Each
+entry names the target as a response does, by DID and `versionId`, so a
+translation says which wording it follows and a correction which revision it
+corrects. A retraction leaves the retracted version readable and citable; only a
+withdrawal removes an object. There is no relation that replaces another
+publication: an author replaces their own publication by
+[continuing](#continuing-a-publication) it.
+
+A relation is data of the version that states it, so an edit can add or remove
+one. It is the claim of whoever states it, as a paper's list of authors is, and
+it attributes nothing to either object: whether each is published is decided by
+its own history alone. Nothing asks the target's author to confirm it.
+
+What a reader is shown depends on who made the claim. A relation that the
+target's own author stated, in a publication of theirs, is shown on the target.
+Anyone else's is listed under the target, as a reply is, through the reader's
+feed and its moderation: the site's block lists, the authors the reader hides,
+and the reader's labellers. A relation is filed under the target's publication,
+so a relation to any object of a chain is a relation to the publication.
+
 ## A graph anyone can reconstruct
 
 An indexer discovers objects from the histories a Gatekeeper holds, including

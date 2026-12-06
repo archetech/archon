@@ -101,7 +101,7 @@ export function normalizePath(path: string): string {
         .replace(/\/cashu\/v1\/(mint|melt)\/(?!quote$)[^/]+$/, '/cashu/v1/$1/:method')
         // The Memeplex indexer's views of one object carry its DID, or whatever
         // a caller sends in its place.
-        .replace(/\/memeplex\/api\/v1\/(publications|threads|boosts|ratings|tags|coauthors)\/[^/]+/, '/memeplex/api/v1/$1/:did')
+        .replace(/\/memeplex\/api\/v1\/(publications|threads|boosts|ratings|tags|relations|coauthors)\/[^/]+/, '/memeplex/api/v1/$1/:did')
         // An object Memepool changes or withdraws is named by its DID, as is
         // the identity whose avatar or name it serves, an image it serves, a
         // user's feed, a published feed, and an object read through a feed.
@@ -137,7 +137,7 @@ export function normalizePath(path: string): string {
 const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|settings|articles|papers|feeds\/:did|f\/:did(?:\/(?:articles|papers))?|p\/:did(?:\/boosts|\/r\/:reply)?|a\/:did(?:\/(?:articles|papers|replies|feeds))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|moves|objects(?:\/:did(?:\/(?:state|target))?)?|images|files|(?:avatars|identities|images|published)\/:did|addresses\/:address|feeds(?:\/:did(?:\/publish)?)?|settings(?:\/(?:current|seen|preferences))?|timeline|activity|(?:publications|threads|boosts|tags)\/:did))$/;
 // The admin page and its routes.
 const MEMEPOOL_ADMIN_ROUTES = /^\/memepool\/(?:admin|api\/v1\/admin\/(?:status|settings|use|sessions(?:\/:id)?|blocklists|blocklist(?:\/members(?:\/:did)?)?))$/;
-const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|activity|feeds|grants|(?:publications|threads|boosts|ratings|tags|coauthors)\/:did)$/;
+const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|activity|feeds|grants|(?:publications|threads|boosts|ratings|tags|relations|coauthors)\/:did)$/;
 // Finding publications and authors: the indexer's views, the Memepool
 // service's reads of them through a feed, and the pages that show them.
 const MEMEPLEX_FIND_ROUTES = /^\/memeplex\/api\/v1\/(?:search|tagged|recent|authors)$/;

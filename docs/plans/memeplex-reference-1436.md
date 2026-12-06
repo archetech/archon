@@ -39,6 +39,7 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `pdf` | `{ cid, type, bytes }` | paper |
 | `firstPublished` | date, `YYYY-MM-DD`: when the work first appeared, for work that appeared before it was published here | post, paper |
 | `original` | `https` URL, at most 2,000 characters: where the work first appeared | post, paper |
+| `relations` | 1–16 distinct entries, each `{ relation, target, targetVersion }`: a relation (`translation-of`, `corrects`, `retracts`, `uses` or `part-of`), a DID and a `versionId` (see [Relations](memeplex-1436.md#relations)) | post, paper |
 | `verdict` | string, at most 300 code points | reply |
 | `rating`, `min`, `max` | integers from −100 to 100 (see Ratings) | rating; required |
 | `tag` | string, 1–64 code points (see Tags and reactions) | tag; required |
@@ -58,6 +59,14 @@ defined in the core. Examples below show asset data with abbreviated identifiers
   ([Continuing a publication](memeplex-1436.md#continuing-a-publication)). A
   continuation keeps its original's `author`, `kind` and `target`, and no version
   of it may change either field.
+- **Relations.** Each entry of `relations` states how this object relates to one
+  version of another: it is a translation of it (`translation-of`), corrects it
+  (`corrects`), retracts it (`retracts`, which leaves it readable), uses it
+  (`uses`, such as a dataset or a paper it builds on) or is part of it
+  (`part-of`, such as a chapter of a collection). An entry names its target as a
+  response does, by DID and `versionId`. The relations are data of the version
+  that states them: an edit can add or remove them. They are the claim of whoever
+  states them and attribute nothing to either object.
 - **Body.** `text` and `content` are mutually exclusive. A reply has one of them; a
   paper has `content`; a post has `text` or `content`, or neither when it has a
   `target` (a plain boost). A feed has `content` and no `text`.
@@ -185,6 +194,16 @@ and grants, valid and invalid, each with the outcome these rules give it.
   "text": {"type": "string", "maxLength": 10000},
   "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
   "link": {"type": "string", "maxLength": 2000, "pattern": "^https://[^\\s]+$"},
+  "relation": {
+    "type": "object",
+    "required": ["relation", "target", "targetVersion"],
+    "properties": {
+      "relation": {"enum": ["translation-of", "corrects", "retracts", "uses", "part-of"]},
+      "target": {"$ref": "#/$defs/did"},
+      "targetVersion": {"$ref": "#/$defs/versionId"}
+    }
+  },
+  "relations": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/relation"}},
   "action": {
     "anyOf": [
       {"enum": ["memeplex:post", "memeplex:reply", "memeplex:rate", "memeplex:tag", "memeplex:feed"]},
@@ -228,6 +247,7 @@ ignored, as the strictness rule requires.
     "summary": {"type": "string", "maxLength": 5000},
     "firstPublished": {"$ref": "#/$defs/date"},
     "original": {"$ref": "#/$defs/link"},
+    "relations": {"$ref": "#/$defs/relations"},
     "authors": false, "source": false, "pdf": false, "verdict": false,
     "rating": false, "min": false, "max": false, "tag": false, "image": false
   },
@@ -282,6 +302,7 @@ ignored, as the strictness rule requires.
     "pdf": {"$ref": "#/$defs/pdf"},
     "firstPublished": {"$ref": "#/$defs/date"},
     "original": {"$ref": "#/$defs/link"},
+    "relations": {"$ref": "#/$defs/relations"},
     "text": false, "target": false, "targetVersion": false, "verdict": false,
     "rating": false, "min": false, "max": false, "tag": false, "image": false
   },
@@ -313,7 +334,7 @@ ignored, as the strictness rule requires.
     "tags": {"$ref": "#/$defs/tags"},
     "verdict": {"type": "string", "maxLength": 300},
     "title": false, "subtitle": false, "summary": false, "authors": false,
-    "firstPublished": false, "original": false,
+    "firstPublished": false, "original": false, "relations": false,
     "source": false, "pdf": false, "rating": false, "min": false, "max": false,
     "tag": false, "image": false
   },
@@ -354,7 +375,7 @@ ignored, as the strictness rule requires.
     "max": {"type": "integer", "minimum": -100, "maximum": 100},
     "text": false, "content": false, "tags": false, "title": false,
     "subtitle": false, "summary": false, "authors": false, "source": false,
-    "firstPublished": false, "original": false,
+    "firstPublished": false, "original": false, "relations": false,
     "pdf": false, "verdict": false, "tag": false, "image": false
   },
   "required": ["v", "kind", "author", "target", "targetVersion", "rating", "min", "max"],
@@ -384,7 +405,7 @@ ignored, as the strictness rule requires.
     "image": {"$ref": "#/$defs/pinnedDidUrl"},
     "text": false, "content": false, "tags": false, "title": false,
     "subtitle": false, "summary": false, "authors": false, "source": false,
-    "firstPublished": false, "original": false,
+    "firstPublished": false, "original": false, "relations": false,
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false
   },
   "required": ["v", "kind", "author", "target", "targetVersion", "tag"],
@@ -412,7 +433,7 @@ ignored, as the strictness rule requires.
     "content": {"$ref": "#/$defs/json"},
     "text": false, "target": false, "targetVersion": false, "tags": false,
     "subtitle": false, "summary": false, "authors": false, "source": false,
-    "firstPublished": false, "original": false,
+    "firstPublished": false, "original": false, "relations": false,
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
     "tag": false, "image": false
   },
@@ -583,6 +604,17 @@ shortened.
                 "grant": "did:cid:…alice-memepool",
                 "title": "Bitcoin researchers",
                 "content": { "cid": "bafkrei…", "type": "application/json", "bytes": 5120 } } }
+```
+
+**post with a relation**: Bob's translation of the post above, at the version he
+translated
+
+```jsonc
+{ "memeplex": { "v": 1, "kind": "post", "author": "did:cid:…bob",
+                "grant": "did:cid:…bobs-grant",
+                "text": "Chaque publication sur Memepool est un DID.",
+                "relations": [{ "relation": "translation-of",
+                                "target": "did:cid:…alice-post", "targetVersion": "bafyreipost…" }] } }
 ```
 
 **post under the author's own key**: no `grant`; the asset's controller is Alice
@@ -989,6 +1021,7 @@ cover the controller, which is why objects carry `author` in their data.
 | Grants naming a client | `{ "where": { "memeplexGrant.client": { "$in": ["did:cid:…client"] } } }` |
 | Objects an author tagged | `{ "where": { "memeplex.tags[*]": { "$in": ["cryptography"] } } }` |
 | Tags others applied (their `target`s are the tagged objects) | `{ "where": { "memeplex.tag": { "$in": ["cryptography"] } } }` |
+| Relations stated to an object | `{ "where": { "memeplex.relations[*].target": { "$in": ["did:cid:…"] } } }` |
 
 A thread is loaded by repeating the `target` query one level at a time, keeping
 `reply` objects (subject to the limit below); an indexer builds complete thread trees
@@ -1044,6 +1077,12 @@ A [chain](memeplex-1436.md#continuing-a-publication) is one publication in every
 view, identified by its first object's DID, listed once at that object's creation,
 and found by the DID of any object in it; the responses to any object of a chain are
 the publication's.
+
+The indexer files the [relations](memeplex-1436.md#relations) that a published post
+or paper states in its version shown under the publication each one names, as it
+files responses. A publication's view lists, as `related`, the relations stated
+about it by publications of its own author; `/relations/:did` lists every author's,
+through the reader's block lists, hidden authors and labels.
 
 ### Moderation
 

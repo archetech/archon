@@ -1,5 +1,5 @@
-export { KINDS, validateObject, validateGrant, validateGrantRequest } from './validate.js';
-export type { Kind, Validity } from './validate.js';
+export { KINDS, RELATIONS, validateObject, validateGrant, validateGrantRequest } from './validate.js';
+export type { Kind, Relation, Validity } from './validate.js';
 export { schemas } from './schemas.js';
 export { PERMITTED_REGISTRIES, actionFor, authorityAt, positionOn, precedes, readGrant } from './grant.js';
 export type { Authority, Grant, GrantVersion, GrantVoidReason, Position, ResolvedVersion } from './grant.js';
@@ -10,7 +10,7 @@ export type { Attributed, Unchained } from './chain.js';
 export { coauthors, currentRatings, ratingValue } from './views.js';
 export type { Coauthor } from './views.js';
 export { ACTIVITY_KINDS, MemeplexIndex, TIMELINE_KINDS, isWordTag } from './index-core.js';
-export type { Hidden, Label, RatingSummary, Reply } from './index-core.js';
+export type { Hidden, Label, RatingSummary, Related, Reply, Stated } from './index-core.js';
 export type { AuthorResult } from './index-core.js';
 export { BODY_LIMIT, FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, queryWords } from './find.js';
 export { Blocklists, blocklistSetting, groupMembers } from './blocklists.js';

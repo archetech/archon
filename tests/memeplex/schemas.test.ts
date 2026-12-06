@@ -5,7 +5,7 @@ import MemoryClient from '@didcid/ipfs/memory';
 import { generateCID } from '@didcid/ipfs/utils';
 import type { Operation } from '@didcid/gatekeeper/types';
 import { execFileSync } from 'node:child_process';
-import { schemas, validateGrant, validateGrantRequest, validateObject } from '@didcid/memeplex';
+import { RELATIONS, schemas, validateGrant, validateGrantRequest, validateObject } from '@didcid/memeplex';
 import { KINDS, SCHEMAS, build } from './vectors.ts';
 import type { SchemaName } from './vectors.ts';
 import type { Vectors } from './vectors.ts';
@@ -88,6 +88,12 @@ describe('the published schemas', () => {
             expect(schemas[name]).toStrictEqual(readSchema(name));
         }
         expect(() => execFileSync('node', ['packages/memeplex/scripts/generate.mjs', '--check'], { stdio: 'pipe' })).not.toThrow();
+    });
+
+    it('name the relations the verifier package lists', () => {
+        for (const kind of ['post', 'paper'] as const) {
+            expect(readSchema(kind).$defs.relation.properties.relation.enum).toStrictEqual([...RELATIONS]);
+        }
     });
 
     it.each(Object.entries(KINDS))('%s lists every field of the field table', (kind, { allowed, required }) => {

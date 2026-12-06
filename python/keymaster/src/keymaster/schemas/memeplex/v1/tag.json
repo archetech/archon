@@ -45,6 +45,7 @@
         "source": false,
         "firstPublished": false,
         "original": false,
+        "relations": false,
         "pdf": false,
         "verdict": false,
         "rating": false,

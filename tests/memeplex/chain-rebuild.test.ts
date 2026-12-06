@@ -120,6 +120,19 @@ beforeAll(async () => {
     await record('rateB', await respond('B', { kind: 'rating', rating: 2, min: 1, max: 5 }, 535));
     await record('replyM2', await respond('M2', { kind: 'reply', text: 'On M2.' }, 540));
     await record('tagB', await respond('B', { kind: 'tag', tag: 'later' }, 550));
+
+    // Publications that state relations to objects of the chains. relA, of
+    // Alice's, is a translation of M, then corrects F instead, then is
+    // withdrawn. relB, of Bob's, uses T. relD, of Alice's, is part of R, and
+    // relE continues it and is part of F instead.
+    const relating = (name: string, relation: string) => ({ relation, target: d[name], targetVersion: versionOf(name) });
+    const stating = await History.create(web, { memeplex: { ...post('relA.', 'gWeb'), relations: [relating('M', 'translation-of')] } }, 600);
+    await stating.update(web, { didDocumentData: { memeplex: { ...post('relA, edited.', 'gWeb'), relations: [relating('F', 'corrects'), relating('F', 'uses')] } } }, 610);
+    await stating.delete(web, 620);
+    await record('relA', stating);
+    await record('relB', await History.create(bot, { memeplex: { ...by(bob, 'bobGrant'), kind: 'post', text: 'relB.', relations: [relating('T', 'uses')] } }, 630));
+    await record('relD', await History.create(web, { memeplex: { ...post('relD.', 'gWeb'), relations: [relating('R', 'part-of')] } }, 640));
+    await record('relE', await History.create(alice, { memeplex: { ...post('relE.'), ...continuing('relD'), relations: [relating('F', 'part-of')] } }, 650));
 }, 240_000);
 
 // What an index answers: its snapshot and every view, for every DID given.
@@ -141,6 +154,8 @@ function views(index: MemeplexIndex): unknown {
                 ratings: [ids(ratings), mean ?? null],
                 tags: [...index.tags(did)],
                 applied: ids(index.applied(did)),
+                related: index.related(did),
+                relations: index.relations(did).map(({ publication, stated }) => [publication.did, stated]),
             }];
         })),
         timeline: ids(index.timeline(authors)),
@@ -299,6 +314,20 @@ describe('an index kept up to date', () => {
         expect(disagreements({
             bobGrant: [full('bobGrant')], gWeb: [full('gWeb')], F: [full('F')], C: [full('C'), removed], B: [full('B')],
             rateC: [full('rateC')], rateB: [full('rateB')], tagB: [full('tagB')],
+        }, 300)).toStrictEqual([]);
+    });
+
+    it('files the relations a publication states under the target\'s publication, through edits, a withdrawal and chain changes on either side', () => {
+        expect(disagreements({
+            gWeb: [full('gWeb')], gEnd: [first('gEnd'), full('gEnd')], F: [full('F')], M: [full('M'), removed], T: [full('T')],
+            relA: stages.get(d.relA)!,
+        }, 300)).toStrictEqual([]);
+        expect(disagreements({
+            bobGrant: [full('bobGrant')], gWeb: [full('gWeb')], gEnd: [first('gEnd')], F: [full('F')], M: [full('M'), alt.M], R: [full('R')], T: [full('T')],
+            relB: [full('relB')],
+        }, 300)).toStrictEqual([]);
+        expect(disagreements({
+            gWeb: [full('gWeb')], F: [full('F')], R: [full('R')], C: [full('C'), removed], relD: [full('relD'), removed, full('relD')], relE: [full('relE')],
         }, 300)).toStrictEqual([]);
     });
 

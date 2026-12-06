@@ -861,8 +861,8 @@ describe('the HTTP views', () => {
         const version = index.publication(first)!.versions[0].opid!;
 
         for (const [path, query, expected] of [
-            [`/api/v1/publications/${first}`, {}, index.publication(first)],
-            [`/api/v1/publications/${first}`, { versionId: version }, index.revision(first, version)],
+            [`/api/v1/publications/${first}`, {}, { ...index.publication(first), related: [] }],
+            [`/api/v1/publications/${first}`, { versionId: version }, { ...index.revision(first, version) as object, related: [] }],
             ['/api/v1/timeline', { author: userDid }, { total: 2, publications: index.timeline([userDid]) }],
             ['/api/v1/activity', { author: userDid }, { total: 0, publications: [] }],
             [`/api/v1/threads/${first}`, {}, index.thread(first)],
@@ -1119,5 +1119,122 @@ describe('the lists a read names', () => {
 
         expect(answer.status).toBe(200);
         expect(dids(answer.body.publications)).toStrictEqual([underBob, ownReply, first]);
+    }, 60_000);
+});
+
+describe('relations', () => {
+    const version = { version: '1.2.3', commit: 'abcdef0' };
+    let app: ReturnType<typeof createIndexerApp>;
+    let index: MemeplexIndex;
+    let bobDid: string;
+    let first: string, firstVersion: string, translation: string, correction: string, part: string, edited: string, withdrawn: string;
+
+    // Alice's post, which her translation, her chapter and Bob's correction
+    // state a relation to; a post of hers whose relation an edit removes; and
+    // one she withdraws.
+    beforeEach(async () => {
+        const bob = new Keymaster({ gatekeeper, wallet: new WalletJsonMemory(), cipher: new CipherNode(), passphrase: 'bob' });
+        await bob.loadOrCreateWallet();
+        bobDid = await bob.createId('bob', { registry: 'hyperswarm' });
+        const bobGrant = await bob.createAsset({ memeplexGrant: { v: 1, client: clientDid } }, { registry: REGISTRY });
+
+        first = await post('First.');
+        await anchor(200);
+        firstVersion = (await gatekeeper.resolveDID(first)).didDocumentMetadata!.versionId!;
+        const to = (relation: string) => ({ relation, target: first, targetVersion: firstVersion });
+
+        translation = await post('Premier.', { relations: [to('translation-of')] });
+        await anchor(300);
+        correction = await client.createAsset({
+            memeplex: { v: 1, kind: 'post', author: bobDid, grant: bobGrant, text: 'A correction.', relations: [to('corrects')] },
+        }, { registry: REGISTRY });
+        await anchor(400);
+        part = await post('A chapter.', { relations: [to('part-of'), to('uses')] });
+        edited = await post('Uses it, for now.', { relations: [to('uses')] });
+        withdrawn = await post('Retracts it.', { relations: [to('retracts')] });
+        await anchor(500);
+        await client.updateDID(edited, { didDocumentData: { memeplex: { v: 1, kind: 'post', author: userDid, grant, text: 'Uses nothing.' } } });
+        await client.revokeDID(withdrawn);
+        await anchor(600);
+
+        index = new MemeplexIndex();
+        await syncing(index).rebuild();
+        app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+    }, 60_000);
+
+    const get = (path: string, query: Record<string, unknown> = {}) => request(app).get(`/api/v1${path}`).query(query);
+    const send = (path: string, body: Record<string, unknown> = {}) => request(app).post(`/api/v1${path}`).send(body);
+    const listed = (body: { total: number; publications: { did: string; stated: unknown }[] }) =>
+        [body.total, body.publications.map(each => [each.did, each.stated])];
+
+    it('shows on a publication the relations its own author stated about it, newest first', async () => {
+        const related = [
+            { relation: 'part-of', did: part, targetVersion: firstVersion },
+            { relation: 'uses', did: part, targetVersion: firstVersion },
+            { relation: 'translation-of', did: translation, targetVersion: firstVersion },
+        ];
+
+        expect((await get(`/publications/${first}`)).body.related).toStrictEqual(related);
+        expect((await get(`/publications/${first}`, { versionId: firstVersion })).body.related).toStrictEqual(related);
+        expect((await get(`/publications/${translation}`)).body).toMatchObject({ related: [], memeplex: { relations: [{ relation: 'translation-of', target: first }] } });
+        // Without the statements of a hidden or blocked publication.
+        expect((await get(`/publications/${first}`, { hides: 'did:cid:someone-else' })).body.related).toStrictEqual(related);
+        index.setBlocked([part]);
+        expect((await get(`/publications/${first}`)).body.related).toStrictEqual(related.slice(2));
+    }, 60_000);
+
+    it('lists everyone\'s statements under a publication, by relation and in pages', async () => {
+        const all = (await get(`/relations/${first}`)).body;
+
+        expect(listed(all)).toStrictEqual([3, [
+            [part, [{ relation: 'part-of', targetVersion: firstVersion }, { relation: 'uses', targetVersion: firstVersion }]],
+            [correction, [{ relation: 'corrects', targetVersion: firstVersion }]],
+            [translation, [{ relation: 'translation-of', targetVersion: firstVersion }]],
+        ]]);
+        // Each as the publication it is.
+        expect(all.publications[1]).toMatchObject({ state: 'published', did: correction, memeplex: { author: bobDid, text: 'A correction.' } });
+        expect(listed((await get(`/relations/${first}`, { relation: 'corrects' })).body)).toStrictEqual([1, [[correction, [{ relation: 'corrects', targetVersion: firstVersion }]]]]);
+        expect(listed((await get(`/relations/${first}`, { relation: 'uses' })).body)).toStrictEqual([1, [[part, [{ relation: 'uses', targetVersion: firstVersion }]]]]);
+        expect(listed((await get(`/relations/${first}`, { relation: 'retracts' })).body)).toStrictEqual([0, []]);
+        expect(listed((await get(`/relations/${first}`, { limit: '1', offset: '1' })).body)).toStrictEqual([3, [[correction, [{ relation: 'corrects', targetVersion: firstVersion }]]]]);
+        expect(listed((await get(`/relations/${translation}`)).body)).toStrictEqual([0, []]);
+    }, 60_000);
+
+    it('leaves out a hidden or blocked author\'s statements, and labels with the labellers named', async () => {
+        expect(listed((await get(`/relations/${first}`, { hides: bobDid })).body)[1]).toStrictEqual([
+            [part, expect.any(Array)], [translation, expect.any(Array)],
+        ]);
+        expect((await get(`/relations/${first}`, { labellers: bobDid, hideLabels: 'spam' })).body.publications.map((each: { labels: unknown }) => each.labels))
+            .toStrictEqual([[], [], []]);
+        index.setBlocked([bobDid]);
+        expect(listed((await get(`/relations/${first}`)).body)[0]).toBe(2);
+        expect((await get(`/relations/${first}`, { hides: userDid })).body).toStrictEqual({ total: 0, publications: [] });
+    }, 60_000);
+
+    it.each([
+        ['a relation it does not know', { relation: 'replaces' }],
+        ['a relation given twice', { relation: ['uses', 'corrects'] }],
+        ['a limit of 0', { limit: '0' }],
+        ['hides that are not DIDs', { hides: 'someone' }],
+        ['labellers that are not DIDs', { labellers: 'someone' }],
+    ])('refuses %s', async (_name, query) => {
+        expect((await get(`/relations/${first}`, query)).status).toBe(400);
+    }, 60_000);
+
+    it('gives the same answer to a POST as to a GET', async () => {
+        const cases: [string, Record<string, unknown>, Record<string, unknown>][] = [
+            [`/relations/${first}`, {}, {}],
+            [`/relations/${first}`, { relation: 'uses', limit: '1', offset: '0' }, { relation: 'uses', limit: 1, offset: 0 }],
+            [`/relations/${first}`, { hides: bobDid, labellers: bobDid, hideLabels: 'spam' }, { hides: [bobDid], labellers: [bobDid], hideLabels: ['spam'] }],
+            [`/relations/${first}`, { relation: 'replaces' }, { relation: 'replaces' }],
+            [`/publications/${first}`, { hides: bobDid }, { hides: [bobDid] }],
+        ];
+
+        for (const [path, query, body] of cases) {
+            const [byQuery, byBody] = [await get(path, query), await send(path, body)];
+
+            expect([path, body, byBody.status, byBody.text]).toStrictEqual([path, body, byQuery.status, byQuery.text]);
+        }
+        expect((await send(`/relations/${first}`, { relation: 3 })).status).toBe(400);
     }, 60_000);
 });
