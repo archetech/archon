@@ -13728,10 +13728,16 @@ describe('relations between publications', () => {
             fireEvent.change(screen.getByLabelText('Publication'), { target: { value: each.did } });
             await user.click(screen.getByRole('button', { name: 'Add' }));
             await waitFor(() => expect(document.querySelectorAll('.relations li')).toHaveLength(index + 1));
+            if (index < 15) {
+                // After an add, focus is back on the button that opens the row.
+                expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add relation' }));
+            }
         }
 
-        // With 16 listed, there is no way to open the row again.
+        // With 16 listed, there is no way to open the row again, and focus
+        // stays in the field, on the last Remove.
         expect(screen.queryByRole('button', { name: 'Add relation' })).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove relation 16' }));
         expect(screen.queryByLabelText('Publication')).toBeNull();
         expect(screen.getByText('A publication states 16 relations at most.')).toBeTruthy();
         expect(api.publication).not.toHaveBeenCalledWith(targets[16].did);
@@ -13750,6 +13756,8 @@ describe('relations between publications', () => {
 
         await user.click(screen.getByRole('button', { name: 'Add relation' }));
         expect((screen.getByLabelText('Relation') as HTMLSelectElement).value).toBe('');
+        // Focus moves into the row it opened.
+        expect(document.activeElement).toBe(screen.getByLabelText('Relation'));
         expect(addButton().disabled).toBe(true);
         fireEvent.change(screen.getByLabelText('Publication'), { target: { value: ORIGINAL } });
         expect(addButton().disabled).toBe(true);
@@ -13758,6 +13766,8 @@ describe('relations between publications', () => {
 
         await user.click(screen.getByRole('button', { name: 'Cancel' }));
         expect(screen.queryByLabelText('Publication')).toBeNull();
+        // Focus goes back to the button that opens the row.
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add relation' }));
         // Opening it again starts empty.
         await user.click(screen.getByRole('button', { name: 'Add relation' }));
         expect((screen.getByLabelText('Relation') as HTMLSelectElement).value).toBe('');
