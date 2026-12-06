@@ -201,7 +201,14 @@ export class Sync {
             }
         };
 
-        await Promise.all(Array.from({ length: Math.min(this.concurrency, batches.length) }, worker));
+        // Every started worker settles before a failure is passed on, so that
+        // no batch of a failed scan writes after the scan's state is released.
+        const settled = await Promise.allSettled(Array.from({ length: Math.min(this.concurrency, batches.length) }, worker));
+        const rejected = settled.find(each => each.status === 'rejected');
+
+        if (rejected) {
+            throw (rejected as PromiseRejectedResult).reason;
+        }
         return dids.length;
     }
 

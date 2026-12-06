@@ -636,6 +636,34 @@ describe('a start', () => {
         expect(source.exported).toHaveLength(10);
         expect(index.timeline([userDid]).map(each => each.did).sort()).toStrictEqual([...dids].sort());
     }, 60_000);
+
+    it('passes on a failed batch only once every batch in flight has finished', async () => {
+        for (let n = 0; n < 4; n++) await post(`Post ${n}.`);
+        await anchor(200);
+
+        const source = feed();
+        const resolveVersions = source.resolveVersions;
+        let calls = 0;
+        let inFlight = 0;
+
+        source.resolveVersions = async list => {
+            const call = ++calls;
+            inFlight += 1;
+            try {
+                if (call === 1) {
+                    throw new Error('boom');
+                }
+                await new Promise(resolve => setTimeout(resolve, 50));
+                return await resolveVersions(list);
+            }
+            finally {
+                inFlight -= 1;
+            }
+        };
+
+        await expect(syncing(new MemeplexIndex(), source, { exportSize: 1, concurrency: 3 }).rebuild()).rejects.toThrow('boom');
+        expect(inFlight).toBe(0);
+    }, 60_000);
 });
 
 describe('block lists', () => {
