@@ -14419,4 +14419,117 @@ describe('collections', () => {
             expect(state.collectionWrites).toStrictEqual([]);
         });
     });
+
+    it('offers no "Add to collection…" while a move of the publication waits, and closes one already open', async () => {
+        const { api, state } = reading();
+
+        mineHere(state);
+        state.known[BOOK] = under(book(ALICE), 'did:cid:grant');
+        state.collectionObjects = [state.known[BOOK]];
+        go(`p/${MINE}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await choose(user, 'Add to collection…');
+        await screen.findByRole('region', { name: 'Add to collection' });
+
+        const key = `memepool.moved.${ALICE}`;
+
+        localStorage.setItem(key, JSON.stringify([{ did: MINE, to: 'own', where: 'your own key' }]));
+        act(() => { window.dispatchEvent(new StorageEvent('storage', { key })); });
+        expect(await screen.findByText('Moving to your own key.')).toBeTruthy();
+        expect(screen.queryByRole('region', { name: 'Add to collection' })).toBeNull();
+        expect(await offered(user)).not.toContain('Add to collection…');
+    });
+
+    it('opens a neighbour at the version its entry fixes', async () => {
+        const { api, state } = reading();
+
+        state.known[MINE] = titled(MINE, BOB, 'Chapter Three', { publishedIn: [{ did: BOOK, title: 'A Living Book', previous: TWO, previousVersion: 'two1' }] });
+        go(`p/${MINE}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const line = await waitFor(() => {
+            const found = document.querySelector<HTMLElement>('.in-collection');
+
+            expect(found?.textContent).toBe('In A Living Book · Previous: Chapter Two');
+            return found!;
+        });
+
+        await user.click(within(line).getByRole('link', { name: 'Chapter Two' }));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}`));
+        expect(await screen.findByText('The first draft.')).toBeTruthy();
+        expect(api.revision).toHaveBeenCalledWith(TWO, 'two1');
+    });
+
+    it('names the members of a collection being edited from its contents, and reads the others a few at a time', async () => {
+        const { api, state } = reading();
+        const others = Array.from({ length: 20 }, (_, n) => `did:cid:bagaaieramember${n}`);
+
+        for (const [n, did] of others.entries()) {
+            state.known[did] = titled(did, BOB, `Member ${n}`);
+        }
+        state.known[BOOK] = under(book(ALICE, { contents: [{ did: ONE, publication: state.known[ONE] }] }), 'did:cid:grant');
+        state.collectionEntries[BOOK] = [{ did: ONE }, ...others.map(did => ({ did }))];
+
+        let flying = 0;
+        let most = 0;
+        const asked: string[] = [];
+
+        vi.mocked(api.publication).mockImplementation(async (did: string) => {
+            asked.push(did);
+            if (!others.includes(did)) {
+                return state.known[did];
+            }
+            flying += 1;
+            most = Math.max(most, flying);
+            await new Promise(resolve => setTimeout(resolve, 5));
+            flying -= 1;
+
+            return state.known[did];
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        const editor = await screen.findByRole('region', { name: 'Edit collection' });
+
+        await within(editor).findByText('Member 19');
+        expect(within(editor).getByText('Chapter One')).toBeTruthy();
+        expect(most).toBeLessThanOrEqual(6);
+        expect(asked).not.toContain(ONE);
+    });
+
+    it('offers every one of the reader\'s collections to add to, beyond the first page', async () => {
+        const { api, state } = reading();
+
+        mineHere(state);
+        state.collectionObjects = Array.from({ length: 60 }, (_, n) => under(post(`did:cid:bagaaierashelf${n}`, ALICE, '', {
+            memeplex: { kind: 'collection', author: ALICE, title: `Shelf ${n}`, content: { cid: 'bafyshelf', type: 'application/json', bytes: 30 } },
+        }), 'did:cid:grant'));
+        go(`p/${MINE}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await choose(user, 'Add to collection…');
+        const adding = await screen.findByRole('region', { name: 'Add to collection' });
+
+        await within(adding).findByRole('option', { name: 'Shelf 59' });
+        expect(within(adding).getAllByRole('option')).toHaveLength(60);
+    });
+
+    it('lists the reader\'s collection on their Collections tab as an edit that waits left it', async () => {
+        const { api, state } = reading();
+
+        state.collectionObjects = [under(book(ALICE), 'did:cid:grant')];
+        state.unanchored[BOOK] = { versionId: 'op-later', memeplex: { ...state.collectionObjects[0].memeplex!, title: 'A Revised Book', subtitle: 'In more parts' } };
+        go(`a/${ALICE}/collections`);
+        render(<App api={api} />);
+
+        expect(await screen.findByRole('link', { name: 'A Revised Book' })).toBeTruthy();
+        expect(screen.getByText('In more parts')).toBeTruthy();
+        expect(screen.queryByText('A Living Book')).toBeNull();
+    });
 });

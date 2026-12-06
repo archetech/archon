@@ -36,7 +36,11 @@ export interface PublishedIn {
     did: string;
     title: string;
     previous?: string;
+    // The version of `previous` its entry fixes, where it fixes one.
+    previousVersion?: string;
     next?: string;
+    // The version of `next` its entry fixes, where it fixes one.
+    nextVersion?: string;
 }
 
 // One entry of a collection's contents as the indexer gives it: a heading,

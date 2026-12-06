@@ -1690,6 +1690,40 @@ const nameOf = (did: string, found?: Publication) => {
 // reads anew, so that what its feed hides is applied.
 const Names = createContext<((did: string) => Promise<Publication | undefined>) | undefined>(undefined);
 
+// Runs `run` for at most `atOnce` arguments at a time; the others wait their turn.
+export function bounded<A, R>(run: (argument: A) => Promise<R>, atOnce: number): (argument: A) => Promise<R> {
+    let running = 0;
+    const waiting: (() => void)[] = [];
+    // A finished run hands its place to the next waiting, so that no new call takes it in between.
+    const take = () => (running < atOnce ? (running += 1, Promise.resolve()) : new Promise<void>(resolve => waiting.push(resolve)));
+    const give = () => {
+        const next = waiting.shift();
+
+        if (next) {
+            next();
+        }
+        else {
+            running -= 1;
+        }
+    };
+
+    return async argument => {
+        await take();
+        try {
+            return await run(argument);
+        }
+        finally {
+            give();
+        }
+    };
+}
+
+// The members a collection's contents give with their publications, by DID.
+const membersIn = (entries: ContentsEntry[] = []): Map<string, Publication> => new Map(entries.flatMap(entry => [
+    ...(entry.did && entry.publication ? [[entry.did, entry.publication] as const] : []),
+    ...membersIn(entry.entries),
+]));
+
 // A reader of publications by DID that asks once for each DID, and asks again
 // for one whose read failed.
 export function namesOf(read: (did: string) => Promise<Publication | undefined>): (did: string) => Promise<Publication | undefined> {
@@ -1780,10 +1814,22 @@ function Stated({ object, open = false }: { object: NonNullable<Publication['mem
 }
 
 // A publication that another names, by its title, as a link to it.
-function PublicationLink({ did }: { did: string }) {
+// A link to a publication by its title. With `version`, following it shows that version.
+function PublicationLink({ did, version }: { did: string; version?: string }) {
     const now = useNow(did);
+    const showVersion = useContext(ShowsVersion);
 
-    return <a className="own" href={pathOf({ publication: did })} title={did}>{nameOf(did, now ?? undefined)}</a>;
+    return (
+        <a
+            className="own"
+            href={pathOf({ publication: did })}
+            title={did}
+            // The pages follow the link; the version to show is said first.
+            onClick={event => { if (version && plainClick(event)) { showVersion?.(did, version); } }}
+        >
+            {nameOf(did, now ?? undefined)}
+        </a>
+    );
 }
 
 // What the author of a publication stated about it in other publications of
@@ -2075,8 +2121,8 @@ function InCollections({ publishedIn }: { publishedIn?: PublishedIn[] }) {
             {publishedIn.map(each => (
                 <p key={each.did} className="muted note in-collection">
                     In <a className="own" href={pathOf({ publication: each.did })} title={each.did}>{each.title.trim() || short(each.did)}</a>
-                    {each.previous && <>{' · '}Previous: <PublicationLink did={each.previous} /></>}
-                    {each.next && <>{' · '}Next: <PublicationLink did={each.next} /></>}
+                    {each.previous && <>{' · '}Previous: <PublicationLink did={each.previous} version={each.previousVersion} /></>}
+                    {each.next && <>{' · '}Next: <PublicationLink did={each.next} version={each.nextVersion} /></>}
                 </p>
             ))}
         </>
@@ -2084,15 +2130,16 @@ function InCollections({ publishedIn }: { publishedIn?: PublishedIn[] }) {
 }
 
 // One of an author's collections, as their Collections tab lists it: its
-// title, which opens it, its subtitle, and when it was published.
-function CollectionItem({ publication }: { publication: Publication }) {
+// title, which opens it, its subtitle, and when it was published. Where an
+// edit of the reader's waits, it is shown as that edit left it.
+function CollectionItem({ publication, waiting = false }: { publication: Publication; waiting?: boolean }) {
     const title = typeof publication.memeplex?.title === 'string' ? publication.memeplex.title.trim() : '';
     const subtitle = typeof publication.memeplex?.subtitle === 'string' ? publication.memeplex.subtitle.trim() : '';
 
     return (
         <article className="card collection-item">
             <a className="own" href={pathOf({ publication: publication.did! })}>{title || 'Untitled collection'}</a>{' '}
-            {when(publication) && <span className="muted">{when(publication)}</span>}
+            {when(publication) && <span className="muted" title={waiting ? `${WAITS}. Until it is, others see this as it was.` : undefined}>{when(publication)}</span>}
             {subtitle && <p className="subtitle">{subtitle}</p>}
         </article>
     );
@@ -2315,7 +2362,7 @@ async function markAll(api: Api, me: Me, members: Changing[], collection: string
 // collection's DID and title once it is saved, and anything that was not done.
 function CollectionEditor({ api, me, editing, continuing, onDone }: {
     api: Api; me: Me;
-    editing?: { did: string; object: NonNullable<Publication['memeplex']>; entries: CollectionEntry[] };
+    editing?: { did: string; object: NonNullable<Publication['memeplex']>; entries: CollectionEntry[]; contents?: ContentsEntry[] };
     // What the reader is asked before a collection held elsewhere is continued here.
     continuing?: string;
     onDone: (saved?: { did: string; title: string; version?: string }, problem?: string) => void;
@@ -2335,6 +2382,11 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
     const [relations, setRelations] = useState<RelationEntry[]>(() => relationsIn(object));
     const [lookingUp, setLookingUp] = useState(false);
     const [list, setList] = useState<Drafted[]>(() => keyed(editing?.entries ?? []));
+    // The members' publications where they are known: from the collection's contents, and as each is added.
+    // The rest are named through the shared reads, a few at a time, since a collection may list thousands.
+    const [known, setKnown] = useState(() => membersIn(editing?.contents));
+    const read = useContext(Names);
+    const naming = useMemo(() => read && bounded(read, 6), [read]);
     const [written, setWritten] = useState('');
     const [heading, setHeading] = useState('');
     // Lookups under way: of a member being added, or of the version a member is fixed at.
@@ -2418,6 +2470,7 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
                 added: true,
                 ...(own ? { own: true, mark: !stated } : {}),
             }]));
+            setKnown(had => new Map(had).set(did, found));
             setWritten('');
         }
         catch (failure) {
@@ -2550,7 +2603,7 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
                             )
                             : (
                                 <>
-                                    <span className="mono" title={entry.did}><EntryName did={entry.did} /></span>{' '}
+                                    <span className="mono" title={entry.did}>{known.has(entry.did) ? nameOf(entry.did, known.get(entry.did)) : <EntryName did={entry.did} />}</span>{' '}
                                     <label className="inline">
                                         Title {where}{' '}
                                         <input value={entry.title} disabled={busy} maxLength={ENTRY_TITLE} placeholder="Its own title" onChange={event => set(path, { title: event.target.value })} />
@@ -2603,7 +2656,7 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
             </label>
             <fieldset className="entries">
                 <legend>Contents</legend>
-                {list.length === 0 ? <p className="muted">Nothing is listed yet.</p> : rows(list, [])}
+                {list.length === 0 ? <p className="muted">Nothing is listed yet.</p> : <Names.Provider value={naming}>{rows(list, [])}</Names.Provider>}
                 <p className="adding">
                     <label className="inline">
                         Member
@@ -2697,7 +2750,7 @@ function CollectionEdit({ api, me, publication, continuing, onDone }: {
         <CollectionEditor
             api={api}
             me={me}
-            editing={{ did: publication.did!, object: publication.memeplex!, entries: stored }}
+            editing={{ did: publication.did!, object: publication.memeplex!, entries: stored, contents: publication.contents }}
             continuing={continuing}
             onDone={(saved, failed) => {
                 if (saved && failed) {
@@ -2731,10 +2784,24 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
     useEffect(() => {
         let current = true;
 
-        api.collectionsBy(me.did).then(
-            page => {
+        // Every page of them: a user may have more collections than one page holds.
+        const every = async () => {
+            const all: Publication[] = [];
+
+            for (;;) {
+                const page = await api.collectionsBy(me.did, all.length);
+
+                all.push(...page.publications);
+                if (page.publications.length === 0 || all.length >= page.total) {
+                    return all;
+                }
+            }
+        };
+
+        every().then(
+            all => {
                 if (current) {
-                    const others = page.publications.filter(each => each.did && each.did !== publication.did);
+                    const others = all.filter(each => each.did && each.did !== publication.did);
 
                     setCollections(others);
                     setChosen(others[0]?.did ?? '');
@@ -4886,9 +4953,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const [askingWithdrawal, setAskingWithdrawal] = useState(false);
     // Whether the reader is choosing a collection of theirs to add the post to.
     const [collecting, setCollecting] = useState(false);
-    // A publication of the reader's own that states relations can be added to a collection of theirs.
+    // A publication of the reader's own that states relations can be added to a collection of theirs,
+    // except while a move of it waits, since marking it would change it.
     const collectable = root.memeplex?.author === me.did && root.state === 'published' && !gone && me.grant !== undefined
-        && RELATING.includes(String(root.memeplex?.kind));
+        && RELATING.includes(String(root.memeplex?.kind)) && !movingTo;
     const [withdrawing, setWithdrawing] = useState(false);
     const [withdrawError, setWithdrawError] = useState('');
 
@@ -10401,7 +10469,13 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     onWithdraw={moving.where.has(each.did) ? undefined : () => unboost(each.did, each.target)}
                                 />
                             ))}{listing === 'feeds' && author ? listed?.map(each => <FeedItem key={each.did} publication={each} />) : listing === 'collections' && author
-                                ? listed?.map(each => <CollectionItem key={each.did} publication={each} />)
+                                ? listed?.map(each => (
+                                    <CollectionItem
+                                        key={each.did}
+                                        publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                                        waiting={Boolean(each.did && edits[each.did])}
+                                    />
+                                ))
                                 : listed?.map(each => (
                                     <Post
                                         key={each.did}
