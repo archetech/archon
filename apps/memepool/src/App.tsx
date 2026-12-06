@@ -3410,8 +3410,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
 
                 const target = await api.target(shown.did!).catch(() => undefined);
 
-                if (target && target !== (shown.head ?? shown.did)) {
-                    keepContinued(me.did, shown.did!, target);
+                // The service's answer replaces what this browser kept: a
+                // continuation it no longer changes is put away.
+                if (target) {
+                    keepContinued(me.did, shown.did!, target !== (shown.head ?? shown.did) ? target : undefined);
                 }
 
                 return last(shown);

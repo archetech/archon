@@ -5656,6 +5656,27 @@ describe('a publication another site holds', () => {
         expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('Edited in another browser.');
     });
 
+    it('puts away a kept continuation when the service says a change goes to the head', async () => {
+        localStorage.setItem(`memepool.continued.${ALICE}`, JSON.stringify({ 'did:cid:1': CONTINUED }));
+        const publication = theirs();
+        const made = services({ me: granted, timeline: [publication] });
+
+        made.state.known[publication.did!] = publication;
+        made.state.targets[publication.did!] = publication.did!;
+        made.state.states[CONTINUED] = { state: 'pending', registry: 'BTC:mainnet' };
+        made.state.unanchored[CONTINUED] = {
+            versionId: 'op-continued',
+            memeplex: { kind: 'post', author: ALICE, grant: 'did:cid:grant', text: 'No longer changed here.' } as NonNullable<Publication['memeplex']>,
+        };
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({}));
+        expect(await screen.findByText('Held elsewhere.')).toBeTruthy();
+        expect(screen.queryByText('No longer changed here.')).toBeNull();
+    });
+
     it('reads the open post again in place when an edit of it is put away, keeping what is being written', async () => {
         localStorage.setItem(`memepool.continued.${ALICE}`, JSON.stringify({ 'did:cid:1': CONTINUED }));
         const publication = theirs();
