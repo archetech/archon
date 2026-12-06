@@ -778,9 +778,16 @@ export class MemeplexIndex {
     // publications and those the reader hides are left out, and so is a
     // publication that states no relation of the kind asked for.
     relations(target: string, relation?: string, hides: Hidden = NONE): { publication: Publication; stated: Stated[] }[] {
+        return this.statedBy(target, relation, hides);
+    }
+
+    // `relations`, restricted to one author's publications before they are
+    // sorted, so that statements by others cost a read of `related` nothing
+    // beyond the lookup.
+    private statedBy(target: string, relation?: string, hides: Hidden = NONE, author?: string): { publication: Publication; stated: Stated[] }[] {
         const objects = new Set(this.targetsOf(target));
         const stating = [...new Set([...objects].flatMap(did => this.under(this.byRelated, did, hides)))]
-            .filter(each => each.state === 'published')
+            .filter(each => each.state === 'published' && (author === undefined || each.memeplex?.author === author))
             .sort(newestFirst);
 
         return stating.flatMap(publication => {
@@ -803,8 +810,7 @@ export class MemeplexIndex {
     related(did: string, hides: Hidden = NONE): Related[] {
         const author = this.publication(did, hides)?.memeplex?.author;
 
-        return author === undefined ? [] : this.relations(did, undefined, hides)
-            .filter(({ publication }) => publication.memeplex!.author === author)
+        return author === undefined ? [] : this.statedBy(did, undefined, hides, author)
             .flatMap(({ publication, stated }) => stated.map(each => ({ relation: each.relation, did: publication.did!, targetVersion: each.targetVersion })));
     }
 
