@@ -1,4 +1,4 @@
-import { continuesOf, namedGrants } from '@didcid/memeplex';
+import { continuesOf, validateObject } from '@didcid/memeplex';
 import type { Blocklists, MemeplexIndex, ResolvedVersion } from '@didcid/memeplex';
 
 // Keeping an index in step with a Gatekeeper: docs/plans/memeplex-1436.md, "A
@@ -82,7 +82,7 @@ export const START_ROUNDS = 8;
  * shown; and its author, whose name `authors` searches.
  */
 export function namedBy(history: ResolvedVersion[]): string[] {
-    const named = new Set<string>(namedGrants(history));
+    const named = new Set<string>();
     const continued = continuesOf(history)?.did;
 
     if (continued !== undefined) {
@@ -91,13 +91,16 @@ export function namedBy(history: ResolvedVersion[]): string[] {
     for (const version of history) {
         const memeplex = (version.didDocumentData as Record<string, any> | undefined)?.memeplex;
 
-        if (!memeplex || typeof memeplex !== 'object') {
+        // Only a valid version is followed, so that each names at most its
+        // grant, author, target and the schema's limit of relations. An
+        // invalid object is never attributed and the scan reads what it names.
+        if (validateObject(memeplex) !== 'valid') {
             continue;
         }
 
         const relations = Array.isArray(memeplex.relations) ? memeplex.relations.map((each: any) => each?.target) : [];
 
-        for (const each of [memeplex.author, memeplex.target, ...relations]) {
+        for (const each of [memeplex.grant, memeplex.author, memeplex.target, ...relations]) {
             if (typeof each === 'string') {
                 named.add(each);
             }
@@ -283,6 +286,12 @@ export class Sync {
      * answers throughout from what it holds.
      */
     async rebuild(): Promise<SyncResult> {
+        // A scan that is still running read the previous run of the
+        // Gatekeeper, and a batch it asked for before the rebuild lists the
+        // DIDs could put back a history the rebuild never sees. It finishes
+        // first, whether or not it succeeds.
+        await this.scanning?.catch(() => undefined);
+
         const { epoch, sequence } = await this.options.gatekeeper.listChanges();
         const result = await this.readEverything(false);
 

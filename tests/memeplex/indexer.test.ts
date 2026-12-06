@@ -5,7 +5,7 @@ import CipherNode from '@didcid/cipher/node';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
-import { Blocklists, MemeplexIndex } from '@didcid/memeplex';
+import { Blocklists, MemeplexIndex, validateObject } from '@didcid/memeplex';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import type { FeedGatekeeper } from '../../services/memeplex-indexer/src/sync.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
@@ -522,6 +522,63 @@ describe('a start', () => {
         expect(sync.needsScan).toBe(false);
         expect(index.publication(lone)).toMatchObject({ state: 'withdrawn' });
         expect(index.snapshot()).toStrictEqual((await rebuilt()).snapshot());
+    }, 60_000);
+
+    it('follows only what a valid object names', async () => {
+        const named = await client.createAsset({ note: 'named by a valid object' }, { registry: REGISTRY });
+        const ignored = await client.createAsset({ note: 'named by an invalid object' }, { registry: REGISTRY });
+        await anchor(200);
+        const relation = async (target: string) => [{ relation: 'uses', target, targetVersion: await versionOf(target) }];
+        const valid = await post('Valid.', { relations: await relation(named) });
+        const invalid = await client.createAsset({
+            memeplex: { v: 99, kind: 'post', author: userDid, grant, text: 'Invalid.', relations: await relation(ignored) },
+        }, { registry: REGISTRY });
+        await anchor(210);
+
+        expect(validateObject((await gatekeeper.resolveDID(valid)).didDocumentData!.memeplex)).toBe('valid');
+        expect(validateObject((await gatekeeper.resolveDID(invalid)).didDocumentData!.memeplex)).not.toBe('valid');
+
+        const source = feed();
+
+        expect((await syncing(new MemeplexIndex(), source).poll()).pass).toBe('start');
+        expect(source.exported.flat()).toContain(named);
+        expect(source.exported.flat()).not.toContain(ignored);
+    }, 60_000);
+
+    it('lets a running scan finish before a rebuild lists the DIDs', async () => {
+        await post('First.');
+        await anchor(200);
+
+        const source = feed();
+        const sync = syncing(new MemeplexIndex(), source);
+        await sync.poll();
+
+        const getDIDs = source.getDIDs;
+        const resolveVersions = source.resolveVersions;
+        let listed = 0;
+        let release!: () => void;
+        let asked!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        const read = new Promise<void>(resolve => { asked = resolve; });
+
+        source.getDIDs = () => { listed += 1; return getDIDs(); };
+        source.resolveVersions = async dids => {
+            source.resolveVersions = resolveVersions;
+            asked();
+            await held;
+            return resolveVersions(dids);
+        };
+
+        const scanning = sync.scan();
+        await read;
+        const rebuilding = sync.rebuild();
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        expect(listed).toBe(1);
+        release();
+        await scanning;
+        expect((await rebuilding).pass).toBe('rebuild');
+        expect(listed).toBe(2);
     }, 60_000);
 
     it('does not let the scan write over a poll with an older history', async () => {
