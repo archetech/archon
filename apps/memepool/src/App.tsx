@@ -2457,6 +2457,11 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
                 setProblem('Nothing published could be found there.');
                 return;
             }
+            // A collection is not a member of itself, through any object of its chain.
+            if (editing && [did, found.did, found.head, ...found.chain ?? []].includes(editing.did)) {
+                setProblem('A collection cannot list itself.');
+                return;
+            }
 
             const own = found.memeplex.author === me.did && RELATING.includes(found.memeplex.kind);
             const stated = editing !== undefined && relationsIn(found.memeplex).some(each => each.relation === 'part-of' && each.target === editing.did);
@@ -2801,7 +2806,9 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
         every().then(
             all => {
                 if (current) {
-                    const others = all.filter(each => each.did && each.did !== publication.did);
+                    // A collection is not offered to be added to itself.
+                    const own = new Set([publication.did, publication.head, ...publication.chain ?? []]);
+                    const others = all.filter(each => each.did && !own.has(each.did) && !(each.chain ?? []).some(one => own.has(one)));
 
                     setCollections(others);
                     setChosen(others[0]?.did ?? '');
@@ -2811,7 +2818,7 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
         );
 
         return () => { current = false; };
-    }, [api, me.did, publication.did]);
+    }, [api, me.did, publication.did, publication.head, publication.chain]);
 
     // Writes what was planned: the collection with the entry added, then the publication marked part of it.
     const write = async (plan: Adding) => {

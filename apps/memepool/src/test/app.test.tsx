@@ -14532,4 +14532,44 @@ describe('collections', () => {
         expect(screen.getByText('In more parts')).toBeTruthy();
         expect(screen.queryByText('A Living Book')).toBeNull();
     });
+
+    it('refuses to list a collection in itself, through any object of its chain', async () => {
+        const { api, state } = reading();
+        const NEXT = 'did:cid:bagaaierabooknext';
+
+        state.known[BOOK] = under(book(ALICE, { chain: [BOOK, NEXT], head: NEXT }), 'did:cid:grant');
+        state.known[NEXT] = state.known[BOOK];
+        state.unanchored[NEXT] = { versionId: `op-${BOOK}`, memeplex: state.known[BOOK].memeplex! };
+        state.collectionEntries[BOOK] = [{ did: ONE }];
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        const editor = await screen.findByRole('region', { name: 'Edit collection' });
+
+        await user.type(within(editor).getByLabelText('Member'), NEXT);
+        await user.click(within(editor).getByRole('button', { name: 'Add' }));
+        expect((await within(editor).findByRole('alert')).textContent).toBe('A collection cannot list itself.');
+        expect(within(editor).queryByRole('button', { name: 'Remove 2' })).toBeNull();
+    });
+
+    it('does not offer a collection to be added to itself', async () => {
+        const { api, state } = reading();
+        const SHELF = 'did:cid:bagaaierashelf';
+
+        state.known[BOOK] = under(book(ALICE), 'did:cid:grant');
+        state.collectionObjects = [state.known[BOOK], under(post(SHELF, ALICE, '', {
+            memeplex: { kind: 'collection', author: ALICE, title: 'Shelf', content: { cid: 'bafyshelf', type: 'application/json', bytes: 30 } },
+        }), 'did:cid:grant')];
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await choose(user, 'Add to collection…');
+        const adding = await screen.findByRole('region', { name: 'Add to collection' });
+
+        await within(adding).findByRole('option', { name: 'Shelf' });
+        expect(within(adding).getAllByRole('option').map(each => each.textContent)).toStrictEqual(['Shelf']);
+    });
 });
