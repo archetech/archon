@@ -1,4 +1,5 @@
 import express from 'express';
+import { servedType, STORED_BYTES_HEADERS } from '@didcid/common/utils';
 
 import {
     handleGetPayments,
@@ -25,6 +26,16 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
 
     const v1router = express.Router();
     const requireAdminKey = createRequireAdminKey(config);
+
+    // Every answer of a route that reads stored bytes, a refused payment and
+    // an upstream error included, has the headers that keep a browser from
+    // treating it as a page of this origin (`STORED_BYTES_HEADERS`). They are
+    // set here whatever the Gatekeeper sends, so that a Gatekeeper that does
+    // not send them is covered too.
+    const stored = <P>(_req: express.Request<P>, res: express.Response, next: express.NextFunction): void => {
+        res.set(STORED_BYTES_HEADERS);
+        next();
+    };
 
     // --- Unprotected routes ---
 
@@ -239,7 +250,7 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
         }
     });
 
-    v1router.get('/ipfs/json/:cid', ...authMiddleware, async (req, res) => {
+    v1router.get('/ipfs/json/:cid', stored, ...authMiddleware, async (req, res) => {
         try {
             const result = await gatekeeper.getJSON(req.params.cid as string);
             res.json(result);
@@ -276,13 +287,14 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
         return true;
     };
 
-    v1router.get('/ipfs/text/:cid', ...authMiddleware, async (req, res) => {
+    v1router.get('/ipfs/text/:cid', stored, ...authMiddleware, async (req, res) => {
         if (req.query.limit !== undefined && limitOf(req) === undefined) {
             res.status(400).json({ error: 'limit is a number of bytes' });
             return;
         }
         try {
             const result = await gatekeeper.getText(req.params.cid as string, limitOf(req));
+            res.type('text/plain');
             res.send(result);
         } catch (error: any) {
             if (tooLarge(res, error)) {
@@ -303,7 +315,7 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
         }
     });
 
-    v1router.get('/ipfs/data/:cid', ...authMiddleware, async (req, res) => {
+    v1router.get('/ipfs/data/:cid', stored, ...authMiddleware, async (req, res) => {
         if (req.query.limit !== undefined && limitOf(req) === undefined) {
             res.status(400).json({ error: 'limit is a number of bytes' });
             return;
@@ -338,23 +350,26 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
     });
 
     // The Gatekeeper's answer is passed on with its status (200, 206 or 416)
-    // and these headers unchanged, so that a range request is answered as the
-    // Gatekeeper answers it. The body is streamed, not buffered.
+    // and these headers, so that a range request is answered as the
+    // Gatekeeper answers it. The body is streamed, not buffered. The type
+    // asked for, and the `Content-Type` the Gatekeeper sends, are read by
+    // `servedType`, so that a Gatekeeper that sends any type it is asked for
+    // still cannot have stored bytes served here as a page.
     const STREAM_HEADERS = ['accept-ranges', 'content-range', 'content-length', 'content-type', 'content-disposition'];
 
-    v1router.get('/ipfs/stream/:cid', ...authMiddleware, async (req, res) => {
+    v1router.get('/ipfs/stream/:cid', stored, ...authMiddleware, async (req, res) => {
         try {
             const answer = await gatekeeper.streamData(req.params.cid as string, {
                 method: req.method === 'HEAD' ? 'HEAD' : 'GET',
                 range: req.get('range'),
                 ifRange: req.get('if-range'),
-                type: typeof req.query.type === 'string' ? req.query.type : undefined,
+                type: req.query.type === undefined ? undefined : servedType(req.query.type),
                 filename: typeof req.query.filename === 'string' ? req.query.filename : undefined,
             });
             res.status(answer.status);
             for (const name of STREAM_HEADERS) {
                 if (answer.headers[name] !== undefined) {
-                    res.setHeader(name, answer.headers[name]);
+                    res.setHeader(name, name === 'content-type' ? servedType(answer.headers[name]) : answer.headers[name]);
                 }
             }
             for await (const chunk of answer.body) {

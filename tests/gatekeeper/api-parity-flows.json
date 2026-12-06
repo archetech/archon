@@ -387,7 +387,11 @@
     "method": "GET",
     "pathTemplate": "/api/v1/ipfs/json/{{jsonCid}}",
     "expectedStatus": 200,
-    "compareMode": "json"
+    "compareMode": "json",
+    "expectedHeaders": {
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'"
+    }
   },
   {
     "name": "ipfs-text-roundtrip",
@@ -408,7 +412,12 @@
     "method": "GET",
     "pathTemplate": "/api/v1/ipfs/text/{{textCid}}",
     "expectedStatus": 200,
-    "compareMode": "text"
+    "compareMode": "text",
+    "expectedHeaders": {
+      "content-type": "text/plain; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'"
+    }
   },
   {
     "name": "ipfs-text-fetch-within-limit",
@@ -528,7 +537,9 @@
       "accept-ranges": "bytes",
       "content-length": "0",
       "content-range": "bytes */27",
-      "content-type": null
+      "content-type": null,
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'"
     }
   },
   {
@@ -609,6 +620,66 @@
       "content-length": "27",
       "content-range": null,
       "content-type": "application/octet-stream"
+    }
+  },
+  {
+    "name": "ipfs-stream-type-html",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}?type=text%2Fhtml",
+    "expectedStatus": 200,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "content-type": "application/octet-stream",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'"
+    }
+  },
+  {
+    "name": "ipfs-stream-type-svg",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}?type=image%2Fsvg%2Bxml",
+    "expectedStatus": 200,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "content-type": "application/octet-stream",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'"
+    }
+  },
+  {
+    "name": "ipfs-stream-type-parameters",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}?type=text%2Fplain%3B%20charset%3Dutf-8",
+    "expectedStatus": 200,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "content-type": "application/octet-stream",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'"
+    }
+  },
+  {
+    "name": "ipfs-stream-type-upper-case",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}?type=IMAGE%2FPNG",
+    "expectedStatus": 200,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "content-type": "image/png",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'"
+    }
+  },
+  {
+    "name": "ipfs-stream-type-listed",
+    "method": "GET",
+    "pathTemplate": "/api/v1/ipfs/stream/{{textCid}}?type=video%2Fmp4",
+    "expectedStatus": 200,
+    "compareMode": "text",
+    "expectedHeaders": {
+      "content-type": "video/mp4",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "sandbox; default-src 'none'"
     }
   },
   {

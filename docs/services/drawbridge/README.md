@@ -210,10 +210,10 @@ each route's contract.
 | `POST` | `/api/v1/dids` |
 | `POST` | `/api/v1/dids/export` |
 | `GET` | `/api/v1/versions/:versionId` (refuses resolution query params with `invalidOptions`, as the Gatekeeper does) |
-| `POST/GET` | `/api/v1/ipfs/json[/:cid]` |
-| `POST/GET` | `/api/v1/ipfs/text[/:cid]` |
-| `POST/GET` | `/api/v1/ipfs/data[/:cid]` |
-| `POST/GET` | `/api/v1/ipfs/stream[/:cid]` (true streaming both directions; no body buffering). The GET passes `Range`, `If-Range`, `type` and `filename` to the Gatekeeper and passes back its status (`200`, `206` or `416`) and its `Accept-Ranges`, `Content-Range`, `Content-Length`, `Content-Type` and `Content-Disposition` unchanged; `HEAD` is passed on as `HEAD`, and the Gatekeeper answers it with the whole file's headers. |
+| `POST/GET` | `/api/v1/ipfs/json[/:cid]` (every answer of the GET has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`) |
+| `POST/GET` | `/api/v1/ipfs/text[/:cid]` (the GET sends `text/plain; charset=utf-8`, and the same two headers on every answer) |
+| `POST/GET` | `/api/v1/ipfs/data[/:cid]` (the same two headers on every answer of the GET) |
+| `POST/GET` | `/api/v1/ipfs/stream[/:cid]` (true streaming both directions; no body buffering). The GET passes `Range`, `If-Range`, `type` and `filename` to the Gatekeeper and passes back its status (`200`, `206` or `416`) and its `Accept-Ranges`, `Content-Range`, `Content-Length` and `Content-Disposition` unchanged. Drawbridge applies the Gatekeeper's type rule itself, whatever Gatekeeper it is in front of: it forwards `type` as the Gatekeeper's list maps it, sends the Gatekeeper's `Content-Type` only where it is on that list and `application/octet-stream` otherwise, and sends `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'` on every answer; `HEAD` is passed on as `HEAD`, and the Gatekeeper answers it with the whole file's headers. |
 | `GET` | `/api/v1/block/:registry/latest` |
 | `GET` | `/api/v1/block/:registry/:blockId` |
 | `GET` | `/api/v1/search?q=` |

@@ -9,7 +9,7 @@ use anyhow::Result;
 use axum::{
     body::{to_bytes, Body},
     extract::{Path, Query, Request, State},
-    http::{header, HeaderMap, Method, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -2233,10 +2233,73 @@ pub(crate) async fn get_genesis(
     }
 }
 
+// The types that a route serving stored bytes sends as asked. Anyone can store
+// bytes on a node, so a type a browser renders as a page, or runs script in
+// (HTML, SVG, XML, JavaScript), would let stored bytes act as a page on the
+// node's origin. These are types a browser shows, plays or reads as data. The
+// TypeScript port and Drawbridge have the same list (`SERVED_TYPES` in
+// `@didcid/common/utils`), and both ports run
+// `tests/gatekeeper/stream-type-vectors.json`.
+pub(crate) const SERVED_TYPES: [&str; 18] = [
+    "application/octet-stream",
+    "application/pdf",
+    "application/json",
+    "text/plain",
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/aac",
+    "audio/ogg",
+    "audio/opus",
+    "audio/webm",
+    "audio/wav",
+    "video/mp4",
+    "video/webm",
+];
+
+// The `Content-Type` to send for a requested type: the type in lower case
+// where it is on the list exactly, with no parameters or spaces, and
+// `application/octet-stream` for anything else, including no type.
+pub(crate) fn served_type(requested: Option<&str>) -> &'static str {
+    requested
+        .map(str::to_ascii_lowercase)
+        .and_then(|asked| SERVED_TYPES.iter().find(|served| **served == asked))
+        .copied()
+        .unwrap_or("application/octet-stream")
+}
+
+// Adds to an answer that carries stored bytes, errors included, the headers
+// that keep a browser from treating it as a page of this origin. `nosniff`
+// keeps a browser from reading the bytes as a type other than the one sent,
+// and the sandbox policy makes a document opened from them run no script, load
+// nothing and have an origin of its own. A policy sent with a response applies
+// only where the response is a document, so an image, audio or video element
+// on another page still shows or plays the bytes.
+pub(crate) fn stored_bytes(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; default-src 'none'"),
+    );
+    response
+}
+
 pub(crate) async fn ipfs_get_json(
     State(state): State<AppState>,
     Path(cid): Path<String>,
 ) -> Response {
+    stored_bytes(read_json(state, cid).await)
+}
+
+async fn read_json(state: AppState, cid: String) -> Response {
     let start = Instant::now();
     let url = format!("{}/block/get", state.config.ipfs_url.trim_end_matches('/'));
     let response = state
@@ -2326,15 +2389,17 @@ pub(crate) async fn ipfs_get_text(
     Query(pairs): Query<Vec<(String, String)>>,
 ) -> Response {
     let start = Instant::now();
-    proxy_ipfs_cat(
-        &state,
-        &cid,
-        "text/plain; charset=utf-8",
-        "/ipfs/text/:cid",
-        start,
-        read_limit(&pairs, state.config.download_limit),
+    stored_bytes(
+        proxy_ipfs_cat(
+            &state,
+            &cid,
+            "text/plain; charset=utf-8",
+            "/ipfs/text/:cid",
+            start,
+            read_limit(&pairs, state.config.download_limit),
+        )
+        .await,
     )
-    .await
 }
 
 pub(crate) async fn ipfs_add_data(State(state): State<AppState>, request: Request) -> Response {
@@ -2368,15 +2433,17 @@ pub(crate) async fn ipfs_get_data(
     Query(pairs): Query<Vec<(String, String)>>,
 ) -> Response {
     let start = Instant::now();
-    proxy_ipfs_cat(
-        &state,
-        &cid,
-        "application/octet-stream",
-        "/ipfs/data/:cid",
-        start,
-        read_limit(&pairs, state.config.download_limit),
+    stored_bytes(
+        proxy_ipfs_cat(
+            &state,
+            &cid,
+            "application/octet-stream",
+            "/ipfs/data/:cid",
+            start,
+            read_limit(&pairs, state.config.download_limit),
+        )
+        .await,
     )
-    .await
 }
 
 pub(crate) async fn ipfs_add_stream(State(state): State<AppState>, request: Request) -> Response {
@@ -2528,6 +2595,16 @@ pub(crate) async fn ipfs_get_stream(
     Path(cid): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
+    stored_bytes(read_stream(state, method, headers, cid, query).await)
+}
+
+async fn read_stream(
+    state: AppState,
+    method: Method,
+    headers: HeaderMap,
+    cid: String,
+    query: HashMap<String, String>,
+) -> Response {
     let start = Instant::now();
     let label = method.as_str();
 
@@ -2568,13 +2645,12 @@ pub(crate) async fn ipfs_get_stream(
         _ => None,
     };
 
-    let content_type = query
-        .get("type")
-        .cloned()
-        .unwrap_or_else(|| "application/octet-stream".to_string());
     let mut builder = Response::builder()
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_TYPE, content_type);
+        .header(
+            header::CONTENT_TYPE,
+            served_type(query.get("type").map(String::as_str)),
+        );
 
     if let Some(filename) = query.get("filename") {
         builder = builder.header(
@@ -3204,6 +3280,26 @@ mod byte_range_tests {
                 other => panic!("unexpected vector {other}"),
             };
             assert_eq!(byte_range(header, size), expected, "{vector}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod served_type_tests {
+    use super::served_type;
+    use serde_json::Value;
+
+    #[test]
+    fn chooses_types_as_the_shared_vectors_say() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../tests/gatekeeper/stream-type-vectors.json"
+        ))
+        .expect("stream type vectors should decode");
+
+        for vector in fixture["vectors"].as_array().expect("vectors") {
+            let requested = vector["requested"].as_str();
+            let served = vector["served"].as_str().expect("served");
+            assert_eq!(served_type(requested), served, "{vector}");
         }
     }
 }
