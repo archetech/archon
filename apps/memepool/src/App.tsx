@@ -1993,6 +1993,10 @@ export function relationTargetIn(written: string, base = window.location.href): 
 // and the relation. The version named is the one the indexer shows now, read
 // when the entry is added, or the one an embed names.
 //
+// Most publications state no relation, so the controls for adding one stay
+// closed behind an "Add relation" button until the user opens them, and close
+// again after each add. No relation is preselected.
+//
 // An entry is added to the list as it is when its lookup ends, so a removal
 // made meanwhile stays made. `onAdding` tells the form while a lookup is out,
 // so that nothing is sent without the entry, and a lookup that ends after the
@@ -2001,8 +2005,9 @@ function RelationsField({ api, value, onChange, onAdding, disabled = false }: {
     api: Api; value: RelationEntry[]; onChange: (change: (relations: RelationEntry[]) => RelationEntry[]) => void;
     onAdding?: (adding: boolean) => void; disabled?: boolean;
 }) {
+    const [open, setOpen] = useState(false);
     const [written, setWritten] = useState('');
-    const [relation, setRelation] = useState<Relation>('translation-of');
+    const [relation, setRelation] = useState<Relation | ''>('');
     const [adding, setAdding] = useState(false);
     const [problem, setProblem] = useState('');
     const full = value.length >= MAX_RELATIONS;
@@ -2019,6 +2024,11 @@ function RelationsField({ api, value, onChange, onAdding, disabled = false }: {
         setProblem('');
         if (full) {
             setProblem(`A publication states ${MAX_RELATIONS} relations at most.`);
+            return;
+        }
+
+        if (!relation) {
+            setProblem('Choose a relation.');
             return;
         }
 
@@ -2060,6 +2070,8 @@ function RelationsField({ api, value, onChange, onAdding, disabled = false }: {
             }
             onChange(now => (now.some(same) || now.length >= MAX_RELATIONS ? now : [...now, found]));
             setWritten('');
+            setRelation('');
+            setOpen(false);
         }
         catch (failure) {
             if (here.current) {
@@ -2072,6 +2084,21 @@ function RelationsField({ api, value, onChange, onAdding, disabled = false }: {
             }
         }
     };
+
+    const close = () => {
+        setOpen(false);
+        setWritten('');
+        setRelation('');
+        setProblem('');
+    };
+
+    if (value.length === 0 && !open) {
+        return (
+            <p className="adding relations">
+                <button type="button" className="quiet" disabled={disabled} onClick={() => setOpen(true)}>Add relation</button>
+            </p>
+        );
+    }
 
     return (
         <fieldset className="relations">
@@ -2094,19 +2121,27 @@ function RelationsField({ api, value, onChange, onAdding, disabled = false }: {
                     ))}
                 </ul>
             )}
-            <p className="adding">
-                <label className="inline">
-                    Relation
-                    <select value={relation} disabled={disabled || adding} onChange={event => setRelation(event.target.value as Relation)}>
-                        {RELATIONS.map(each => <option key={each} value={each}>{RELATION_WORDS[each]}</option>)}
-                    </select>
-                </label>{' '}
-                <label className="inline">
-                    Publication
-                    <input value={written} disabled={disabled || adding} placeholder="A link, a DID or an embed" onChange={event => setWritten(event.target.value)} />
-                </label>{' '}
-                <button type="button" className="quiet" disabled={disabled || adding || full || !written.trim()} onClick={add}>Add relation</button>
-            </p>
+            {open ? (
+                <p className="adding">
+                    <label className="inline">
+                        Relation
+                        <select value={relation} disabled={disabled || adding} onChange={event => setRelation(event.target.value as Relation | '')}>
+                            <option value="" disabled>Choose…</option>
+                            {RELATIONS.map(each => <option key={each} value={each}>{RELATION_WORDS[each]}</option>)}
+                        </select>
+                    </label>{' '}
+                    <label className="inline">
+                        Publication
+                        <input value={written} disabled={disabled || adding} placeholder="A link, a DID or an embed" onChange={event => setWritten(event.target.value)} />
+                    </label>{' '}
+                    <button type="button" className="quiet" disabled={disabled || adding || full || !relation || !written.trim()} onClick={add}>Add</button>
+                    <button type="button" className="quiet" disabled={adding} onClick={close}>Cancel</button>
+                </p>
+            ) : !full && (
+                <p className="adding">
+                    <button type="button" className="quiet" disabled={disabled} onClick={() => setOpen(true)}>Add relation</button>
+                </p>
+            )}
             {full && <p className="muted">A publication states {MAX_RELATIONS} relations at most.</p>}
             {problem && <p role="alert" className="error">{problem}</p>}
         </fieldset>
