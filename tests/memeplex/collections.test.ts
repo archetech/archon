@@ -255,6 +255,19 @@ describe('the contents of a collection', () => {
         index.setBlocked([alice.did]);
         expect(index.contents(d.book)).toBeUndefined();
     });
+
+    it('leave out a blocked or hidden entry that names no attributed publication, and a heading with nothing left under it', () => {
+        const index = filled();
+        const tops = (hides?: Set<string>) => index.contents(d.book, hides)!.map(entry => entry.did ?? entry.title);
+
+        index.setBlocked([d.claim]);
+        expect(tops()).toStrictEqual([d.one, 'Volume 2', d.four, d.one]);
+        index.setBlocked([]);
+        expect(tops(new Set([d.claim]))).toStrictEqual([d.one, 'Volume 2', d.four, d.one]);
+        // Every member under Volume 2 is left out, so the heading is too.
+        index.setBlocked([d.two, d.interlude, d.essay, d.three]);
+        expect(tops()).toStrictEqual([d.one, d.four, d.claim, d.one]);
+    });
 });
 
 describe('where a publication is published', () => {
