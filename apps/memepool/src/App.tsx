@@ -1095,6 +1095,28 @@ interface PassageView {
 
 const Passages = createContext<PassageView | undefined>(undefined);
 
+// Where a quote occurs once in a source, by the source's bytes and the quote:
+// each scan of a body is made once, however often the passages are placed again.
+const quotesFound = new WeakMap<Uint8Array, Map<string, PassageRange | undefined>>();
+
+function againIn(bytes: Uint8Array, exact: unknown): PassageRange | undefined {
+    if (typeof exact !== 'string') {
+        return undefined;
+    }
+
+    let found = quotesFound.get(bytes);
+
+    if (!found) {
+        found = new Map();
+        quotesFound.set(bytes, found);
+    }
+    if (!found.has(exact)) {
+        found.set(exact, passageAgain(bytes, exact));
+    }
+
+    return found.get(exact);
+}
+
 // The Markdown properties that mark a text, where the view is of that text.
 const markingOf = (view: PassageView | undefined, text: string) => (view && view.text === text
     ? { marks: view.marks, onMark: view.onMark, onSelect: view.onSelect, onMarked: view.onMarked }
@@ -5285,7 +5307,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         const place = (passage: unknown, made: unknown) => {
             const range = made === viewedVersion
                 ? passageIn(source.bytes, passage)
-                : !only && typeof made === 'string' ? passageAgain(source.bytes, (passage as { exact?: unknown } | undefined)?.exact) : undefined;
+                : !only && typeof made === 'string' ? againIn(source.bytes, (passage as { exact?: unknown } | undefined)?.exact) : undefined;
 
             if (!range) {
                 return undefined;
@@ -5314,8 +5336,9 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             }
         }
         // The reader's own that wait are shown only under the latest version.
+        // One the service says will never be published is not on its passage.
         for (const each of looking ? [] : waiting) {
-            const placed = each.target === root.did && each.passage ? place(each.passage, each.version) : undefined;
+            const placed = each.target === root.did && each.passage && !each.failed ? place(each.passage, each.version) : undefined;
 
             if (placed) {
                 placed.on.replies.push(each.did);

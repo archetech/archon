@@ -7,6 +7,14 @@ import App, { coauthorsIn, collectionProblem, namesOf, relationTargetIn, respons
 import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
 import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
+import { passageAgain } from '../passage';
+
+// What `passageAgain` scans is counted.
+vi.mock('../passage', async original => {
+    const actual = await original<typeof import('../passage')>();
+
+    return { ...actual, passageAgain: vi.fn(actual.passageAgain) };
+});
 
 const ALICE = 'did:cid:bagaaieraalicealicealicealicealicealicealicealicealicealice';
 const BOB = 'did:cid:bagaaierabobbobbobbobbobbobbobbobbobbobbobbobbobbobbobbobbo';
@@ -15060,6 +15068,54 @@ describe('passages', () => {
         await user.click(remove);
         expect(vi.mocked(api.withdraw).mock.calls.map(([did]) => did)).toStrictEqual(['did:cid:t1']);
         await waitFor(() => expect(screen.queryByRole('button', { name: /on a passage$/ })).toBeNull());
+    });
+
+    it('looks for a quote of another version once in a version, however often the passages are placed', async () => {
+        const v1 = 'First words, and the claim.';
+        const latest = 'New opening. And the claim.';
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const root: Publication = {
+            ...post('did:cid:1', BOB, latest),
+            current: 1,
+            versions: [
+                { opid: 'v1', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'v2', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+            ],
+        };
+        const { api } = services({ me: granted, timeline: [root] });
+        // A new list at each read, as the indexer gives.
+        vi.mocked(api.thread).mockImplementation(async () => [
+            { publication: replyTo('did:cid:r1', 'On the opening.', 'v1', { ...passageOf(v1, 'First words'), exact: 'New opening' }), depth: 1 },
+        ]);
+        const scans = () => vi.mocked(passageAgain).mock.calls.filter(([, exact]) => exact === 'New opening').length;
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await waitFor(() => expect(marked()).toStrictEqual(['New opening']));
+        const before = scans();
+
+        expect(before).toBe(1);
+        // The thread read again places the passages again.
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(vi.mocked(api.thread).mock.calls.length).toBeGreaterThan(1));
+        await user.click(document.querySelector('mark.passage')!);
+        await waitFor(() => expect(marked()).toStrictEqual(['New opening']));
+        expect(scans()).toBe(before);
+    });
+
+    it('does not mark the passage of a waiting reply the service says will never be published', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        localStorage.setItem(`memepool.waiting.${ALICE}`, JSON.stringify([
+            { did: 'did:cid:never', text: 'Never published.', target: 'did:cid:1', version: 'op-did:cid:1', passage: passageOf(TEXT, 'is a DID'), failed: true },
+            { did: 'did:cid:waits', text: 'Waits.', target: 'did:cid:1', version: 'op-did:cid:1', passage: passageOf(TEXT, 'Memepool') },
+        ]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await waitFor(() => expect(marked()).toStrictEqual(['Memepool']));
     });
 
     it('does not mark the passage of a reply the indexer shows withdrawn', async () => {
