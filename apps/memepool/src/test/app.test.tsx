@@ -13905,10 +13905,16 @@ describe('relations between publications', () => {
         render(<App api={api} />);
         const user = userEvent.setup();
         const entries = () => [...document.querySelectorAll('.relations li')].map(each => each.textContent);
+        // The row stays open after a failed add, and closes after one that succeeds.
         const add = async (relation: string, written: string) => {
+            const opening = screen.queryByRole('button', { name: 'Add relation' });
+
+            if (opening) {
+                await user.click(opening);
+            }
             await user.selectOptions(screen.getByLabelText('Relation'), relation);
             fireEvent.change(screen.getByLabelText('Publication'), { target: { value: written } });
-            await user.click(screen.getByRole('button', { name: 'Add relation' }));
+            await user.click(screen.getByRole('button', { name: 'Add' }));
         };
 
         await screen.findByLabelText('Post');
@@ -13949,16 +13955,57 @@ describe('relations between publications', () => {
         const user = userEvent.setup();
 
         await screen.findByLabelText('Post');
-        for (const each of targets.slice(0, 16)) {
-            fireEvent.change(screen.getByLabelText('Publication'), { target: { value: each.did } });
+        for (const [index, each] of targets.slice(0, 16).entries()) {
             await user.click(screen.getByRole('button', { name: 'Add relation' }));
+            await user.selectOptions(screen.getByLabelText('Relation'), 'Uses');
+            fireEvent.change(screen.getByLabelText('Publication'), { target: { value: each.did } });
+            await user.click(screen.getByRole('button', { name: 'Add' }));
+            await waitFor(() => expect(document.querySelectorAll('.relations li')).toHaveLength(index + 1));
+            if (index < 15) {
+                // After an add, focus is back on the button that opens the row.
+                expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add relation' }));
+            }
         }
-        await waitFor(() => expect(document.querySelectorAll('.relations li')).toHaveLength(16));
-        fireEvent.change(screen.getByLabelText('Publication'), { target: { value: targets[16].did } });
 
-        expect((screen.getByRole('button', { name: 'Add relation' }) as HTMLButtonElement).disabled).toBe(true);
+        // With 16 listed, there is no way to open the row again, and focus
+        // stays in the field, on the last Remove.
+        expect(screen.queryByRole('button', { name: 'Add relation' })).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Remove relation 16' }));
+        expect(screen.queryByLabelText('Publication')).toBeNull();
         expect(screen.getByText('A publication states 16 relations at most.')).toBeTruthy();
         expect(api.publication).not.toHaveBeenCalledWith(targets[16].did);
+    });
+
+    it('keeps the relation controls closed until asked for, with no relation chosen, and closes them on Cancel', async () => {
+        const { api } = reading([]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const addButton = () => screen.getByRole('button', { name: 'Add' }) as HTMLButtonElement;
+
+        await screen.findByLabelText('Post');
+        expect(screen.queryByLabelText('Relation')).toBeNull();
+        expect(screen.queryByLabelText('Publication')).toBeNull();
+        expect(document.querySelector('fieldset.relations')).toBeNull();
+
+        await user.click(screen.getByRole('button', { name: 'Add relation' }));
+        expect((screen.getByLabelText('Relation') as HTMLSelectElement).value).toBe('');
+        // Focus moves into the row it opened.
+        expect(document.activeElement).toBe(screen.getByLabelText('Relation'));
+        expect(addButton().disabled).toBe(true);
+        fireEvent.change(screen.getByLabelText('Publication'), { target: { value: ORIGINAL } });
+        expect(addButton().disabled).toBe(true);
+        await user.selectOptions(screen.getByLabelText('Relation'), 'Corrects');
+        expect(addButton().disabled).toBe(false);
+
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByLabelText('Publication')).toBeNull();
+        // Focus goes back to the button that opens the row.
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add relation' }));
+        // Opening it again starts empty.
+        await user.click(screen.getByRole('button', { name: 'Add relation' }));
+        expect((screen.getByLabelText('Relation') as HTMLSelectElement).value).toBe('');
+        expect((screen.getByLabelText('Publication') as HTMLInputElement).value).toBe('');
+        expect(api.publication).not.toHaveBeenCalledWith(ORIGINAL);
     });
 
     it('lists the relations of the user\'s own post in the editor, and an edit that removes them sends none', async () => {
@@ -13972,6 +14019,9 @@ describe('relations between publications', () => {
         await user.click((await screen.findByText('A translation.')).closest('article')!);
         await user.click(await screen.findByRole('button', { name: 'Edit' }));
         await waitFor(() => expect([...document.querySelectorAll('.relations li')].map(each => each.textContent)).toStrictEqual(['Translation of On Anchors Remove']));
+        // The list is shown, and the row for adding another stays closed.
+        expect(screen.queryByLabelText('Publication')).toBeNull();
+        expect(screen.getByRole('button', { name: 'Add relation' })).toBeTruthy();
         // Removing a relation is a change, which can be saved by itself.
         await user.click(screen.getByRole('button', { name: 'Remove relation 1' }));
         await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -14086,13 +14136,16 @@ describe('relations between publications', () => {
         const publish = () => screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement;
 
         await user.type(await screen.findByLabelText('Post'), 'With a relation.');
-        fireEvent.change(screen.getByLabelText('Publication'), { target: { value: ORIGINAL } });
         await user.click(screen.getByRole('button', { name: 'Add relation' }));
+        await user.selectOptions(screen.getByLabelText('Relation'), 'Translation of');
+        fireEvent.change(screen.getByLabelText('Publication'), { target: { value: ORIGINAL } });
+        await user.click(screen.getByRole('button', { name: 'Add' }));
         await waitFor(() => expect(entries()).toStrictEqual(['Translation of On Anchors Remove']));
 
+        await user.click(screen.getByRole('button', { name: 'Add relation' }));
         fireEvent.change(screen.getByLabelText('Publication'), { target: { value: 'did:cid:bagaaierashort' } });
         await user.selectOptions(screen.getByLabelText('Relation'), 'Uses');
-        await user.click(screen.getByRole('button', { name: 'Add relation' }));
+        await user.click(screen.getByRole('button', { name: 'Add' }));
         await waitFor(() => expect(publish().disabled).toBe(true));
         // A removal while the lookup is out stays made.
         await user.click(screen.getByRole('button', { name: 'Remove relation 1' }));

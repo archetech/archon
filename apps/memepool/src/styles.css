@@ -235,6 +235,16 @@ label.inline { display: inline-block; margin: 0 0.25rem; }
 /* A checkbox, not the text field the inline label rule sizes. */
 .only label.inline input { width: auto; margin: 0 0.35rem 0 0; vertical-align: middle; }
 label.inline input { display: inline-block; width: 8rem; margin: 0 0 0 0.25rem; padding: 0.2rem 0.4rem; }
+/* The relations a publication being written states: an unboxed list, and a row to add one. */
+fieldset.relations { border: 0; margin: 0.5rem 0 0; padding: 0; min-width: 0; }
+fieldset.relations legend { padding: 0; font-size: 0.85rem; color: var(--soft); }
+fieldset.relations ul { list-style: none; margin: 0.25rem 0; padding: 0; }
+.relations .adding { margin: 0.25rem 0; }
+.relations select {
+    margin: 0 0 0 0.25rem; padding: 0.2rem 0.4rem; border: 1px solid var(--line); border-radius: 0.375rem;
+    background: var(--ground); color: var(--ink); font: inherit;
+}
+.relations label.inline input { width: 16rem; max-width: 100%; }
 
 .mono { font-family: ui-monospace, monospace; font-size: 0.85rem; overflow-wrap: anywhere; }
 .muted { color: var(--soft); }
