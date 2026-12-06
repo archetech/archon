@@ -39,7 +39,7 @@ export interface AdminOptions {
     // The registry a block list the service creates is on. Defaults to
     // `hyperswarm`, where a change is fast and costs nothing.
     registry?: string;
-    // Whether the indexer has read every DID once. Without it the site has no indexer.
+    // Whether the indexer is ready. Without it the site has no indexer.
     indexer?: { ready(): Promise<boolean> };
 }
 

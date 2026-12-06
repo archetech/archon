@@ -7,7 +7,10 @@ import type { ContentsEntry, MemeplexIndex, Publication } from '@didcid/memeplex
 // stands; nothing here reaches a Gatekeeper.
 
 export interface IndexerStatus {
-    /** Whether the index has been filled from everything the node has at least once. */
+    /**
+     * Whether the index holds every Memeplex object and grant the node has
+     * data for, and the DIDs they name, and follows the node's changes.
+     */
     ready: boolean;
     /** DIDs whose histories the index holds. */
     dids: number;
@@ -18,8 +21,12 @@ export interface IndexerStatus {
     /** Documents of published collections, read and following the rules, and that could not be read or used. */
     documents?: { referenced: number; read: number; failed: number };
     lastPoll?: string;
-    /** When every DID the node has was last read. */
+    /** When every DID the node has was last read because the Gatekeeper restarted. */
     lastRebuild?: string;
+    /** Whether the scan that reads every DID after a start is running. */
+    scanning?: boolean;
+    /** When that scan last finished. */
+    lastScan?: string;
 }
 
 export interface ApiOptions {

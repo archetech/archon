@@ -1,3 +1,4 @@
+import { continuesOf, namedGrants } from '@didcid/memeplex';
 import type { Blocklists, MemeplexIndex, ResolvedVersion } from '@didcid/memeplex';
 
 // Keeping an index in step with a Gatekeeper: docs/plans/memeplex-1436.md, "A
@@ -23,6 +24,8 @@ export interface FeedGatekeeper {
         sequence: number;
         changes: { did: string; sequence: number }[];
     }>;
+    /** The DIDs whose current data matches a query (`POST /api/v1/query`). */
+    queryDocs(where: Record<string, unknown>): Promise<string[]>;
 }
 
 export interface SyncOptions {
@@ -32,83 +35,253 @@ export interface SyncOptions {
     pageSize?: number;
     /** DIDs whose versions are asked for in one request. */
     exportSize?: number;
+    /** Requests for versions that are in flight at once. */
+    concurrency?: number;
     /**
-     * The block lists the site applies. Each is read at a rebuild and again when
-     * its DID is in the changes; a list that could not be read is retried at
-     * every poll. The index is given the DIDs they block.
+     * The block lists the site applies. Each is read at a start or rebuild
+     * and again when its DID is in the changes; a list that could not be read
+     * is retried at every poll. The index is given the DIDs they block.
      */
     blocklists?: Blocklists;
     /**
      * Reads the bodies of articles and papers for search. Told to start after
-     * a rebuild and after each page of changes is in the index, and runs in
-     * the background, so that neither waits for it.
+     * a start, a rebuild or a scan, and after each page of changes is in the
+     * index, and runs in the background, so that neither waits for it.
      */
     bodies?: { read(): void };
     /** Reads the documents of published collections, told to start when `bodies` is. */
     documents?: { read(): void };
+    log?: (message: string) => void;
 }
 
 export interface SyncResult {
-    /** Whether every DID the node has was read, as at the start and after the Gatekeeper restarts. */
-    rebuilt: boolean;
+    /**
+     * What was read: at a start, the candidates and the DIDs they name; at a
+     * rebuild or a scan, every DID the node has; otherwise the changes.
+     */
+    pass: 'start' | 'rebuild' | 'scan' | 'changes';
     /** DIDs whose versions were read and handed to the index. */
     histories: number;
+}
+
+/**
+ * Every DID whose current data is a Memeplex object or a grant: `$.*` matches
+ * the keys at the top of a DID's data. A DID whose latest version is a
+ * deletion has no data, so a withdrawn object or a revoked grant is not found.
+ */
+export const CANDIDATES = { '$.*': { $in: ['memeplex', 'memeplexGrant'] } };
+
+/** How many times a start reads the DIDs named by what it read last. */
+export const START_ROUNDS = 8;
+
+/**
+ * The DIDs a history names that the index reads to show it as a full read
+ * shows it (index-core.ts): the grants its versions name, which attribute it;
+ * the object it continues, which its chain starts from; each version's target
+ * and the targets of its relations, which can be withdrawn and are still
+ * shown; and its author, whose name `authors` searches.
+ */
+export function namedBy(history: ResolvedVersion[]): string[] {
+    const named = new Set<string>(namedGrants(history));
+    const continued = continuesOf(history)?.did;
+
+    if (continued !== undefined) {
+        named.add(continued);
+    }
+    for (const version of history) {
+        const memeplex = (version.didDocumentData as Record<string, any> | undefined)?.memeplex;
+
+        if (!memeplex || typeof memeplex !== 'object') {
+            continue;
+        }
+
+        const relations = Array.isArray(memeplex.relations) ? memeplex.relations.map((each: any) => each?.target) : [];
+
+        for (const each of [memeplex.author, memeplex.target, ...relations]) {
+            if (typeof each === 'string') {
+                named.add(each);
+            }
+        }
+    }
+
+    return [...named];
 }
 
 export class Sync {
     private readonly pageSize: number;
     private readonly exportSize: number;
+    private readonly concurrency: number;
     /**
      * Where the index stands in the Gatekeeper's changes: the run of the
      * Gatekeeper the sequence belongs to, and the last change taken in.
-     * Undefined until every DID has been read once.
+     * Undefined until the first start or rebuild.
      */
     private position: { epoch: string; sequence: number } | undefined;
+    /** Whether every DID the node has has been read once, by a scan or a rebuild. */
+    private everything = false;
+    private scanning: Promise<SyncResult> | undefined;
+    private lastScan: string | undefined;
+    /**
+     * While a scan runs, the writes of polls and rebuilds are counted, and
+     * each DID is mapped to the count at its last such write. A scan does not
+     * write a DID that was written after it asked for it: what it read may be
+     * older. A poll's own read is never left behind, because whatever changes
+     * after the poll listed its changes is in the next poll's changes.
+     */
+    private writes = 0;
+    private written = new Map<string, number>();
 
     constructor(private readonly options: SyncOptions) {
         this.pageSize = options.pageSize ?? 1000;
         this.exportSize = options.exportSize ?? 100;
+        this.concurrency = options.concurrency ?? 4;
     }
 
-    /** Whether the index has been filled from everything the node has. */
+    /** Whether the index holds every Memeplex object and grant the node has data for, and follows the changes. */
     get complete(): boolean {
         return this.position !== undefined;
     }
 
-    /** Reads the versions of each DID and hands them to the index. */
-    private async refresh(dids: string[]): Promise<number> {
+    /** Whether the index follows the changes and no scan or rebuild has read every DID since it started. */
+    get needsScan(): boolean {
+        return this.complete && !this.everything && !this.scanning;
+    }
+
+    /** Whether a scan is running, and when the last one finished. */
+    get scanState(): { running: boolean; finished?: string } {
+        return { running: this.scanning !== undefined, ...(this.lastScan ? { finished: this.lastScan } : {}) };
+    }
+
+    /**
+     * Reads the versions of each DID, in batches of `exportSize` with up to
+     * `concurrency` in flight, and hands them to the index. `read` is told of
+     * each history handed over. A failed batch fails the whole read and stops
+     * the batches not yet asked for.
+     */
+    private async refresh(dids: string[], { scan = false, read }: { scan?: boolean; read?: (history: ResolvedVersion[]) => void } = {}): Promise<number> {
         const { gatekeeper, index } = this.options;
+        const batches: string[][] = [];
+        let next = 0;
+        let failed = false;
 
         for (let start = 0; start < dids.length; start += this.exportSize) {
-            const batch = dids.slice(start, start + this.exportSize);
-            const histories = await gatekeeper.resolveVersions(batch);
-
-            // A DID the Gatekeeper no longer has comes back empty, which removes
-            // it. One that is neither an object nor a grant is not kept.
-            batch.forEach((did, position) => index.put(did, histories[position] ?? []));
+            batches.push(dids.slice(start, start + this.exportSize));
         }
 
+        const worker = async () => {
+            while (!failed && next < batches.length) {
+                const batch = batches[next++];
+                const asked = this.writes;
+                let histories: ResolvedVersion[][];
+
+                try {
+                    histories = await gatekeeper.resolveVersions(batch);
+                }
+                catch (error) {
+                    failed = true;
+                    throw error;
+                }
+
+                batch.forEach((did, position) => {
+                    // A DID the Gatekeeper no longer has comes back empty, which
+                    // removes it. One that is neither an object nor a grant is not kept.
+                    const history = histories[position] ?? [];
+
+                    if (scan) {
+                        if ((this.written.get(did) ?? 0) > asked) {
+                            return;
+                        }
+                    }
+                    else if (this.scanning) {
+                        this.written.set(did, ++this.writes);
+                    }
+                    index.put(did, history);
+                    read?.(history);
+                });
+            }
+        };
+
+        await Promise.all(Array.from({ length: Math.min(this.concurrency, batches.length) }, worker));
         return dids.length;
     }
 
     /**
-     * Reads every DID the node has, and every DID the index holds in case the
-     * node no longer has it.
+     * Fills the index from the DIDs whose current data is a Memeplex object
+     * or a grant, and the DIDs those name, round after round until nothing
+     * new is named. That leaves out only withdrawn objects and revoked
+     * grants that nothing read names, which a scan reads.
      *
      * Where the Gatekeeper's changes stand is noted first, so that whatever
      * changes while this runs is taken in by the polls that follow.
      */
-    async rebuild(): Promise<SyncResult> {
-        const { gatekeeper, index } = this.options;
+    private async start(): Promise<SyncResult> {
+        const { gatekeeper } = this.options;
         const { epoch, sequence } = await gatekeeper.listChanges();
-        const dids = new Set([...await gatekeeper.getDIDs(), ...index.dids()]);
-        const histories = await this.refresh([...dids]);
+        const read = new Set<string>();
+        let waiting = [...new Set(await gatekeeper.queryDocs(CANDIDATES))];
+
+        for (let round = 0; waiting.length > 0; round += 1) {
+            if (round === START_ROUNDS) {
+                this.options.log?.(`start: ${waiting.length} named DIDs not read after ${START_ROUNDS} rounds, left to the scan`);
+                break;
+            }
+
+            const named = new Set<string>();
+
+            waiting.forEach(did => read.add(did));
+            await this.refresh(waiting, { read: history => namedBy(history).forEach(did => named.add(did)) });
+            waiting = [...named].filter(did => !read.has(did));
+        }
 
         await this.readBlocklists(this.options.blocklists?.lists ?? []);
         this.position = { epoch, sequence };
         this.options.bodies?.read();
         this.options.documents?.read();
-        return { rebuilt: true, histories };
+        return { pass: 'start', histories: read.size };
+    }
+
+    /**
+     * Reads every DID the node has, and every DID the index holds in case
+     * the node no longer has it, while polls go on. One runs at a time: a
+     * second call returns the one running.
+     */
+    scan(): Promise<SyncResult> {
+        if (!this.scanning) {
+            this.scanning = this.readEverything(true).then(result => {
+                this.lastScan = new Date().toISOString();
+                return result;
+            }).finally(() => {
+                this.scanning = undefined;
+                this.written.clear();
+            });
+        }
+
+        return this.scanning;
+    }
+
+    private async readEverything(scan: boolean): Promise<SyncResult> {
+        const { gatekeeper, index } = this.options;
+        const dids = new Set([...await gatekeeper.getDIDs(), ...index.dids()]);
+        const histories = await this.refresh([...dids], { scan });
+
+        this.everything = true;
+        this.options.bodies?.read();
+        this.options.documents?.read();
+        return { pass: scan ? 'scan' : 'rebuild', histories };
+    }
+
+    /**
+     * Reads every DID the node has, as `scan` does, and only then takes the
+     * Gatekeeper's changes from where they stood before it began. The index
+     * answers throughout from what it holds.
+     */
+    async rebuild(): Promise<SyncResult> {
+        const { epoch, sequence } = await this.options.gatekeeper.listChanges();
+        const result = await this.readEverything(false);
+
+        await this.readBlocklists(this.options.blocklists?.lists ?? []);
+        this.position = { epoch, sequence };
+        return result;
     }
 
     /** Reads the block lists named, with any that could not be read before, and applies them to the index. */
@@ -121,13 +294,13 @@ export class Sync {
     }
 
     /**
-     * Takes in what has changed since the last poll. The first poll, and one
-     * that finds the Gatekeeper in a new run, whose sequences are not the ones
-     * held, reads everything.
+     * Takes in what has changed since the last poll. The first poll starts
+     * the index from the candidates. One that finds the Gatekeeper in a new
+     * run, whose sequences are not the ones held, reads everything.
      */
     async poll(): Promise<SyncResult> {
         if (!this.position) {
-            return this.rebuild();
+            return this.start();
         }
 
         const { gatekeeper } = this.options;
@@ -157,7 +330,7 @@ export class Sync {
                 this.position = { epoch: page.epoch, sequence: last.sequence };
             }
             if (page.changes.length < this.pageSize) {
-                return { rebuilt: false, histories };
+                return { pass: 'changes', histories };
             }
         }
     }

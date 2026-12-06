@@ -547,7 +547,9 @@ objects already deleted or edited out of their original shape. It then derives
 publication state from those histories. A fresh rebuild and a continuously
 running index must agree on the same evidence.
 
-It reads every DID once, then follows `GET /api/v1/changes`, which lists the DIDs
+It reads the DIDs whose current data is a Memeplex object or a grant, and the DIDs
+they name, and answers from those; it then reads every DID once in the background,
+which finds withdrawn objects that nothing names. It follows `GET /api/v1/changes`, which lists the DIDs
 whose accepted histories have changed in the order the node changed them: late
 evidence, a displaced branch and a removed history are each a change like any
 other. It does not follow `GET /api/v1/events`, which is ordered by event time,
