@@ -31,6 +31,8 @@ describe('metrics route labels', () => {
         ['/memeplex/api/v1/boosts/did:cid:bagaaiera', '/memeplex/api/v1/boosts/:did'],
         ['/memeplex/api/v1/ratings/did:cid:bagaaiera', '/memeplex/api/v1/ratings/:did'],
         ['/memeplex/api/v1/tags/did%3acid%3abagaaiera', '/memeplex/api/v1/tags/:did'],
+        ['/memeplex/api/v1/relations/did:cid:bagaaiera', '/memeplex/api/v1/relations/:did'],
+        ['/memeplex/api/v1/relations/did:cid:bagaaiera/more', '/memeplex/:other'],
         ['/memeplex/api/v1/coauthors/did:cid:bagaaiera', '/memeplex/api/v1/coauthors/:did'],
         ['/memeplex/api/v1/grants', '/memeplex/api/v1/grants'],
         ['/memeplex/api/v1/grants/did:cid:bagaaiera', '/memeplex/:other'],

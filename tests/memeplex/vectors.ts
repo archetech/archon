@@ -117,6 +117,11 @@ const FOREIGN: Record<string, unknown> = {
     pdf: { cid: 'bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy', type: 'application/pdf', bytes: 1 },
     firstPublished: '2019-03-12',
     original: 'https://example.org/2019/03/a-title',
+    relations: [{
+        relation: 'uses',
+        target: 'did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq',
+        targetVersion: 'bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq',
+    }],
     verdict: 'accept',
     rating: 3,
     min: 1,
@@ -131,11 +136,11 @@ const CONTINUES = ['continues', 'continuesVersion'];
 // The fields each kind may carry and the ones it must, from the field table.
 export const KINDS: Record<string, { allowed: string[]; required: string[] }> = {
     post: {
-        allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'title', 'subtitle', 'summary', 'firstPublished', 'original', ...CONTINUES],
+        allowed: ['text', 'content', 'target', 'targetVersion', 'tags', 'title', 'subtitle', 'summary', 'firstPublished', 'original', 'relations', ...CONTINUES],
         required: ['author'],
     },
     paper: {
-        allowed: ['content', 'tags', 'title', 'subtitle', 'summary', 'authors', 'source', 'pdf', 'firstPublished', 'original', ...CONTINUES],
+        allowed: ['content', 'tags', 'title', 'subtitle', 'summary', 'authors', 'source', 'pdf', 'firstPublished', 'original', 'relations', ...CONTINUES],
         required: ['author', 'title', 'summary', 'authors', 'content'],
     },
     reply: {
@@ -278,6 +283,28 @@ export async function build(): Promise<Vectors> {
         content: { ...markdown, cid: 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG' },
     });
     await objectCase('post: text and content', memepool, 'schema', { ...post, content: markdown });
+
+    // A post or a paper states how it relates to a version of another object.
+    const related = (relation: string) => ({ relation, ...aimed });
+    await objectCase('post: a translation of another post', memepool, 'valid', { ...post, relations: [related('translation-of')] });
+    await objectCase('post: every relation, and a reply to what it relates to', memepool, 'valid', {
+        ...post, ...aimed, relations: ['translation-of', 'corrects', 'retracts', 'uses', 'part-of'].map(related),
+    });
+    await objectCase('post: 16 relations', memepool, 'valid', {
+        ...post, relations: Array.from({ length: 16 }, (_, at) => ({ relation: 'uses', target: `${alicePost.did}${at}`, targetVersion: versionId(alicePost) })),
+    });
+    await objectCase('post: a relation with an unknown field', memepool, 'valid', { ...post, relations: [{ ...related('uses'), note: 'the data' }] });
+    await objectCase('post: 17 relations', memepool, 'schema', {
+        ...post, relations: Array.from({ length: 17 }, (_, at) => ({ relation: 'uses', target: `${alicePost.did}${at}`, targetVersion: versionId(alicePost) })),
+    });
+    await objectCase('post: no relations listed', memepool, 'schema', { ...post, relations: [] });
+    await objectCase('post: a relation twice', memepool, 'schema', { ...post, relations: [related('uses'), related('uses')] });
+    await objectCase('post: a relation that replaces', memepool, 'schema', { ...post, relations: [related('replaces')] });
+    await objectCase('post: a relation without its targetVersion', memepool, 'schema', { ...post, relations: [without(related('uses'), 'targetVersion')] });
+    await objectCase('post: a relation without its target', memepool, 'schema', { ...post, relations: [without(related('uses'), 'target')] });
+    await objectCase('post: a relation without its name', memepool, 'schema', { ...post, relations: [without(related('uses'), 'relation')] });
+    await objectCase('post: a relation whose targetVersion is a DID', memepool, 'schema', { ...post, relations: [{ ...related('uses'), targetVersion: alicePost.did }] });
+    await objectCase('post: relations that are not a list', memepool, 'schema', { ...post, relations: related('uses') });
     await objectCase('post: no body and no target', memepool, 'schema', without(post, 'text'));
     await objectCase('post: text of 10,001 code points', memepool, 'schema', { ...post, text: codePoints(10001) });
     await objectCase('post: target without targetVersion', memepool, 'schema', { ...post, target: alicePost.did });
@@ -364,6 +391,9 @@ export async function build(): Promise<Vectors> {
         ...paper, pdf: { cid: await cid(4), type: 'text/markdown', bytes: 912340 },
     });
     await objectCase('paper: no authors listed', aliceClient, 'schema', { ...paper, authors: [] });
+    await objectCase('paper: corrects and uses other papers', aliceClient, 'valid', {
+        ...paper, relations: [{ relation: 'corrects', ...revision }, { relation: 'uses', target: alicePost.did, targetVersion: versionId(alicePost) }],
+    });
     await objectCase('paper: an author twice', aliceClient, 'schema', { ...paper, authors: [alice.did, alice.did] });
     await objectCase('paper: authors without the author', aliceClient, 'paper-authors', { ...paper, authors: [bob.did, carol.did] });
 

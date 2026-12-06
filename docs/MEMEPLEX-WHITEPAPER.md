@@ -158,6 +158,8 @@ Because a response names a version, and a version cannot change, a response stay
 
 Responses are publications like any other. They are signed, timestamped and attributed by the same rule, so a reader can verify who reviewed a paper as surely as who wrote it. Claims that involve two parties need both: a paper lists its coauthors, and each coauthor confirms with a response of their own.
 
+A post or a paper can also state how it relates to a version of another work: that it is a translation of it, corrects it, retracts it, uses it, or is part of it. Like a response, a relation names the exact version, so a translation says which wording it follows and a correction which revision it corrects. A relation is a claim by whoever states it and makes no one the author of anything. A reader sees on a work the relations its own author stated, such as a retraction or a translation they made, and finds everyone else's listed under it as replies are, through the same moderation.
+
 ## 10. One Graph
 
 Publications and responses form a graph. Its nodes are publications at particular versions, and its edges are the references between them.

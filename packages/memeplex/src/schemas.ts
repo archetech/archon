@@ -57,6 +57,9 @@ export const schemas = {
             "original": {
                 "$ref": "#/$defs/link"
             },
+            "relations": {
+                "$ref": "#/$defs/relations"
+            },
             "authors": false,
             "source": false,
             "pdf": false,
@@ -182,6 +185,40 @@ export const schemas = {
                 "type": "string",
                 "maxLength": 2000,
                 "pattern": "^https://[^\\s]+$"
+            },
+            "relation": {
+                "type": "object",
+                "required": [
+                    "relation",
+                    "target",
+                    "targetVersion"
+                ],
+                "properties": {
+                    "relation": {
+                        "enum": [
+                            "translation-of",
+                            "corrects",
+                            "retracts",
+                            "uses",
+                            "part-of"
+                        ]
+                    },
+                    "target": {
+                        "$ref": "#/$defs/did"
+                    },
+                    "targetVersion": {
+                        "$ref": "#/$defs/versionId"
+                    }
+                }
+            },
+            "relations": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                    "$ref": "#/$defs/relation"
+                }
             }
         }
     },
@@ -246,6 +283,9 @@ export const schemas = {
             },
             "original": {
                 "$ref": "#/$defs/link"
+            },
+            "relations": {
+                "$ref": "#/$defs/relations"
             },
             "text": false,
             "target": false,
@@ -372,6 +412,40 @@ export const schemas = {
                 "type": "string",
                 "maxLength": 2000,
                 "pattern": "^https://[^\\s]+$"
+            },
+            "relation": {
+                "type": "object",
+                "required": [
+                    "relation",
+                    "target",
+                    "targetVersion"
+                ],
+                "properties": {
+                    "relation": {
+                        "enum": [
+                            "translation-of",
+                            "corrects",
+                            "retracts",
+                            "uses",
+                            "part-of"
+                        ]
+                    },
+                    "target": {
+                        "$ref": "#/$defs/did"
+                    },
+                    "targetVersion": {
+                        "$ref": "#/$defs/versionId"
+                    }
+                }
+            },
+            "relations": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                    "$ref": "#/$defs/relation"
+                }
             }
         }
     },
@@ -423,6 +497,7 @@ export const schemas = {
             "authors": false,
             "firstPublished": false,
             "original": false,
+            "relations": false,
             "source": false,
             "pdf": false,
             "rating": false,
@@ -579,6 +654,7 @@ export const schemas = {
             "source": false,
             "firstPublished": false,
             "original": false,
+            "relations": false,
             "pdf": false,
             "verdict": false,
             "tag": false,
@@ -660,6 +736,7 @@ export const schemas = {
             "source": false,
             "firstPublished": false,
             "original": false,
+            "relations": false,
             "pdf": false,
             "verdict": false,
             "rating": false,
@@ -737,6 +814,7 @@ export const schemas = {
             "source": false,
             "firstPublished": false,
             "original": false,
+            "relations": false,
             "pdf": false,
             "verdict": false,
             "rating": false,

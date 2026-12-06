@@ -52,6 +52,7 @@
         "source": false,
         "firstPublished": false,
         "original": false,
+        "relations": false,
         "pdf": false,
         "verdict": false,
         "tag": false,

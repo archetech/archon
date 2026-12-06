@@ -6,6 +6,7 @@ import type { Publication } from './attribution.js';
 import { readGrant } from './grant.js';
 import type { Grant, ResolvedVersion } from './grant.js';
 import type { Coauthor } from './views.js';
+import type { Relation } from './validate.js';
 import { FIND_KINDS, bodyOf, bodyText, claimedName, isBoost, matcher, nameText, searchTextOf } from './find.js';
 
 // An index of publications, derived from the versions of the DIDs it is handed:
@@ -56,6 +57,36 @@ const EMOJI = new RegExp('^\\p{RGI_Emoji}$', 'v');
 // with an `image` is a custom emoji, which is a reaction whatever its text.
 export function isWordTag(object: Record<string, any>): boolean {
     return typeof object.tag === 'string' && object.image === undefined && !EMOJI.test(object.tag);
+}
+
+// A relation a publication states to a version of another object
+// (`relations`), as it is listed under the target: the relation and the
+// version of the target it names.
+export interface Stated {
+    relation: Relation;
+    targetVersion: string;
+}
+
+// A relation stated about a publication by a publication of the same author,
+// which is shown on the target: `did` is the first DID of the publication
+// that states it.
+export interface Related extends Stated {
+    did: string;
+}
+
+// The relations a version states, each once: what the schema of a post or a
+// paper allows, and nothing for another kind.
+function relationsOf(memeplex: Record<string, any>): (Stated & { target: string })[] {
+    const listed = (memeplex.kind === 'post' || memeplex.kind === 'paper') && Array.isArray(memeplex.relations) ? memeplex.relations : [];
+    const found = new Map<string, Stated & { target: string }>();
+
+    for (const { relation, target, targetVersion } of listed) {
+        if (typeof relation === 'string' && typeof target === 'string' && typeof targetVersion === 'string') {
+            found.set(JSON.stringify([relation, target, targetVersion]), { relation: relation as Relation, target, targetVersion });
+        }
+    }
+
+    return [...found.values()];
 }
 
 export interface RatingSummary {
@@ -134,6 +165,8 @@ interface Filed {
     coauthors?: string[];
     // The CID of the body a search reads, for a published article or paper.
     body?: string;
+    // The objects the version shown states a relation to.
+    related?: string[];
     chain: string[];
 }
 
@@ -161,6 +194,9 @@ export class MemeplexIndex {
     private byAuthor = new Map<string, Set<string>>();
     private byTarget = new Map<string, Set<string>>();
     private byCoauthor = new Map<string, Set<string>>();
+    // The publications, by their first DID, whose version shown states a
+    // relation to each object.
+    private byRelated = new Map<string, Set<string>>();
     // The grants each user created, by the controller of the grant's creation,
     // and the user each grant is filed under.
     private byUser = new Map<string, Set<string>>();
@@ -414,6 +450,9 @@ export class MemeplexIndex {
             for (const coauthor of before.coauthors ?? []) {
                 this.unlink(this.byCoauthor, coauthor, did);
             }
+            for (const related of before.related ?? []) {
+                this.unlink(this.byRelated, related, did);
+            }
             this.unlinkBody(before.body, did);
             for (const member of before.chain) {
                 if (this.firstOf.get(member) === did) {
@@ -455,6 +494,17 @@ export class MemeplexIndex {
             filed.coauthors = [...new Set(authors.filter((each: unknown) => typeof each === 'string' && each !== author))] as string[];
             for (const coauthor of filed.coauthors) {
                 this.link(this.byCoauthor, coauthor, did);
+            }
+        }
+        // The objects the version shown states a relation to, each filed under
+        // the DID it names, as a response is filed under its target, so that
+        // the relation is found through any object of the target's chain.
+        const related = [...new Set(relationsOf(publication.memeplex!).map(each => each.target))];
+
+        if (related.length > 0) {
+            filed.related = related;
+            for (const each of related) {
+                this.link(this.byRelated, each, did);
             }
         }
         // The body of a published article or paper, which a search reads.
@@ -720,6 +770,48 @@ export class MemeplexIndex {
     // empty list where it has none.
     labelled<T extends Publication>(publication: T, labellers: ReadonlySet<string>, hides: Hidden = NONE, hideLabels: ReadonlySet<string> = NONE): T & { labels: Label[] } {
         return { ...publication, labels: this.labels(publication, labellers, hides, hideLabels) };
+    }
+
+    // The published publications whose version shown states a relation to an
+    // object or to any object of its publication, newest first, each with the
+    // relations it states to it: those named `relation`, or every one. Blocked
+    // publications and those the reader hides are left out, and so is a
+    // publication that states no relation of the kind asked for.
+    relations(target: string, relation?: string, hides: Hidden = NONE): { publication: Publication; stated: Stated[] }[] {
+        return this.statedBy(target, relation, hides);
+    }
+
+    // `relations`, restricted to one author's publications before they are
+    // sorted, so that statements by others cost a read of `related` nothing
+    // beyond the lookup.
+    private statedBy(target: string, relation?: string, hides: Hidden = NONE, author?: string): { publication: Publication; stated: Stated[] }[] {
+        const objects = new Set(this.targetsOf(target));
+        const stating = [...new Set([...objects].flatMap(did => this.under(this.byRelated, did, hides)))]
+            .filter(each => each.state === 'published' && (author === undefined || each.memeplex?.author === author))
+            .sort(newestFirst);
+
+        return stating.flatMap(publication => {
+            const stated = new Map<string, Stated>();
+
+            for (const each of relationsOf(publication.memeplex!)) {
+                if (objects.has(each.target) && (relation === undefined || each.relation === relation)) {
+                    stated.set(JSON.stringify([each.relation, each.targetVersion]), { relation: each.relation, targetVersion: each.targetVersion });
+                }
+            }
+
+            return stated.size > 0 ? [{ publication, stated: [...stated.values()] }] : [];
+        });
+    }
+
+    // The relations stated about a publication by publications of its own
+    // author, newest first by when the stating publication's creation was
+    // anchored: what is shown on the publication. Anyone else's statement is
+    // listed by `relations` only, as a response is.
+    related(did: string, hides: Hidden = NONE): Related[] {
+        const author = this.publication(did, hides)?.memeplex?.author;
+
+        return author === undefined ? [] : this.statedBy(did, undefined, hides, author)
+            .flatMap(({ publication, stated }) => stated.map(each => ({ relation: each.relation, did: publication.did!, targetVersion: each.targetVersion })));
     }
 
     // How each coauthor a paper lists stands towards the revision it shows.

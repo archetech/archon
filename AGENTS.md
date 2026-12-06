@@ -659,6 +659,13 @@ These rules apply to coding agents working in this repository.
 - Block lists and `hides` apply to all four views, and `labellers` and `hideLabels` to the three that list publications. The search page and a tag page are served with fixed descriptions; nothing from the query or the tag goes into the head.
 - The index keeps each publication's search text and a sorted list of what can be found, rebuilt only after the index changes; a search scans that list. On 100,000 posts of about 150 words each, a search takes about 0.1 to 0.25 s.
 
+### Relations
+
+- A `post` or a `paper` may carry `relations`: 1 to 16 distinct entries, each `{ relation, target, targetVersion }`, where `relation` is one of `RELATIONS` in `packages/memeplex/src/validate.ts` (`translation-of`, `corrects`, `retracts`, `uses`, `part-of`). Other kinds may not. There is no relation that replaces a publication: an author replaces their own by continuing it. `docs/plans/memeplex-1436.md`, "Relations".
+- A relation is data of the version that states it, so an edit can add or remove it, and the Keymasters publish and edit it as any other field. It is a claim by whoever states it and does not affect the attribution of either object; nothing asks the target's author to confirm it.
+- `MemeplexIndex` files the relations of the version shown of each publication under each target DID (`byRelated`), as it files responses under `byTarget`, and reads them through `targetsOf`, so a relation to any object of a chain is a relation to the publication and a chain change on the target side needs no refiling. Only `published` stating publications count.
+- `/publications/:did` (with or without `versionId`) returns `related`: the relations stated about the publication by publications of its own author (`MemeplexIndex.related`), newest first, each `{ relation, did, targetVersion }`. `/relations/:did?relation=&limit=&offset=` (`MemeplexIndex.relations`, `IndexerClient.relations`) lists every author's stating publications, each with `stated`, under the same moderation as a timeline: the site's block lists, `hides`, `labellers` and `hideLabels`. It is in `READS` and Drawbridge's `MEMEPLEX_ROUTES`.
+
 ### The schema files
 
 - The schemas in `share/schema/memeplex/v1` are mirrored in `archetech/schemas`; make every change in both. The Python Keymaster carries a copy in `python/keymaster/src/keymaster/schemas/memeplex/v1`, which a schema change also updates.

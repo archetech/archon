@@ -180,7 +180,7 @@ it('carries a user from a grant link to a thread a reader sees', async () => {
     await anchor();
     const published = await client.publication(post);
     expect(published).toMatchObject({ state: 'published', memeplex: { kind: 'post', author: userDid, text: 'Every post is a DID.' } });
-    expect(await indexer.publication(post)).toEqual(JSON.parse(JSON.stringify(published)));
+    expect(await indexer.publication(post)).toEqual({ ...JSON.parse(JSON.stringify(published)), related: [] });
 
     const reply = await client.publish(grant, {
         kind: 'reply', target: post, targetVersion: published.versions[0].opid, text: 'And so is every reply.',
@@ -450,6 +450,40 @@ it('sends a read\'s lists in a POST body when asked to, and gets the same answer
     expect(await byPost.publication('did:cid:bagaaieranothing')).toBeUndefined();
 }, 60_000);
 
+it('asks for the relations stated to an object, by query or in a POST body, and reads them from a real indexer', async () => {
+    const asked: { url: string; body?: unknown }[] = [];
+    const reader = (post: boolean) => new IndexerClient('http://indexer.invalid/', async (url, init) => {
+        asked.push({ url: String(url), ...(init?.body === undefined ? {} : { body: JSON.parse(String(init.body)) }) });
+        return new Response('{"total":0,"publications":[]}');
+    }, { post });
+
+    await reader(false).relations('did:cid:t', { relation: 'corrects', hides: ['did:cid:h'], limit: 5, offset: 10 });
+    await reader(false).relations('did:cid:t');
+    await reader(true).relations('did:cid:t', { relation: 'uses', labellers: ['did:cid:l'] });
+    expect(asked).toStrictEqual([
+        { url: 'http://indexer.invalid/api/v1/relations/did%3Acid%3At?hides=did%3Acid%3Ah&limit=5&offset=10&relation=corrects' },
+        { url: 'http://indexer.invalid/api/v1/relations/did%3Acid%3At' },
+        { url: 'http://indexer.invalid/api/v1/relations/did%3Acid%3At', body: { labellers: ['did:cid:l'], relation: 'uses' } },
+    ]);
+
+    const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
+    await grantFrom(link);
+    await anchor();
+    const grant = usable(await client.findGrants(request))!;
+    const original = await client.publish(grant, { kind: 'post', text: 'An original.' });
+    await anchor();
+    const targetVersion = (await client.publication(original)).versions[0].opid;
+    const translation = await client.publish(grant, { kind: 'post', text: 'Une traduction.', relations: [{ relation: 'translation-of', target: original, targetVersion }] });
+    await anchor();
+
+    const byPost = new IndexerClient(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, undefined, { post: true });
+    const stated = [{ relation: 'translation-of', targetVersion }];
+
+    expect(await indexer.relations(original)).toMatchObject({ total: 1, publications: [{ did: translation, stated }] });
+    expect(await byPost.relations(original, { relation: 'translation-of' })).toStrictEqual(await indexer.relations(original, { relation: 'translation-of' }));
+    expect((await indexer.publication(original))!.related).toEqual([{ relation: 'translation-of', did: translation, targetVersion }]);
+}, 120_000);
+
 it('refuses an edit that would change what an object is', async () => {
     const { did: request, link } = await client.requestGrant({ name: 'Memepool', registries: [REGISTRY] });
     await grantFrom(link);
@@ -486,7 +520,7 @@ it('publishes, edits and withdraws under the author\'s own key, with no grant', 
     const published = await own.publication(post);
     expect(published).toMatchObject({ state: 'published', memeplex: { v: 1, kind: 'post', author: userDid, text: 'My own.' } });
     expect(published.memeplex).not.toHaveProperty('grant');
-    expect(await indexer.publication(post)).toEqual(JSON.parse(JSON.stringify(published)));
+    expect(await indexer.publication(post)).toEqual({ ...JSON.parse(JSON.stringify(published)), related: [] });
     expect((await indexer.timeline([userDid])).publications.map(each => each.did)).toStrictEqual([post]);
 
     // No grant means no scope: any kind is the author's to publish.

@@ -311,6 +311,31 @@ def test_edits_and_withdraws_under_the_grant_or_the_key_it_is_held_under(bed):
         run(bed.agent.memeplex_edit(own, {"kind": "post", "text": "Back."}))
 
 
+def test_publishes_and_edits_the_relations_a_post_or_a_paper_states_and_refuses_a_relation_that_is_not_valid(bed):
+    original = run(bed.agent.memeplex_publish({"kind": "post", "text": "An original."}, {"registry": REGISTRY}))
+    target_version = bed.resolved(original)["didDocumentMetadata"]["versionId"]
+    translation_of = {"relation": "translation-of", "target": original, "targetVersion": target_version}
+    uses = {"relation": "uses", "target": original, "targetVersion": target_version}
+
+    translation = run(bed.agent.memeplex_publish({"kind": "post", "text": "Une traduction.", "relations": [translation_of]}, {"registry": REGISTRY}))
+    assert bed.memeplex_of(translation)["relations"] == [translation_of]
+
+    assert run(bed.agent.memeplex_edit(translation, {"kind": "post", "text": "Une traduction, revue.", "relations": [translation_of, uses]})) is True
+    assert bed.memeplex_of(translation)["relations"] == [translation_of, uses]
+    # An edit that does not state the relations removes them, as it does any other field.
+    assert run(bed.agent.memeplex_edit(translation, {"kind": "post", "text": "Sans relation."})) is True
+    assert "relations" not in bed.memeplex_of(translation)
+
+    with refuses("not a valid post: schema$"):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "Replaces it.", "relations": [{**uses, "relation": "replaces"}]}, {"registry": REGISTRY}))
+    with refuses("not a valid post: schema$"):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "No version.", "relations": [{"relation": "uses", "target": original}]}, {"registry": REGISTRY}))
+    with refuses("not a valid post: schema$"):
+        run(bed.agent.memeplex_edit(translation, {"kind": "post", "text": "Replaces it.", "relations": [{**uses, "relation": "replaces"}]}))
+    with refuses("not a valid reply: schema$"):
+        run(bed.agent.memeplex_publish({"kind": "reply", "target": original, "text": "A reply.", "relations": [uses]}, {"registry": REGISTRY}))
+
+
 def test_an_edit_a_withdrawal_or_a_handover_the_node_refuses_is_false(bed, monkeypatch):
     grant = bed.grant_for(bed.agent)
     bed.node.anchor()

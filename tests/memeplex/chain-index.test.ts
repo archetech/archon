@@ -335,3 +335,111 @@ describe('a revision of an object in a chain', () => {
         expect(index.revision(kept.did, endedVersion)).toMatchObject({ state: 'withdrawn', memeplex: { text: 'Ended.' } });
     }, 120_000);
 });
+
+describe('relations to a chain', () => {
+    const local = new Map<string, ResolvedVersion[]>();
+    const keep = async (history: History) => {
+        local.set(history.did, (await exported(agents, history.steps)).history);
+        return history.did;
+    };
+    const by = (user: Signer, grant?: History) => ({ v: 1, author: user.did, ...(grant ? { grant: grant.did } : {}) });
+    const relating = (relation: string, target: string, version: string) => ({ relation, target, targetVersion: version });
+    let continuationVersion: string;
+    let translation: string, correction: string, use: string, withdrawn: string, unattributed: string;
+    let index: MemeplexIndex;
+
+    beforeAll(async () => {
+        continuationVersion = evidence.get(continuation)![0].didDocumentMetadata!.versionId!;
+
+        // Alice's translation of the continuation, which also uses the original;
+        // Bob's correction of the original; a post of Alice's that uses the
+        // original, published later; one she withdrew; and one `other` claims
+        // is hers, which is not attributed.
+        translation = await keep(await History.create(web, { memeplex: {
+            ...by(alice, aliceGrant), kind: 'post', text: 'Traduit.',
+            relations: [relating('translation-of', continuation, continuationVersion), relating('uses', original, firstVersion)],
+        } }, 500));
+        correction = await keep(await History.create(bot, { memeplex: {
+            ...by(bob, bobGrant), kind: 'post', text: 'A correction.', relations: [relating('corrects', original, firstVersion)],
+        } }, 510));
+        use = await keep(await History.create(web, { memeplex: {
+            ...by(alice, aliceGrant), kind: 'paper', title: 'A use', summary: 'It uses it.', authors: [alice.did],
+            content: { cid: await cid({ body: 'use' }), type: 'text/markdown', bytes: 10 },
+            relations: [relating('uses', continuation, continuationVersion)],
+        } }, 520));
+        const gone = await History.create(web, { memeplex: { ...by(alice, aliceGrant), kind: 'post', text: 'Gone.', relations: [relating('retracts', original, firstVersion)] } }, 530);
+        withdrawn = await keep(await gone.delete(web, 540));
+        unattributed = await keep(await History.create(other, { memeplex: {
+            ...by(alice, aliceGrant), kind: 'post', text: 'Not hers.', relations: [relating('retracts', original, firstVersion)],
+        } }, 550));
+
+        index = filled();
+        for (const [did, history] of local) index.put(did, history);
+    }, 120_000);
+
+    it('lists on the publication the relations its own author stated, newest first, through any of its DIDs', () => {
+        for (const did of [original, continuation]) {
+            expect(index.related(did)).toStrictEqual([
+                { relation: 'uses', did: use, targetVersion: continuationVersion },
+                { relation: 'translation-of', did: translation, targetVersion: continuationVersion },
+                { relation: 'uses', did: translation, targetVersion: firstVersion },
+            ]);
+        }
+        expect(index.related(between)).toStrictEqual([]);
+        expect(index.related('did:cid:nothing')).toStrictEqual([]);
+    });
+
+    it('lists every author\'s statements under the publication, by relation, without what is withdrawn or not attributed', () => {
+        const listed = (did: string, relation?: string, hides?: Set<string>) =>
+            index.relations(did, relation, hides).map(({ publication, stated }) => [publication.did, stated]);
+
+        for (const did of [original, continuation]) {
+            expect(listed(did)).toStrictEqual([
+                [use, [{ relation: 'uses', targetVersion: continuationVersion }]],
+                [correction, [{ relation: 'corrects', targetVersion: firstVersion }]],
+                [translation, [{ relation: 'translation-of', targetVersion: continuationVersion }, { relation: 'uses', targetVersion: firstVersion }]],
+            ]);
+            expect(listed(did, 'uses')).toStrictEqual([
+                [use, [{ relation: 'uses', targetVersion: continuationVersion }]],
+                [translation, [{ relation: 'uses', targetVersion: firstVersion }]],
+            ]);
+            expect(listed(did, 'retracts')).toStrictEqual([]);
+            expect(listed(did, undefined, new Set([bob.did])).map(([each]) => each)).toStrictEqual([use, translation]);
+        }
+        expect(index.publication(withdrawn)).toMatchObject({ state: 'withdrawn' });
+        expect(index.publication(unattributed)).toBeUndefined();
+    });
+
+    it('leaves out a statement a block list or the reader\'s hides names, on the publication and under it', () => {
+        expect(index.related(original, new Set([translation])).map(each => each.did)).toStrictEqual([use]);
+        expect(index.relations(original, undefined, new Set([translation])).map(each => each.publication.did)).toStrictEqual([use, correction]);
+
+        const blocking = filled();
+
+        for (const [did, history] of local) blocking.put(did, history);
+        blocking.setBlocked([use, bob.did]);
+        expect(blocking.related(original).map(each => each.did)).toStrictEqual([translation, translation]);
+        expect(blocking.relations(original).map(each => each.publication.did)).toStrictEqual([translation]);
+    });
+
+    it('agrees with a fresh fill when the target\'s chain is taken apart, and when a statement changes', () => {
+        const changing = filled();
+
+        for (const [did, history] of local) changing.put(did, history);
+        changing.put(continuation, []);
+        // A statement about the continuation is no longer about the original.
+        expect(changing.relations(original).map(each => each.publication.did)).toStrictEqual([correction, translation]);
+        expect(changing.relations(continuation).map(each => each.publication.did)).toStrictEqual([use, translation]);
+        changing.put(translation, []);
+
+        const fresh = new MemeplexIndex();
+
+        for (const [did, history] of [...evidence, ...local]) {
+            if (did !== continuation && did !== translation) fresh.put(did, history);
+        }
+        for (const did of [original, continuation]) {
+            expect([changing.related(did), changing.relations(did)]).toStrictEqual([fresh.related(did), fresh.relations(did)]);
+        }
+        expect(changing.snapshot()).toStrictEqual(fresh.snapshot());
+    });
+});
