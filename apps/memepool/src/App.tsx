@@ -7,7 +7,9 @@ import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds } from './Markdown';
-import type { Embedding } from './Markdown';
+import type { Embedding, Mark } from './Markdown';
+import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
+import type { Passage, PassageRange } from './passage';
 import type { FindRoute } from './route';
 import type { FoundAuthor } from './api';
 
@@ -382,18 +384,22 @@ function homeFeed(reader: string, site: SiteDefaults): FeedDocument {
 
 // The labels on a publication that collapse it for the user: labels the
 // indexer marked as hiding, from someone else, on a publication that is not
-// the user's own.
+// the user's own. A label on a passage collapses nothing, since hiding labels
+// act on the whole version.
 const collapsingLabels = (publication: Publication | undefined, me: string): Label[] =>
     (!publication?.labels || (me !== '' && publication.memeplex?.author === me)
         ? []
-        : publication.labels.filter(each => each.hides === true && each.author !== me));
+        : publication.labels.filter(each => each.hides === true && !each.passage && each.author !== me));
 
 // Labels as a line of text: each tag, and who applied it.
 function LabelList({ labels }: { labels: Label[] }) {
     const byTag = new Map<string, string[]>();
 
+    // One author may have put a label on several passages.
     for (const each of labels) {
-        byTag.set(each.tag, [...byTag.get(each.tag) ?? [], each.author]);
+        const authors = byTag.get(each.tag) ?? [];
+
+        byTag.set(each.tag, authors.includes(each.author) ? authors : [...authors, each.author]);
     }
 
     return (
@@ -410,11 +416,20 @@ function LabelList({ labels }: { labels: Label[] }) {
     );
 }
 
-// The labels on a publication, shown next to it. They hide nothing.
+// The labels on a publication, shown next to it. They hide nothing. Labels on
+// passages are listed apart from those on the whole version, and say nothing
+// of the passage: where the text is open, each is shown at its passage once
+// the passage is checked.
 function Labels({ publication }: { publication: Publication }) {
-    return publication.labels?.length
-        ? <p className="muted note labels">Labelled <LabelList labels={publication.labels} /></p>
-        : null;
+    const whole = publication.labels?.filter(each => !each.passage) ?? [];
+    const passages = publication.labels?.filter(each => each.passage) ?? [];
+
+    return (
+        <>
+            {whole.length > 0 && <p className="muted note labels">Labelled <LabelList labels={whole} /></p>}
+            {passages.length > 0 && <p className="muted note labels">Passages labelled <LabelList labels={passages} /></p>}
+        </>
+    );
 }
 
 // A publication collapsed to one line with a Show button, where a labeller in
@@ -1062,20 +1077,75 @@ async function inTurn<T, R>(things: T[], make: (thing: T) => Promise<R>, atOnce 
     return made;
 }
 
+// What the open post's text is marked with, and how a selection in it is
+// taken, for one version of it: `text` is the text the marks' offsets count in,
+// a post's `text` or an article's body, and a text shown that is not that text
+// is not marked.
+interface PassageView {
+    did: string;
+    version: string;
+    text: string;
+    marks: Mark[];
+    onMark: (ids: string[]) => void;
+    // Where a passage can be selected to respond to.
+    onSelect?: (range: { start: number; end: number } | undefined) => void;
+    // Told which passages have a mark in the text shown.
+    onMarked?: (ids: string[]) => void;
+}
+
+const Passages = createContext<PassageView | undefined>(undefined);
+
+// Where a quote occurs once in a source, by the source's bytes and the quote:
+// each scan of a body is made once, however often the passages are placed again.
+const quotesFound = new WeakMap<Uint8Array, Map<string, PassageRange | undefined>>();
+
+function againIn(bytes: Uint8Array, exact: unknown): PassageRange | undefined {
+    if (typeof exact !== 'string') {
+        return undefined;
+    }
+
+    let found = quotesFound.get(bytes);
+
+    if (!found) {
+        found = new Map();
+        quotesFound.set(bytes, found);
+    }
+    if (!found.has(exact)) {
+        found.set(exact, passageAgain(bytes, exact));
+    }
+
+    return found.get(exact);
+}
+
+// The Markdown properties that mark a text, where the view is of that text.
+const markingOf = (view: PassageView | undefined, text: string) => (view && view.text === text
+    ? { marks: view.marks, onMark: view.onMark, onSelect: view.onSelect, onMarked: view.onMarked }
+    : {});
+
+// Shows a body whose bytes are not UTF-8, with each sequence that is not in
+// place of a character.
+const lossy = new TextDecoder();
+
 // The body of an article, which is kept apart from its entry, on IPFS. The
 // entry gives its CID, and the node serves it: an article is read wherever
 // it is shown. A CID names one text, so another version's is another CID.
+// It is read as bytes, which a passage's offsets count, and it is marked only
+// where those bytes are UTF-8.
 //
 // `source` shows the text as its author wrote it and renders none of it.
-function Article({ api, cid, source }: { api: Api; cid: string; source?: boolean }) {
-    const [body, setBody] = useState<{ text?: string; error?: string } | null>(null);
+function Article({ api, cid, source, marking }: { api: Api; cid: string; source?: boolean; marking?: PassageView }) {
+    const [body, setBody] = useState<{ text?: string; exact?: boolean; error?: string } | null>(null);
 
     useEffect(() => {
         let stale = false;
 
         setBody(null);
-        api.content(cid).then(
-            text => { if (!stale) setBody({ text }); },
+        api.body(cid).then(
+            bytes => {
+                const exact = bytes && exactText(bytes);
+
+                if (!stale) setBody(bytes === undefined ? {} : { text: exact ?? lossy.decode(bytes), exact: exact !== undefined });
+            },
             failure => { if (!stale) setBody({ error: message(failure) }); },
         );
 
@@ -1092,14 +1162,18 @@ function Article({ api, cid, source }: { api: Api; cid: string; source?: boolean
         return <p className="muted">The full text is not on this node.</p>;
     }
 
-    return source ? <pre className="source">{body.text}</pre> : <Markdown text={body.text} className="text article" />;
+    return source
+        ? <pre className="source">{body.text}</pre>
+        : <Markdown text={body.text} className="text article" {...(body.exact ? markingOf(marking, body.text) : {})} />;
 }
 
 // `full` shows the body of an article, where a list shows its summary alone.
 // `source` shows what the author wrote, as text: nothing in it is rendered,
 // loaded or followed.
-function Body({ object, full, embeds = true, source }: {
+function Body({ object, full, embeds = true, source, marking }: {
     object: NonNullable<Publication['memeplex']>; full?: Api; embeds?: boolean; source?: boolean;
+    // How the text is marked, where it is the open post's.
+    marking?: PassageView;
 }) {
     const words = object.text ?? (typeof object.summary === 'string' ? object.summary : undefined);
     // A collection's content is the document of its entries, which is shown as its contents and is no text.
@@ -1111,8 +1185,8 @@ function Body({ object, full, embeds = true, source }: {
         <>
             {/* A post's text is Markdown. An article's or a collection's summary is a line about it, shown as it is. */}
             {words && (article || collection) && <p className="text summary">{words}</p>}
-            {words && !article && !collection && (source ? <pre className="source">{words}</pre> : <Markdown text={words} embeds={embeds} />)}
-            {article && (full && typeof cid === 'string' ? <Article api={full} cid={cid} source={source} /> : <p className="muted">Open it to read the full text.</p>)}
+            {words && !article && !collection && (source ? <pre className="source">{words}</pre> : <Markdown text={words} embeds={embeds} {...markingOf(marking, words)} />)}
+            {article && (full && typeof cid === 'string' ? <Article api={full} cid={cid} source={source} marking={marking} /> : <p className="muted">Open it to read the full text.</p>)}
             {!words && !article && !collection && object.target && (
                 <p className="muted">A boost of <span className="mono" title={object.target}>{short(object.target)}</span></p>
             )}
@@ -1498,8 +1572,11 @@ const blockItems = ({ me, hides, block }: Blocking, author: string) => (block &&
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread, quote }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
+    // The words of its target that a response quotes, where its passage was
+    // checked against the target's text, and how its place there is shown.
+    quote?: { exact: string; onShow?: () => void };
     // Offers to move the post to another holder, where it is the reader's.
     onMove?: () => void;
     // Offers to add the publication, the reader's own, to one of their collections.
@@ -1527,6 +1604,10 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
     const [source, setSource] = useState(false);
     const blocking = useContext(Blocks);
     const siteBlocking = useContext(SiteBlocks);
+    const view = useContext(Passages);
+    // The open post's text is marked for the version that the view is of, and
+    // not while an edit of the reader's that it is not of is shown.
+    const marking = opened && !waiting && view && view.did === publication.did && view.version === shownVersion(publication) ? view : undefined;
 
     if (publication.state === 'withdrawn' || !object) {
         return <article className="post muted">Withdrawn</article>;
@@ -1607,16 +1688,27 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
                 )}
                 {object.kind === 'reply' && typeof object.verdict === 'string' && object.verdict.trim() && <Verdict verdict={object.verdict.trim()} />}
                 <Titled object={object} />
+                {quote && <Quote exact={quote.exact} onShow={quote.onShow} />}
                 {/* Of one revision: another's standings, and what the reader did about it, are not this one's. */}
                 {object.kind === 'paper' && (
                     <Authors key={`${publication.did} ${shownVersion(publication)}`} publication={publication} api={full} reader={waiting ? undefined : reader} past={past} />
                 )}
-                <Body object={object} full={full} source={source && Boolean(more)} />
+                <Body object={object} full={full} source={source && Boolean(more)} marking={source ? undefined : marking} />
                 {object.kind === 'collection' && opened && <Contents publication={publication} past={past} />}
                 <OwnTags object={object} />
                 {object.kind === 'paper' && full && <Downloads object={object} api={full} />}
             </article>
         </Collapsed>
+    );
+}
+
+// The words of its target that a response is about, shown as text and never
+// rendered. `onShow` shows where they are in the target, where they are marked.
+function Quote({ exact, onShow }: { exact: string; onShow?: () => void }) {
+    return (
+        <blockquote className="passage-quote">
+            {onShow ? <button className="link" title="Show this passage in the text" onClick={onShow}>{exact}</button> : exact}
+        </blockquote>
     );
 }
 
@@ -3488,8 +3580,11 @@ function Verdict({ verdict }: { verdict: string }) {
     return <p className="verdict"><span className="badge">Review</span> {verdict}</p>;
 }
 
-function Composer({ label, onPublish, onCancel, reviewing = false, relating }: {
+function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting }: {
     label: string; onPublish: (text: string, verdict?: string, relations?: RelationEntry[]) => Promise<void>;
+    // The passage of the target that what is written is about, with the way to
+    // make it about the whole target again.
+    quoting?: { exact: string; onRemove: () => void };
     // Puts away what was begun, where there is something to put away.
     onCancel?: () => void;
     // Whether a verdict may be given with what is written.
@@ -3526,6 +3621,12 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating }: {
 
     return (
         <div className="composer">
+            {quoting && (
+                <div className="passage-quoting">
+                    <Quote exact={quoting.exact} />
+                    <button className="quiet" disabled={busy} onClick={quoting.onRemove}>Remove</button>
+                </div>
+            )}
             {reviewing && (
                 <label>
                     Verdict
@@ -3726,11 +3827,24 @@ interface Waiting {
     title?: string;
     subtitle?: string;
     target?: string;
+    // The version of the target a reply is made on, and the passage of it
+    // that the reply is about.
+    version?: string;
+    passage?: Passage;
     // The chain it waits to be anchored on, once the service has said.
     registry?: string;
     // Whether the service says it will never be published.
     failed?: boolean;
 }
+
+// A passage as this browser kept it, where it has a passage's shape.
+const passageOf = (kept: unknown): Passage | undefined => {
+    const { start, end, exact } = (kept && typeof kept === 'object' ? kept : {}) as Record<string, unknown>;
+
+    return Number.isSafeInteger(start) && Number.isSafeInteger(end) && typeof exact === 'string'
+        ? { start: start as number, end: end as number, exact }
+        : undefined;
+};
 
 // What the reader has published and the indexer has not shown is kept in this
 // browser, for each reader, so that it is still there when the page is read
@@ -3752,6 +3866,8 @@ function readWaiting(reader: string): Waiting[] {
                 ...(typeof each.title === 'string' ? { title: each.title } : {}),
                 ...(typeof each.subtitle === 'string' ? { subtitle: each.subtitle } : {}),
                 ...(typeof each.target === 'string' ? { target: each.target } : {}),
+                ...(typeof each.version === 'string' ? { version: each.version } : {}),
+                ...(passageOf(each.passage) ? { passage: passageOf(each.passage) } : {}),
                 ...(typeof each.registry === 'string' ? { registry: each.registry } : {}),
                 ...(each.failed === true ? { failed: true } : {}),
             }))
@@ -3766,7 +3882,10 @@ function readWaiting(reader: string): Waiting[] {
 // will be: who wrote it and what it says. That it waits, and where, is said by
 // the tooltip on its header, where a post's time is. One that will never be
 // published says so.
-function Awaited({ entry, author, onDismiss }: { entry: Waiting; author: string; onDismiss: (did: string) => void }) {
+//
+// `quote` is the passage of its target that a reply is about, where it was
+// checked against the target's text.
+function Awaited({ entry, author, onDismiss, quote }: { entry: Waiting; author: string; onDismiss: (did: string) => void; quote?: { exact: string; onShow?: () => void } }) {
     return (
         <article className={entry.failed ? 'post failed' : 'post'}>
             <header title={entry.failed ? undefined : [WAITS, ...(entry.registry ? ['on', entry.registry] : [])].join(' ')}>
@@ -3775,6 +3894,7 @@ function Awaited({ entry, author, onDismiss }: { entry: Waiting; author: string;
             </header>
             {entry.title !== undefined && <Heading title={entry.title} subtitle={entry.subtitle} />}
             {entry.verdict !== undefined && <Verdict verdict={entry.verdict} />}
+            {quote && <Quote exact={quote.exact} onShow={quote.onShow} />}
             {entry.text !== undefined && <Markdown text={entry.text} />}
             {entry.failed && (
                 <footer>
@@ -3845,6 +3965,8 @@ interface Pending {
     what?: string;
     boost?: true;
     tag?: string;
+    // The passage of the target a tag is put on.
+    passage?: Passage;
     // Where it is taken back by continuing it: the continuation the service
     // made and withdrew, which is what is asked about.
     via?: string;
@@ -3870,6 +3992,7 @@ function pendingIn(stored: string | null): Pending[] {
                 ...(typeof each.what === 'string' ? { what: each.what } : {}),
                 ...(each.boost === true ? { boost: true as const } : {}),
                 ...(typeof each.tag === 'string' ? { tag: each.tag } : {}),
+                ...(passageOf(each.passage) ? { passage: passageOf(each.passage) } : {}),
                 ...(typeof each.via === 'string' ? { via: each.via } : {}),
             }))
             : [];
@@ -3999,7 +4122,9 @@ function withPending(read: Responses, pending: Pending[], me: Me): Responses {
         }
         if (each.tag !== undefined) {
             const tag = each.tag;
-            const applying = { did: each.did, author: me.did, grant: me.grant ?? '', ...(each.version ? { version: each.version } : {}) };
+            const applying = {
+                did: each.did, author: me.did, grant: me.grant ?? '', ...(each.version ? { version: each.version } : {}), ...(each.passage ? { passage: each.passage } : {}),
+            };
             const had = tags.find(group => group.tag === tag);
 
             if (!had) {
@@ -4043,8 +4168,47 @@ export function responsesAt(all: Responses, version: string): Responses {
     };
 }
 
-function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated }: {
+// The responses with only the tags on the whole version: a tag on a passage is
+// about that passage, and is shown and removed at its mark. A view of the tags
+// that names no objects cannot tell, and is taken as it is.
+const wholeVersion = (responses: Responses): Responses => ({
+    ...responses,
+    tags: responses.tags.flatMap(each => {
+        if (!each.applied) {
+            return [each];
+        }
+
+        // An author is left out whose every object listed is on a passage. One
+        // the view lists no object of is kept, as a view naming no objects is.
+        const applied = each.applied.filter(made => made.passage === undefined);
+        const authors = each.authors.filter(author => applied.some(made => made.author === author) || !each.applied!.some(made => made.author === author));
+
+        return authors.length > 0 ? [{ ...each, authors, applied }] : [];
+    }),
+});
+
+// How the reader's tags on a passage, which are shown at their marks, are
+// taken back: which of them can be (the same objects that a badge would take
+// back), whether a response is being made or taken back now, and the way to
+// take some back.
+interface Untag {
+    removable: ReadonlySet<string>;
+    busy: boolean;
+    // Whether they were taken back, and not left to the reader to confirm.
+    remove: (dids: string[], what: string, tag: string) => Promise<boolean>;
+}
+
+function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated, onTags, tagging, onTagged, onUntag }: {
     api: Api; me: Me; grants: Set<string>; target: Publication;
+    // Told the tags on the object, with the reader's that wait, each time they change.
+    onTags?: (tags: Responses['tags']) => void;
+    // A passage of the version it was selected in that the reader is tagging,
+    // and how they are done with it.
+    tagging?: { passage: Passage; version: string };
+    // Told which passage was tagged, or given up on.
+    onTagged?: (done: { passage: Passage; version: string }) => void;
+    // Told how to take back the reader's tags on a passage, each time that changes.
+    onUntag?: (untag: Untag) => void;
     // Opens the list of boosts, of the version whose responses alone are counted where there is one.
     onBoosts?: (version?: string) => void;
     // Opens the list of the publications that state a relation to the object.
@@ -4067,13 +4231,27 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     const [trying, setTrying] = useState<Pending[]>([]);
     const here = pending.all.filter(each => each.target === target.did);
     const all = read && withPending(read, [...here, ...trying], me);
+    // The tags on the whole version, which are the badges here.
+    const whole = all && wholeVersion(all);
     // What is counted and shown, which may be one version's. What the reader
     // has made of the object is looked for among all of it: a tag of an
     // earlier version is still theirs to take back.
-    const responses = all && version ? responsesAt(all, version) : all;
+    const responses = whole && version ? responsesAt(whole, version) : whole;
     const [word, setWord] = useState('');
+    // The word of a tag put on a passage.
+    const [passageWord, setPassageWord] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    // The tags as last told, so that they are told again only when they change.
+    const toldTags = JSON.stringify(all?.tags ?? null);
+
+    useEffect(() => {
+        if (all && onTags) {
+            onTags(all.tags);
+        }
+        // `all` is made anew at each render; what it says is in `toldTags`.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [toldTags, onTags]);
     // What the reader made that the service says will never be published.
     const [unpublished, setUnpublished] = useState<string[]>([]);
     const reads = useRef(0);
@@ -4249,6 +4427,37 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     );
 
     const tag = (value: string, what: string) => make(what, { tag: value }, () => api.publish({ kind: 'tag', ...about, tag: value }));
+    // A tag on a passage is made on the version the passage was selected in.
+    const taggingNow = useRef(tagging);
+    const taggingPanel = useRef<HTMLDivElement>(null);
+
+    taggingNow.current = tagging;
+    // The panel is where the keyboard is when a passage is chosen to tag.
+    useEffect(() => {
+        const field = taggingPanel.current?.querySelector('input');
+
+        if (field && !field.disabled) {
+            field.focus();
+        }
+        else {
+            taggingPanel.current?.focus();
+        }
+    }, [tagging]);
+    const tagPassage = async (value: string, what: string) => {
+        if (!tagging) {
+            return;
+        }
+
+        const { passage, version: of } = tagging;
+
+        const done = tagging;
+
+        // A passage chosen while this was being published is kept, with the word typed for it.
+        if (await make(what, { tag: value, version: of, passage }, () => api.publish({ kind: 'tag', target: target.did, targetVersion: of, tag: value, passage })) && taggingNow.current === done) {
+            setPassageWord('');
+            onTagged?.(done);
+        }
+    };
     const boost = () => make('Your boost', { boost: true }, () => api.publish({ kind: 'post', ...about }));
 
     // What the reader has made of this that this service can take back: made
@@ -4286,7 +4495,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     // What the reader is being asked about before taking back responses held elsewhere.
     const [askingUndo, setAskingUndo] = useState<{ dids: string[]; what: string; tag?: string } | null>(null);
     // Each tag the reader has put on this, with the objects that apply it, read once.
-    const mineByTag = new Map(all?.tags.map(each => [each.tag, own(each)] as const).filter(([, dids]) => dids.length > 0));
+    const mineByTag = new Map(whole?.tags.map(each => [each.tag, own(each)] as const).filter(([, dids]) => dids.length > 0));
     const tagged = (value: string) => mineByTag.get(value) ?? [];
     const myTags = [...mineByTag.keys()].filter(value => !REACTIONS.some(reaction => reaction.tag === value));
 
@@ -4331,6 +4540,19 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
             }
         });
     };
+
+    const undoing = useRef(undo);
+
+    undoing.current = undo;
+    // Every tag of the reader's that can be taken back, on a passage or not.
+    const removable = (all?.tags ?? []).flatMap(own);
+    const toldRemovable = removable.join(' ');
+
+    useEffect(() => {
+        onUntag?.({ removable: new Set(removable), busy, remove: (dids, what, tag) => undoing.current(dids, what, tag) });
+        // `removable` is made anew at each render; what it says is in `toldRemovable`.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [toldRemovable, busy, onUntag]);
 
     // Whether the user can add or remove responses here.
     const acting = Boolean(me.grant) && !past;
@@ -4436,6 +4658,22 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                 <Ask label="Take this back" busy={busy} onContinue={() => undo(askingUndo.dids, askingUndo.what, askingUndo.tag, true)} onCancel={() => setAskingUndo(null)}>
                     {continuingUndo(askingUndo.what)}
                 </Ask>
+            )}
+            {acting && tagging && may(me, 'memeplex:tag') && (
+                <div className="passage-tag" role="group" aria-label="Tag the passage" tabIndex={-1} ref={taggingPanel}>
+                    <Quote exact={tagging.passage.exact} />
+                    {REACTIONS.map(reaction => (
+                        <button key={reaction.tag} className="quiet" disabled={busy} onClick={() => tagPassage(reaction.tag, `${reaction.what} of a passage`)} aria-label={reaction.offer}>{reaction.tag}</button>
+                    ))}
+                    <label className="inline">
+                        Tag
+                        <input value={passageWord} disabled={busy} onChange={event => setPassageWord(event.target.value)} placeholder="a word" />
+                    </label>
+                    <button className="quiet" disabled={busy || !tagWord(passageWord)} onClick={() => tagPassage(tagWord(passageWord), `Your tag ${tagWord(passageWord)} of a passage`)}>
+                        Add tag
+                    </button>
+                    <button className="quiet" disabled={busy} onClick={() => onTagged?.(tagging)}>Cancel</button>
+                </div>
             )}
             {error && <p role="alert" className="error">{error}</p>}
             {unpublished.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
@@ -4858,12 +5096,34 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // A reply the indexer shows is a publication, and no longer waits.
     const shown = new Set(replies?.map(each => each.publication.did));
 
-    // A reply that gives a verdict is a review of the revision it answers.
-    const reply = async (text: string, verdict?: string) => {
-        const targetVersion = root.versions[root.current ?? 0]?.opid;
-        const did = await api.publish({ kind: 'reply', target: root.did, targetVersion, text, ...(verdict ? { verdict } : {}) });
+    // A passage selected in the text, and what the reader is told where one
+    // that was selected cannot be responded to.
+    const [selected, setSelected] = useState<{ passage: Passage; version: string } | { refused: string } | undefined>(undefined);
+    // The passage a reply or review being written is about, on the version it
+    // was selected in; `n` counts each time one is chosen.
+    const [quoting, setQuoting] = useState<{ passage: Passage; version: string; review: boolean; n: number } | null>(null);
+    // The passage being tagged.
+    const [tagging, setTagging] = useState<{ passage: Passage; version: string } | undefined>(undefined);
+    // The tags on the post, from Respond.
+    const [tags, setTags] = useState<Responses['tags']>([]);
+    // The passages last shown by a mark, and each time one is (`n`).
+    const [focused, setFocused] = useState<{ ids: string[]; n: number } | null>(null);
+    const composing = useRef<HTMLDivElement>(null);
+    // How Respond takes back the reader's tags on a passage.
+    const [untag, setUntag] = useState<Untag>();
+    const thread = useRef<HTMLElement>(null);
 
-        onPublished({ did, text, target: root.did, ...(verdict ? { verdict } : {}) });
+    // A reply that gives a verdict is a review of the revision it answers. A
+    // reply about a passage is made on the version the passage was selected in.
+    const reply = async (text: string, verdict?: string) => {
+        const quoted = quoting;
+        const targetVersion = quoted?.version ?? root.versions[root.current ?? 0]?.opid;
+        const passage = quoted?.passage;
+        const did = await api.publish({ kind: 'reply', target: root.did, targetVersion, text, ...(verdict ? { verdict } : {}), ...(passage ? { passage } : {}) });
+
+        onPublished({ did, text, target: root.did, ...(verdict ? { verdict } : {}), ...(passage ? { passage, ...(targetVersion ? { version: targetVersion } : {}) } : {}) });
+        // A passage chosen while this was being published is kept for the next reply.
+        setQuoting(now => (now === quoted ? null : now));
     };
 
     // The versions of the post a reader may look at: each one that was
@@ -5001,12 +5261,332 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         setWithdrawError(failed ?? '');
     };
 
+    // Passages: docs/plans/memeplex-1436.md, "Passages". The post shown is
+    // the version looked at, or the latest; while an edit of the reader's
+    // waits, what is shown is not a version that anything can be about, and
+    // nothing is marked.
+    const viewed = looking ? (then && then !== 'no-revision' ? then : undefined) : !gone && !waits && edited === undefined ? root : undefined;
+    const viewedVersion = viewed && shownVersion(viewed);
+    const viewedObject = viewed?.memeplex;
+    const bodied = viewedObject !== undefined && viewedObject.text === undefined && viewedObject.content !== undefined && viewedObject.kind !== 'collection';
+    const viewedCid = bodied ? (viewedObject.content as { cid?: unknown } | undefined)?.cid : undefined;
+    const [bodyRead, setBodyRead] = useState<{ cid: string; bytes?: Uint8Array } | null>(null);
+
+    useEffect(() => {
+        if (typeof viewedCid !== 'string') {
+            return undefined;
+        }
+
+        let stale = false;
+
+        api.body(viewedCid).then(
+            bytes => { if (!stale) setBodyRead({ cid: viewedCid, bytes }); },
+            () => { if (!stale) setBodyRead({ cid: viewedCid }); },
+        );
+
+        return () => { stale = true; };
+    }, [api, viewedCid]);
+
+    // The source text of the version shown, as bytes, and as text where it is
+    // UTF-8, which is what marks and selections are placed in.
+    const viewedText = viewedObject && !bodied && typeof viewedObject.text === 'string' ? viewedObject.text : undefined;
+    const viewedBytes = bodied ? (bodyRead?.cid === viewedCid ? bodyRead?.bytes : undefined) : undefined;
+    const source = useMemo(() => {
+        if (viewedText !== undefined) {
+            return { bytes: new TextEncoder().encode(viewedText), text: viewedText };
+        }
+        if (viewedBytes) {
+            return { bytes: viewedBytes, text: exactText(viewedBytes) };
+        }
+
+        return undefined;
+    }, [viewedText, viewedBytes]);
+    const offsets = useMemo(() => (source?.text !== undefined ? offsetsIn(source.text) : undefined), [source]);
+
+    // Where each response's passage is in the version shown: by its offsets
+    // where it was made on that version and holds there, and, where it was made
+    // on another version and every response is shown, where its quote occurs
+    // exactly once. One that is not placed is a response on the whole version.
+    const placing = useMemo(() => {
+        // Each passage placed, by its range, with what is on it.
+        const ranges = new Map<string, { range: PassageRange; replies: string[]; tags: { tag: string; author: string; dids: string[] }[]; labels: string[] }>();
+        // The passage each reply is about, by the reply's DID.
+        const quotes = new Map<string, { exact: string; id: string }>();
+
+        if (!source || !viewedVersion) {
+            return { ranges, quotes };
+        }
+
+        const place = (passage: unknown, made: unknown) => {
+            const range = made === viewedVersion
+                ? passageIn(source.bytes, passage)
+                : !only && typeof made === 'string' ? againIn(source.bytes, (passage as { exact?: unknown } | undefined)?.exact) : undefined;
+
+            if (!range) {
+                return undefined;
+            }
+
+            const id = `${range.start}-${range.end}`;
+
+            if (!ranges.has(id)) {
+                ranges.set(id, { range, replies: [], tags: [], labels: [] });
+            }
+
+            return { id, on: ranges.get(id)!, exact: (passage as Passage).exact };
+        };
+
+        for (const each of replies ?? []) {
+            const object = each.publication.memeplex;
+            // A reply the reader withdrew is not on its passage, though the indexer lists it for a while.
+            // Only a published reply: a withdrawn one keeps its last object, passage and all.
+            const placed = each.depth === 1 && each.publication.state === 'published' && object?.passage !== undefined && each.publication.did && !taken.dids.has(each.publication.did)
+                ? place(object.passage, object.targetVersion)
+                : undefined;
+
+            if (placed) {
+                placed.on.replies.push(each.publication.did!);
+                quotes.set(each.publication.did!, { exact: placed.exact, id: placed.id });
+            }
+        }
+        // The reader's own that wait are shown only under the latest version.
+        // One the service says will never be published is not on its passage.
+        for (const each of looking ? [] : waiting) {
+            const placed = each.target === root.did && each.passage && !each.failed ? place(each.passage, each.version) : undefined;
+
+            if (placed) {
+                placed.on.replies.push(each.did);
+                quotes.set(each.did, { exact: placed.exact, id: placed.id });
+            }
+        }
+        for (const group of tags) {
+            for (const made of group.applied ?? []) {
+                const placed = made.passage !== undefined ? place(made.passage, made.version) : undefined;
+
+                const known = placed?.on.tags.find(each => each.tag === group.tag && each.author === made.author);
+
+                if (known) {
+                    known.dids.push(made.did);
+                }
+                else if (placed) {
+                    placed.on.tags.push({ tag: group.tag, author: made.author, dids: [made.did] });
+                }
+            }
+        }
+        // Labels are on the version shown.
+        for (const label of viewed?.labels ?? []) {
+            const placed = label.passage !== undefined ? place(label.passage, viewedVersion) : undefined;
+
+            if (placed && !placed.on.labels.includes(label.tag)) {
+                placed.on.labels.push(label.tag);
+            }
+        }
+
+        return { ranges, quotes };
+    }, [source, viewedVersion, only, replies, waiting, root.did, tags, viewed?.labels, taken.dids, looking]);
+
+    // The marks, where the source is text whose offsets can be counted.
+    // Each named for what pressing it shows.
+    const marks = useMemo(() => (offsets ? [...placing.ranges].flatMap(([id, { range, replies: on, tags: tagged, labels }]): Mark[] => {
+        const start = offsets.toUtf16(range.start);
+        const end = offsets.toUtf16(range.end);
+        const counted = (count: number, one: string, many: string) => (count === 0 ? [] : [`${count} ${count === 1 ? one : many}`]);
+        const what = [...counted(on.length, 'reply', 'replies'), ...counted(tagged.length, 'tag', 'tags'), ...counted(labels.length, 'label', 'labels')].join(' and ');
+
+        return start !== undefined && end !== undefined
+            ? [{ id, start, end, name: `Show ${what || 'what is'} on this passage`, ...(labels.length > 0 ? { labels } : {}) }]
+            : [];
+    }) : []), [offsets, placing]);
+
+    // A mark is opened by a click, Enter or Space, never by focus alone.
+    const onMark = useCallback((ids: string[]) => {
+        setFocused(now => ({ ids, n: (now?.n ?? 0) + 1 }));
+    }, []);
+
+    // Where the keyboard goes back to when what it was on goes away: the
+    // first mark of a passage, or the thread where the passage has none.
+    const [returnTo, setReturnTo] = useState<{ id?: string; n: number }>();
+    const backTo = (id?: string) => setReturnTo(now => ({ ...(id ? { id } : {}), n: (now?.n ?? 0) + 1 }));
+
+    useEffect(() => {
+        if (!returnTo) {
+            return;
+        }
+
+        const found = returnTo.id
+            ? [...thread.current?.querySelectorAll<HTMLElement>('mark.passage[tabindex]') ?? []].find(each => each.dataset.marks?.split(' ').includes(returnTo.id!))
+            : undefined;
+
+        (found ?? thread.current)?.focus({ preventScroll: Boolean(found) });
+    }, [returnTo]);
+    const focusedReplies = new Set(focused?.ids.flatMap(id => placing.ranges.get(id)?.replies ?? []) ?? []);
+
+    // The first reply on a mark chosen is scrolled to.
+    useEffect(() => {
+        if (focused) {
+            thread.current?.querySelector('[data-focused="true"]')?.scrollIntoView({ block: 'center' });
+        }
+    }, [focused]);
+
+    // Shows a passage's mark in the text.
+    const showMark = (id: string) => () => {
+        const found = [...thread.current?.querySelectorAll<HTMLElement>('mark.passage') ?? []].find(each => each.dataset.marks?.split(' ').includes(id));
+
+        if (found) {
+            found.focus({ preventScroll: true });
+            found.scrollIntoView({ block: 'center' });
+        }
+    };
+    // The passages that have a mark in the version shown, as the text last
+    // told. One placed with no mark (it covers only what is not shown, such as
+    // a link's address) is treated as not placed.
+    const [rendered, setRendered] = useState<{ version?: string; ids: string }>({ ids: '' });
+    const onMarked = useCallback((ids: string[]) => {
+        const key = ids.join(' ');
+
+        setRendered(now => (now.version === viewedVersion && now.ids === key ? now : { version: viewedVersion, ids: key }));
+    }, [viewedVersion]);
+    const withMark = new Set(rendered.version === viewedVersion ? rendered.ids.split(' ').filter(Boolean) : []);
+    const quoteOf = (did: string | undefined) => {
+        const found = did ? placing.quotes.get(did) : undefined;
+        const quoted = found && withMark.has(found.id) ? found : undefined;
+
+        return quoted && { exact: quoted.exact, onShow: showMark(quoted.id) };
+    };
+
+    // A reply to a reply quotes that reply's text, which is shown in the thread.
+    const nestedQuote = (each: Reply) => {
+        const object = each.publication.memeplex;
+        // The target can be any object of the parent's chain.
+        const parent = each.depth > 1 && typeof object?.target === 'string'
+            ? replies?.find(other => other.publication.did === object.target || other.publication.chain?.includes(object.target as string))?.publication
+            : undefined;
+        const text = parent?.memeplex?.text;
+
+        if (!parent || typeof text !== 'string' || object?.passage === undefined) {
+            return undefined;
+        }
+
+        const range = object.targetVersion === shownVersion(parent)
+            ? passageIn(text, object.passage)
+            : passageAgain(text, (object.passage as { exact?: unknown }).exact);
+
+        return range && { exact: (object.passage as Passage).exact };
+    };
+
+    // A passage is selected to respond to only in the latest version, which
+    // is the one responses are made on, by a reader who can respond.
+    const responding = !looking && viewed !== undefined && (may(me, 'memeplex:reply') || may(me, 'memeplex:tag'));
+    const onSelect = useCallback((range: { start: number; end: number } | undefined) => {
+        if (!range || !source || source.text === undefined || !offsets || !viewedVersion) {
+            setSelected(undefined);
+            return;
+        }
+
+        const start = offsets.toBytes(range.start);
+        const end = offsets.toBytes(range.end);
+        const exact = source.text.slice(range.start, range.end);
+
+        if ([...exact].length > PASSAGE_LIMIT) {
+            setSelected({ refused: `A passage can be at most ${PASSAGE_LIMIT.toLocaleString('en')} characters. Select less of the text.` });
+            return;
+        }
+
+        const passage = start !== undefined && end !== undefined ? { start, end, exact } : undefined;
+
+        setSelected(passage && passageIn(source.bytes, passage) ? { passage, version: viewedVersion } : undefined);
+    }, [source, offsets, viewedVersion]);
+    const passageView: PassageView | undefined = viewed?.did && viewedVersion && source?.text !== undefined
+        ? { did: viewed.did, version: viewedVersion, text: source.text, marks, onMark, onMarked, ...(responding ? { onSelect } : {}) }
+        : undefined;
+    const respondTo = (how: 'reply' | 'review' | 'tag') => {
+        if (!selected || !('passage' in selected)) {
+            return;
+        }
+        if (how === 'tag') {
+            setTagging(selected);
+        }
+        else {
+            setQuoting(now => ({ ...selected, review: how === 'review', n: (now?.n ?? 0) + 1 }));
+        }
+        setSelected(undefined);
+        document.getSelection()?.removeAllRanges();
+    };
+
+    // The composer is brought into view, ready to write in, when a passage is chosen for it.
+    useEffect(() => {
+        if (!quoting) {
+            return;
+        }
+
+        const field = composing.current?.querySelector<HTMLElement>(quoting.review ? 'input' : 'textarea');
+
+        composing.current?.scrollIntoView({ block: 'center' });
+        field?.focus();
+        // Each time a passage is chosen.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [quoting?.n]);
+
+    // What is on the passages last chosen that the thread does not list: tags and labels.
+    const onFocused = focused?.ids.flatMap(id => placing.ranges.get(id) ?? []) ?? [];
+    const focusedTags = onFocused.flatMap(each => each.tags);
+    const focusedLabels = [...new Set(onFocused.flatMap(each => each.labels))];
+
+    // What is on the passages last chosen, under whichever version is shown.
+    // Only the latest offers to take back the reader's own tags, as a badge
+    // does, and not while a response is being made or taken back.
+    const onPassage = (focusedTags.length > 0 || focusedLabels.length > 0) && (
+        <p className="muted note on-passage">
+            {focusedTags.length > 0 && <>Tagged here: {focusedTags.map((each, index) => {
+                const removing = looking || !untag ? [] : each.dids.filter(did => untag.removable.has(did));
+
+                return (
+                    <span key={`${each.tag} ${each.author}`}>
+                        {index > 0 && '; '}<span className="tag">{each.tag}</span> by <Identity did={each.author} />
+                        {removing.length > 0 && (
+                            <>
+                                {' '}
+                                <button className="quiet" aria-label={`Remove tag ${each.tag} from this passage`} disabled={untag!.busy} onClick={() => void untag!.remove(removing, `Your tag ${each.tag} of a passage`, each.tag).then(done => { if (done) backTo(focused?.ids[0]); })}>
+                                    Remove
+                                </button>
+                            </>
+                        )}
+                    </span>
+                );
+            })}. </>}
+            {focusedLabels.length > 0 && <>Labelled here: {focusedLabels.join(', ')}.</>}
+        </p>
+    );
+
+    // The reader's tags on a passage that has no mark in the latest version,
+    // because an edit removed or repeated its words, or because only the
+    // responses to this version are shown. They are not counted in the badges
+    // either, so they are taken back here. Listed once the passages are placed.
+    // The passage's words are not shown, because nothing has checked them.
+    const placedTags = new Set([...placing.ranges].filter(([id]) => withMark.has(id)).flatMap(([, each]) => each.tags.flatMap(on => on.dids)));
+    const placingKnown = !viewed || !bodied || bodyRead?.cid === viewedCid;
+    const unplaced = looking || !untag || !placingKnown ? [] : tags.flatMap(group => (group.applied ?? [])
+        .filter(made => made.passage !== undefined && untag.removable.has(made.did) && !placedTags.has(made.did))
+        .map(made => ({ tag: group.tag, did: made.did })));
+    const offPassage = unplaced.length > 0 && (
+        <p className="muted note off-passage">
+            Your tags on passages not marked here:{' '}
+            {unplaced.map((each, index) => (
+                <span key={each.did}>
+                    {index > 0 && '; '}<span className="tag">{each.tag}</span>{' '}
+                    <button className="quiet" aria-label={`Remove your tag ${each.tag} on a passage`} disabled={untag!.busy} onClick={() => void untag!.remove([each.did], `Your tag ${each.tag} of a passage`, each.tag).then(done => { if (done) backTo(); })}>
+                        Remove
+                    </button>
+                </span>
+            ))}
+        </p>
+    );
+
     // The latest version, with all that is made of it; or an earlier one: the
     // post as it was and what was made of it then, of which nothing is made
     // from here and nothing is changed. What the reader has made of the post
     // and is waiting on is kept between the two.
     return (
-        <section>
+        <section ref={thread} tabIndex={-1}>
             <button className="quiet" onClick={onBack}>Back</button>{' '}
             {looking
                 ? <button className="quiet" onClick={() => see(null)}>Latest version</button>
@@ -5025,7 +5605,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             {looking && then === 'no-revision' && <p className="muted">That version is no longer in its history.</p>}
             {looking && then && then !== 'no-revision' && (
                 <>
-                    <Post publication={asGone(then)} full={api} past opened onRelate={relating && (relation => relating(relation, then))} />
+                    <Passages.Provider value={passageView}>
+                        <Post publication={asGone(then)} full={api} past opened onRelate={relating && (relation => relating(relation, then))} />
+                    </Passages.Provider>
+                    <div aria-live="polite">{onPassage}</div>
                     {/* What the author stated about the publication is of the publication, whichever version is shown. */}
                     {(then.related ?? root.related) && <AuthorRelated related={(then.related ?? root.related)!} />}
                     <InCollections publishedIn={then.publishedIn ?? root.publishedIn} />
@@ -5037,23 +5620,40 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             <div hidden={Boolean(looking)}>
                 {/* The reader's own post is shown as their edit leaves it, with a tooltip saying that the edit waits. */}
                 <Reads.Provider value={loads}>
-                    <Post
-                        publication={asGone(current)}
-                        full={api}
-                        waiting={Boolean(waits) || edited !== undefined}
-                        reader={me}
-                        opened
-                        // A reply opened alone shows what it replies to.
-                        answers
-                        // A boost that is open is opened no further: a click on it goes to the post it is of.
-                        onOpen={root.memeplex && boosted(root.memeplex) ? open : undefined}
-                        onWithdraw={mine && root.state === 'published' ? withdraw : undefined}
-                        // Offered for a post of the reader's own that is not being moved: whether
-                        // this site holds it, under which grant, is asked of the service when chosen.
-                        onMove={root.memeplex?.author === me.did && root.state === 'published' && !gone && !movingTo ? () => setMoveShown(true) : undefined}
-                        onRelate={relating && (relation => relating(relation, root))}
-                        onCollect={collectable ? () => setCollecting(true) : undefined}
-                    />
+                    <Passages.Provider value={looking ? undefined : passageView}>
+                        <Post
+                            publication={asGone(current)}
+                            full={api}
+                            waiting={Boolean(waits) || edited !== undefined}
+                            reader={me}
+                            opened
+                            // A reply opened alone shows what it replies to.
+                            answers
+                            // A boost that is open is opened no further: a click on it goes to the post it is of.
+                            onOpen={root.memeplex && boosted(root.memeplex) ? open : undefined}
+                            onWithdraw={mine && root.state === 'published' ? withdraw : undefined}
+                            // Offered for a post of the reader's own that is not being moved: whether
+                            // this site holds it, under which grant, is asked of the service when chosen.
+                            onMove={root.memeplex?.author === me.did && root.state === 'published' && !gone && !movingTo ? () => setMoveShown(true) : undefined}
+                            onRelate={relating && (relation => relating(relation, root))}
+                            onCollect={collectable ? () => setCollecting(true) : undefined}
+                        />
+                    </Passages.Provider>
+                    {selected && (
+                        <div className="selection-menu" role="group" aria-label="Selected passage">
+                            {'refused' in selected
+                                ? <span className="muted" role="status">{selected.refused}</span>
+                                : (
+                                    <>
+                                        {may(me, 'memeplex:reply') && <button className="quiet" onClick={() => respondTo('reply')}>Reply to this</button>}
+                                        {may(me, 'memeplex:tag') && <button className="quiet" onClick={() => respondTo('tag')}>Tag this</button>}
+                                        {may(me, 'memeplex:reply') && root.memeplex?.kind === 'paper' && <button className="quiet" onClick={() => respondTo('review')}>Review this</button>}
+                                    </>
+                                )}
+                        </div>
+                    )}
+                    <div aria-live="polite">{!looking && onPassage}</div>
+                    {offPassage}
                     {root.related && <AuthorRelated related={root.related} />}
                     <InCollections publishedIn={root.publishedIn} />
                 </Reads.Provider>
@@ -5140,6 +5740,13 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         ? asGone(then)
                         : asGone(current)))}
                     onRelated={onRelated && (() => onRelated(looking && then && then !== 'no-revision' ? asGone(then) : asGone(current)))}
+                    onTags={setTags}
+                    onUntag={setUntag}
+                    tagging={looking ? undefined : tagging}
+                    onTagged={done => {
+                        setTagging(now => (now === done ? undefined : now));
+                        backTo(`${done.passage.start}-${done.passage.end}`);
+                    }}
                 />
             )}
             {!looking && error && <p role="alert" className="error">{error}</p>}
@@ -5148,8 +5755,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 <div
                     key={each.publication.did}
                     style={{ marginLeft: `${Math.min(each.depth, 6)}rem` }}
-                    className={marked && each.publication.did === marked ? 'marked' : undefined}
+                    className={(marked && each.publication.did === marked) || focusedReplies.has(each.publication.did ?? '') ? 'marked' : undefined}
                     ref={marked && each.publication.did === marked ? toMarked : undefined}
+                    data-focused={focusedReplies.has(each.publication.did ?? '') ? 'true' : undefined}
+                    aria-current={focusedReplies.has(each.publication.did ?? '') ? 'true' : undefined}
                 >
                     {/* An answer is to the version it names, which may not be the one shown. */}
                     {each.depth === 1 && typeof each.publication.memeplex?.targetVersion === 'string' && each.publication.memeplex.targetVersion !== (looking ?? latest) && (
@@ -5164,14 +5773,26 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                             : answers[each.publication.did ?? ''] ? { ...each.publication, memeplex: answers[each.publication.did ?? ''] } : each.publication}
                         waiting={Boolean(answers[each.publication.did ?? ''])}
                         onOpen={open && each.publication.did ? () => open(each.publication) : undefined}
+                        quote={quoteOf(each.publication.did) ?? nestedQuote(each)}
                     />
                 </div>
             ))}
             <div hidden={Boolean(looking)}>
                 {waiting.filter(each => each.target === root.did && !shown.has(each.did)).map(each => (
-                    <Awaited key={each.did} entry={each} author={me.did} onDismiss={onDismiss} />
+                    <div key={each.did} className={focusedReplies.has(each.did) ? 'marked' : undefined} data-focused={focusedReplies.has(each.did) ? 'true' : undefined} aria-current={focusedReplies.has(each.did) ? 'true' : undefined}>
+                        <Awaited entry={each} author={me.did} onDismiss={onDismiss} quote={quoteOf(each.did)} />
+                    </div>
                 ))}
-                {may(me, 'memeplex:reply') && !gone && <Composer label="Reply" onPublish={reply} reviewing={root.memeplex?.kind === 'paper'} />}
+                {may(me, 'memeplex:reply') && !gone && (
+                    <div ref={composing}>
+                        <Composer
+                            label="Reply"
+                            onPublish={reply}
+                            reviewing={root.memeplex?.kind === 'paper'}
+                            quoting={quoting ? { exact: quoting.passage.exact, onRemove: () => setQuoting(null) } : undefined}
+                        />
+                    </div>
+                )}
             </div>
         </section>
     );

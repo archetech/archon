@@ -737,10 +737,35 @@ The service does nothing else with them. The pages:
   label the user applied, or one on the user's own publication, does not collapse
   it. Show is not remembered;
 - show every other label next to the publication, with who applied it. It hides
-  nothing;
+  nothing. A label on a passage (see [Passages](#passages)) never collapses a
+  publication: it is listed apart from the labels on the whole version, and in
+  an open post it is shown at its passage;
 - offer "Use their labels" and "Stop using their labels" on another author's
   page, which change the current feed, and list the feed's labellers on the
   feed's page, each with Remove and a note when it comes from the site.
+
+## Passages
+
+A reply, tag or rating can be about one passage of the version it responds to,
+as `passage: { start, end, exact }` (the reference's "Passages"). The service
+publishes the field as it is given and checks only its shape, as it checks any
+object. The pages:
+
+- check each passage against the target's source text, the body read from the
+  node as bytes for an article or a paper and the `text` otherwise. A passage
+  that does not hold is ignored, and its quote is never shown. Lists and
+  notifications, which do not have the target's text, show nothing of a
+  passage;
+- show a reply whose passage holds with the quoted words above its text, as
+  plain text, linked to its place in the post, and mark each passage that holds
+  in the open post's rendered text. Clicking a mark outlines the replies on it
+  and lists the tags and labels on it;
+- place a response made on another version of the post where its quote occurs
+  exactly once in the version shown, unless "Only responses to this version" is
+  checked;
+- offer "Reply to this", "Tag this" and, on a paper, "Review this" for text
+  selected in the open post, by a user whose grant allows a reply or a tag. A
+  selection that starts or ends in math, code or an embed takes in all of it.
 
 ## Running it
 

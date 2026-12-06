@@ -1,3 +1,5 @@
+import type { Passage } from './passage';
+
 // The two services the pages talk to, both on the node's own host: Memepool,
 // which signs the user in and publishes for them, and the Memeplex indexer,
 // which is where everything read comes from.
@@ -107,10 +109,13 @@ export interface Related {
 }
 
 // `hides` is true when the tag is one of the labels the read named as hiding a
-// publication.
+// publication. `passage` is the passage of the version that the label is on,
+// as published: the indexer does not check it, and never marks a label on a
+// passage as hiding.
 export interface Label {
     tag: string;
     author: string;
+    passage?: Passage;
     hides?: true;
 }
 
@@ -127,7 +132,8 @@ export interface Responses {
     // withdraws to take the tag away, and the version of the object it was put on.
     // A tag continued across objects is named by its first object (`did`) and
     // withdrawn through its head (`head`), which is held under `grant`.
-    tags: { tag: string; authors: string[]; applied?: { did: string; head?: string; author: string; grant?: string; version?: string }[] }[];
+    // `passage` is the passage the tag names, as published and not checked.
+    tags: { tag: string; authors: string[]; applied?: { did: string; head?: string; author: string; grant?: string; version?: string; passage?: Passage }[] }[];
 }
 
 // Who is signed in: with a grant to publish under, or with the link that asks
@@ -441,6 +447,8 @@ export interface Api {
     // The body of an article, read from the node by the CID its entry gives,
     // or nothing when the node has none.
     content(cid: string): Promise<string | undefined>;
+    // The same body as its bytes, which is what a passage's offsets count.
+    body(cid: string): Promise<Uint8Array | undefined>;
     // An object as the node has it, which is its last version whether or not
     // its chain has anchored that one: what an edit that waits says. Nothing
     // when the node cannot say.
@@ -575,6 +583,9 @@ export interface Person {
 // The most bytes of a body the pages read, which the node is asked to hold to.
 export const BODY_LIMIT = 1_000_000;
 
+// How many bodies one Api keeps once read.
+const BODIES_KEPT = 4;
+
 export function createApi(
     bases: { memepool: string; memeplex: string; node?: string },
     fetcher: typeof fetch = (...args) => fetch(...args),
@@ -586,6 +597,9 @@ export function createApi(
     // shared with the Api instances that `labelledBy` and `through` make.
     owners: Map<string, string> = new Map(),
 ): Api {
+    // The bodies read last, by CID, so that what shows a body and what checks
+    // passages against it read it once. A CID names one body for good.
+    const bodies = new Map<string, Promise<Uint8Array | undefined>>();
     // The `labellers` and `hideLabels` query parameters, added to an indexer read's query.
     const labelling = (query: URLSearchParams) => {
         if (labellers.length > 0) {
@@ -814,6 +828,33 @@ export function createApi(
             const response = await fetcher(`${bases.node ?? ''}/api/v1/ipfs/text/${encodeURIComponent(cid)}?limit=${BODY_LIMIT}`);
 
             return response.ok ? response.text() : undefined;
+        },
+        body(cid) {
+            const known = bodies.get(cid);
+
+            if (known) {
+                return known;
+            }
+
+            const reading = fetcher(`${bases.node ?? ''}/api/v1/ipfs/data/${encodeURIComponent(cid)}?limit=${BODY_LIMIT}`)
+                .then(async response => (response.ok ? new Uint8Array(await response.arrayBuffer()) : undefined));
+
+            bodies.set(cid, reading);
+            // A failure or a miss is not kept, so that the body is asked for
+            // again: the node may have it later. A newer request for the same
+            // CID is left in place.
+            const forget = () => {
+                if (bodies.get(cid) === reading) {
+                    bodies.delete(cid);
+                }
+            };
+
+            reading.then(read => { if (read === undefined) forget(); }, forget);
+            while (bodies.size > BODIES_KEPT) {
+                bodies.delete(bodies.keys().next().value!);
+            }
+
+            return reading;
         },
         async unanchored(did) {
             // The node resolves a DID to its last version, anchored or not.
