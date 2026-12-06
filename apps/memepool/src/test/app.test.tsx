@@ -299,6 +299,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         fileAsset: vi.fn(async (did: string, version: string) => state.fileAssets[`${did} ${version}`]),
         file: vi.fn(async (kind: 'pdf' | 'source', file: Blob) => ({ cid: `bafy${kind}`, type: kind === 'pdf' ? 'application/pdf' : 'application/x-tex', bytes: file.size })),
         download: (file: { cid: string }, name: string) => `/api/v1/ipfs/stream/${file.cid}?filename=${encodeURIComponent(name)}`,
+        play: createApi({ memepool: '/memepool', memeplex: '/memeplex' }).play,
         revision: vi.fn(async (did: string, version: string) => state.revisions[`${did} ${version}`] ?? (state.known[did] ? 'no-revision' as const : undefined)),
         owner: vi.fn(async (version: string) => state.owners[version]
             ?? [...state.timeline, ...Object.values(state.known), ...Object.values(state.revisions)].find(each => each.versions.some(at => at.opid === version))?.did),
@@ -5281,6 +5282,81 @@ describe('a file embedded in what is written', () => {
         expect(screen.queryByRole('region', { name: 'Files' })).toBeNull();
     });
 
+    describe('a recording', () => {
+        const TALK: EmbeddedFile = { filename: 'talk.mp3', type: 'audio/mpeg', bytes: 4_200_000, cid: 'bafytalk' };
+        const CLIP: EmbeddedFile = { filename: 'clip.mp4', type: 'video/mp4', bytes: 9_000_000, cid: 'bafyclip' };
+        const MKV: EmbeddedFile = { filename: 'clip.mkv', type: 'video/x-matroska', bytes: 9_000_000, cid: 'bafymkv' };
+        const TALKING = `A talk.\n\n![talk.mp3](${DATA}?versionId=bafytalkv)\n\n![clip.mp4](${RAW}?versionId=bafyclipv)\n\n![clip.mkv](${RAW}?versionId=bafymkvv)`;
+        const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcaro';
+        const recordings = (state: ReturnType<typeof services>['state']) => {
+            state.fileAssets[`${DATA} bafytalkv`] = TALK;
+            state.fileAssets[`${RAW} bafyclipv`] = CLIP;
+            state.fileAssets[`${RAW} bafymkvv`] = MKV;
+        };
+        let played: HTMLMediaElement[];
+
+        // jsdom plays nothing.
+        beforeEach(() => {
+            played = [];
+            vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function (this: HTMLMediaElement) { played.push(this); return Promise.resolve(); });
+            vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+        });
+        afterEach(() => {
+            vi.restoreAllMocks();
+            document.head.querySelectorAll('meta[name="memepool:labellers"]').forEach(tag => tag.remove());
+        });
+
+        it('is listed after the text of an open post with Play, and plays from the node\'s stream as its type, with no name', async () => {
+            const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, TALKING)] });
+            recordings(state);
+            state.known['did:cid:1'] = state.timeline[0];
+            window.history.replaceState(null, '', '/p/did:cid:1');
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            const files = await screen.findByRole('region', { name: 'Files' });
+            await waitFor(() => expect(within(files).getAllByRole('link')).toHaveLength(3));
+            expect(within(files).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toStrictEqual(['Play talk.mp3', 'Play clip.mp4']);
+            expect(document.querySelector('audio, video')).toBeNull();
+
+            await user.click(within(files).getByRole('button', { name: 'Play clip.mp4' }));
+            const video = files.querySelector('video')!;
+            expect(video.getAttribute('src')).toBe('/api/v1/ipfs/stream/bafyclip?type=video%2Fmp4');
+            expect(played).toStrictEqual([video]);
+
+            // The embed in the text plays too, from the same address, and pauses the other.
+            const inText = screen.getAllByRole('button', { name: 'Play talk.mp3' }).find(button => !files.contains(button))!;
+            await user.click(inText);
+            const audio = document.querySelector('.embed.card audio')!;
+            expect(audio.getAttribute('src')).toBe('/api/v1/ipfs/stream/bafytalk?type=audio%2Fmpeg');
+            expect(HTMLMediaElement.prototype.pause).toHaveBeenCalledTimes(1);
+            expect(vi.mocked(HTMLMediaElement.prototype.pause).mock.contexts).toStrictEqual([video]);
+        });
+
+        it('in a publication a label collapses, reads nothing until Show, and then nothing of the file until Play', async () => {
+            siteNames(CAROL);
+            localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+            const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TALKING)] });
+            recordings(state);
+            state.labels['did:cid:1'] = [{ tag: 'spam', author: CAROL }];
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            const line = await screen.findByText((_, element) => element?.tagName === 'P' && element.classList.contains('collapsed') && /^Post labelled spam by .*Show$/.test(element.textContent ?? ''));
+            expect(screen.queryByText('A talk.')).toBeNull();
+            expect(api.fileAsset).not.toHaveBeenCalled();
+            expect(document.querySelector('audio, video')).toBeNull();
+
+            await user.click(within(line).getByRole('button', { name: 'Show' }));
+            await screen.findByRole('button', { name: 'Play talk.mp3' });
+            expect(document.querySelector('audio, video')).toBeNull();
+            expect(played).toStrictEqual([]);
+
+            await user.click(screen.getByRole('button', { name: 'Play talk.mp3' }));
+            expect(document.querySelector('audio')!.getAttribute('src')).toBe('/api/v1/ipfs/stream/bafytalk?type=audio%2Fmpeg');
+        });
+    });
+
     it('is added with Add file, which has the service store it and puts its embed where the reader was writing', async () => {
         const { api, state } = services({ me: granted });
         render(<App api={api} />);
@@ -9629,6 +9705,17 @@ describe('the services\' client', () => {
         // Asked for as bytes, under a name, so that a browser saves it.
         expect(api.download({ cid: 'bafypdf', type: 'application/pdf', bytes: 3 }, 'a paper.pdf'))
             .toBe('https://node.example/api/v1/ipfs/stream/bafypdf?filename=a%20paper.pdf&type=application%2Foctet-stream');
+    });
+
+    it('plays a recording from the node\'s stream as a type from the list and with no name, and plays no other type', () => {
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex', node: 'https://node.example' });
+        const file = (type: string) => ({ cid: 'bafyaudio', type, bytes: 3 });
+
+        expect(api.play(file('audio/mpeg'))).toBe('https://node.example/api/v1/ipfs/stream/bafyaudio?type=audio%2Fmpeg');
+        expect(api.play(file('VIDEO/MP4'))).toBe('https://node.example/api/v1/ipfs/stream/bafyaudio?type=video%2Fmp4');
+        for (const type of ['video/x-matroska', 'audio/x-foo', 'text/html', 'audio/mpeg; codecs=mp3', 'audio/mpeg&filename=x', 'image/svg+xml', '']) {
+            expect(api.play(file(type))).toBeUndefined();
+        }
     });
 
     it('asks a timeline for posts with a title or with none, and keeps to that where the indexer does not', async () => {

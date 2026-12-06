@@ -474,6 +474,11 @@ export interface Api {
     file(kind: 'pdf' | 'source', file: Blob): Promise<FileRef>;
     // The address a file is downloaded from the node at, under a name.
     download(file: FileRef, name: string): string;
+    // The address a recording is played from: the node's stream of the file,
+    // as the type from `RECORDING_TYPES` that the file's type is, and with no
+    // name, so that the node serves it inline. Nothing for a file whose type
+    // is not in the list.
+    play(file: FileRef): string | undefined;
     // What an identity says of itself: the name it gives itself, which is a
     // claim, and the address its domain confirms is its own.
     identity(did: string): Promise<Person>;
@@ -577,6 +582,24 @@ export interface FileRef {
 // claims, its size and where it is on IPFS.
 export interface EmbeddedFile extends FileRef {
     filename: string;
+}
+
+// The types of audio and video that the pages play. Audio and video elements
+// run no script, and each of these is a format that browsers play. A file
+// asset of any other type is offered only as a download.
+export const RECORDING_TYPES = [
+    'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/ogg', 'audio/opus', 'audio/webm', 'audio/wav', 'video/mp4', 'video/webm',
+] as const;
+
+export type RecordingType = typeof RECORDING_TYPES[number];
+
+// The entry of the list that a file's type is, in lower case and with no
+// parameters, or nothing for a type that is not in the list. What is returned
+// is the list's own string, so a type that is played is always one of them.
+export function recordingType(type: string): RecordingType | undefined {
+    const named = type.trim().toLowerCase();
+
+    return RECORDING_TYPES.find(each => each === named);
 }
 
 // What the service answers when it has stored a file to embed: the asset's
@@ -760,6 +783,11 @@ export function createApi(
         // for. It is asked for as bytes of no stated kind, so that a browser
         // saves it and shows nothing of a stranger's file.
         download: (file, name) => `${bases.node ?? ''}/api/v1/ipfs/stream/${encodeURIComponent(file.cid)}?filename=${encodeURIComponent(name)}&type=application%2Foctet-stream`,
+        play(file) {
+            const type = recordingType(file.type);
+
+            return type && `${bases.node ?? ''}/api/v1/ipfs/stream/${encodeURIComponent(file.cid)}?${new URLSearchParams({ type })}`;
+        },
         async state(did) {
             const response = await call(bases.memepool, `/objects/${encodeURIComponent(did)}/state`).catch(() => undefined);
 

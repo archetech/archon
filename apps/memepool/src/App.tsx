@@ -1222,7 +1222,7 @@ function EmbeddedFiles({ text }: { text: string }) {
         <section className="files" aria-label="Files">
             <h4>Files</h4>
             <ul>
-                {shown.map((each, index) => <li key={`${index} ${each.cid}`}><FileCard file={each} href={embeds.download!(each)} /></li>)}
+                {shown.map((each, index) => <li key={`${index} ${each.cid}`}><FileCard file={each} href={embeds.download!(each)} play={embeds.play} /></li>)}
             </ul>
         </section>
     );
@@ -10923,6 +10923,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         owner: api.owner,
         file: api.fileAsset,
         download: file => api.download(file, file.filename),
+        play: api.play,
         card: object => <Quoted publication={object as Publication} />,
         read: refreshes,
     }), [api, refreshes]);
