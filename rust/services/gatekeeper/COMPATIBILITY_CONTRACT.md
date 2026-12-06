@@ -35,13 +35,13 @@ The TypeScript service exposes these public routes under `/api/v1`:
 | `GET` | `/db/verify` | Admin protected. |
 | `POST` | `/events/process` | Admin protected. Stores each operation it processes in IPFS under its CID, before authorization, unless the event's `opid` is already that CID or the candidate journal holds it; an IPFS error leaves the event queued (Rust defers it; TypeScript fails the request). |
 | `POST` | `/ipfs/json` | Add JSON and return a CID string. |
-| `GET` | `/ipfs/json/:cid` | Return JSON payload. |
+| `GET` | `/ipfs/json/:cid` | Return JSON payload. Every answer has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`, as do those of the other reads of stored bytes below. |
 | `POST` | `/ipfs/text` | Add text and return a CID string. |
-| `GET` | `/ipfs/text/:cid` | Return plain text payload. |
+| `GET` | `/ipfs/text/:cid` | Return plain text payload as `text/plain; charset=utf-8`. |
 | `POST` | `/ipfs/data` | Add binary data and return a CID string. |
 | `GET` | `/ipfs/data/:cid` | Return binary payload. |
 | `POST` | `/ipfs/stream` | Add stream and return a CID string. |
-| `GET` | `/ipfs/stream/:cid` | Return streamed content; `type` and `filename` query params are honored. A single byte range is served with `206` or refused with `416`; a malformed or multiple `Range` is ignored (`tests/gatekeeper/byte-range-vectors.json`). |
+| `GET` | `/ipfs/stream/:cid` | Return streamed content; `filename` is honored, and `type` is sent in lower case only where it is exactly one of the listed types, otherwise `application/octet-stream` (`SERVED_TYPES`, `tests/gatekeeper/stream-type-vectors.json`). A single byte range is served with `206` or refused with `416`; a malformed or multiple `Range` is ignored (`tests/gatekeeper/byte-range-vectors.json`). |
 | `GET` | `/block/:registry/latest` | Latest known block for the registry. |
 | `GET` | `/block/:registry/:blockId` | Block lookup by hash or height. |
 | `POST` | `/block/:registry` | Admin protected. |

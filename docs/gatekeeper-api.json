@@ -2044,6 +2044,7 @@
     "/api/v1/ipfs/json/{cid}": {
       "get": {
         "summary": "Retrieve a JSON object from the IPFS",
+        "description": "Every answer has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`.\n",
         "parameters": [
           {
             "in": "path",
@@ -2132,6 +2133,7 @@
     "/api/v1/ipfs/text/{cid}": {
       "get": {
         "summary": "Retrieve text from the IPFS",
+        "description": "Every answer has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`.\n",
         "parameters": [
           {
             "in": "path",
@@ -2253,6 +2255,7 @@
     "/api/v1/ipfs/data/{cid}": {
       "get": {
         "summary": "Retrieve data from the IPFS",
+        "description": "Every answer has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`.\n",
         "parameters": [
           {
             "in": "path",
@@ -2392,7 +2395,7 @@
               "type": "string",
               "default": "application/octet-stream"
             },
-            "description": "Optional response content type."
+            "description": "The response's Content-Type. It is sent, in lower case, only when it is exactly one of application/octet-stream, application/pdf, application/json, text/plain, image/png, image/jpeg, image/gif, image/webp, image/avif, audio/mpeg, audio/mp4, audio/aac, audio/ogg, audio/opus, audio/webm, audio/wav, video/mp4 or video/webm, with no parameters; any other type, such as text/html or image/svg+xml, is sent as application/octet-stream. Every answer has `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox; default-src 'none'`.\n"
           },
           {
             "in": "query",

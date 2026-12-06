@@ -1,5 +1,6 @@
 import express from 'express';
 import { ContentTooLargeError } from '@didcid/common/errors';
+import { servedType, STORED_BYTES_HEADERS } from '@didcid/common/utils';
 import type { CreateV1RouterOptions } from './v1-router-types.js';
 
 // A size as the limits are written: a number of bytes, or of `kb` or `mb`, in
@@ -90,6 +91,14 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
         res.status(500).send(String(error));
     };
 
+    // Every answer of a route that reads stored bytes, errors included, has
+    // the headers that keep a browser from treating it as a page of this
+    // origin (`STORED_BYTES_HEADERS`).
+    const stored = <P>(_req: express.Request<P>, res: express.Response, next: express.NextFunction): void => {
+        res.set(STORED_BYTES_HEADERS);
+        next();
+    };
+
     /**
      * @swagger
      * /api/v1/ipfs/json:
@@ -134,6 +143,9 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      * /api/v1/ipfs/json/{cid}:
      *   get:
      *     summary: Retrieve a JSON object from the IPFS
+     *     description: >
+     *       Every answer has `X-Content-Type-Options: nosniff` and
+     *       `Content-Security-Policy: sandbox; default-src 'none'`.
      *     parameters:
      *       - in: path
      *         name: cid
@@ -162,7 +174,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      *             schema:
      *               type: string
      */
-    router.get('/ipfs/json/:cid', async (req, res) => {
+    router.get('/ipfs/json/:cid', stored, async (req, res) => {
         try {
             const response = await gatekeeper.getJSON(req.params.cid);
             res.json(response);
@@ -215,6 +227,9 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      * /api/v1/ipfs/text/{cid}:
      *   get:
      *     summary: Retrieve text from the IPFS
+     *     description: >
+     *       Every answer has `X-Content-Type-Options: nosniff` and
+     *       `Content-Security-Policy: sandbox; default-src 'none'`.
      *     parameters:
      *       - in: path
      *         name: cid
@@ -266,7 +281,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      *             schema:
      *               type: string
      */
-    router.get('/ipfs/text/:cid', async (req, res) => {
+    router.get('/ipfs/text/:cid', stored, async (req, res) => {
         const limit = limitOf(req);
 
         if (limit === undefined) {
@@ -275,6 +290,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
         }
         try {
             const response = await gatekeeper.getText(req.params.cid, limit);
+            res.type('text/plain');
             res.send(response);
         } catch (error: any) {
             failed(res, error);
@@ -327,6 +343,9 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      * /api/v1/ipfs/data/{cid}:
      *   get:
      *     summary: Retrieve data from the IPFS
+     *     description: >
+     *       Every answer has `X-Content-Type-Options: nosniff` and
+     *       `Content-Security-Policy: sandbox; default-src 'none'`.
      *     parameters:
      *       - in: path
      *         name: cid
@@ -379,7 +398,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      *             schema:
      *               type: string
      */
-    router.get('/ipfs/data/:cid', async (req, res) => {
+    router.get('/ipfs/data/:cid', stored, async (req, res) => {
         const limit = limitOf(req);
 
         if (limit === undefined) {
@@ -449,7 +468,16 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      *         schema:
      *           type: string
      *           default: application/octet-stream
-     *         description: Optional response content type.
+     *         description: >
+     *           The response's Content-Type. It is sent, in lower case, only when it
+     *           is exactly one of application/octet-stream, application/pdf,
+     *           application/json, text/plain, image/png, image/jpeg, image/gif,
+     *           image/webp, image/avif, audio/mpeg, audio/mp4, audio/aac, audio/ogg,
+     *           audio/opus, audio/webm, audio/wav, video/mp4 or video/webm, with no
+     *           parameters; any other type, such as text/html or image/svg+xml, is
+     *           sent as application/octet-stream. Every answer has
+     *           `X-Content-Type-Options: nosniff` and
+     *           `Content-Security-Policy: sandbox; default-src 'none'`.
      *       - in: query
      *         name: filename
      *         required: false
@@ -500,7 +528,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
      *             schema:
      *               type: string
      */
-    router.get('/ipfs/stream/:cid', async (req, res) => {
+    router.get('/ipfs/stream/:cid', stored, async (req, res) => {
         const cid = req.params.cid;
 
         // A CID's bytes never change, so a range read on one request fits
@@ -531,12 +559,11 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
         }
 
         try {
-            const contentType = (req.query.type as string) || 'application/octet-stream';
             const filename = req.query.filename as string;
             if (filename) {
                 res.attachment(filename);
             }
-            res.setHeader('Content-Type', contentType);
+            res.setHeader('Content-Type', servedType(req.query.type));
 
             if (range !== undefined) {
                 res.status(206);

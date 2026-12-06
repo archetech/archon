@@ -1,0 +1,177 @@
+{
+  "description": "How both Gatekeepers and Drawbridge choose the Content-Type of GET /api/v1/ipfs/stream/:cid from its `type` query parameter. `requested` is the parameter (null where it is not given) and `served` the Content-Type sent. A type is sent, in lower case, only when it is exactly one of the listed types; anything else is sent as application/octet-stream. Read by servedType in packages/common/src/utils.ts and served_type in rust/services/gatekeeper/src/api.rs.",
+  "vectors": [
+    {
+      "requested": "application/octet-stream",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "application/pdf",
+      "served": "application/pdf"
+    },
+    {
+      "requested": "application/json",
+      "served": "application/json"
+    },
+    {
+      "requested": "text/plain",
+      "served": "text/plain"
+    },
+    {
+      "requested": "image/png",
+      "served": "image/png"
+    },
+    {
+      "requested": "image/jpeg",
+      "served": "image/jpeg"
+    },
+    {
+      "requested": "image/gif",
+      "served": "image/gif"
+    },
+    {
+      "requested": "image/webp",
+      "served": "image/webp"
+    },
+    {
+      "requested": "image/avif",
+      "served": "image/avif"
+    },
+    {
+      "requested": "audio/mpeg",
+      "served": "audio/mpeg"
+    },
+    {
+      "requested": "audio/mp4",
+      "served": "audio/mp4"
+    },
+    {
+      "requested": "audio/aac",
+      "served": "audio/aac"
+    },
+    {
+      "requested": "audio/ogg",
+      "served": "audio/ogg"
+    },
+    {
+      "requested": "audio/opus",
+      "served": "audio/opus"
+    },
+    {
+      "requested": "audio/webm",
+      "served": "audio/webm"
+    },
+    {
+      "requested": "audio/wav",
+      "served": "audio/wav"
+    },
+    {
+      "requested": "video/mp4",
+      "served": "video/mp4"
+    },
+    {
+      "requested": "video/webm",
+      "served": "video/webm"
+    },
+    {
+      "requested": "IMAGE/PNG",
+      "served": "image/png"
+    },
+    {
+      "requested": "Video/MP4",
+      "served": "video/mp4"
+    },
+    {
+      "requested": "Application/PDF",
+      "served": "application/pdf"
+    },
+    {
+      "requested": "text/plain; charset=utf-8",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "text/plain;charset=utf-8",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "application/json; charset=utf-8",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": " text/plain",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "text/plain ",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "text/html",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "TEXT/HTML",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "text/html; charset=utf-8",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "image/svg+xml",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "application/xhtml+xml",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "text/xml",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "application/xml",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "text/javascript",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "application/javascript",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "text/css",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "multipart/x-mixed-replace",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "image/*",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "text",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": null,
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "not a type",
+      "served": "application/octet-stream"
+    },
+    {
+      "requested": "İmage/png",
+      "served": "application/octet-stream"
+    }
+  ]
+}
