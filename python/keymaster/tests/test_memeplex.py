@@ -336,6 +336,36 @@ def test_publishes_and_edits_the_relations_a_post_or_a_paper_states_and_refuses_
         run(bed.agent.memeplex_publish({"kind": "reply", "target": original, "text": "A reply.", "relations": [uses]}, {"registry": REGISTRY}))
 
 
+def test_publishes_and_edits_the_passage_a_response_names_and_refuses_a_passage_that_is_not_valid(bed):
+    original = run(bed.agent.memeplex_publish({"kind": "post", "text": "Every post on Memepool is a DID."}, {"registry": REGISTRY}))
+    passage = {"start": 0, "end": 22, "exact": "Every post on Memepool"}
+    later = {"start": 26, "end": 31, "exact": "a DID"}
+
+    reply = run(bed.agent.memeplex_publish({"kind": "reply", "target": original, "text": "Every one?", "passage": passage}, {"registry": REGISTRY}))
+    assert bed.memeplex_of(reply)["passage"] == passage
+    tag = run(bed.agent.memeplex_publish({"kind": "tag", "target": original, "tag": "disputed", "passage": later}, {"registry": REGISTRY}))
+    assert bed.memeplex_of(tag)["passage"] == later
+    quote = run(bed.agent.memeplex_publish({"kind": "post", "target": original, "text": "This part.", "passage": later}, {"registry": REGISTRY}))
+    assert bed.memeplex_of(quote)["passage"] == later
+
+    assert run(bed.agent.memeplex_edit(reply, {"kind": "reply", "target": original, "text": "This one?", "passage": later})) is True
+    assert bed.memeplex_of(reply)["passage"] == later
+    # An edit that does not name the passage removes it, as it does any other field.
+    assert run(bed.agent.memeplex_edit(reply, {"kind": "reply", "target": original, "text": "All of it."})) is True
+    assert "passage" not in bed.memeplex_of(reply)
+
+    with refuses("not a valid reply: passage-bounds$"):
+        run(bed.agent.memeplex_publish({"kind": "reply", "target": original, "text": "Nothing.", "passage": {**passage, "start": 22}}, {"registry": REGISTRY}))
+    with refuses("not a valid rating: schema$"):
+        run(bed.agent.memeplex_publish(
+            {"kind": "rating", "target": original, "rating": 1, "min": 0, "max": 1, "passage": {"start": 0, "end": 22}}, {"registry": REGISTRY},
+        ))
+    with refuses("not a valid post: schema$"):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "No target.", "passage": passage}, {"registry": REGISTRY}))
+    with refuses("not a valid reply: passage-bounds$"):
+        run(bed.agent.memeplex_edit(reply, {"kind": "reply", "target": original, "text": "Upside down.", "passage": {**passage, "start": 30}}))
+
+
 def test_an_edit_a_withdrawal_or_a_handover_the_node_refuses_is_false(bed, monkeypatch):
     grant = bed.grant_for(bed.agent)
     bed.node.anchor()

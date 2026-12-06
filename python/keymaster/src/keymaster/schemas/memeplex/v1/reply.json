@@ -33,6 +33,9 @@
         "targetVersion": {
             "$ref": "#/$defs/versionId"
         },
+        "passage": {
+            "$ref": "#/$defs/passage"
+        },
         "tags": {
             "$ref": "#/$defs/tags"
         },
@@ -146,6 +149,31 @@
         "text": {
             "type": "string",
             "maxLength": 10000
+        },
+        "passage": {
+            "type": "object",
+            "required": [
+                "start",
+                "end",
+                "exact"
+            ],
+            "properties": {
+                "start": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483648
+                },
+                "end": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483648
+                },
+                "exact": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                }
+            }
         }
     }
 }

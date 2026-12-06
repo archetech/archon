@@ -13,6 +13,8 @@ export { ACTIVITY_KINDS, MemeplexIndex, TIMELINE_KINDS, isWordTag } from './inde
 export type { ContentsEntry, Hidden, Label, PublishedIn, RatingSummary, Related, Reply, Stated } from './index-core.js';
 export { COLLECTION_DEPTH, COLLECTION_ENTRIES, COLLECTION_LIMIT, entryDids, readCollection, readCollectionOrWhy } from './collection.js';
 export type { CollectionDocument, CollectionEntry } from './collection.js';
+export { passageAgain, passageIn } from './passage.js';
+export type { Passage, PassageRange } from './passage.js';
 export type { AuthorResult } from './index-core.js';
 export { BODY_LIMIT, FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, queryWords } from './find.js';
 export { Blocklists, blocklistSetting, groupMembers } from './blocklists.js';

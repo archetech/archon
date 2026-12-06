@@ -31,6 +31,7 @@
         "text": false,
         "target": false,
         "targetVersion": false,
+        "passage": false,
         "tags": false,
         "subtitle": false,
         "summary": false,

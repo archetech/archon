@@ -42,6 +42,7 @@
         "text": false,
         "target": false,
         "targetVersion": false,
+        "passage": false,
         "tags": false,
         "authors": false,
         "source": false,

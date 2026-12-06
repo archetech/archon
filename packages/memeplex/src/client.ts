@@ -9,6 +9,7 @@ import { grantLink } from './grant-link.js';
 import { validateGrantRequest } from './validate.js';
 import { validateObject } from './validate.js';
 import type { Relation } from './validate.js';
+import type { Passage } from './passage.js';
 
 // What a Memeplex client does with a Keymaster that holds its identity and a
 // Gatekeeper it reads from: ask a user for a grant, find the grant, and publish
@@ -876,8 +877,9 @@ export interface AppliedTag {
     tag: string;
     authors: string[];
     // `head` is given for a tag continued across objects: the object that
-    // holds the version shown, which is the one to withdraw.
-    applied: { did?: string; head?: string; author: string; grant?: string; version: string }[];
+    // holds the version shown, which is the one to withdraw. `passage` is the
+    // tag's passage as published, given only where it names one.
+    applied: { did?: string; head?: string; author: string; grant?: string; version: string; passage?: Passage }[];
 }
 
 export interface IndexerClientOptions {

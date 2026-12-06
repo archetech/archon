@@ -4546,6 +4546,899 @@
    }
   },
   {
+   "name": "reply: about a passage",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaierapqj4gkconidj3nww64ozowgpn35jiqaikp6psglhxb4boaogzyra",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 22,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "k9dDxV1wCcGVOzk2T6912NMkF6aPBxwPBzjT50uECQ80OsRelUtOFDmN_VBuaictEBnTCIxTj8ZPfRwS4tzIag"
+    }
+   }
+  },
+  {
+   "name": "reply: a review of a passage",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaiera4wlfwqbtn6nmhbwxd2onljgjtiby4xgysjy2ojwd5bua2q7gu62a",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaiera73ma7qk3wsnxncgyaourgt4pqdhx2eoe3bklhzehxaoahjmtfnma",
+      "grant": "did:cid:bagaaieralbvsxrpw2jfje7no4hfz2ra3bmdxfsmtqzq7gf6qogl4dufdpt7a",
+      "kind": "reply",
+      "target": "did:cid:bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
+      "targetVersion": "bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
+      "verdict": "minor revisions",
+      "passage": {
+       "start": 1520,
+       "end": 1555,
+       "exact": "Section 4 assumes a settled prefix."
+      },
+      "text": "This needs an argument."
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "kH952EAE6mDXhBCt8PTesVd2_G9fmSdDiObxeQ6NYEoifDXW3ZxRGMWUHmmSxFcSKE0YHemLyF_YMA0ya3e2sw"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage that does not hold in its target",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieras3vzgc2o6ikhiwhhymbqce53nzwajzcjelloxgqguvrrjkm4e6na",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 22,
+       "exact": "Not in the post"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "cWKvRmI9nVlXl6yGNyOASDAeiIcu7EFU2ZOPhfCjdbIVU6fMrX3hmZQRN5THQ0ovdLfwnVpjLJczt_yRD08ziA"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage with a quote of 1,000 code points",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieracb6mawfdxex74f5dmkztb6d5cpefdidfavugswm5xso34eb3kcwq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 4000,
+       "exact": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "SovrEmhYHG7KpXskEp5xuaNHfkEy835QiBQVDqU1VZE3t9Bzfeo_XhFWMfWfQXTxbqN93YJXuMckB5pnVy7mkw"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage that ends at the largest offset",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieraqy62cpof2zilnwwggsserh56k7qeavh7s5p56a7rzna57khlogoa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 2147483648,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "6Xj_t9xdXSlj9s4hbTuGew-fsdIWjCrogLBkUwiuv3EAun0kAOge0ZBf_oexu4UoL2eqU0t_QlcmEVQP0bdPdg"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage with an unknown field is ignored",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaiera7pygpjyvbeisaqnwbecfyviunzywash45hk7izslq2jkbukdyxja",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 22,
+       "exact": "Every post on Memepool",
+       "prefix": "The "
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "mt7UvonzKzqjUi7xRDjl75vV0IYuBLdX5PQ9Exp6yVcG5C3rfBAw4DVAZd87EHjxGjoAeiiAdgQ7_6QvcLIplQ"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage that ends past the largest offset",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera4xxscwplikgnlusfs5jqt2odhcuv6f4o5zczzpx6crp5m5dpye3a",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 2147483649,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "4KENuzY4ttf_ARRd9bb9ZtN8s3DSgqG1PKsb-41Zs9BJdAururs_AUEGQZfKu0BnXHzaQj7ryO1EfJjA-4VL9A"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage that starts before the text",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierajvondzqq4kgrxoa7t3zpgc6hzi2vlu7whk6dl7flzya2h3cpyxra",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": -1,
+       "end": 22,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "G8dJcG49OLEHG--nXDVqyXNBOjtD0FGfj5g2z78-yrhus-pW5BLDiUldOo5eQWI-3EyRHM3di6XhNWhDoPMfuA"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage with an offset that is not an integer",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieratvywnk6hooob64vsqicuvucng66dz2ofu7mvwow7vntzzetek23q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 21.5,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "Pew7GYnsdSZzQMb-ou4gp7RAH4LEjKqxQ7rpf-9rxG1BDi7_GTQf0CBmiacXk8tK0LTNZ1WUueQ6yJ-ls5gU4g"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage with offsets that are strings",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraalyd42a33d3qgsg3nexpsdakapsuxszahszt762ezinyypzrem5q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": "0",
+       "end": "22",
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "crUwCktCm2FbLDNcL9jIKlmCzC8M6AxlCxjs7xVWyLA2LIwan65JfYpAKD5BHrQJzjnJf2VUBmQSIKtPyeAr-Q"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage with a quote of 1,001 code points",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierah3z6qweh66fnclwebe7pn3wnzi7n3cpyrxkcwjnvltit5wdfebzq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 4004,
+       "exact": "🙂🙂🙂🙂🙂🙂🙂🙂aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "G5u6NNzszPDApXfFNN1C3zRr002x-z3BMmgjnkSiuCpqOtVI8PA4DBaibVfVgC7dIZV5WDA0n_jYxVgzyMabCw"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage with an empty quote",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera7onl5tuaxb6lhbx5q5tvbtjxzgxbgmxpjpyvt6ifkjuycj6jx7nq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 22,
+       "exact": ""
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "hBQG7JEHjMwCdjlY6tTkjrjz6sauiZQqtieJbljpzQMvDLhVT41_XugztwJ4SFpIn0DHVVRO5OmfP4cZLXtH5Q"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage without its quote",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierau7upgz4gxror6u6rdq23xwadtpu2qabicfpadx3nxsipygacastq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "end": 22
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "oljZ9r004Sk5i9zZ5UJfDhLEcqV9LWWMySyp9BRddlQ5qUxusJiZget2LEbEJoC7CS0wR-3ICLopWz7-fwUHrQ"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage without its start",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierasmwimzrwfcmxmzf7vnlxsn73nheo32grlvsdwan4wkpsccadralq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "end": 22,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "XOL0egfSPJVnFEnPEB2GVf6ycHQ11-T1thlDzAuUPFsHRNdnijVNSdZpKJJuN9D1-A0l5Kmc-kcFgQpcxg-4hQ"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage without its end",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraa2ok25nyr4iyuqw526qyz72dfu6z4rkdzqooj47re3ccpvkca2qa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 0,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "7dbFj7zqslLLiQ0vfUDfQXFf1PeqFSwr4AyGFDLZv-lXZM0l7z_Wo-a94pqjQf_0nslXWibH1GJ179-bMUefeA"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage that is not an object",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera2t5kulphze3wvyr6m4qdppndykz3gfpwj26pj4ryrkjbmjezqkuq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": "Every post on Memepool"
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "noWPpkFIFIs_2dW0s6h3TK_2u2PD5br4UQ8H_poUZ11yL55zvTgBK0NYJkobee71gRqcA4c0F1nVrqB2JVGNRw"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage that starts where it ends",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "passage-bounds",
+   "did": "did:cid:bagaaierat7nwam3se6v2z5mjc6xt3qpf5ab5yxel42o4gw6a46acy4pdpsvq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 22,
+       "end": 22,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "7kwV1Yy79hY89OhpDKoPG2-WQFjS4UC6gPpp8xQFCWp4jtEOn_ElpvycYzyZ159zuxZLJCYS5EcuOCIbT4Z-4A"
+    }
+   }
+  },
+  {
+   "name": "reply: a passage upside down",
+   "schema": "reply",
+   "member": "memeplex",
+   "expect": "passage-bounds",
+   "did": "did:cid:bagaaieraoejqnqzm7gpjhcweqdh7k56ai6tbcwgeuwfszjmyjq77q3fgrvia",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "reply",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "text": "Including the reactions?",
+      "passage": {
+       "start": 22,
+       "end": 0,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "HQpPsHJ08QFuHpYrG2Oi9lSmBpaKxDofrIY_iD2Rj5whncRqX2nOTMzsg1ISxeZAF4DLgKBAJdJfO1O2BzLSVw"
+    }
+   }
+  },
+  {
+   "name": "post: a quote post about a passage",
+   "schema": "post",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieraaqytvhlyababwbq6mygpvaiy4xy2nihgcbzl65u3olqytwtdceja",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "post",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "passage": {
+       "start": 0,
+       "end": 22,
+       "exact": "Every post on Memepool"
+      },
+      "text": "This is the clearest sentence of it."
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "Tvp-f0WoBuenR9IgZiiBXBdEPT5JkDy0ZEjusW01mZUpIDj1ROcVGN1JpvLk85EwxJbLuZDL8Q-R4ZMhz5UJdg"
+    }
+   }
+  },
+  {
+   "name": "post: a boost of a passage",
+   "schema": "post",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaiera7x5r5o3zla6velh534kx2cu4sppeseuwaab5onu6rg6ipelxcvvq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "post",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "passage": {
+       "start": 0,
+       "end": 22,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "_yW_uAhsx6DgN5mVtqbv00rbDiLpKoKaeFjpsqRggA8YtClOXcBAH-bC05qYZgsTDTCLzQKtpO_pmeYGXXcQkA"
+    }
+   }
+  },
+  {
+   "name": "post: a passage without a target",
+   "schema": "post",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieraug6veiunzyzghq7bnnrassd45chf6uhkedjhyp4jffqoxcm3pr5a",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "post",
+      "text": "Every post on Memepool is a DID.",
+      "passage": {
+       "start": 0,
+       "end": 22,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "VVxWvmbCB7J_Ia90FdEX029ZJlYL-nYcPGzOQ-mNGPBNh_Q9N5NBB-ZMaxLkVqHeQsR_egITgeCefoRl_3HvbQ"
+    }
+   }
+  },
+  {
+   "name": "post: a passage upside down",
+   "schema": "post",
+   "member": "memeplex",
+   "expect": "passage-bounds",
+   "did": "did:cid:bagaaieraq6xii6eqw7rezakgkhgz3zuyxndf66mykqhis76x3ixfej65f3vq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a",
+      "grant": "did:cid:bagaaieraj5becwgaju75d62iogf5fewus2l7tshyhsp2gqnxuoguly47sffq",
+      "kind": "post",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "passage": {
+       "start": 30,
+       "end": 22,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "fVFCFp7vhPpslBLCU9ZmauKAI5EOEnksirInFaQnDVcURl4A57b3wSAKUVi-OY94JLcbrvmZ9PM_0wUbcDMI4Q"
+    }
+   }
+  },
+  {
    "name": "rating: three stars of five",
    "schema": "rating",
    "member": "memeplex",
@@ -5078,6 +5971,92 @@
    }
   },
   {
+   "name": "rating: of a passage",
+   "schema": "rating",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaieraqp5v3x6efwhibiaycvlnjaltkocxjxzt6qdyb4vagjzq3yl7fi6q",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaiera73ma7qk3wsnxncgyaourgt4pqdhx2eoe3bklhzehxaoahjmtfnma",
+      "grant": "did:cid:bagaaieralbvsxrpw2jfje7no4hfz2ra3bmdxfsmtqzq7gf6qogl4dufdpt7a",
+      "kind": "rating",
+      "target": "did:cid:bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
+      "targetVersion": "bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
+      "rating": 3,
+      "min": 1,
+      "max": 5,
+      "passage": {
+       "start": 1520,
+       "end": 1555,
+       "exact": "Section 4 assumes a settled prefix."
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "7oGTKT1wPieBNffKj0TDcJMS8iUw9WzsE48DUI52cD0q6xNgp7vCQh6HMJ88wSJ1oMRBiGa0naQKenKOsbpYDA"
+    }
+   }
+  },
+  {
+   "name": "rating: of a passage that starts where it ends",
+   "schema": "rating",
+   "member": "memeplex",
+   "expect": "passage-bounds",
+   "did": "did:cid:bagaaieral47wnleocle5nphlah5llzlpanrjqoteqx6ytpt7nmi25rmsfona",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaiera73ma7qk3wsnxncgyaourgt4pqdhx2eoe3bklhzehxaoahjmtfnma",
+      "grant": "did:cid:bagaaieralbvsxrpw2jfje7no4hfz2ra3bmdxfsmtqzq7gf6qogl4dufdpt7a",
+      "kind": "rating",
+      "target": "did:cid:bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
+      "targetVersion": "bagaaierahvet7ziq5hsib5kxmywxd3ecisq36nk6vmmixjxlrobtt5axsfoq",
+      "rating": 3,
+      "min": 1,
+      "max": 5,
+      "passage": {
+       "start": 1520,
+       "end": 1520,
+       "exact": "S"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "Tvt8u4O8f4_3ocmTW7EWmJ3Sp4row0osbkDSSDXFRKs0LLxB6_aVFJlBunX6oIbWwzHqIiPifLo6-OXiJ408uA"
+    }
+   }
+  },
+  {
    "name": "tag: a word",
    "schema": "tag",
    "member": "memeplex",
@@ -5401,6 +6380,129 @@
      "verificationMethod": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "lPl6qKqGjT635oeTUTzDxWpAi_UgXkGlyCHqgdjutmlknhgnUvWsRWZCWev0mYOMieopXY0d-1TE3MGZ3Dc5PQ"
+    }
+   }
+  },
+  {
+   "name": "tag: a word on a passage",
+   "schema": "tag",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaiera5dgv7wna7c5jnw7gn72tipj3yhxanuhdwtthepebxj7ghlqm3dcq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaiera4ugftayqhts6ohb3w7gqyx7geri7lpps3pqdrt7vmqh46sy76cba",
+      "grant": "did:cid:bagaaieraz42qwltywj7kh73nt64jxoctiyunlfiq5jym5xbihvqakfweqxwq",
+      "kind": "tag",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "tag": "disputed",
+      "passage": {
+       "start": 0,
+       "end": 22,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "mef_ZQHJmPeB3W0OK2ROpUmJabJu_fNm_UgMmupP47ZyWjiPYm-1f5CU4YFV-CllsG4Cbct8FFBHdsB2dCR2LA"
+    }
+   }
+  },
+  {
+   "name": "tag: a reaction on a passage",
+   "schema": "tag",
+   "member": "memeplex",
+   "expect": "valid",
+   "did": "did:cid:bagaaiera5shqe7v2iaa6432f6i56v4nogsdohl56b6s4ytsl67dlue23ybhq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaiera4ugftayqhts6ohb3w7gqyx7geri7lpps3pqdrt7vmqh46sy76cba",
+      "grant": "did:cid:bagaaieraz42qwltywj7kh73nt64jxoctiyunlfiq5jym5xbihvqakfweqxwq",
+      "kind": "tag",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "tag": "❤️",
+      "passage": {
+       "start": 0,
+       "end": 22,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "Fm4XiOCM_-jl1HGrxQUYKiC72UargRUU7A3mAiS9UJQ6pIpSotw6QUm5lCKeLiqAeixx11yN1J8U2S1-PmslRg"
+    }
+   }
+  },
+  {
+   "name": "tag: a passage upside down",
+   "schema": "tag",
+   "member": "memeplex",
+   "expect": "passage-bounds",
+   "did": "did:cid:bagaaierafubtpqmci6tb4c4kggl4a7yjs7f4jsbsusggjn4yrhejow3ojnwa",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaiera4ugftayqhts6ohb3w7gqyx7geri7lpps3pqdrt7vmqh46sy76cba",
+      "grant": "did:cid:bagaaieraz42qwltywj7kh73nt64jxoctiyunlfiq5jym5xbihvqakfweqxwq",
+      "kind": "tag",
+      "target": "did:cid:bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "targetVersion": "bagaaiera36tz2hexv3axogicgtyu6uahjdyla2ztgk2rcgglxmq4n4jztsnq",
+      "tag": "cryptography",
+      "passage": {
+       "start": 22,
+       "end": 0,
+       "exact": "Every post on Memepool"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraljht6zoj2rqynnfc56rucawm6jwqk2t5wj3bxaglyxwsr36qyrjq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "pCxM1LRBNYVna98qQKCqUmzn_Dadwqsvq0e_QwhQCbtIOoljM-1KSYPNL0VihBwENf_HFrhwXaMyP_R18l44nQ"
     }
    }
   },
@@ -7023,6 +8125,55 @@
      "verificationMethod": "did:cid:bagaaieraif4gsaf4bei2g2ctnxzij4ojyc3ka7skx3m7i4ou3yt5mkesyhsq#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "xYbHL7B3W6O37_OKyshFZQsCYvPiEo-0PhW7dX696mchS3DybAJHz5T2Au39vkIvqV8mEKjuL4ZK_kR8OtYJXQ"
+    }
+   }
+  },
+  {
+   "name": "paper: has passage",
+   "schema": "paper",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaierarmvxbogdkpiv6zaryd3emd3ietqwevkekzv3bbz5jg2qvwmd6pmq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieraif4gsaf4bei2g2ctnxzij4ojyc3ka7skx3m7i4ou3yt5mkesyhsq",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaierafvonphtjea6noeo5kau5thjkuqnhe4hc7fytxs4ja6esoxxug42q",
+      "kind": "paper",
+      "title": "Convergent Replay of Signed DID Histories",
+      "summary": "We show that nodes receiving the same signed operations reach the same histories.",
+      "authors": [
+       "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+       "did:cid:bagaaieracgsstmz7wsygolk3ax22cttqg367yoiympqn5hsq27nx7cd4x57a"
+      ],
+      "content": {
+       "cid": "bagaaierarn5m3z4mqo25ql2z5fy7xolljjqwtveioa7s5m7ltephkmncth7a",
+       "type": "text/markdown",
+       "bytes": 61207
+      },
+      "passage": {
+       "start": 0,
+       "end": 4,
+       "exact": "text"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieraif4gsaf4bei2g2ctnxzij4ojyc3ka7skx3m7i4ou3yt5mkesyhsq#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "OIbbMJXbPMK7NCBvtIXVjwwl0le77q4AkSaDVTqAJ8QRL2iQt1P42DoEASajg_Cg_nLcfYRGUaqhI8KmWjjC_A"
     }
    }
   },
@@ -9749,6 +10900,50 @@
    }
   },
   {
+   "name": "feed: has passage",
+   "schema": "feed",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaieradgwuvqvdq6adms763eryobiufxe325jvdoh5flw6eohis6lhfcja",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "feed",
+      "title": "Bitcoin researchers",
+      "content": {
+       "cid": "bagaaierapgcyl3gdgacie3o6zpufds3hq7rm4emqomvcvi7eukssg5etartq",
+       "type": "application/json",
+       "bytes": 5120
+      },
+      "passage": {
+       "start": 0,
+       "end": 4,
+       "exact": "text"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "0e9OwjVlhG42_hhDb-NBEynf3ocdTK1ZldZW28JgjJwaHmxjivjiY2-yJTE2Dny89_V6k7yZj3ak2ZjrvyueUA"
+    }
+   }
+  },
+  {
    "name": "feed: has tags",
    "schema": "feed",
    "member": "memeplex",
@@ -10593,6 +11788,50 @@
      "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
      "proofPurpose": "capabilityInvocation",
      "proofValue": "P1v1Yg3mAHjVKCii-WIhyIGhxk59A4vhkVdbce2UtwQ-4BCjaEF8AFj8VLEJTIKftEGBqcIoCH-ItaEXRnQrxw"
+    }
+   }
+  },
+  {
+   "name": "collection: has passage",
+   "schema": "collection",
+   "member": "memeplex",
+   "expect": "schema",
+   "did": "did:cid:bagaaiera2mmnjnynm6q7gmgzxqvo2w2geerrvgimbargfwzy2lcj6uclm5sq",
+   "operation": {
+    "type": "create",
+    "created": "2026-11-17T00:00:00.000Z",
+    "registration": {
+     "version": 1,
+     "type": "asset",
+     "registry": "BTC:mainnet"
+    },
+    "controller": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta",
+    "data": {
+     "memeplex": {
+      "v": 1,
+      "author": "did:cid:bagaaieraskbdmytlmgbg45jldvgkuix3g2qqdpkpqpb7fbwvhloaxcv346kq",
+      "grant": "did:cid:bagaaieraudqoko7exqb4bhhcd5rl6esqoqxqa4nqka2gjiep7jod5bzmreoq",
+      "kind": "collection",
+      "title": "The Book of Signed Histories",
+      "content": {
+       "cid": "bagaaiera77nxjjogm56cacjtqfmweodkbofsi2qb45ietavzw2nz4mzlebbq",
+       "type": "application/json",
+       "bytes": 2048
+      },
+      "passage": {
+       "start": 0,
+       "end": 4,
+       "exact": "text"
+      }
+     }
+    },
+    "proof": {
+     "type": "DataIntegrityProof",
+     "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+     "created": "2026-11-17T00:00:00.000Z",
+     "verificationMethod": "did:cid:bagaaieradvf7ss7t3z7ian2lvmidfuruqr45suuezzj4rjupgqts5pustnta#key-1",
+     "proofPurpose": "capabilityInvocation",
+     "proofValue": "xGu_PbeFtErd4IGH4xuA4CBhQ8mYO78sxlo-9OqVZ541B7GcanoQgtPYoGUEHI5y34Hwdr9Q2lKRcgm1pvmrgA"
     }
    }
   },

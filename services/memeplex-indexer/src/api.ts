@@ -318,7 +318,8 @@ const tags: Read = (index, params, did) => {
     // A tag continued across objects is identified by its first object (`did`),
     // and withdrawn through its head (`head`), which holds the version shown
     // and is held under `grant`; `head` is given only for such a tag.
-    const applied = new Map<string, { did?: string; head?: string; author: string; grant?: string; version: string }[]>();
+    // `passage` is the tag's passage as published, given only where it names one.
+    const applied = new Map<string, { did?: string; head?: string; author: string; grant?: string; version: string; passage?: unknown }[]>();
 
     for (const each of index.applied(did, hides)) {
         const tag: string = each.memeplex!.tag;
@@ -328,6 +329,7 @@ const tags: Read = (index, params, did) => {
         made.push({
             did: each.did, ...(each.head !== undefined ? { head: each.head } : {}),
             author: each.memeplex!.author, grant: each.memeplex!.grant, version: each.memeplex!.targetVersion,
+            ...(each.memeplex!.passage !== undefined ? { passage: each.memeplex!.passage } : {}),
         });
         applied.set(tag, made);
     }

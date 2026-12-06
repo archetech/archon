@@ -1,0 +1,397 @@
+{
+    "description": "Passages of a response's target: passageIn (passage_in) gives the range where a passage holds in a source, and passageAgain (passage_again) the range where a quote occurs exactly once in another version's source. A source is `text`, which is read as its UTF-8 encoding, or `bytes`, a body given in hex. `expect` is the range, or null. Both ports run it: tests/memeplex/passage.test.ts and python/keymaster/tests/test_memeplex_passage.py.",
+    "in": [
+        {
+            "name": "ASCII text, from its start",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 0,
+                "end": 22,
+                "exact": "Every post on Memepool"
+            },
+            "expect": {
+                "start": 0,
+                "end": 22
+            }
+        },
+        {
+            "name": "ASCII text, to its end",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 26,
+                "end": 32,
+                "exact": "a DID."
+            },
+            "expect": {
+                "start": 26,
+                "end": 32
+            }
+        },
+        {
+            "name": "multi-byte characters in a body",
+            "bytes": "436166c3a920e29895206e61c3af766520f09f988020646f6e65",
+            "passage": {
+                "start": 0,
+                "end": 9,
+                "exact": "Café ☕"
+            },
+            "expect": {
+                "start": 0,
+                "end": 9
+            }
+        },
+        {
+            "name": "a character of four bytes in a body",
+            "bytes": "436166c3a920e29895206e61c3af766520f09f988020646f6e65",
+            "passage": {
+                "start": 17,
+                "end": 21,
+                "exact": "😀"
+            },
+            "expect": {
+                "start": 17,
+                "end": 21
+            }
+        },
+        {
+            "name": "multi-byte characters in text",
+            "text": "Café ☕ naïve 😀 done",
+            "passage": {
+                "start": 10,
+                "end": 21,
+                "exact": "naïve 😀"
+            },
+            "expect": {
+                "start": 10,
+                "end": 21
+            }
+        },
+        {
+            "name": "a range that splits a character at its start",
+            "bytes": "436166c3a920e29895206e61c3af766520f09f988020646f6e65",
+            "passage": {
+                "start": 4,
+                "end": 6,
+                "exact": "\ufffd "
+            },
+            "expect": null
+        },
+        {
+            "name": "a range that splits a character at its end",
+            "bytes": "436166c3a920e29895206e61c3af766520f09f988020646f6e65",
+            "passage": {
+                "start": 0,
+                "end": 4,
+                "exact": "Caf\ufffd"
+            },
+            "expect": null
+        },
+        {
+            "name": "a range that splits a character of four bytes",
+            "text": "Café ☕ naïve 😀 done",
+            "passage": {
+                "start": 17,
+                "end": 19,
+                "exact": "😀"
+            },
+            "expect": null
+        },
+        {
+            "name": "a range that ends past the source",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 26,
+                "end": 33,
+                "exact": "a DID."
+            },
+            "expect": null
+        },
+        {
+            "name": "a range that starts before the source",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": -1,
+                "end": 5,
+                "exact": "Every"
+            },
+            "expect": null
+        },
+        {
+            "name": "a range that starts where it ends",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 5,
+                "end": 5,
+                "exact": "x"
+            },
+            "expect": null
+        },
+        {
+            "name": "a range upside down",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 22,
+                "end": 0,
+                "exact": "Every post on Memepool"
+            },
+            "expect": null
+        },
+        {
+            "name": "a quote that differs by one character",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 0,
+                "end": 22,
+                "exact": "Every post on MemePool"
+            },
+            "expect": null
+        },
+        {
+            "name": "a quote one character short",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 0,
+                "end": 22,
+                "exact": "Every post on Memepoo"
+            },
+            "expect": null
+        },
+        {
+            "name": "an empty source",
+            "text": "",
+            "passage": {
+                "start": 0,
+                "end": 1,
+                "exact": "E"
+            },
+            "expect": null
+        },
+        {
+            "name": "an empty body",
+            "bytes": "",
+            "passage": {
+                "start": 0,
+                "end": 1,
+                "exact": "E"
+            },
+            "expect": null
+        },
+        {
+            "name": "an offset that is not an integer",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 0,
+                "end": 5.5,
+                "exact": "Every"
+            },
+            "expect": null
+        },
+        {
+            "name": "an offset that is a string",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": "0",
+                "end": 5,
+                "exact": "Every"
+            },
+            "expect": null
+        },
+        {
+            "name": "a quote that is not a string",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 0,
+                "end": 5,
+                "exact": 5
+            },
+            "expect": null
+        },
+        {
+            "name": "a passage that is not an object",
+            "text": "Every post on Memepool is a DID.",
+            "passage": "Every",
+            "expect": null
+        },
+        {
+            "name": "a byte order mark that starts a body is part of the text",
+            "bytes": "efbbbf416263",
+            "passage": {
+                "start": 0,
+                "end": 4,
+                "exact": "\ufeffA"
+            },
+            "expect": {
+                "start": 0,
+                "end": 4
+            }
+        },
+        {
+            "name": "a passage after a byte order mark",
+            "bytes": "efbbbf416263",
+            "passage": {
+                "start": 3,
+                "end": 6,
+                "exact": "Abc"
+            },
+            "expect": {
+                "start": 3,
+                "end": 6
+            }
+        },
+        {
+            "name": "a body with bytes that are not UTF-8 elsewhere",
+            "bytes": "ff416263c3",
+            "passage": {
+                "start": 1,
+                "end": 4,
+                "exact": "Abc"
+            },
+            "expect": {
+                "start": 1,
+                "end": 4
+            }
+        },
+        {
+            "name": "a range over bytes that are not UTF-8",
+            "bytes": "ff416263",
+            "passage": {
+                "start": 0,
+                "end": 4,
+                "exact": "\ufffdAbc"
+            },
+            "expect": null
+        },
+        {
+            "name": "a lone surrogate in text is read as U+FFFD",
+            "text": "\ud800 x",
+            "passage": {
+                "start": 0,
+                "end": 3,
+                "exact": "\ufffd"
+            },
+            "expect": {
+                "start": 0,
+                "end": 3
+            }
+        },
+        {
+            "name": "a quote with a lone surrogate",
+            "text": "\ud800 x",
+            "passage": {
+                "start": 0,
+                "end": 3,
+                "exact": "\ud800"
+            },
+            "expect": null
+        },
+        {
+            "name": "a passage with an unknown field",
+            "text": "Every post on Memepool is a DID.",
+            "passage": {
+                "start": 0,
+                "end": 5,
+                "exact": "Every",
+                "prefix": ""
+            },
+            "expect": {
+                "start": 0,
+                "end": 5
+            }
+        }
+    ],
+    "again": [
+        {
+            "name": "a quote that occurs once",
+            "text": "Now: Every post on Memepool is a DID.",
+            "exact": "Memepool",
+            "expect": {
+                "start": 19,
+                "end": 27
+            }
+        },
+        {
+            "name": "a quote that occurs twice",
+            "text": "Memepool and Memepool",
+            "exact": "Memepool",
+            "expect": null
+        },
+        {
+            "name": "a quote whose occurrences overlap",
+            "text": "aaa",
+            "exact": "aa",
+            "expect": null
+        },
+        {
+            "name": "a quote that does not occur",
+            "text": "Every post on Memepool is a DID.",
+            "exact": "Memeplex",
+            "expect": null
+        },
+        {
+            "name": "a quote of the whole source",
+            "text": "Every post on Memepool is a DID.",
+            "exact": "Every post on Memepool is a DID.",
+            "expect": {
+                "start": 0,
+                "end": 32
+            }
+        },
+        {
+            "name": "multi-byte characters in a body",
+            "bytes": "4c6520636166c3a920e2989520647520636f696e",
+            "exact": "café ☕",
+            "expect": {
+                "start": 3,
+                "end": 12
+            }
+        },
+        {
+            "name": "a body with bytes that are not UTF-8 elsewhere",
+            "bytes": "ff416263",
+            "exact": "Abc",
+            "expect": {
+                "start": 1,
+                "end": 4
+            }
+        },
+        {
+            "name": "an empty quote",
+            "text": "Every post on Memepool is a DID.",
+            "exact": "",
+            "expect": null
+        },
+        {
+            "name": "an empty source",
+            "text": "",
+            "exact": "Every",
+            "expect": null
+        },
+        {
+            "name": "a quote longer than the source",
+            "text": "Every",
+            "exact": "Every post",
+            "expect": null
+        },
+        {
+            "name": "a quote with a lone surrogate",
+            "text": "\ufffd",
+            "exact": "\ud800",
+            "expect": null
+        },
+        {
+            "name": "a quote that is not a string",
+            "text": "Every post on Memepool is a DID.",
+            "exact": 5,
+            "expect": null
+        },
+        {
+            "name": "a quote that occurs once and almost again",
+            "text": "abcab abcabd",
+            "exact": "abcabd",
+            "expect": {
+                "start": 6,
+                "end": 12
+            }
+        }
+    ]
+}

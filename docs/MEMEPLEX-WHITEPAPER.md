@@ -157,6 +157,8 @@ A **response** is a publication that names another publication as its target, to
 
 Because a response names a version, and a version cannot change, a response stays attached to what it was about. A review of the second draft of a paper remains a review of the second draft after the paper is revised. Revising the paper does not move a rating onto the new text.
 
+A response can also name the passage it is about: a sentence of an article, a section of a paper. It gives the passage's place in the text and the words themselves. Because the version's text is fixed, a reader can check that those words are there and highlight them, and can find the same words in a later revision. Where they are not there, the response is read as one on the whole version.
+
 Responses are publications like any other. They are signed, timestamped and attributed by the same rule, so a reader can verify who reviewed a paper as surely as who wrote it. Claims that involve two parties need both: a paper lists its coauthors, and each coauthor confirms with a response of their own.
 
 A post, a paper or a collection can also state how it relates to a version of another work: that it is a translation of it, corrects it, retracts it, uses it, or is part of it. Like a response, a relation names the exact version, so a translation says which wording it follows and a correction which revision it corrects. A relation is a claim by whoever states it and makes no one the author of anything. A reader sees on a work the relations its own author stated, such as a retraction or a translation they made, and finds everyone else's listed under it as replies are, through the same moderation.

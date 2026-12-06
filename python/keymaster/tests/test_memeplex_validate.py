@@ -37,7 +37,7 @@ def test_each_signed_vector_has_the_outcome_it_states(case):
 
 def test_the_vectors_show_every_outcome():
     assert sorted({case["expect"] for case in VECTORS}) == [
-        "expiry-instant", "first-published", "kind", "paper-authors", "rating-bounds", "schema", "unsupported", "valid", "version",
+        "expiry-instant", "first-published", "kind", "paper-authors", "passage-bounds", "rating-bounds", "schema", "unsupported", "valid", "version",
     ]
 
 
