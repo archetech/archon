@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
@@ -145,7 +145,8 @@ const liftEmbeds = (limit: number) => () => (tree: Node) => {
                     // address is not. The address is passed in `data-embed`,
                     // which is not a URL attribute and is not transformed;
                     // only an address that `embedOf` accepted is passed.
-                    parts.push({ type: 'image', url: addressOf(each), alt: each.alt, data: { ...each.data, hProperties: { ...each.data?.hProperties, 'data-embed': addressOf(each) } } });
+                    // The position is kept so that a passage can mark the embed.
+                    parts.push({ type: 'image', url: addressOf(each), alt: each.alt, position: each.position, data: { ...each.data, hProperties: { ...each.data?.hProperties, 'data-embed': addressOf(each) } } });
                 }
                 else {
                     run.push(each);
@@ -193,8 +194,15 @@ const withMath = unified().use(remarkParse).use(remarkGfm).use(remarkMath);
 const BACKSLASH = String.fromCharCode(92);
 
 export function settleDollars(text: string): string {
+    return settled(text).text;
+}
+
+// The text with its dollars settled, and where in it each backslash that was
+// added is, in order: positions in the settled text are mapped back to the text
+// as written by taking away the backslashes before them.
+export function settled(text: string): { text: string; added: number[] } {
     if (!text.includes(DOLLAR)) {
-        return text;
+        return { text, added: [] };
     }
 
     const left: [number, number][] = [];
@@ -293,18 +301,22 @@ export function settleDollars(text: string): string {
     }
 
     const parts: string[] = [];
+    const added: number[] = [];
     const inAddress = inOrder(bare);
     let from = 0;
 
     for (const { at, length } of runs) {
         if (!math.has(at) && !inAddress(at)) {
             parts.push(text.slice(from, at), (BACKSLASH + DOLLAR).repeat(length));
+            for (let each = 0; each < length; each += 1) {
+                added.push(at + added.length + each);
+            }
             from = at + length;
         }
     }
     parts.push(text.slice(from));
 
-    return parts.join('');
+    return { text: parts.join(''), added };
 }
 
 // Math between two dollars each side is set apart, wherever it is written,
@@ -320,14 +332,14 @@ const markMath = () => (tree: Node, file: unknown) => {
             const long = (child.value ?? '').length > MATH_LIMIT;
 
             if (child.type === 'math' || (child.type === 'code' && child.lang === 'math')) {
-                return long ? { type: 'code', value: child.value } : child;
+                return long ? { type: 'code', value: child.value, position: child.position } : child;
             }
             if (child.type !== 'inlineMath' || from === undefined) {
                 walk(child);
                 return child;
             }
             if (long) {
-                return { type: 'inlineCode', value: child.value };
+                return { type: 'inlineCode', value: child.value, position: child.position };
             }
 
             return source.charAt(from + 1) === DOLLAR
@@ -343,6 +355,266 @@ const markMath = () => (tree: Node, file: unknown) => {
 // that makes a link, loads an image or sets a class or an attribute is run, and
 // a macro may expand only so far.
 const MATH = [[rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 500, maxSize: 20 }]];
+
+// Passages marked in the text, and the text selected: docs/plans/memeplex-1436.md
+// and the reference's "Passages". A passage is a range of the text as its
+// author wrote it, and what is shown is that text rendered, so the two are
+// related through the places in the source that the parser gives each node.
+//
+// Those places are in the text after `settled` has added its backslashes,
+// which is what is parsed. Each is taken back to the text as written by
+// taking away the backslashes added before it (`writtenAt`), so a mark is
+// placed, and a selection read, against the author's own text, whatever
+// dollars it has. A text node's characters are then matched one by one with
+// the source they came from (`align`), which skips the backslash of an escape
+// and the spaces the renderer trims around a line ending. Where that fails,
+// as for a character reference, the whole node is marked.
+//
+// Math, code and images are each one thing in what is shown: a passage that
+// touches one marks all of it, and a selection that starts or ends in one is
+// taken to start or end with it.
+
+// A passage marked in the text: `start` and `end` are offsets in UTF-16 code
+// units of the text as written. `id` names it to `onMark`, and `labels` are
+// the words of the labels on it, shown where it ends.
+export interface Mark {
+    id: string;
+    start: number;
+    end: number;
+    labels?: string[];
+}
+
+interface Hast {
+    type: string;
+    tagName?: string;
+    value?: string;
+    properties?: Record<string, unknown>;
+    position?: { start: { offset?: number }; end: { offset?: number } };
+    children?: Hast[];
+}
+
+// Where each character of a run of text shown starts in the text as written,
+// and, last, where the run ends there.
+type Piece = number[];
+
+interface Marking {
+    marks: readonly Mark[];
+    // Whether every run of text is given its place, so that a selection can
+    // be read.
+    positions: boolean;
+    writtenAt: (offset: number) => number;
+    text: string;
+    // Filled as the text is rendered, numbered by `data-t`.
+    pieces: Piece[];
+}
+
+const PUNCTUATION = /[!-/:-@[-`{-~]/;
+
+// Where each character of `value`, a text node, starts in `source`, the text
+// it came from, and then where it ends there. Undefined where they cannot be
+// matched.
+export function align(value: string, source: string): number[] | undefined {
+    const at: number[] = [];
+    let from = 0;
+
+    for (let index = 0; index < value.length; index += 1) {
+        const wanted = value.charAt(index);
+
+        for (;;) {
+            const found = source.charAt(from);
+
+            if (from >= source.length) {
+                return undefined;
+            }
+            if (found === BACKSLASH && PUNCTUATION.test(wanted) && source.charAt(from + 1) === wanted) {
+                from += 1;
+                break;
+            }
+            if (found === wanted) {
+                break;
+            }
+            if (found === ' ' || found === '\t') {
+                from += 1;
+                continue;
+            }
+
+            return undefined;
+        }
+        at.push(from);
+        from += 1;
+    }
+    at.push(from);
+
+    return at;
+}
+
+const classesOf = (node: Hast) => {
+    const named = node.properties?.className;
+
+    return Array.isArray(named) ? named.map(String) : typeof named === 'string' ? named.split(' ') : [];
+};
+const MATH_CLASSES = ['language-math', 'math-inline', 'math-display'];
+const isAtomic = (node: Hast) => ['pre', 'code', 'img'].includes(node.tagName ?? '') || classesOf(node).some(each => MATH_CLASSES.includes(each));
+const isBlock = (node: Hast) => node.tagName === 'pre'
+    || (node.tagName === 'img' && (node.properties?.['data-embed'] !== undefined || node.properties?.dataEmbed !== undefined));
+
+const markPassages = (marking: Marking) => () => (tree: Hast) => {
+    const { marks, positions, writtenAt, text, pieces } = marking;
+    // The last element of each mark, where its labels are shown.
+    const last = new Map<string, Hast>();
+
+    pieces.length = 0;
+
+    const rangeOf = (node: Hast): [number, number] | undefined => {
+        const from = node.position?.start.offset;
+        const to = node.position?.end.offset;
+
+        return from === undefined || to === undefined ? undefined : [writtenAt(from), writtenAt(to)];
+    };
+    const covering = (from: number, to: number) => marks.filter(each => each.start < to && from < each.end).map(each => each.id);
+    // An element holding what is given, a mark where passages cover it, with its place given where asked.
+    const holding = (ids: string[], children: Hast[], place: Record<string, unknown>, block = false): Hast => {
+        const made: Hast = ids.length > 0
+            ? { type: 'element', tagName: 'mark', properties: { className: block ? ['passage', 'block'] : ['passage'], dataMarks: ids.join(' '), tabIndex: 0, ...place }, children }
+            : { type: 'element', tagName: 'span', properties: { ...place }, children };
+
+        for (const id of ids) {
+            last.set(id, made);
+        }
+
+        return made;
+    };
+    const piece = (at: Piece) => {
+        pieces.push(at);
+
+        return { dataT: pieces.length - 1 };
+    };
+
+    const walk = (parent: Hast) => {
+        if (!parent.children) {
+            return;
+        }
+        parent.children = parent.children.flatMap((child): Hast[] => {
+            if (child.type === 'element' && isAtomic(child)) {
+                const range = rangeOf(child);
+
+                if (!range) {
+                    return [child];
+                }
+
+                const ids = covering(...range);
+
+                return ids.length > 0 || positions
+                    ? [holding(ids, [child], positions ? { dataS: range[0], dataE: range[1] } : {}, isBlock(child))]
+                    : [child];
+            }
+            if (child.type !== 'text') {
+                walk(child);
+                return [child];
+            }
+
+            const range = rangeOf(child);
+            const value = child.value ?? '';
+
+            if (!range || (!positions && covering(...range).length === 0)) {
+                return [child];
+            }
+
+            const at = align(value, text.slice(...range))?.map(each => each + range[0]);
+
+            if (!at) {
+                const ids = covering(...range);
+
+                return [holding(ids, [child], positions ? { dataS: range[0], dataE: range[1] } : {})];
+            }
+
+            // The text split where the passages covering it change, of those that touch it.
+            const parts: Hast[] = [];
+            const touching = marks.filter(each => each.start < range[1] && range[0] < each.end);
+            const coveringAt = (index: number) => touching.filter(each => each.start <= at[index] && at[index] < each.end).map(each => each.id);
+            let from = 0;
+
+            while (from < value.length) {
+                const ids = coveringAt(from);
+                const key = ids.join(' ');
+                let to = from + 1;
+
+                while (to < value.length && coveringAt(to).join(' ') === key) {
+                    to += 1;
+                }
+
+                const run: Hast = { type: 'text', value: value.slice(from, to) };
+                const place = positions ? piece([...at.slice(from, to), at[to - 1] + 1]) : {};
+
+                parts.push(ids.length > 0 || positions ? holding(ids, [run], place) : run);
+                from = to;
+            }
+
+            return parts;
+        });
+    };
+
+    walk(tree);
+    for (const [id, element] of last) {
+        element.properties = { ...element.properties, dataEnds: [element.properties?.dataEnds, id].filter(Boolean).join(' ') };
+    }
+};
+
+// The range of the text as written that the current selection covers, where
+// it lies within `root`: each end is where the character it is at was written,
+// or, in math, code or an image, the start or end of it. Undefined where
+// nothing is selected there.
+export function selectionIn(root: HTMLElement, pieces: readonly Piece[]): { start: number; end: number } | undefined {
+    const selection = root.ownerDocument.getSelection();
+
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+        return undefined;
+    }
+
+    const range = selection.getRangeAt(0);
+
+    if (!root.contains(range.startContainer) || !root.contains(range.endContainer)) {
+        return undefined;
+    }
+
+    const placed = [...root.querySelectorAll<HTMLElement>('[data-t], [data-s]')].filter(each => range.intersectsNode(each));
+
+    if (placed.length === 0) {
+        return undefined;
+    }
+
+    const first = placed[0];
+    const final = placed[placed.length - 1];
+    const pieceOf = (element: HTMLElement) => (element.dataset.t !== undefined ? pieces[Number(element.dataset.t)] : undefined);
+    // An end in a run of text is where its character was written.
+    const within = (element: HTMLElement, node: globalThis.Node, offset: number, piece?: Piece) =>
+        (piece && node.nodeType === globalThis.Node.TEXT_NODE && node.parentNode === element ? piece[Math.min(offset, piece.length - 1)] : undefined);
+    const firstPiece = pieceOf(first);
+    const finalPiece = pieceOf(final);
+    const start = within(first, range.startContainer, range.startOffset, firstPiece) ?? firstPiece?.[0] ?? Number(first.dataset.s);
+    const end = within(final, range.endContainer, range.endOffset, finalPiece) ?? finalPiece?.[finalPiece.length - 1] ?? Number(final.dataset.e);
+
+    return Number.isInteger(start) && Number.isInteger(end) && start < end ? { start, end } : undefined;
+}
+
+// What a mark is told: the labels of each passage, by its ID.
+const MarkLabels = createContext<ReadonlyMap<string, string[]>>(new Map());
+
+// A passage marked, with the labels on the passages that end here after it.
+function PassageMark(props: Record<string, unknown> & { children?: ReactNode }) {
+    const labels = useContext(MarkLabels);
+    const { children, node: _node, 'data-ends': ends, ...rest } = props;
+    const shown = [...new Set(String(ends ?? '').split(' ').filter(Boolean).flatMap(id => labels.get(id) ?? []))];
+
+    void _node;
+
+    return (
+        <>
+            <mark {...rest}>{children}</mark>
+            {shown.map(label => <span key={label} className="passage-label">{label}</span>)}
+        </>
+    );
+}
 
 // One embed, as what its DID turns out to be. `named` is the DID the embed
 // gives, which the short form does not: the node is then asked which DID the
@@ -432,6 +704,7 @@ function Image({ src, alt, lifted }: { src?: unknown; alt?: string; lifted?: str
 }
 
 const components: Components = {
+    mark: props => <PassageMark {...props as Record<string, unknown>} />,
     a({ href, children }) {
         // What is inside is the words of a link whether or not the link is
         // followed, so an image there is a description wherever it points.
@@ -458,15 +731,99 @@ const components: Components = {
 // `embeds` says whether the text's embeds are shown as what they are. What is
 // shown inside a card has its own embeds shown by their words, so that an embed
 // is never inside another.
-export default function Markdown({ text, className = 'text', embeds = true }: { text: string; className?: string; embeds?: boolean }) {
+//
+// `marks` are passages marked in the text, and `onMark` is told the IDs of
+// those under a mark that is clicked, or focused from the keyboard. With
+// `onSelect`, each place in what is shown is related to the text as written,
+// and `onSelect` is told the range of the text as written that is selected
+// when a selection is made, or nothing when it is put away.
+export default function Markdown({ text, className = 'text', embeds = true, marks, onMark, onSelect }: {
+    text: string; className?: string; embeds?: boolean;
+    marks?: readonly Mark[]; onMark?: (ids: string[]) => void; onSelect?: (range: { start: number; end: number } | undefined) => void;
+}) {
     const plugins = useMemo(() => [remarkGfm, remarkMath, markMath, liftEmbeds(embeds ? EMBED_LIMIT : 0)], [embeds]);
-    const settled = useMemo(() => settleDollars(text), [text]);
+    const read = useMemo(() => settled(text), [text]);
+    const pieces = useRef<Piece[]>([]);
+    const marking = Boolean(marks?.length) || Boolean(onSelect);
+    const rehype = useMemo(() => {
+        if (!marking) {
+            return MATH;
+        }
+
+        const { added } = read;
+        // The offset in the text as written of an offset in the settled text:
+        // less each backslash added before it.
+        const writtenAt = (offset: number) => {
+            let low = 0;
+            let high = added.length;
+
+            while (low < high) {
+                const middle = (low + high) >> 1;
+
+                if (added[middle] < offset) {
+                    low = middle + 1;
+                }
+                else {
+                    high = middle;
+                }
+            }
+
+            return offset - low;
+        };
+
+        // Marked before KaTeX renders, which replaces each element of math
+        // with what it renders: a mark around one stays around what replaces it.
+        return [[markPassages({ marks: marks ?? [], positions: Boolean(onSelect), writtenAt, text, pieces: pieces.current })], ...MATH];
+    }, [marking, marks, onSelect, read, text]);
+    const labels = useMemo(() => new Map((marks ?? []).filter(each => each.labels?.length).map(each => [each.id, each.labels!])), [marks]);
+    // Whether the pointer is down, so that a mark focused by it is not taken
+    // as one focused from the keyboard: a click says so itself.
+    const pressing = useRef(false);
+    const marked = (target: EventTarget, root: HTMLElement) => {
+        const found = target instanceof Element ? target.closest<HTMLElement>('[data-marks]') : null;
+
+        return found && root.contains(found) ? found.dataset.marks!.split(' ') : undefined;
+    };
+    const report = (root: HTMLElement) => onSelect?.(selectionIn(root, pieces.current));
 
     return (
-        <div className={`${className} markdown`}>
-            <ReactMarkdown remarkPlugins={plugins as never} rehypePlugins={MATH as never} urlTransform={safeUrl} components={components}>
-                {settled}
-            </ReactMarkdown>
+        <div
+            className={`${className} markdown`}
+            onMouseDown={marking ? () => { pressing.current = true; } : undefined}
+            onMouseUp={marking ? event => {
+                pressing.current = false;
+                report(event.currentTarget);
+            } : undefined}
+            onKeyUp={onSelect ? event => report(event.currentTarget) : undefined}
+            onClick={onMark ? event => {
+                const ids = marked(event.target, event.currentTarget);
+
+                // A click that ends a selection selects; it does not open what is marked.
+                if (ids && event.currentTarget.ownerDocument.getSelection()?.isCollapsed !== false) {
+                    onMark(ids);
+                }
+            } : undefined}
+            onFocus={onMark ? event => {
+                const ids = marked(event.target, event.currentTarget);
+
+                if (ids && !pressing.current) {
+                    onMark(ids);
+                }
+            } : undefined}
+            onKeyDown={onMark ? event => {
+                const ids = marked(event.target, event.currentTarget);
+
+                if (ids && (event.key === 'Enter' || event.key === ' ')) {
+                    event.preventDefault();
+                    onMark(ids);
+                }
+            } : undefined}
+        >
+            <MarkLabels.Provider value={labels}>
+                <ReactMarkdown remarkPlugins={plugins as never} rehypePlugins={rehype as never} urlTransform={safeUrl} components={components}>
+                    {read.text}
+                </ReactMarkdown>
+            </MarkLabels.Provider>
         </div>
     );
 }

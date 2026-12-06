@@ -939,6 +939,35 @@ describe('publishing', () => {
         expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'paper', title: 'x' })).status).toBe(400);
     }, 120_000);
 
+    it('publishes a reply, a tag and a rating on a passage of their target, and refuses a passage that is empty or backwards', async () => {
+        const { agent } = await granted(alice);
+        const text = 'Every post on Memepool is a DID.';
+        const { did: target } = (await agent.post('/api/v1/objects').send({ kind: 'post', text })).body;
+        await anchor();
+        const targetVersion = (await client.publication(target)).versions[0].opid;
+        const passage = { start: 14, end: 22, exact: 'Memepool' };
+        const about = { target, targetVersion, passage };
+
+        const made = [
+            await agent.post('/api/v1/objects').send({ kind: 'reply', ...about, text: 'On the name.' }),
+            await agent.post('/api/v1/objects').send({ kind: 'tag', ...about, tag: 'name' }),
+            await agent.post('/api/v1/objects').send({ kind: 'rating', ...about, rating: 1, min: 0, max: 1 }),
+        ];
+
+        expect(made.map(each => each.status)).toStrictEqual([200, 200, 200]);
+        await anchor();
+        for (const each of made) {
+            expect(await client.publication(each.body.did)).toMatchObject({ state: 'published', memeplex: { passage } });
+        }
+
+        const queued = (await gatekeeper.getQueue(REGISTRY)).length;
+
+        for (const wrong of [{ start: 22, end: 14, exact: 'Memepool' }, { start: 14, end: 14, exact: '' }]) {
+            expect((await agent.post('/api/v1/objects').send({ kind: 'reply', target, targetVersion, passage: wrong, text: 'Wrong.' })).status).toBe(400);
+        }
+        expect(await gatekeeper.getQueue(REGISTRY)).toHaveLength(queued);
+    }, 120_000);
+
     // The service does not publish feeds: it publishes only content it has
     // stored, and the only content it stores from a request is an article's body.
     it('refuses a feed, whatever its content, and creates nothing', async () => {

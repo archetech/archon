@@ -379,3 +379,21 @@ svg.qr { background: #fff; padding: 0.5rem; border-radius: 0.375rem; }
 .found-authors { list-style: none; margin: 0; padding: 0; }
 .found-author { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .found-author .identity { display: inline-flex; align-items: center; gap: 0.5rem; text-decoration: none; color: inherit; }
+
+/* Passages: a passage of the open post's text that a response is about is
+   marked, and a response shows the words it is about above its own. */
+mark.passage { background: color-mix(in srgb, var(--accent) 18%, transparent); color: inherit; border-radius: 2px; cursor: pointer; }
+mark.passage mark.passage { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+mark.passage.block { display: block; }
+mark.passage:focus-visible, mark.passage:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.passage-label {
+    display: inline-block; margin: 0 0.2rem; padding: 0 0.35rem; border: 1px solid var(--line); border-radius: 999px;
+    font-size: 0.75rem; font-weight: 600; vertical-align: super; line-height: 1.3; color: var(--soft);
+}
+.passage-quote { margin: 0.25rem 0 0.5rem; border-left: 3px solid var(--accent); padding-left: 0.6rem; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.passage-quote button.link { all: unset; cursor: pointer; white-space: pre-wrap; }
+.passage-quote button.link:hover, .passage-quote button.link:focus-visible { text-decoration: underline; }
+.passage-quoting { display: flex; align-items: flex-start; gap: 0.5rem; }
+.passage-quoting .passage-quote { flex: 1; }
+.selection-menu, .passage-tag { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.25rem 0 0.5rem; }
+.passage-tag .passage-quote { flex-basis: 100%; }

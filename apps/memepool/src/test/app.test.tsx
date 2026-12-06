@@ -291,6 +291,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         owner: vi.fn(async (version: string) => state.owners[version]
             ?? [...state.timeline, ...Object.values(state.known), ...Object.values(state.revisions)].find(each => each.versions.some(at => at.opid === version))?.did),
         content: vi.fn(async (cid: string) => state.bodies[cid]),
+        body: vi.fn(async (cid: string) => (state.bodies[cid] === undefined ? undefined : new TextEncoder().encode(state.bodies[cid]))),
         // The node has every object, at the version shown unless a test says it has a later one.
         unanchored: vi.fn(async (did: string) => {
             const shown = [...state.timeline, ...Object.values(state.known)].find(each => each.did === did);
@@ -1370,7 +1371,7 @@ describe('reading and publishing', () => {
         expect(await screen.findByText('On DIDs')).toBeTruthy();
         expect(screen.getByText('A summary.')).toBeTruthy();
         expect(screen.getAllByText('Open it to read the full text.')).toHaveLength(1);
-        expect(api.content).not.toHaveBeenCalled();
+        expect(api.body).not.toHaveBeenCalled();
     });
 
     it('shows a reader as signed in, with the way to sign out, when the read after signing in fails', async () => {
@@ -5973,7 +5974,7 @@ describe('an article', () => {
 
         expect(await screen.findByText(/Every post is one\./)).toBeTruthy();
         // The body asked for is that of the version shown.
-        expect(api.content).toHaveBeenCalledWith('bafkreibody');
+        expect(api.body).toHaveBeenCalledWith('bafkreibody');
         expect(screen.getByText('A summary.')).toBeTruthy();
     });
 
@@ -5986,7 +5987,7 @@ describe('an article', () => {
         await user.click(await toOpen());
         expect(await screen.findByText('The full text is not on this node.')).toBeTruthy();
 
-        vi.mocked(api.content).mockRejectedValue(new ApiError(502, 'the node does not have the body'));
+        vi.mocked(api.body).mockRejectedValue(new ApiError(502, 'the node does not have the body'));
         await user.click(screen.getByRole('button', { name: 'Back' }));
         await user.click(await toOpen());
         expect((await screen.findByRole('alert')).textContent).toMatch(/could not be read: the node does not have the body/);
@@ -9466,6 +9467,25 @@ describe('the services\' client', () => {
         const here = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, fetcher);
         await here.content('bafkreibody');
         expect(asked[2].url).toBe('/api/v1/ipfs/text/bafkreibody?limit=1000000');
+    });
+
+    it('reads a body from the node as its bytes, once for what shows it and what checks passages against it', async () => {
+        const asked: string[] = [];
+        // A byte order mark, and bytes that are not UTF-8, arrive as they are.
+        const bytes = Uint8Array.from([0xef, 0xbb, 0xbf, 0x61, 0xff]);
+        const fetcher = (async (url: string) => {
+            asked.push(url);
+
+            return url.includes('bafkreibody') ? new Response(bytes, { status: 200 }) : new Response('no such content', { status: 404 });
+        }) as unknown as typeof fetch;
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex', node: 'https://node.example' }, fetcher);
+
+        const [first, second] = await Promise.all([api.body('bafkreibody'), api.body('bafkreibody')]);
+
+        expect([...first!]).toStrictEqual([...bytes]);
+        expect(second).toBe(first);
+        expect(asked).toStrictEqual(['https://node.example/api/v1/ipfs/data/bafkreibody?limit=1000000']);
+        expect(await api.body('bafkreinone')).toBeUndefined();
     });
 
     it('reads a publication at a version, and takes no other version for it', async () => {
@@ -14588,5 +14608,340 @@ describe('collections', () => {
         expect(screen.queryByRole('region', { name: 'Edit collection' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
         expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    });
+});
+
+describe('passages', () => {
+    const CAROL = 'did:cid:bagaaieracarolcarolcarolcarolcarolcarolcarolcarolcarolcarol';
+    const TEXT = 'Every post on Memepool is a DID, and naïve 😀 readers know it.';
+    const encode = (text: string) => new TextEncoder().encode(text);
+    // The passage of `words` in a source, by bytes, at its `nth` occurrence.
+    const passageOf = (source: string, words: string, nth = 0) => {
+        let at = -1;
+
+        for (let count = 0; count <= nth; count += 1) {
+            at = source.indexOf(words, at + 1);
+        }
+
+        const start = encode(source.slice(0, at)).length;
+
+        return { start, end: start + encode(words).length, exact: words };
+    };
+    const replyTo = (did: string, text: string, version: string, passage?: unknown, target = 'did:cid:1'): Publication => ({
+        ...post(did, ALICE, text),
+        memeplex: { kind: 'reply', author: ALICE, text, target, targetVersion: version, ...(passage ? { passage } : {}) },
+    });
+    // The marked words of the open post's text.
+    const marked = () => [...document.querySelectorAll('mark.passage')].filter(each => !each.closest('[hidden]')).map(each => each.textContent);
+    const quotes = () => [...document.querySelectorAll('.passage-quote')].filter(each => !each.closest('[hidden]')).map(each => each.textContent);
+    // The open post's text, where a selection can be made.
+    const openText = () => waitFor(() => {
+        const found = document.querySelector<HTMLElement>('.markdown [data-t]')?.closest<HTMLElement>('.markdown');
+
+        if (!found) {
+            throw new Error('no text to select in');
+        }
+
+        return found;
+    });
+    // Selects `words` in the open post's text and lets go.
+    const select = async (words: string) => {
+        const root = await openText();
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const nodes: Text[] = [];
+
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            nodes.push(node as Text);
+        }
+
+        const all = nodes.map(each => each.data).join('');
+        const from = all.indexOf(words);
+        const to = from + words.length;
+        const point = (offset: number): [Node, number] => {
+            let passed = 0;
+
+            for (const node of nodes) {
+                if (offset <= passed + node.data.length) {
+                    return [node, offset - passed];
+                }
+                passed += node.data.length;
+            }
+            throw new Error('outside the text');
+        };
+        const range = document.createRange();
+
+        range.setStart(...point(from));
+        range.setEnd(...point(to));
+        document.getSelection()!.removeAllRanges();
+        document.getSelection()!.addRange(range);
+        fireEvent.mouseUp(root);
+    };
+
+    // jsdom has no layout and no scrollIntoView: what is scrolled to is recorded.
+    const scrolled: Element[] = [];
+
+    beforeEach(() => {
+        scrolled.length = 0;
+        Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); } as Element['scrollIntoView'];
+    });
+
+    afterEach(() => {
+        document.getSelection()?.removeAllRanges();
+        delete (Element.prototype as Partial<Element>).scrollIntoView;
+    });
+
+    it('shows a reply\'s quote and marks its passage where the passage holds, and shows where it is', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        vi.mocked(api.thread).mockResolvedValue([
+            { publication: replyTo('did:cid:r1', 'About the readers.', 'op-did:cid:1', passageOf(TEXT, 'naïve 😀 readers')), depth: 1 },
+            { publication: replyTo('did:cid:r2', 'A plain reply.', 'op-did:cid:1'), depth: 1 },
+        ]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('About the readers.');
+
+        await waitFor(() => expect(marked()).toStrictEqual(['naïve 😀 readers']));
+        expect(quotes()).toStrictEqual(['naïve 😀 readers']);
+        // The quote is above the reply's own text.
+        const reply = screen.getByText('About the readers.').closest('article')!;
+        expect(reply.querySelector('.passage-quote')!.compareDocumentPosition(screen.getByText('About the readers.')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+        // Clicking the mark outlines the reply on it, and no other.
+        await user.click(document.querySelector('mark.passage')!);
+        expect(reply.parentElement!.classList.contains('marked')).toBe(true);
+        expect(scrolled).toStrictEqual([reply.parentElement]);
+        expect(screen.getByText('A plain reply.').closest('article')!.parentElement!.classList.contains('marked')).toBe(false);
+
+        // The quote shows where it is in the text, which outlines nothing more.
+        await user.click(within(reply).getByRole('button', { name: 'naïve 😀 readers' }));
+        expect(document.activeElement).toBe(document.querySelector('mark.passage'));
+        expect(scrolled).toStrictEqual([reply.parentElement, document.querySelector('mark.passage')]);
+    });
+
+    it('shows nothing of a passage that does not hold, and the reply is one on the whole post', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        const right = passageOf(TEXT, 'Memepool');
+        vi.mocked(api.thread).mockResolvedValue([
+            // The words are not at those offsets.
+            { publication: replyTo('did:cid:r1', 'Wrong place.', 'op-did:cid:1', { ...right, start: right.start + 1, end: right.end + 1 }), depth: 1 },
+            // Words that are not in the post at all.
+            { publication: replyTo('did:cid:r2', 'Made up.', 'op-did:cid:1', { start: 0, end: 5, exact: 'Never' }), depth: 1 },
+            // A range that splits a character.
+            { publication: replyTo('did:cid:r3', 'Split.', 'op-did:cid:1', { ...passageOf(TEXT, '😀'), end: passageOf(TEXT, '😀').end - 1 }), depth: 1 },
+        ]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('Split.');
+        await openText();
+
+        expect(marked()).toStrictEqual([]);
+        expect(quotes()).toStrictEqual([]);
+        expect(screen.queryByText('Never')).toBeNull();
+    });
+
+    it('marks a passage of an article\'s body, read as bytes, inside its Markdown, and with math and dollars in it', async () => {
+        const body = '# A heading\n\nIt costs $5 and *naïve* $x^2$ readers pay $10.\n\n- one 😀 item\n- two\n';
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({
+            me: granted,
+            timeline: [{ ...post('did:cid:1', BOB, ''), memeplex: { kind: 'post', author: BOB, title: 'On DIDs', content: { cid: 'bafkreibody', type: 'text/markdown', bytes: 1 } } }],
+        });
+        state.bodies.bafkreibody = body;
+        vi.mocked(api.thread).mockResolvedValue([
+            { publication: replyTo('did:cid:r1', 'On the heading.', 'op-did:cid:1', passageOf(body, 'heading')), depth: 1 },
+            { publication: replyTo('did:cid:r2', 'On the price.', 'op-did:cid:1', passageOf(body, 'naïve* $x^2$ readers pay $10')), depth: 1 },
+            { publication: replyTo('did:cid:r3', 'Across.', 'op-did:cid:1', passageOf(body, '😀 item\n- two')), depth: 1 },
+        ]);
+        window.history.replaceState(null, '', '/articles');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('Across.');
+
+        await waitFor(() => expect(marked()).toStrictEqual(['heading', 'naïve', ' ', expect.stringContaining('x'), ' readers pay $10', '😀 item', 'two']));
+        expect(document.querySelector('h1 mark')?.textContent).toBe('heading');
+        // The math is rendered inside its mark, and the prices are text.
+        expect(document.querySelector('mark.passage .katex')).not.toBeNull();
+        expect(document.querySelector('.article')!.textContent).toContain('It costs $5 and naïve');
+        expect(quotes()).toStrictEqual(['heading', 'naïve* $x^2$ readers pay $10', '😀 item\n- two']);
+        window.history.replaceState(null, '', '/');
+    });
+
+    it('places a reply to an earlier version where its quote occurs once in the version shown, and not where it occurs twice', async () => {
+        const v1 = 'First words, and the claim.';
+        const latest = 'New opening. And the claim. And the claim is twice? No: the claim.';
+        const once = 'New opening';
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const root: Publication = {
+            ...post('did:cid:1', BOB, latest),
+            current: 1,
+            versions: [
+                { opid: 'v1', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'v2', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+            ],
+        };
+        const { api } = services({ me: granted, timeline: [root] });
+        vi.mocked(api.thread).mockResolvedValue([
+            // Made on v1, whose words occur once in the latest.
+            { publication: replyTo('did:cid:r1', 'On the opening.', 'v1', { ...passageOf(v1, 'First words'), exact: once }), depth: 1 },
+            // Made on v1, whose words occur three times in the latest.
+            { publication: replyTo('did:cid:r2', 'On the claim.', 'v1', passageOf(v1, 'the claim')), depth: 1 },
+        ]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('On the claim.');
+
+        await waitFor(() => expect(marked()).toStrictEqual([once]));
+        expect(quotes()).toStrictEqual([once]);
+        // The other is listed as made on another version, as before.
+        expect(screen.getAllByText(/This answered an earlier version/)).toHaveLength(2);
+
+        // With only the responses to this version, nothing made on another is marked.
+        await user.click(screen.getByLabelText('Only responses to this version'));
+        await waitFor(() => expect(marked()).toStrictEqual([]));
+    });
+
+    it('marks a passage a labeller labelled, with the label, and does not collapse the post', async () => {
+        siteNames(CAROL);
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        // The indexer never marks a label on a passage as hiding; one that says so collapses nothing either.
+        state.labels['did:cid:1'] = [
+            { tag: 'disputed', author: CAROL, passage: passageOf(TEXT, 'is a DID') },
+            { tag: 'spam', author: CAROL, passage: passageOf(TEXT, 'Memepool'), hides: true },
+        ];
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        // Listed, it is not collapsed, and its passage labels are listed apart.
+        const listed = await screen.findByText(TEXT);
+        expect(document.querySelector('.collapsed')).toBeNull();
+        expect(listed.closest('article')!.querySelector('.labels')!.textContent).toMatch(/^Passages labelled disputed by .*; spam by /);
+        // A list cannot check a passage, so nothing in it is marked.
+        expect(marked()).toStrictEqual([]);
+
+        await user.click(await toOpen());
+        await waitFor(() => expect(marked()).toStrictEqual(['Memepool', 'is a DID']));
+        expect([...document.querySelectorAll('.passage-label')].map(each => each.textContent)).toStrictEqual(['spam', 'disputed']);
+        expect(document.querySelector('.collapsed')).toBeNull();
+        document.head.querySelectorAll('meta[name="memepool:labellers"]').forEach(tag => tag.remove());
+    });
+
+    it('replies to a selected passage, with its offsets in bytes, and shows the reply at its place while it waits', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await select('naïve 😀 readers');
+        await user.click(await screen.findByRole('button', { name: 'Reply to this' }));
+        expect(screen.queryByRole('button', { name: 'Review this' })).toBeNull();
+
+        // The composer shows the quote, which can be removed.
+        const composer = screen.getByLabelText('Reply').closest('.composer')!;
+        expect(composer.querySelector('.passage-quote')!.textContent).toBe('naïve 😀 readers');
+        await user.type(screen.getByLabelText('Reply'), 'About them.');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+        expect(state.published).toStrictEqual([{
+            kind: 'reply', target: 'did:cid:1', targetVersion: 'op-did:cid:1', text: 'About them.', passage: passageOf(TEXT, 'naïve 😀 readers'),
+        }]);
+        // Bytes, which are not the 16 code units JavaScript counts.
+        expect(state.published[0].passage).toMatchObject({ start: 37, end: 56 });
+        // The reply that waits is shown with its quote, at its place.
+        await waitFor(() => expect(marked()).toStrictEqual(['naïve 😀 readers']));
+        expect(quotes()).toStrictEqual(['naïve 😀 readers']);
+        expect(composer.querySelector('.passage-quote')).toBeNull();
+
+        // A quote taken away leaves a reply to the whole post.
+        await select('Memepool');
+        await user.click(await screen.findByRole('button', { name: 'Reply to this' }));
+        await user.click(within(composer as HTMLElement).getByRole('button', { name: 'Remove' }));
+        await user.type(screen.getByLabelText('Reply'), 'On all of it.');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        expect(state.published[1]).toStrictEqual({ kind: 'reply', target: 'did:cid:1', targetVersion: 'op-did:cid:1', text: 'On all of it.' });
+    });
+
+    it('tags a selected passage, and shows the tag on it', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await select('is a DID');
+        await user.click(await screen.findByRole('button', { name: 'Tag this' }));
+
+        const tagging = screen.getByRole('group', { name: 'Tag the passage' });
+        expect(tagging.querySelector('.passage-quote')!.textContent).toBe('is a DID');
+        await user.type(within(tagging).getByLabelText('Tag'), 'Disputed');
+        await user.click(within(tagging).getByRole('button', { name: 'Add tag' }));
+
+        expect(state.published).toStrictEqual([{ kind: 'tag', target: 'did:cid:1', targetVersion: 'op-did:cid:1', tag: 'disputed', passage: passageOf(TEXT, 'is a DID') }]);
+        expect(screen.queryByRole('group', { name: 'Tag the passage' })).toBeNull();
+        // The tag waits, and is shown on its passage.
+        await waitFor(() => expect(marked()).toStrictEqual(['is a DID']));
+        await user.click(document.querySelector('mark.passage')!);
+        expect(document.querySelector('.on-passage')!.textContent).toMatch(/^Tagged here: disputed by /);
+    });
+
+    it('reviews a selected passage of a paper, taking in all of math the selection starts in', async () => {
+        const body = 'We prove $a+b$ converges, as the text says.';
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const paper: Publication = {
+            ...post('did:cid:1', BOB, ''),
+            memeplex: { kind: 'paper', author: BOB, title: 'Convergent Replay', summary: 'About it.', authors: [BOB], content: { cid: 'bafypaper', type: 'text/markdown', bytes: 1 } },
+        };
+        const { api, state } = services({ me: granted, timeline: [paper] });
+        state.bodies.bafypaper = body;
+        window.history.replaceState(null, '', '/papers');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        const root = await openText();
+        // From inside the math to the end of "converges".
+        const inMath = root.querySelector('.katex .mord')!.firstChild!;
+        const after = [...root.querySelectorAll('[data-t]')].map(each => each.firstChild as Text).find(each => each.data.includes('converges'))!;
+        const range = document.createRange();
+
+        range.setStart(inMath, 0);
+        range.setEnd(after, after.data.indexOf('converges') + 'converges'.length);
+        document.getSelection()!.removeAllRanges();
+        document.getSelection()!.addRange(range);
+        fireEvent.mouseUp(root);
+
+        await user.click(await screen.findByRole('button', { name: 'Review this' }));
+        expect(document.activeElement).toBe(screen.getByLabelText('Verdict'));
+        await user.type(screen.getByLabelText('Verdict'), 'accept');
+        await user.type(screen.getByLabelText('Reply'), 'The proof holds.');
+        await user.click(screen.getByRole('button', { name: 'Publish review' }));
+
+        expect(state.published).toStrictEqual([{
+            kind: 'reply', target: 'did:cid:1', targetVersion: 'op-did:cid:1', text: 'The proof holds.', verdict: 'accept', passage: passageOf(body, '$a+b$ converges'),
+        }]);
+        window.history.replaceState(null, '', '/');
+    });
+
+    it('offers nothing for a selection to a reader whose grant allows no reply or tag', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: { ...granted, actions: ['memeplex:post'] }, timeline: [post('did:cid:1', BOB, TEXT)] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText(TEXT);
+        expect(document.querySelector('.markdown [data-t]')).toBeNull();
+        expect(screen.queryByRole('group', { name: 'Selected passage' })).toBeNull();
     });
 });
