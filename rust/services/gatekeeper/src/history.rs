@@ -586,11 +586,11 @@ async fn replay_history(
     });
     replay.store.lock().await.set_events(&target, Vec::new())?;
     loop {
-        let previous = serde_json::to_string(&replay.store.lock().await.get_events(&target))?;
+        let previous = serde_json::to_string(&*replay.store.lock().await.events_of(&target))?;
         for event in &events {
             import_event_once(&replay, event.clone()).await;
         }
-        if serde_json::to_string(&replay.store.lock().await.get_events(&target))? == previous {
+        if serde_json::to_string(&*replay.store.lock().await.events_of(&target))? == previous {
             return Ok(());
         }
     }

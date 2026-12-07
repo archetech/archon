@@ -6,10 +6,11 @@ import Gatekeeper from '@didcid/gatekeeper';
 import DbJsonCache from '../../packages/gatekeeper/src/db/json-cache.ts';
 import MemoryClient from '@didcid/ipfs/memory';
 import type { ResolveDIDOptions } from '@didcid/gatekeeper/types';
-import TestHelper from './helper.ts';
+import TestHelper, { anchorEvent } from './helper.ts';
 
-// Internal authorization resolves documents that share objects with stored
-// operations. A public resolution must never hand such objects to a caller.
+// Internal authorization resolves with options that a caller of resolveDID
+// cannot use: `shared`, which returns objects shared with stored operations,
+// and `versionOrdinal`, a chain position.
 
 const mockConsole = {
     log: (): void => { },
@@ -57,5 +58,27 @@ describe('resolveDID', () => {
         const again = await gatekeeper.resolveDID(did);
         expect(again.didDocumentData).toEqual({ name: 'stored' });
         expect(again.didDocument!.id).toBe(did);
+    });
+
+    it('ignores a chain position passed by a caller', async () => {
+        const gatekeeper = new Gatekeeper({ db: new DbJsonCache('gk', dir), ipfs, console: mockConsole, registries: ['BTC:signet'] });
+        const helper = new TestHelper(gatekeeper, cipher);
+        const keypair = cipher.generateRandomJwk();
+        const did = await gatekeeper.createDID(await helper.createAgentOp(keypair, { registry: 'BTC:signet' }));
+        const doc = await gatekeeper.resolveDID(did);
+        doc.didDocumentData = { n: 1 } as never;
+        await gatekeeper.updateDID(await helper.createUpdateOp(keypair, did, doc));
+        const ops = await gatekeeper.exportBatch([did]);
+        anchorEvent(ops[0], 'BTC:signet', 100);
+        anchorEvent(ops[1], 'BTC:signet', 101);
+        await gatekeeper.importBatch(ops);
+        await gatekeeper.processEvents();
+
+        // Internally, this position would stop resolution before the update.
+        const options = { versionOrdinal: { registry: 'BTC:signet', ordinal: [101, 0, 0] } } as ResolveDIDOptions;
+        const resolved = await gatekeeper.resolveDID(did, options);
+
+        expect(resolved.didDocumentData).toEqual({ n: 1 });
+        expect(resolved.didDocumentMetadata?.versionSequence).toBe('2');
     });
 });
