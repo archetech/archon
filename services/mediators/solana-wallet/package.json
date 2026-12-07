@@ -13,7 +13,7 @@
   "license": "MIT",
   "dependencies": {
     "@solana/web3.js": "^3.2.1",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "bip39": "^3.1.2",
     "bs58": "^6.0.0",
     "cors": "^2.8.5",

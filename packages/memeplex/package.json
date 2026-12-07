@@ -49,6 +49,6 @@
   "devDependencies": {
     "@rollup/plugin-commonjs": "^28.0.3",
     "@rollup/plugin-node-resolve": "^16.0.1",
-    "rollup": "^4.68.8"
+    "rollup": "^4.69.3"
   }
 }
