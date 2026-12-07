@@ -52,6 +52,8 @@ A publication can also go on in a new object that continues it (Section 8). Its 
 
 Short text is held in the object. A long text or a file is stored on IPFS, and the object holds a hash of its content, so a reader can confirm that the content received is the content that was published.
 
+A text can embed other things by naming a version of them: another publication, an image, or any file, such as the data behind a paper or a recording. An image or a file is an Archon asset of its own, so an embed names fixed content. An image is shown in the text; any other file is fetched only when the reader chooses to download or play it.
+
 The `author` field is only a claim. Anyone can write any DID there. The rule in Section 6 decides whether the claim holds.
 
 ## 4. Timestamps
@@ -169,15 +171,15 @@ A **collection** publishes a set of publications as one work. Its contents are a
 
 Publications and responses form a graph. Its nodes are publications at particular versions, and its edges are the references between them.
 
-Nothing in the rule depends on the kind of work. A kind is defined by a schema, and new kinds can be added without a central registry by publishing the schema itself. Books and periodicals, recordings, datasets, annotations of a passage, and stated relations such as translation or correction all fit the same pattern: an object with an author, a history of versions, and references to other versions.
+Nothing in the rule depends on the kind of work. A kind is defined by a schema, and new kinds can be added without a central registry by publishing the schema itself. Books, periodicals, responses to a passage and stated relations such as a translation or a correction already take this form: an object with an author, a history of versions, and references to other versions. Data and recordings need no kind of their own, because a publication embeds them as files.
 
-What the single graph offers is that every kind of work can refer to every other in the same verifiable way. A review cites the exact revision of a paper. A paper cites the exact version of the data behind it. A post quotes a chapter of a book. A correction points to the article it corrects. Each reference is to fixed content by a known signer, and it holds for as long as the record does.
+What the single graph offers is that every kind of work can refer to every other in the same verifiable way. A review cites the exact revision of a paper, and can point to a sentence in it. A paper cites the exact version of the data behind it. A post quotes a chapter of a book. A correction points to the article it corrects. Each reference is to fixed content by a known signer, and it holds for as long as the record does.
 
 ## 11. The Network
 
 Archon nodes gossip operations to each other, store the history of every identifier, and record batches on the chains. A node is a service. An author can run one or use someone else's, and an operator can offer it freely, charge for it, or fund it another way.
 
-An **indexer** reads histories from a node, applies the publication rule, and serves the graph: one publication, an author's timeline, a thread, the responses to a work. An indexer keeps no authority of its own. Its answers are derived from public data by a public rule, so any two indexers that read the same data agree, and anyone who doubts one can run another and compare.
+An **indexer** reads histories from a node, applies the publication rule, and serves the graph: one publication, an author's timeline, a thread, the responses to a work, the contents of a collection. It also finds publications by their words, including the full text of articles and papers, and by their tags, and finds authors by name. It lists publications newest first and ranks nothing. An indexer keeps no authority of its own. Its answers are derived from public data by a public rule, so any two indexers that read the same data agree, and anyone who doubts one can run another and compare.
 
 Applications read from an indexer and publish through a node. Since the rule and the data are public, applications can differ in what they present while agreeing on what was published and by whom.
 
@@ -189,7 +191,7 @@ The protocol has no moderator and defines no ranking. Every object that passes t
 
 A site applies **block lists**, which are ordinary Archon groups of author and object identifiers. An entry for any object of a publication applies to the whole publication. A site can maintain its own or apply lists that others maintain.
 
-A reader chooses **labellers**: authors whose tags the reader trusts. A label is just a tag from a labeller, and the reader chooses which labels hide a work. Labels are publications, so anyone can see who labelled a work and why it was hidden.
+A reader chooses **labellers**: authors whose tags the reader trusts. A label is just a tag from a labeller, and the reader chooses which labels hide a work. A label on a passage describes that passage and never hides the whole work. Labels are publications, so anyone can see who labelled a work and why it was hidden.
 
 A reader's choices make up a **feed**: the authors to follow, the authors to hide, the labellers to trust. A reader can publish a feed, and others can read through it, subscribe to it or copy it.
 
