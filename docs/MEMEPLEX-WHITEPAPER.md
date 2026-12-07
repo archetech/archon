@@ -52,7 +52,7 @@ A publication can also go on in a new object that continues it (Section 8). Its 
 
 Short text is held in the object. A long text or a file is stored on IPFS, and the object holds a hash of its content, so a reader can confirm that the content received is the content that was published.
 
-A text can embed other things by naming a version of them: another publication, an image, or any file, such as the data behind a paper or a recording. An image or a file is an Archon asset of its own, so an embed names fixed content, and a reader fetches it only when they choose to.
+A text can embed other things by naming a version of them: another publication, an image, or any file, such as the data behind a paper or a recording. An image or a file is an Archon asset of its own, so an embed names fixed content. An image is shown in the text; any other file is fetched only when the reader chooses to download or play it.
 
 The `author` field is only a claim. Anyone can write any DID there. The rule in Section 6 decides whether the claim holds.
 
@@ -179,7 +179,7 @@ What the single graph offers is that every kind of work can refer to every other
 
 Archon nodes gossip operations to each other, store the history of every identifier, and record batches on the chains. A node is a service. An author can run one or use someone else's, and an operator can offer it freely, charge for it, or fund it another way.
 
-An **indexer** reads histories from a node, applies the publication rule, and serves the graph: one publication, an author's timeline, a thread, the responses to a work, the contents of a collection. It also finds publications by their words, including the full text of articles and papers, by their tags, and by their authors' names. It lists results newest first and ranks nothing. An indexer keeps no authority of its own. Its answers are derived from public data by a public rule, so any two indexers that read the same data agree, and anyone who doubts one can run another and compare.
+An **indexer** reads histories from a node, applies the publication rule, and serves the graph: one publication, an author's timeline, a thread, the responses to a work, the contents of a collection. It also finds publications by their words, including the full text of articles and papers, and by their tags, and finds authors by name. It lists publications newest first and ranks nothing. An indexer keeps no authority of its own. Its answers are derived from public data by a public rule, so any two indexers that read the same data agree, and anyone who doubts one can run another and compare.
 
 Applications read from an indexer and publish through a node. Since the rule and the data are public, applications can differ in what they present while agreeing on what was published and by whom.
 
