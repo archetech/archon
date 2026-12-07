@@ -604,3 +604,43 @@ it('drains startup publication writes before releasing the history lock after a 
     expect((await g.initialize()).total).toBe(2);
     expect((await g.resolveDID(vector.asset)).didDocument?.id).toBe(vector.asset);
 });
+
+it('finishes every candidate journal write before reporting a failed one, and recovers on retry', async () => {
+    const vector = vectors[0];
+    let release!: () => void;
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    let failed!: () => void;
+    const failure = new Promise<void>(resolve => { failed = resolve; });
+    // The first write waits until the second has failed.
+    class FailingJournalDb extends DbJsonMemory {
+        writes: string[] = [];
+        seed(dids: Record<string, GatekeeperEvent[]>) { this.writeDb({ dids }); }
+        override async setCandidates(did: string, events: GatekeeperEvent[]) {
+            this.writes.push(did);
+            if (this.writes.length === 1) await barrier;
+            if (this.writes.length === 2 && did === this.writes[1]) {
+                failed();
+                throw new Error('journal write failed');
+            }
+            return super.setCandidates(did, events);
+        }
+    }
+    // Histories without a journal, so that startup writes an entry for each.
+    const db = new FailingJournalDb('startup-journal');
+    db.seed({
+        [vector.controller.split(':').pop()!]: [vector.base[0]],
+        [vector.asset.split(':').pop()!]: [vector.base[1]],
+    });
+    const g = new Gatekeeper({ db, ipfs: new MemoryClient() });
+    let finished = false;
+    const startup = g.initialize().catch(error => error).finally(() => { finished = true; });
+    await failure;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(finished).toBe(false);
+    release();
+    expect((await startup).message).toBe('journal write failed');
+    expect(Object.keys(await db.getCandidates())).toEqual([db.writes[0]]);
+    expect((await g.initialize()).total).toBe(2);
+    expect(Object.keys(await db.getCandidates()).sort()).toEqual([vector.asset, vector.controller].sort());
+    expect((await g.resolveDID(vector.asset)).didDocument?.id).toBe(vector.asset);
+});

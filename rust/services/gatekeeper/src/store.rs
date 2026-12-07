@@ -1,5 +1,7 @@
 use crate::history_view::{history_entries, apply_transition};
-use std::{collections::HashMap, env, fs, net::IpAddr, path::PathBuf, sync::Mutex as StdMutex};
+use std::{
+    borrow::Cow, collections::HashMap, env, fs, net::IpAddr, path::PathBuf, sync::Mutex as StdMutex,
+};
 
 use anyhow::{Context, Result};
 use mongodb::{
@@ -2228,8 +2230,29 @@ impl JsonDb {
     }
 
     fn resolve_doc(&self, _config: &Config, did: &str, options: ResolveOptions) -> Result<Value> {
-        let events = self.get_events(did);
+        let events = self.events_of(did);
         self.resolve_doc_from(did, options, &events)
+    }
+
+    /// The DID's accepted events, as `get_events` returns them. A store held
+    /// in memory lends them where every event carries its operation, rather
+    /// than copying the whole history for a caller that only reads it.
+    pub(crate) fn events_of(&self, did: &str) -> Cow<'_, [EventRecord]> {
+        if !matches!(
+            self.backend,
+            DbBackend::Redis { .. } | DbBackend::Sqlite { .. } | DbBackend::Mongo { .. }
+        ) {
+            let stored = did
+                .split(':')
+                .next_back()
+                .and_then(|suffix| self.data.dids.get(suffix));
+            if let Some(events) =
+                stored.filter(|events| events.iter().all(|event| !event.operation.is_null()))
+            {
+                return Cow::Borrowed(events);
+            }
+        }
+        Cow::Owned(self.get_events(did))
     }
 
     /// Resolves a DID from its accepted history, which the caller has read.

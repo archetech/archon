@@ -100,7 +100,7 @@ async fn creation_registration(state: &AppState, did: &str) -> Option<Value> {
         .store
         .lock()
         .await
-        .get_events(did)
+        .events_of(did)
         .first()
         .and_then(|event| event.operation.get("registration"))
         .cloned()

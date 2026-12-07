@@ -134,6 +134,40 @@ const ValidTypes = ['agent', 'asset'];
 // RFC 3339 proofs may contain :60, which Date does not parse. Match chrono's
 // millisecond instant when comparing event times and historical cutoffs.
 const LEAP_SECOND = /:60(?=[.Zz+-])/;
+
+// JSON.stringify writes an object's integer keys first, in numeric order, and
+// its other keys in the order they were added. Parsing canonical JSON adds
+// keys in sorted order, so writing it again gives the same text unless some
+// object has an integer key.
+function hasIndexKey(value: unknown): boolean {
+    if (Array.isArray(value)) return value.some(hasIndexKey);
+    if (value === null || typeof value !== 'object') return false;
+    for (const [key, member] of Object.entries(value)) {
+        if (/^(0|[1-9][0-9]*)$/.test(key) || hasIndexKey(member)) return true;
+    }
+    return false;
+}
+
+// A time in whole seconds, as resolution reports it. Resolution walks every
+// event of a history and replay resolves each history many times, so the
+// result for each time string is kept.
+const standardDatetimes = new Map<string, string>();
+function generateStandardDatetime(time: any): string {
+    const known = typeof time === 'string' ? standardDatetimes.get(time) : undefined;
+    if (known !== undefined) return known;
+    let standard: string;
+    if (LEAP_SECOND.test(time)) {
+        standard = generateStandardDatetime(time.replace(LEAP_SECOND, ':59')).replace(/:59Z$/, ':60Z');
+    } else {
+        // Remove milliseconds for standardization
+        standard = new Date(time).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    }
+    if (typeof time === 'string') {
+        if (standardDatetimes.size >= 100_000) standardDatetimes.clear();
+        standardDatetimes.set(time, standard);
+    }
+    return standard;
+}
 function timestampMillis(time: string): number {
     return Date.parse(time.replace(LEAP_SECOND, ':59')) + (LEAP_SECOND.test(time) ? 1000 : 0);
 }
@@ -225,6 +259,9 @@ export default class Gatekeeper implements GatekeeperInterface {
     private eventIndex = new EventIndex(timestampMillis);
     // Used only by an isolated replay whose operation objects are immutable.
     private replayOperationIds?: WeakMap<object, string>;
+    // Operations of that replay that are already normalized: those read from
+    // the normalized candidate journal, and those normalized once in replay.
+    private replayNormalized?: WeakSet<object>;
 
     constructor(options: GatekeeperOptions) {
         if (!options || !options.db) {
@@ -790,14 +827,14 @@ export default class Gatekeeper implements GatekeeperInterface {
     private async controllerForEvent(controllerDid: string, operation: Operation, event?: GatekeeperEvent): Promise<DidCidDocument> {
         if (event && !isUnanchoredRegistry(event.registry) && hasChainMetadata(event.ordinal, event.registration)) {
             const cutoff = event.ordinal ? { registry: event.registry, ordinal: event.ordinal } : undefined;
-            const doc = await this.resolveDIDAt(controllerDid, { confirm: true, versionTime: event.time, versionOrdinal: cutoff });
+            const doc = await this.resolveDIDAt(controllerDid, { confirm: true, versionTime: event.time, versionOrdinal: cutoff, shared: true });
 
             if (await this.isAnchored(controllerDid, doc.didDocumentRegistration?.registry)) {
                 return doc;
             }
         }
 
-        return this.resolveDIDAt(controllerDid, { confirm: true, versionTime: operation.proof!.created });
+        return this.resolveDIDAt(controllerDid, { confirm: true, versionTime: operation.proof!.created, shared: true });
     }
 
     // Whether stored confirming events carry chain positions. This does not
@@ -1387,11 +1424,13 @@ export default class Gatekeeper implements GatekeeperInterface {
     // sequence-based.
     private async resolveDIDAt(
         did?: string,
-        options?: ResolveDIDOptions & { versionOrdinal?: { registry: string, ordinal: number[] } },
+        // `shared` is for callers that only read the document, such as
+        // authorization: it may share objects with stored operations.
+        options?: ResolveDIDOptions & { versionOrdinal?: { registry: string, ordinal: number[] }, shared?: boolean },
         // The DID's accepted history, when the caller has read it already.
         history?: GatekeeperEvent[]
     ): Promise<DidCidDocument> {
-        const { versionTime, versionSequence, versionId: requestedId, versionOrdinal, confirm = false, verify = false } = options || {};
+        const { versionTime, versionSequence, versionId: requestedId, versionOrdinal, confirm = false, verify = false, shared = false } = options || {};
 
         if (!did || !isValidDID(did)) {
             return {
@@ -1439,15 +1478,6 @@ export default class Gatekeeper implements GatekeeperInterface {
 
         if (versionTime && doc.didDocumentRegistration?.created && new Date(doc.didDocumentRegistration.created) > new Date(versionTime)) {
             // TBD What to return if DID was created after specified time?
-        }
-
-        function generateStandardDatetime(time: any): string {
-            if (LEAP_SECOND.test(time)) {
-                return generateStandardDatetime(time.replace(LEAP_SECOND, ':59')).replace(/:59Z$/, ':60Z');
-            }
-            const date = new Date(time);
-            // Remove milliseconds for standardization
-            return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
         }
 
         const created = generateStandardDatetime(doc.didDocumentMetadata?.created);
@@ -1640,7 +1670,12 @@ export default class Gatekeeper implements GatekeeperInterface {
 
         // Detach before removing deprecated fields: replay reads share immutable
         // operation payloads, and resolution must never alter signed bytes.
-        doc = copyJSON(doc);
+        if (shared) {
+            doc = { ...doc };
+            if (doc.didDocumentRegistration) doc.didDocumentRegistration = { ...doc.didDocumentRegistration };
+        } else {
+            doc = copyJSON(doc);
+        }
         // Remove deprecated fields
         delete (doc as any)['@context'];
 
@@ -1870,6 +1905,10 @@ export default class Gatekeeper implements GatekeeperInterface {
     // claimed ID is not its content's.
     private async normalizeEvent(event: GatekeeperEvent, known?: GatekeeperEvent[]): Promise<void> {
         normalizeEventTime(event);
+        if (this.replayNormalized?.has(event.operation)) {
+            event.opid = await this.generateCID(event.operation);
+            return;
+        }
         const cid = await this.generateCID(event.operation);
         if (event.opid !== cid) {
             if (!known && this.candidatesReady && event.did) known = (await this.db.getCandidatesFor([event.did]))[event.did];
@@ -1879,13 +1918,17 @@ export default class Gatekeeper implements GatekeeperInterface {
         // Keep the existing content-backed predecessor alias mechanism usable
         // on a fresh node too. Derive the former TS CID from the complete proof
         // and operation, never from an untrusted envelope's claimed opid.
-        const canonical = this.cipher.canonicalizeJSON(event.operation);
-        const legacy = JSON.parse(canonical);
-        if (JSON.stringify(legacy) !== canonical) {
-            const alias = await generateCID(legacy);
-            if (!await this.db.getOperation(alias)) await this.db.addOperation(alias, event.operation);
+        // Only an operation with an integer key can have a former CID.
+        if (hasIndexKey(event.operation)) {
+            const canonical = this.cipher.canonicalizeJSON(event.operation);
+            const legacy = JSON.parse(canonical);
+            if (JSON.stringify(legacy) !== canonical) {
+                const alias = await generateCID(legacy);
+                if (!await this.db.getOperation(alias)) await this.db.addOperation(alias, event.operation);
+            }
         }
         event.opid = cid;
+        this.replayNormalized?.add(event.operation);
     }
 
     // CID ingress caches fetched content under its retrieval CID. Preserve signed
@@ -1922,16 +1965,33 @@ export default class Gatekeeper implements GatekeeperInterface {
         for (let offset = 0; offset < all.length; offset += Gatekeeper.CANDIDATE_BATCH) {
             const batch = all.slice(offset, offset + Gatekeeper.CANDIDATE_BATCH);
             const journal = await this.db.getCandidatesFor(batch);
-            for (const did of batch) {
-                // A DID without an entry predates the journal: its accepted
-                // events are its first evidence.
-                const previous = journal[did] ? JSON.stringify(journal[did]) : undefined;
-                const events = journal[did] ?? copyJSON(histories?.get(did) ?? await this.db.getEvents(did));
-                for (const event of events) await this.normalizeEvent(event);
-                const retained = preferredCandidates(events);
-                if (JSON.stringify(retained) !== previous) await this.db.setCandidates(did, retained);
-                this.indexCandidates(did, retained);
+            // Each DID's entry is an independent write. A batch's writes run
+            // together, and all of them finish before a failure is reported.
+            const writes: Promise<{ error: unknown } | undefined>[] = [];
+            let failure: { error: unknown } | undefined;
+            try {
+                for (const did of batch) {
+                    // A DID without an entry predates the journal: its accepted
+                    // events are its first evidence.
+                    const events = journal[did] ?? copyJSON(histories?.get(did) ?? await this.db.getEvents(did));
+                    // Normalization sets only an event's time and opid, and
+                    // preferredCandidates only removes events.
+                    let changed = !journal[did];
+                    for (const event of events) {
+                        const { time, opid } = event;
+                        await this.normalizeEvent(event);
+                        if (event.time !== time || event.opid !== opid) changed = true;
+                    }
+                    const retained = preferredCandidates(events);
+                    if (changed || retained.length !== events.length) {
+                        writes.push(this.db.setCandidates(did, retained).then(() => undefined, error => ({ error })));
+                    }
+                    this.indexCandidates(did, retained);
+                }
+            } finally {
+                failure = (await Promise.all(writes)).find(result => result);
             }
+            if (failure) throw failure.error;
             progress?.update(Math.min(offset + Gatekeeper.CANDIDATE_BATCH, all.length));
         }
         this.candidatesReady = true;
@@ -2015,18 +2075,20 @@ export default class Gatekeeper implements GatekeeperInterface {
         const overlay = new Proxy(db, {
             get(target, property) {
                 // Import may replace rows or fill their opids, but operation
-                // payloads are read-only. Avoid cloning whole controller histories
-                // on every authorization lookup; writes still take deep copies.
+                // payloads are read-only, so reads and writes copy each row and
+                // share its payload. A write replaces the staged list, never
+                // changes it, which lets replay detect a write by identity.
                 if (property === 'getEvents') return async (key: string) =>
                     (staged.get(key) ?? histories?.get(key) ?? await db.getEvents(key)).map(event => ({ ...event }));
-                if (property === 'setEvents') return async (key: string, events: GatekeeperEvent[]) => { staged.set(key, copyJSON(events)); };
-                if (property === 'addEvent') return async (key: string, event: GatekeeperEvent) => { staged.set(key, [...(staged.get(key) ?? []), copyJSON(event)]); };
+                if (property === 'setEvents') return async (key: string, events: GatekeeperEvent[]) => { staged.set(key, events.map(event => ({ ...event }))); };
+                if (property === 'addEvent') return async (key: string, event: GatekeeperEvent) => { staged.set(key, [...(staged.get(key) ?? []), { ...event }]); };
                 const value = Reflect.get(target, property);
                 return typeof value === 'function' ? value.bind(target) : value;
             }
         });
         const replay = new Gatekeeper({ db: overlay, ipfs: this.ipfs, didPrefix: this.didPrefix, registries: this.supportedRegistries });
         replay.replayOperationIds = new WeakMap();
+        replay.replayNormalized = new WeakSet();
         // Only self-controlled agents can authorize another DID. Complete
         // those independent histories first, then replay their assets once.
         // The journal stays in the store and is read a batch at a time: at
@@ -2063,7 +2125,16 @@ export default class Gatekeeper implements GatekeeperInterface {
         const replayProgress = histories ? new ProgressLogger('history replay', targets.length) : undefined;
         let completed = 0;
         const rebuild = async ([target, candidates]: [string, GatekeeperEvent[]]) => {
-            const events = copyJSON(candidates).sort((a, b) => {
+            // The journal is normalized: each entry's opid is its operation's CID.
+            for (const { operation, opid } of candidates) {
+                if (opid && typeof operation === 'object' && operation !== null) {
+                    replay.replayOperationIds!.set(operation, opid);
+                    replay.replayNormalized!.add(operation);
+                }
+            }
+            // Replay fills in rows but never changes an operation, so a copy of
+            // each row is enough; the journal's objects may be the store's own.
+            const events = candidates.map(event => ({ ...event })).sort((a, b) => {
                 // Registry-local order first; do not compare ordinal values
                 // across registries. Stable tie-breaking makes replay independent
                 // of arrival order even when candidates compete for a predecessor.
@@ -2084,11 +2155,14 @@ export default class Gatekeeper implements GatekeeperInterface {
             // A candidate can precede its predecessor in the sorted input
             // (notably during migration), so replay to a stable sequence.
             for (;;) {
-                const previous = this.cipher.canonicalizeJSON(staged.get(target));
+                const previous = staged.get(target)!;
                 for (const event of events) {
                     await replay.importEventOnce(event);
                 }
-                if (this.cipher.canonicalizeJSON(staged.get(target)) === previous) break;
+                const current = staged.get(target)!;
+                if (current === previous) break;
+                if (current.length === previous.length
+                    && this.cipher.canonicalizeJSON(current) === this.cipher.canonicalizeJSON(previous)) break;
             }
             replayProgress?.update(++completed);
         };
@@ -2223,7 +2297,7 @@ export default class Gatekeeper implements GatekeeperInterface {
                         // verified against the version it chained from, as replay
                         // does -- resolving at present would judge a self-update
                         // by the document it produced.
-                        const previous = index === 0 ? undefined : await this.resolveDIDAt(did, { versionSequence: index });
+                        const previous = index === 0 ? undefined : await this.resolveDIDAt(did, { versionSequence: index, shared: true });
                         const valid = await this.authorizeOperation(event.operation, previous, event);
 
                         if (!valid) {
@@ -2253,7 +2327,7 @@ export default class Gatekeeper implements GatekeeperInterface {
                     if (currentEvents.length > 0 && index < 0) {
                         return ImportStatus.DEFERRED;
                     }
-                    const previous = index < 0 ? undefined : await this.resolveDIDAt(did, { versionSequence: index + 1 });
+                    const previous = index < 0 ? undefined : await this.resolveDIDAt(did, { versionSequence: index + 1, shared: true });
                     const ok = await this.authorizeOperation(event.operation, previous, event);
                     if (!ok) {
                         return ImportStatus.REJECTED;

@@ -109,21 +109,32 @@ export default class DbRedis implements GatekeeperDb {
 
         // Update operations in ops store if modified, then strip from events
         const payloads: string[] = [];
+        const operations: [string, string][] = [];
         for (const event of events) {
             if (event.opid && event.operation) {
-                await this.addOperation(event.opid, event.operation);
+                operations.push([this.operationKey(event.opid), JSON.stringify(event.operation)]);
             }
             const { operation, ...stripped } = event;
             payloads.push(JSON.stringify(stripped));
         }
 
-        await this.runExclusive(async () => {
-            const multi = this.redis!.multi().del(key);
+        // The lock orders the transactions. Redis applies one connection's
+        // transactions in the order they are sent, so the lock is released
+        // once this one is sent, and concurrent writes do not wait for each
+        // other's replies.
+        let sent: Promise<unknown> | undefined;
+        await this.runExclusive(() => {
+            const multi = this.redis!.multi();
+            for (const [opKey, op] of operations) {
+                multi.set(opKey, op);
+            }
+            multi.del(key);
             if (payloads.length) {
                 multi.rpush(key, ...payloads);
             }
-            await multi.exec();
+            sent = multi.exec();
         });
+        await sent;
     }
 
     private didKey(did: string): string {
@@ -145,23 +156,17 @@ export default class DbRedis implements GatekeeperDb {
         const rawEvents = await this.redis.lrange(this.didKey(did), 0, -1);
         const events: GatekeeperEvent[] = rawEvents.map(event => JSON.parse(event));
 
-        // Hydrate operations from ops store
-        const hydrated: GatekeeperEvent[] = [];
-        for (const event of events) {
-            if (event.operation) {
-                hydrated.push(event);
-            } else if (event.opid) {
-                const operation = await this.getOperation(event.opid);
-                if (operation) {
-                    hydrated.push({ ...event, operation });
-                } else {
-                    hydrated.push(event);
-                }
-            } else {
-                hydrated.push(event);
-            }
-        }
-        return hydrated;
+        // Hydrate operations from ops store, in one request
+        const missing = events.filter(event => !event.operation && event.opid);
+        const stored = missing.length
+            ? await this.redis.mget(missing.map(event => this.operationKey(event.opid!)))
+            : [];
+        const operations = new Map(missing.map((event, index) => [event, stored[index]]));
+        return events.map(event => {
+            const json = operations.get(event);
+            const operation = json ? JSON.parse(json) : null;
+            return operation ? { ...event, operation } : event;
+        });
     }
 
     async deleteEvents(did: string): Promise<number> {

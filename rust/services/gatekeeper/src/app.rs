@@ -60,6 +60,10 @@ pub(crate) struct AppState {
     pub(crate) processing_events: Arc<Mutex<bool>>,
     pub(crate) ready: Arc<AtomicBool>,
     pub(crate) started_at: Instant,
+    // Set on the isolated state that history replay imports through. Replay
+    // reads events from the normalized candidate journal, where each opid is
+    // already its operation's CID.
+    pub(crate) journal_replay: bool,
 }
 
 // Minimum length we accept for ARCHON_ADMIN_API_KEY. Below this we warn but
@@ -196,6 +200,7 @@ fn build_state(config: Config) -> Result<AppState> {
         processing_events: Arc::new(Mutex::new(false)),
         ready: Arc::new(AtomicBool::new(false)),
         started_at: Instant::now(),
+        journal_replay: false,
     })
 }
 

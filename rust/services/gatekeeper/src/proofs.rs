@@ -27,9 +27,21 @@ pub(crate) fn is_valid_did(did: &str) -> bool {
 }
 
 pub(crate) fn infer_event_did(config: &Config, event: &Value) -> Result<String> {
+    infer_event_did_with_cid(config, event, None)
+}
+
+/// As `infer_event_did`, for a caller that already knows the operation's CID.
+pub(crate) fn infer_event_did_with_cid(
+    config: &Config,
+    event: &Value,
+    cid: Option<&str>,
+) -> Result<String> {
     let operation = event.get("operation").context("missing event.operation")?;
     let did = match operation["type"].as_str() {
-        Some("create") => generate_did_from_operation(config, operation)?,
+        Some("create") => match cid {
+            Some(cid) => did_for_cid(config, operation, cid),
+            None => generate_did_from_operation(config, operation)?,
+        },
         Some("update" | "delete") => operation["did"].as_str().filter(|did| !did.is_empty())
             .context("missing operation DID")?.to_string(),
         _ => anyhow::bail!("invalid operation type"),
@@ -673,12 +685,16 @@ fn generate_message_hash(value: &Value) -> Result<String> {
 
 pub(crate) fn generate_did_from_operation(config: &Config, operation: &Value) -> Result<String> {
     let cid = generate_json_cid(operation)?;
+    Ok(did_for_cid(config, operation, &cid))
+}
+
+fn did_for_cid(config: &Config, operation: &Value, cid: &str) -> String {
     let prefix = operation
         .get("registration")
         .and_then(|v| v.get("prefix"))
         .and_then(Value::as_str)
         .unwrap_or(&config.did_prefix);
-    Ok(format!("{prefix}:{cid}"))
+    format!("{prefix}:{cid}")
 }
 
 pub(crate) fn generate_json_cid(value: &Value) -> Result<String> {
