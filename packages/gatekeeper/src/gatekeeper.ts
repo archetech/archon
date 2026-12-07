@@ -1313,7 +1313,9 @@ export default class Gatekeeper implements GatekeeperInterface {
                 didDocumentMetadata: {}
             };
         }
-        const doc = await this.withHistoryLock(() => this.resolveDIDAt(did, options));
+        // A caller always receives its own copy, whatever it passes, since a
+        // change to a shared object would change a stored operation.
+        const doc = await this.withHistoryLock(() => this.resolveDIDAt(did, { ...options, shared: false }));
         // A versionSequence names one version. When the history this resolution
         // walks does not reach it -- it is past the end, past the confirmed
         // prefix, or outside a versionTime given with it -- there is no such
