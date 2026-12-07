@@ -9,6 +9,7 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use tokio::sync::Mutex;
+use tokio::task::JoinSet;
 
 use crate::events::import_event_once;
 use crate::progress::ProgressLogger;
@@ -439,6 +440,162 @@ fn history_digest(events: &[EventRecord]) -> Result<Vec<u8>> {
         .to_bytes())
 }
 
+/// Histories replayed at once. Each is independent of the others.
+const REPLAY_CONCURRENCY: usize = 32;
+
+/// Whether a target's replay depends only on itself and on agents.
+/// Self-controlled agents are independent, and assets depend only on agents.
+/// Rejected mixed-type or misaddressed evidence is still durable, and keeps
+/// the original sequential order.
+fn independent_history(
+    state: &AppState,
+    target: &str,
+    agent: bool,
+    events: &[EventRecord],
+) -> bool {
+    events.iter().all(|event| {
+        let operation = &event.operation;
+        if event
+            .did
+            .as_deref()
+            .is_some_and(|did| !did.is_empty() && did != target)
+        {
+            return false;
+        }
+        if operation
+            .get("did")
+            .and_then(Value::as_str)
+            .is_some_and(|did| !did.is_empty() && did != target)
+        {
+            return false;
+        }
+        if operation.get("type").and_then(Value::as_str) != Some("create") {
+            return true;
+        }
+        if agent
+            && operation
+                .pointer("/registration/type")
+                .and_then(Value::as_str)
+                != Some("agent")
+        {
+            return false;
+        }
+        let prefix = operation
+            .pointer("/registration/prefix")
+            .and_then(Value::as_str)
+            .filter(|prefix| !prefix.is_empty())
+            .unwrap_or(&state.config.did_prefix);
+        event
+            .opid
+            .as_deref()
+            .is_some_and(|opid| target == format!("{prefix}:{opid}"))
+    })
+}
+
+async fn finish_replay(
+    running: &mut JoinSet<Result<()>>,
+    completed: &mut usize,
+    progress: &mut Option<ProgressLogger>,
+) -> Result<()> {
+    if let Some(result) = running.join_next().await {
+        result??;
+        *completed += 1;
+        if let Some(progress) = progress {
+            progress.update(*completed);
+        }
+    }
+    Ok(())
+}
+
+/// Replays an independent target in a store of its own, then publishes the
+/// result to the replay store. Its import reads only its own history, the
+/// histories of the controllers its evidence names, and the predecessors its
+/// candidates name, so concurrent targets do not wait on one store lock.
+async fn replay_alone(
+    replay: AppState,
+    target: String,
+    events: Vec<EventRecord>,
+    controllers: HashSet<String>,
+) -> Result<()> {
+    let mut data = JsonDbFile::default();
+    {
+        let shared = replay.store.lock().await;
+        for controller in controllers
+            .iter()
+            .filter(|controller| **controller != target)
+        {
+            let suffix = controller.rsplit(':').next().unwrap_or(controller);
+            if let Some(history) = shared.data.dids.get(suffix) {
+                data.dids.insert(suffix.to_string(), history.clone());
+            }
+        }
+        for previd in events
+            .iter()
+            .filter_map(|event| event.operation.get("previd").and_then(Value::as_str))
+        {
+            if let Some(operation) = shared.data.ops.get(previd) {
+                data.ops.insert(previd.to_string(), operation.clone());
+            }
+        }
+    }
+    let mut own = replay.clone();
+    own.store = Arc::new(Mutex::new(JsonDb {
+        backend: DbBackend::Memory,
+        data,
+        redis_connection: None,
+        event_index: Default::default(),
+    }));
+    own.did_locks = Arc::new(Mutex::new(HashMap::new()));
+    replay_history(own.clone(), target.clone(), events).await?;
+    let own = std::mem::take(&mut own.store.lock().await.data);
+    let suffix = target.rsplit(':').next().unwrap_or(&target);
+    let mut shared = replay.store.lock().await;
+    for (opid, operation) in own.ops {
+        shared.data.ops.entry(opid).or_insert(operation);
+    }
+    match own.dids.into_iter().find(|(key, _)| key == suffix) {
+        Some((_, history)) => shared.set_events(&target, history),
+        None => shared.set_events(&target, Vec::new()),
+    }
+}
+
+/// Replays one target's candidates into the replay store until a pass
+/// changes nothing.
+async fn replay_history(
+    replay: AppState,
+    target: String,
+    mut events: Vec<EventRecord>,
+) -> Result<()> {
+    events.sort_by(|a, b| {
+        let a_hint = crate::is_locally_stamped_registry(&a.registry);
+        let b_hint = crate::is_locally_stamped_registry(&b.registry);
+        if a_hint && b_hint {
+            // Keep the usual predecessor-first traversal. The shared importer
+            // selects competing unanchored siblings by canonical CID.
+            return std::cmp::Ordering::Equal;
+        }
+        let registry = if a_hint != b_hint {
+            b_hint.cmp(&a_hint)
+        } else {
+            a.registry.cmp(&b.registry)
+        };
+        registry
+            .then_with(|| compare_ordinals(a.ordinal.as_ref(), b.ordinal.as_ref()))
+            .then_with(|| a.time.cmp(&b.time))
+            .then_with(|| a.opid.cmp(&b.opid))
+    });
+    replay.store.lock().await.set_events(&target, Vec::new())?;
+    loop {
+        let previous = serde_json::to_string(&*replay.store.lock().await.events_of(&target))?;
+        for event in &events {
+            import_event_once(&replay, event.clone()).await;
+        }
+        if serde_json::to_string(&*replay.store.lock().await.events_of(&target))? == previous {
+            return Ok(());
+        }
+    }
+}
+
 async fn rebuild_histories(
     state: &AppState,
     mut targets: Vec<String>,
@@ -454,6 +611,11 @@ async fn rebuild_histories(
     let target_set: HashSet<String> = targets.iter().cloned().collect();
     let mut data = JsonDbFile::default();
     let mut agents = HashSet::new();
+    // Targets whose journal holds rejected mixed-type or misaddressed
+    // evidence; they replay alone, in order.
+    let mut sequential = HashSet::new();
+    // The DIDs each target's evidence names as a controller.
+    let mut controllers: HashMap<String, HashSet<String>> = HashMap::new();
     // What each target's accepted history was, as a digest: startup compares
     // every history in the database, and their text would be a copy of it.
     let mut original = HashMap::new();
@@ -498,6 +660,9 @@ async fn rebuild_histories(
                 {
                     agents.insert(key.clone());
                 }
+                if target && !independent_history(state, &key, agents.contains(&key), &candidates) {
+                    sequential.insert(key.clone());
+                }
                 let stored;
                 let events: &[EventRecord] = match &histories {
                     Some(items) => items.get(&key).map(Vec::as_slice).unwrap_or_default(),
@@ -529,6 +694,12 @@ async fn rebuild_histories(
                     .flatten()
                     .filter_map(|value| value.as_str())
                     {
+                        if target {
+                            controllers
+                                .entry(key.clone())
+                                .or_default()
+                                .insert(controller.to_string());
+                        }
                         if needed.insert(controller.to_string()) {
                             pending.push(controller.to_string());
                         }
@@ -577,6 +748,7 @@ async fn rebuild_histories(
     }));
     replay.did_locks = Arc::new(Mutex::new(HashMap::new()));
     replay.search_index = Arc::new(Mutex::new(SearchIndex::default()));
+    replay.journal_replay = true;
     // Only self-controlled agents can authorize another DID. Their histories
     // therefore have no external dependencies; finish them before any assets.
     // Invalid controller assignments are still rejected by normal authorization.
@@ -584,48 +756,44 @@ async fn rebuild_histories(
     let mut replay_progress = startup.then(|| ProgressLogger::new("history replay", targets.len()));
     // Replay imports through the low-level importer, which leaves the journal
     // alone, so the targets' candidates can be read as they are reached.
-    let mut journal = HashMap::new();
-    for (index, target) in targets.iter().enumerate() {
-        #[cfg(test)]
-        let _ = tests::REPLAYED_HISTORIES.try_with(|replayed| {
-            replayed.borrow_mut().push(target.clone());
-        });
-        if index % CANDIDATE_BATCH == 0 {
-            let batch = &targets[index..targets.len().min(index + CANDIDATE_BATCH)];
-            let _journal = state.candidates_ready.lock().await;
-            journal = state.store.lock().await.get_candidates_for(batch)?;
-        }
-        let mut events = journal.remove(target).unwrap_or_default();
-        events.sort_by(|a, b| {
-            let a_hint = crate::is_locally_stamped_registry(&a.registry);
-            let b_hint = crate::is_locally_stamped_registry(&b.registry);
-            if a_hint && b_hint {
-                // Keep the usual predecessor-first traversal. The shared importer
-                // selects competing unanchored siblings by canonical CID.
-                return std::cmp::Ordering::Equal;
-            }
-            let registry = if a_hint != b_hint {
-                b_hint.cmp(&a_hint)
-            } else {
-                a.registry.cmp(&b.registry)
+    // Independent histories replay concurrently, so signature verification
+    // uses more than one core; the agent phase finishes before any asset.
+    let split = targets
+        .iter()
+        .take_while(|target| agents.contains(*target))
+        .count();
+    let mut completed = 0;
+    for phase in [&targets[..split], &targets[split..]] {
+        let mut running = JoinSet::new();
+        for batch in phase.chunks(CANDIDATE_BATCH) {
+            let mut journal = {
+                let _journal = state.candidates_ready.lock().await;
+                state.store.lock().await.get_candidates_for(batch)?
             };
-            registry
-                .then_with(|| compare_ordinals(a.ordinal.as_ref(), b.ordinal.as_ref()))
-                .then_with(|| a.time.cmp(&b.time))
-                .then_with(|| a.opid.cmp(&b.opid))
-        });
-        replay.store.lock().await.set_events(target, Vec::new())?;
-        loop {
-            let previous = serde_json::to_string(&replay.store.lock().await.get_events(target))?;
-            for event in &events {
-                import_event_once(&replay, event.clone()).await;
-            }
-            if serde_json::to_string(&replay.store.lock().await.get_events(target))? == previous {
-                break;
+            for target in batch {
+                #[cfg(test)]
+                let _ = tests::REPLAYED_HISTORIES.try_with(|replayed| {
+                    replayed.borrow_mut().push(target.clone());
+                });
+                let events = journal.remove(target).unwrap_or_default();
+                let alone = sequential.contains(target);
+                while running.len() >= REPLAY_CONCURRENCY || (alone && !running.is_empty()) {
+                    finish_replay(&mut running, &mut completed, &mut replay_progress).await?;
+                }
+                if alone {
+                    replay_history(replay.clone(), target.clone(), events).await?;
+                    completed += 1;
+                    if let Some(progress) = &mut replay_progress {
+                        progress.update(completed);
+                    }
+                } else {
+                    let named = controllers.remove(target).unwrap_or_default();
+                    running.spawn(replay_alone(replay.clone(), target.clone(), events, named));
+                }
             }
         }
-        if let Some(progress) = &mut replay_progress {
-            progress.update(index + 1);
+        while !running.is_empty() {
+            finish_replay(&mut running, &mut completed, &mut replay_progress).await?;
         }
     }
     let mut publishing = startup.then(|| ProgressLogger::new("history publication", targets.len()));

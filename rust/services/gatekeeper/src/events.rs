@@ -661,7 +661,18 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
     }
     let trace = import_trace_enabled();
     let mut event_value = event_record_to_value(&event);
-    let did = match infer_event_did(&state.config, &event_value) {
+    // Replay imports from the normalized journal, whose opids are already
+    // their operations' CIDs; any other import computes the CID.
+    let journal_opid = if state.journal_replay {
+        event.opid.clone()
+    } else {
+        None
+    };
+    let did = match crate::proofs::infer_event_did_with_cid(
+        &state.config,
+        &event_value,
+        journal_opid.as_deref(),
+    ) {
         Ok(did) => did,
         Err(error) => {
             if trace {
@@ -675,7 +686,14 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
         }
     };
     event_value["did"] = Value::String(did.clone());
-    let opid = match ensure_event_opid(&mut event_value) {
+    let opid = match journal_opid {
+        Some(opid) => {
+            event_value["opid"] = Value::String(opid.clone());
+            Ok(opid)
+        }
+        None => ensure_event_opid(&mut event_value),
+    };
+    let opid = match opid {
         Ok(opid) => opid,
         Err(error) => {
             if trace {

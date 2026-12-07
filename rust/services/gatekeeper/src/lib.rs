@@ -149,6 +149,7 @@ mod tests {
             processing_events: Arc::new(Mutex::new(false)),
             ready: Arc::new(AtomicBool::new(false)),
             started_at: Instant::now(),
+            journal_replay: false,
         };
 
         (state, temp_dir)

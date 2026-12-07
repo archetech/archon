@@ -21,11 +21,8 @@ async fn is_anchored(state: &AppState, did: &str, registry: Option<&str>) -> boo
     if is_unanchored_registry(registry) {
         return false;
     }
-    let events = {
-        let store = state.store.lock().await;
-        store.get_events(did)
-    };
-    crate::history_view::has_anchored_prefix(&events)
+    let store = state.store.lock().await;
+    crate::history_view::has_anchored_prefix(&store.events_of(did))
 }
 
 /// The controller document that authorizes an operation on an asset.
@@ -100,7 +97,7 @@ async fn creation_registration(state: &AppState, did: &str) -> Option<Value> {
         .store
         .lock()
         .await
-        .get_events(did)
+        .events_of(did)
         .first()
         .and_then(|event| event.operation.get("registration"))
         .cloned()
