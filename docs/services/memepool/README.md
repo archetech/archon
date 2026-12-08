@@ -87,6 +87,9 @@ through a published feed.
 | `POST /settings/seen` | Adds to the seen state. Takes either or both of `notifications` and `timeline`, merges them with what is stored, and returns the result |
 | `GET /settings/preferences` | The user's preferences, a JSON object, or `{}` when they have none |
 | `PUT /settings/preferences` | Merges the keys of a JSON object into the stored preferences and returns the result. A key sent as `null` is removed, and keys the service does not know are kept. `400` for a body that is not an object |
+| `GET /settings/drafts` | The user's drafts, `{ [key]: { fields, updated, version? } }`, or `{}` when they have none |
+| `PUT /settings/drafts/:key` | Stores a draft, `{ fields, updated, version? }`, under a key of letters, digits and `:._-`, and returns the draft then stored: the one already stored where its `updated` is later. `400` for a body or key that is not one, `409` for a new key when 50 drafts are kept, `413` when the drafts would take more than 5,000,000 bytes |
+| `DELETE /settings/drafts/:key?before=` | Removes a draft and returns `true`. With `before`, a time, a draft changed after it is kept |
 | `DELETE /settings` | Removes everything the service keeps for the user, signs them out in every browser and returns `true`: each feed's vault and the settings vault are revoked and the settings alias is removed. `409` with `{ error, published: [{ did, published }] }` while any of the user's feeds is published, and nothing is removed. `502` when a feed's document cannot be read or a revocation fails; the feeds already revoked are first removed from the settings, so a retry continues from what is left. Allowed for an author on the site's block lists |
 | `GET /timeline?feed=` | The indexer's timeline for the user and the feed's effective `follows`, or for `author` alone when given, with the feed's effective lists. Through a published feed, the timeline is of its `follows` alone. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
 | `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. A visitor gives `author`. Takes `kind`, `limit` and `offset` |
@@ -383,7 +386,13 @@ the same in every browser the user signs in from.
   time the user asks for their feeds, with no feeds in it, and creates none for an
   author on the site's block lists. It also holds the user's `preferences`, a
   JSON object whose keys the pages choose; the service merges the keys it is
-  sent and keeps those it does not know.
+  sent and keeps those it does not know. The user's drafts are a second item
+  of the vault, `drafts`, so that a draft written every few seconds does not
+  rewrite the settings, and the settings do not rewrite the drafts. A draft is
+  what the user has written in a composer and not published: `fields`, which
+  the service does not read, `updated`, the time the user last changed it, and
+  for an edit `version`, the version it was made from. Of two writes of one
+  draft, the one changed later is kept, whichever arrives last.
 - **A user can remove everything** the service keeps for them with
   `DELETE /settings`. The service refuses while one of their feeds is published,
   since the feed's `published` is the only way to withdraw the published object.

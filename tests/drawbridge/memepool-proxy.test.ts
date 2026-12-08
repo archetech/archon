@@ -137,7 +137,7 @@ it('lets a signed-in user keep feeds and settings through the mount, by each met
     expect((await browser.delete(`/memepool/api/v1/feeds/${did}/publish`)).body).toStrictEqual({ error: 'this feed is not published' });
 }, 60_000);
 
-it('lets a signed-in user keep preferences, and remove what the site keeps about them, through the mount', async () => {
+it('lets a signed-in user keep preferences and drafts, and remove what the site keeps about them, through the mount', async () => {
     const browser = request.agent(drawbridge());
     const { challenge } = (await browser.get('/memepool/api/v1/challenge')).body;
 
@@ -145,6 +145,12 @@ it('lets a signed-in user keep preferences, and remove what the site keeps about
 
     expect((await browser.put('/memepool/api/v1/settings/preferences').send({ theme: 'dark' })).body).toStrictEqual({ theme: 'dark' });
     expect((await browser.get('/memepool/api/v1/settings/preferences')).body).toStrictEqual({ theme: 'dark' });
+
+    // A draft may hold an article's body, which is larger than any other setting.
+    const draft = { fields: { body: 'x'.repeat(300_000) }, updated: '2026-12-08T00:00:00.000Z' };
+
+    expect((await browser.put('/memepool/api/v1/settings/drafts/article').send(draft)).body).toStrictEqual(draft);
+    expect((await browser.get('/memepool/api/v1/settings/drafts')).body).toStrictEqual({ article: draft });
 
     const removed = await browser.delete('/memepool/api/v1/settings');
 

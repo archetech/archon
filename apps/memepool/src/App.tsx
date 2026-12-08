@@ -5,13 +5,15 @@ import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
-import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, Draft as KeptDraft, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds, FileCard, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
 import type { Passage, PassageRange } from './passage';
 import type { FindRoute } from './route';
 import type { FoundAuthor } from './api';
+import { DRAFTS, DraftsContext, forgetDrafts, useDraft, useDraftStore, useDrafts } from './drafts';
+import type { DraftStore } from './drafts';
 
 // Memepool's pages. A reader signs in with a wallet, grants the service once,
 // and then reads the authors they follow and publishes posts and replies.
@@ -1311,7 +1313,7 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, children }: {
+function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, drafts, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     // How a link to a publication asks for one of its versions to be shown.
     showVersion?: (did: string, version: string) => void;
@@ -1323,6 +1325,8 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
     upload?: Uploading; blocking: Blocking; reading: Reading; children: ReactNode;
     // How an admin blocks a DID on the site, where they can.
     siteBlocking?: SiteBlocking;
+    // The reader's drafts.
+    drafts: DraftStore;
 }) {
     return (
         <Publications.Provider value={reading}>
@@ -1336,7 +1340,9 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
                                         <Embeds.Provider value={embedding}>
                                             <Blocks.Provider value={blocking}>
                                                 <SiteBlocks.Provider value={siteBlocking}>
-                                                    <ShowsVersion.Provider value={showVersion}><Names.Provider value={naming}>{children}</Names.Provider></ShowsVersion.Provider>
+                                                    <ShowsVersion.Provider value={showVersion}>
+                                                        <Names.Provider value={naming}><DraftsContext.Provider value={drafts}>{children}</DraftsContext.Provider></Names.Provider>
+                                                    </ShowsVersion.Provider>
                                                 </SiteBlocks.Provider>
                                             </Blocks.Provider>
                                         </Embeds.Provider>
@@ -3778,12 +3784,26 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
 // is answered is something reviewed.
 const VERDICT = 300;
 
+// A text field of a draft, or empty.
+const stringIn = (value: unknown) => (typeof value === 'string' ? value : '');
+
+// The relations a draft kept, where it kept any.
+const relationsKept = (fields: Record<string, unknown> | undefined): RelationEntry[] | undefined =>
+    (Array.isArray(fields?.relations) ? fields.relations as RelationEntry[] : undefined);
+
+// The key of a draft written from the timeline: `post`, `article` or `paper`,
+// or for one begun as a relation to a publication, that relation and its target.
+const timelineDraft = (kind: 'post' | 'article' | 'paper', relations: RelationEntry[] | undefined) =>
+    (relations?.[0] ? `${kind}:${relations[0].relation}:${relations[0].target}` : kind);
+
 function Verdict({ verdict }: { verdict: string }) {
     return <p className="verdict"><span className="badge">Review</span> {verdict}</p>;
 }
 
-function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting }: {
+function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey }: {
     label: string; onPublish: (text: string, verdict?: string, relations?: RelationEntry[]) => Promise<void>;
+    // The key what is written is kept under as a draft (`drafts.ts`).
+    draftKey?: string;
     // The passage of the target that what is written is about, with the way to
     // make it about the whole target again.
     quoting?: { exact: string; onRemove: () => void };
@@ -3796,19 +3816,29 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
 }) {
     // Whether an image is being stored for what is written.
     const [storing, setStoring] = useState(false);
-    const [text, setText] = useState('');
-    const [relations, setRelations] = useState<RelationEntry[]>(relating?.initial ?? []);
+    const draft = useDraft(draftKey);
+    const kept = draft.initial?.fields;
+    const [text, setText] = useState(stringIn(kept?.text));
+    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsKept(kept) ?? relating?.initial ?? []);
     // Whether a relation being added is still being looked up, which what is published waits for.
     const [lookingUp, setLookingUp] = useState(false);
-    const [verdict, setVerdict] = useState('');
+    const [verdict, setVerdict] = useState(stringIn(kept?.verdict));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const blank = !text.trim() && !verdict.trim();
+
+    useEffect(() => {
+        draft.keep({ text, verdict, relations }, blank);
+        // `draft` is made again on each render; what it keeps is what changed.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [text, verdict, relations, blank]);
 
     const publish = async () => {
         setBusy(true);
         setError('');
         try {
             await onPublish(text.trim(), reviewing && verdict.trim() ? verdict.trim() : undefined, ...(relating ? [relations] : []));
+            draft.discard();
             setText('');
             setVerdict('');
             setRelations([]);
@@ -3855,6 +3885,7 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
             {error && <p role="alert" className="error">{error}</p>}
             <button disabled={busy || storing || lookingUp || !text.trim()} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : 'Publish'}</button>
             {onCancel && <>{' '}<button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></>}
+            {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy} onClick={() => { setText(''); setVerdict(''); }}>Discard draft</button></>}
         </div>
     );
 }
@@ -3876,7 +3907,7 @@ const AUTHORS = 100;
 // An article, or a paper: a paper has an abstract, and lists who wrote it with
 // its publisher. Listing someone is the publisher's claim, which each of them
 // confirms for themselves.
-function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }: {
+function ArticleComposer({ onPublish, onCancel, paper = false, store, relating, draftKey }: {
     onPublish: (article: {
         title: string; subtitle?: string; body: string; summary?: string; coauthors?: string[]; pdf?: FileRef; source?: FileRef;
         firstPublished?: string; original?: string; relations?: RelationEntry[];
@@ -3887,8 +3918,12 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
     store?: (kind: 'pdf' | 'source', file: Blob) => Promise<FileRef>;
     // Where what is written may state relations, and those it starts with.
     relating?: { api: Api; initial: RelationEntry[] };
+    // The key what is written is kept under as a draft (`drafts.ts`).
+    draftKey?: string;
 }) {
-    const [relations, setRelations] = useState<RelationEntry[]>(relating?.initial ?? []);
+    const draft = useDraft(draftKey);
+    const kept = draft.initial?.fields;
+    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsKept(kept) ?? relating?.initial ?? []);
     // Whether a relation being added is still being looked up, which what is published waits for.
     const [lookingUp, setLookingUp] = useState(false);
     const [pdf, setPdf] = useState<(FileRef & { name: string }) | null>(null);
@@ -3896,18 +3931,27 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
     // How many of the paper's files are being stored.
     const [filing, setFiling] = useState(0);
     const reference = (file: (FileRef & { name: string }) | null) => (file ? { cid: file.cid, type: file.type, bytes: file.bytes } : undefined);
-    const [title, setTitle] = useState('');
-    const [subtitle, setSubtitle] = useState('');
-    const [summary, setSummary] = useState('');
-    const [listed, setListed] = useState('');
-    const [first, setFirst] = useState('');
-    const [original, setOriginal] = useState('');
-    const [body, setBody] = useState('');
+    const [title, setTitle] = useState(stringIn(kept?.title));
+    const [subtitle, setSubtitle] = useState(stringIn(kept?.subtitle));
+    const [summary, setSummary] = useState(stringIn(kept?.summary));
+    const [listed, setListed] = useState(stringIn(kept?.coauthors));
+    const [first, setFirst] = useState(stringIn(kept?.firstPublished));
+    const [original, setOriginal] = useState(stringIn(kept?.original));
+    const [body, setBody] = useState(stringIn(kept?.body));
     const others = coauthorsIn(listed);
     const [busy, setBusy] = useState(false);
     // Whether an image is being stored for what is written.
     const [storing, setStoring] = useState(false);
     const [error, setError] = useState('');
+    // A paper's files are not kept in a draft, since the service publishes
+    // only files it stored within the hour.
+    const blank = ![title, subtitle, summary, listed, first, original, body].some(each => each.trim());
+
+    useEffect(() => {
+        draft.keep({ title, subtitle, summary, coauthors: listed, firstPublished: first, original, body, relations }, blank);
+        // `draft` is made again on each render; what it keeps is what changed.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [title, subtitle, summary, listed, first, original, body, relations, blank]);
 
     const publish = async () => {
         setBusy(true);
@@ -3924,6 +3968,7 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
                 ...(original.trim() ? { original: original.trim() } : {}),
                 ...(relating ? { relations } : {}),
             });
+            draft.discard();
         }
         catch (failure) {
             setError(message(failure));
@@ -3933,6 +3978,7 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
 
     return (
         <div className="composer">
+            {paper && kept && <p className="muted note">This is your draft. Add the PDF and source again, if it has them: a draft keeps no files.</p>}
             <label>
                 Title
                 <input value={title} disabled={busy} onChange={event => setTitle(event.target.value)} />
@@ -4008,7 +4054,9 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
             >
                 {paper ? 'Publish paper' : 'Publish article'}
             </button>{' '}
+            {/* Cancel puts the composer away and keeps the draft, which opens again with it. */}
             <button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button>
+            {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy} onClick={() => { draft.discard(); onCancel(); }}>Discard draft</button></>}
         </div>
     );
 }
@@ -4954,26 +5002,38 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
 // `continuing` is what the reader is told where saving continues the
 // publication here, which is asked each time before it is saved. `onDone` is
 // given the continuation the service made, where it made one.
-function Edit({ api, publication, continuing, onDone }: {
+//
+// What is written is kept as a draft under `draftKey`, with `version`, the
+// version the editor opened on. A draft of that version is where the editor
+// starts. One of another version is offered, since it was written against
+// text that has changed since, and is kept unchanged until the user takes it
+// up or discards it.
+function Edit({ api, publication, continuing, onDone, draftKey, version }: {
     api: Api; publication: Publication; continuing?: string; onDone: (saved?: boolean, continuation?: string | void) => void;
+    draftKey?: string; version?: string;
 }) {
     // The version the editor opened on. What is saved is an edit of that version,
     // whatever a later read shows.
     const [object] = useState(publication.memeplex!);
     const article = object.text === undefined && object.content !== undefined;
-    const [text, setText] = useState(object.text ?? '');
-    const [title, setTitle] = useState(object.title ?? '');
-    const [subtitle, setSubtitle] = useState(typeof object.subtitle === 'string' ? object.subtitle : '');
-    const [summary, setSummary] = useState(typeof object.summary === 'string' ? object.summary : '');
+    const draft = useDraft(draftKey);
+    // A draft of another version, until the user takes it up or discards it.
+    const [older, setOlder] = useState(draft.initial && draft.initial.version !== version ? draft.initial : undefined);
+    const kept = draft.initial && !older ? draft.initial.fields : undefined;
+    const keptOr = (field: string, otherwise: string) => (typeof kept?.[field] === 'string' ? kept[field] as string : otherwise);
+    const [text, setText] = useState(keptOr('text', object.text ?? ''));
+    const [title, setTitle] = useState(keptOr('title', object.title ?? ''));
+    const [subtitle, setSubtitle] = useState(keptOr('subtitle', typeof object.subtitle === 'string' ? object.subtitle : ''));
+    const [summary, setSummary] = useState(keptOr('summary', typeof object.summary === 'string' ? object.summary : ''));
     const was = {
         first: typeof object.firstPublished === 'string' ? object.firstPublished : '',
         original: typeof object.original === 'string' ? object.original : '',
     };
-    const [first, setFirst] = useState(was.first);
-    const [original, setOriginal] = useState(was.original);
+    const [first, setFirst] = useState(keptOr('firstPublished', was.first));
+    const [original, setOriginal] = useState(keptOr('original', was.original));
     // A post or a paper states relations; a reply states none.
     const relatable = object.kind === 'post' || object.kind === 'paper';
-    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsIn(object));
+    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsKept(kept) ?? relationsIn(object));
     const sameRelations = JSON.stringify(relations) === JSON.stringify(relationsIn(object));
     // Whether a relation being added is still being looked up, which a save waits for.
     const [lookingUp, setLookingUp] = useState(false);
@@ -5006,7 +5066,7 @@ function Edit({ api, publication, continuing, onDone }: {
                     return;
                 }
                 setHeld(read);
-                setBody(read);
+                setBody(keptOr('body', read));
             },
             failure => { if (!stale) setError(message(failure)); },
         );
@@ -5015,6 +5075,53 @@ function Edit({ api, publication, continuing, onDone }: {
         // The body is that of the version the editor was opened on.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [api, article, publication.did]);
+
+    const unchanged = (article
+        ? title.trim() === object.title && body === held
+            && subtitle.trim() === (typeof object.subtitle === 'string' ? object.subtitle : '')
+            && summary.trim() === (typeof object.summary === 'string' ? object.summary : '')
+            && first === was.first && original.trim() === was.original
+        : text.trim() === object.text) && sameRelations;
+
+    // Kept once an article's body has been read, and not while a draft of
+    // another version waits for the user, which would be written over.
+    useEffect(() => {
+        if (!older && (!article || held !== undefined)) {
+            draft.keep({ text, title, subtitle, summary, firstPublished: first, original, ...(article ? { body } : {}), relations }, unchanged, version);
+        }
+        // `draft` is made again on each render; what it keeps is what changed.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [older, held, text, title, subtitle, summary, first, original, body, relations, unchanged]);
+
+    // Takes up the draft of another version in place of what the editor shows.
+    const takeUp = () => {
+        const fields = older!.fields;
+        const field = (name: string, set: (value: string) => void) => {
+            if (typeof fields[name] === 'string') {
+                set(fields[name] as string);
+            }
+        };
+
+        field('text', setText);
+        field('title', setTitle);
+        field('subtitle', setSubtitle);
+        field('summary', setSummary);
+        field('firstPublished', setFirst);
+        field('original', setOriginal);
+        field('body', setBody);
+        setRelations(relationsKept(fields) ?? relations);
+        setOlder(undefined);
+    };
+    const olderNote = older && (
+        <p className="muted note">
+            You have an unsaved edit of this, written against an earlier version of it.{' '}
+            <button className="quiet" onClick={takeUp} disabled={article && held === undefined}>Use it</button>{' '}
+            <button className="quiet" onClick={() => { draft.discard(); setOlder(undefined); }}>Discard it</button>
+        </p>
+    );
+    const discarding = draftKey && !unchanged && !older && (
+        <>{' '}<button className="quiet" disabled={busy} onClick={() => { draft.discard(); onDone(); }}>Discard changes</button></>
+    );
 
     const save = async () => {
         setAsking(false);
@@ -5027,7 +5134,10 @@ function Edit({ api, publication, continuing, onDone }: {
 
             void _v; void _author; void _grant;
             if (!article) {
-                onDone(true, await api.edit(publication.did!, { ...fields, text: text.trim() }));
+                const continuation = await api.edit(publication.did!, { ...fields, text: text.trim() });
+
+                draft.discard();
+                onDone(true, continuation);
                 return;
             }
 
@@ -5046,6 +5156,7 @@ function Edit({ api, publication, continuing, onDone }: {
                 ...(original.trim() ? { original: original.trim() } : {}),
                 ...(body === held ? { content } : { body }),
             });
+            draft.discard();
             onDone(true, continuation);
         }
         catch (failure) {
@@ -5060,13 +5171,9 @@ function Edit({ api, publication, continuing, onDone }: {
     );
 
     if (article) {
-        const unchanged = title.trim() === object.title && body === held
-            && subtitle.trim() === (typeof object.subtitle === 'string' ? object.subtitle : '')
-            && summary.trim() === (typeof object.summary === 'string' ? object.summary : '')
-            && first === was.first && original.trim() === was.original && sameRelations;
-
         return (
             <div className="composer">
+                {olderNote}
                 <label>
                     Title
                     <input value={title} disabled={busy} onChange={event => setTitle(event.target.value)} />
@@ -5096,18 +5203,21 @@ function Edit({ api, publication, continuing, onDone }: {
                 {ask}
                 <button disabled={busy || storing || lookingUp || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
                 <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
+                {discarding}
             </div>
         );
     }
 
     return (
         <div className="composer">
+            {olderNote}
             <Draft label="Edit" value={text} onChange={setText} disabled={busy} rows={3} published={text.trim()} onStoring={setStoring} />
             {relatable && <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
             {ask}
-            <button disabled={busy || storing || lookingUp || !text.trim() || (text.trim() === object.text && sameRelations)} onClick={saving}>Save</button>{' '}
+            <button disabled={busy || storing || lookingUp || !text.trim() || unchanged} onClick={saving}>Save</button>{' '}
             <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
+            {discarding}
         </div>
     );
 }
@@ -5139,6 +5249,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     onRead?: (shown: string[]) => void;
 }) {
     const open = useContext(Opens);
+    // The reader's drafts, for whether an edit of the post waits in one.
+    const draftStore = useDraftStore();
     // A reply the reader withdrew is shown as withdrawn from when they did.
     const taken = useContext(Withdrawn);
     // Where the reader's objects being moved are going.
@@ -5885,7 +5997,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 {/* An edit is made of the post's last version, pending or not, so Edit is offered only
                     once the node has said which version that is. */}
                 {mine && !gone && (current.memeplex?.text !== undefined || current.memeplex?.content !== undefined) && !editing && edited === undefined && waits !== undefined && (
-                    <button className="quiet" onClick={() => setEditing(true)}>Edit</button>
+                    <button className="quiet" onClick={() => setEditing(true)}>{draftStore.draftOf(`edit:${root.did}`) ? 'Continue editing' : 'Edit'}</button>
                 )}
                 {/* An editor is of one version. When another is shown it starts again from that one,
                     so that what is saved was written against what the reader saw. */}
@@ -5913,6 +6025,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         key={lastId ?? versionKey(root)}
                         api={api}
                         publication={current}
+                        draftKey={`edit:${root.did}`}
+                        version={lastId ?? versionKey(root)}
                         continuing={elsewhere ? continuingEdit(kindIn(root.memeplex), root.memeplex?.grant) : undefined}
                         onDone={(saved, changed) => {
                             setEditing(false);
@@ -5996,6 +6110,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     <div ref={composing}>
                         <Composer
                             label="Reply"
+                            draftKey={`reply:${root.did}`}
                             onPublish={reply}
                             reviewing={root.memeplex?.kind === 'paper'}
                             quoting={quoting ? { exact: quoting.passage.exact, onRemove: () => setQuoting(null) } : undefined}
@@ -6726,12 +6841,13 @@ const heldFrom = (list: FeedList, held: HeldFeed[] = []): Feeds => ({
 });
 
 // What the pages keep of a signed-in user at the service, read before their
-// pages are shown: their feeds, their seen state and their preferences.
-// `preferences` is undefined where they could not be read.
+// pages are shown: their feeds, their seen state, their preferences and their
+// drafts. `preferences` and `drafts` are undefined where they could not be read.
 interface Kept {
     feeds: Feeds;
     seen: SeenState;
     preferences?: Preferences;
+    drafts?: Record<string, KeptDraft>;
 }
 
 // Reads what the service keeps of the user. A user with no feeds yet is given
@@ -6742,9 +6858,10 @@ async function keptFor(api: Api, reader: string, site: SiteDefaults): Promise<Ke
     let feeds = await api.feeds();
     // Read beside the rest. Where they cannot be read, the pages go on without them.
     const preferences = api.preferences().catch(() => undefined);
+    const drafts = api.drafts().catch(() => undefined);
 
     if (feeds.feeds.length > 0) {
-        return { feeds: await withCurrent(api, feeds), seen: await api.seen(), preferences: await preferences };
+        return { feeds: await withCurrent(api, feeds), seen: await api.seen(), preferences: await preferences, drafts: await drafts };
     }
 
     // The browser's seen state is added first: adding it again does nothing,
@@ -6775,7 +6892,7 @@ async function keptFor(api: Api, reader: string, site: SiteDefaults): Promise<Ke
         feeds = { feeds: feeds.feeds.filter(each => each.did !== made), current: feeds.current === made ? first : feeds.current };
     }
 
-    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen(), preferences: await preferences };
+    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen(), preferences: await preferences, drafts: await drafts };
 }
 
 // The listed feeds with the current one's document. Where it cannot be read
@@ -8986,7 +9103,7 @@ function applyTheme(theme: Theme): void {
 
 // Removes everything this browser keeps for a user.
 function forgetIn(reader: string): void {
-    for (const key of [WAITING, PENDING, WITHDRAWN, CONTINUED, MOVED, SEEN, SEEN_TIMELINE, LABELLERS]) {
+    for (const key of [WAITING, PENDING, WITHDRAWN, CONTINUED, MOVED, SEEN, SEEN_TIMELINE, LABELLERS, DRAFTS]) {
         try {
             localStorage.removeItem(key + reader);
         }
@@ -9672,6 +9789,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const feeds = useFeeds(base, stored?.feeds);
     // The user's preferences, which a visitor has none of.
     const { preferences, known: preferencesKnown, change: prefer, error: preferenceError, flush: flushPreferences } = usePreferences(base, stored?.preferences, !visitor);
+    // What the user has written and not published.
+    const drafts = useDrafts(base, stored?.drafts, me.did, !visitor);
     const theme = themeOf(preferences);
 
     // The theme the user chose, once it is known. Until then the copy this
@@ -10991,21 +11110,27 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
     // Signed out only when the service says so: the session is a cookie the
     // page cannot remove, and a reader who is told they are signed out must be.
-    // What is seen, and the changes to the feeds and preferences, are sent while the session still exists.
-    const leaving = () => Promise.all([flushSeen(), feeds.flush(), flushPreferences()]);
+    // What is seen, and the changes to the feeds, preferences and drafts, are sent while the session still exists.
+    const leaving = () => Promise.all([flushSeen(), feeds.flush(), flushPreferences(), drafts.flush()]);
     // Once the session has ended, the pages are shown as to a visitor, in the system's theme.
     const signedOut = () => {
         applyTheme('system');
         onSignedOut();
     };
     const signOut = async () => {
-        await leaving();
+        const [, , , saved] = await leaving();
+
         try {
             await api.logout();
         }
         catch (failure) {
             setError(`You are still signed in: ${message(failure)}`);
             return;
+        }
+        // A browser may be shared, so drafts the service has are not left in
+        // it. Drafts it could not send are kept, rather than lost.
+        if (saved) {
+            forgetDrafts(me.did);
         }
         signedOut();
     };
@@ -11015,7 +11140,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // afterwards. The service signs the user out; this browser then forgets
     // what it kept for them.
     const removeAll = async (): Promise<PublishedOwn[] | string | undefined> => {
-        await Promise.all([flushSeen(), feeds.flush(), flushPreferences()]);
+        await Promise.all([flushSeen(), feeds.flush(), flushPreferences(), drafts.flush()]);
         try {
             await base.removeSettings();
         }
@@ -11053,7 +11178,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage && !finding;
 
     return (
-        <Ways visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
+        <Ways drafts={drafts} visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -11284,6 +11409,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             <>
                                 <Composer
                                     key={drafting?.n ?? 0}
+                                    draftKey={timelineDraft('post', drafting?.relations)}
                                     label={drafting?.retraction ? 'Reason for the retraction' : 'Post'}
                                     relating={{ api, initial: drafting?.relations ?? [] }}
                                     onCancel={drafting ? () => setDrafting(null) : undefined}
@@ -11297,14 +11423,15 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     }}
                                 />
                                 <p>
-                                    <button className="quiet" onClick={() => setWriting('article')}>Write an article</button>{' '}
-                                    <button className="quiet" onClick={() => setWriting('paper')}>Write a paper</button>
+                                    <button className="quiet" onClick={() => setWriting('article')}>{drafts.draftOf(timelineDraft('article', drafting?.relations)) ? 'Continue your article' : 'Write an article'}</button>{' '}
+                                    <button className="quiet" onClick={() => setWriting('paper')}>{drafts.draftOf(timelineDraft('paper', drafting?.relations)) ? 'Continue your paper' : 'Write a paper'}</button>
                                 </p>
                             </>
                         )}
                         {!author && may(me, 'memeplex:post') && writing && (
                             <ArticleComposer
                                 key={`${writing} ${drafting?.n ?? 0}`}
+                                draftKey={timelineDraft(writing === 'paper' ? 'paper' : 'article', drafting?.relations)}
                                 paper={writing === 'paper'}
                                 store={api.file}
                                 relating={{ api, initial: drafting?.relations ?? [] }}

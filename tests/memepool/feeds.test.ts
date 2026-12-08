@@ -11,7 +11,7 @@ import MemoryClient from '@didcid/ipfs/memory';
 import { MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { IndexerClient, MemeplexClient, liveGrants } from '@didcid/memeplex/client';
 import { createMemepoolApp } from '../../services/memepool/src/api.ts';
-import { FeedCache, SEEN_LIMIT, settingsAlias, versionOf } from '../../services/memepool/src/feeds.ts';
+import { DRAFTS_LIMIT, FeedCache, SEEN_LIMIT, settingsAlias, versionOf } from '../../services/memepool/src/feeds.ts';
 import type { FeedKeymaster } from '../../services/memepool/src/feeds.ts';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
@@ -1567,6 +1567,64 @@ describe('preferences', () => {
     }, 120_000);
 });
 
+describe('drafts', () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 8, 0, minute)).toISOString();
+
+    it('keeps a draft by key in the settings vault, apart from the settings, and removes it', async () => {
+        const agent = await signIn(alice);
+        const post = { fields: { text: 'Half a thought' }, updated: at(1) };
+        const edit = { fields: { text: 'Better' }, updated: at(2), version: 'bagaaierav' };
+        const key = `edit:${bobDid}`;
+
+        expect((await agent.get('/api/v1/settings/drafts')).body).toStrictEqual({});
+        expect((await agent.put('/api/v1/settings/drafts/post').send(post)).body).toStrictEqual(post);
+        expect((await agent.put(`/api/v1/settings/drafts/${key}`).send(edit)).body).toStrictEqual(edit);
+        expect((await agent.get('/api/v1/settings/drafts')).body).toStrictEqual({ post, [key]: edit });
+
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        expect(JSON.parse((await alice.getVaultItem(vault, 'drafts'))!.toString())).toStrictEqual({ post, [key]: edit });
+        expect(JSON.parse((await alice.getVaultItem(vault, 'settings'))!.toString())).not.toHaveProperty('drafts');
+
+        expect((await agent.delete('/api/v1/settings/drafts/post')).body).toBe(true);
+        expect((await agent.get('/api/v1/settings/drafts')).body).toStrictEqual({ [key]: edit });
+        // Removing a draft that is not there does nothing.
+        expect((await agent.delete('/api/v1/settings/drafts/post')).body).toBe(true);
+    }, 120_000);
+
+    it('keeps the draft changed last, whichever browser sends it last', async () => {
+        const [one, other] = [await signIn(alice), await signIn(alice)];
+        const later = { fields: { text: 'Written later' }, updated: at(5) };
+
+        await one.put('/api/v1/settings/drafts/post').send(later);
+        expect((await other.put('/api/v1/settings/drafts/post').send({ fields: { text: 'Written before' }, updated: at(4) })).body).toStrictEqual(later);
+        expect((await other.get('/api/v1/settings/drafts')).body).toStrictEqual({ post: later });
+
+        // A browser that put the draft away before it was changed elsewhere does not remove it.
+        await other.delete(`/api/v1/settings/drafts/post?before=${at(4)}`);
+        expect((await one.get('/api/v1/settings/drafts')).body).toStrictEqual({ post: later });
+        await other.delete(`/api/v1/settings/drafts/post?before=${at(5)}`);
+        expect((await one.get('/api/v1/settings/drafts')).body).toStrictEqual({});
+    }, 120_000);
+
+    it(`refuses a draft that is not one, under a key that is not one, and more than ${DRAFTS_LIMIT} drafts`, async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.put('/api/v1/settings/drafts/post').send({ fields: 'text', updated: at(1) })).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/drafts/post').send({ fields: {}, updated: 'yesterday' })).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/drafts/post').send({ fields: {}, updated: at(1), version: 3 })).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/drafts/a%20b').send({ fields: {}, updated: at(1) })).status).toBe(400);
+        expect((await agent.delete('/api/v1/settings/drafts/post?before=soon')).status).toBe(400);
+
+        for (let index = 0; index < DRAFTS_LIMIT; index++) {
+            expect((await agent.put(`/api/v1/settings/drafts/reply:${index}`).send({ fields: {}, updated: at(1) })).status).toBe(200);
+        }
+        expect((await agent.put('/api/v1/settings/drafts/one-more').send({ fields: {}, updated: at(1) })).status).toBe(409);
+        // A draft already kept can still be changed.
+        expect((await agent.put('/api/v1/settings/drafts/reply:0').send({ fields: { text: 'x' }, updated: at(2) })).status).toBe(200);
+    }, 600_000);
+});
+
 describe('removing what the service keeps about a user', () => {
     it('revokes every vault of the user\'s, removes the alias, signs them out everywhere, and starts them as a new user when they sign in again', async () => {
         const [agent, elsewhere] = [await signIn(alice), await signIn(alice)];
@@ -1575,6 +1633,7 @@ describe('removing what the service keeps about a user', () => {
 
         await agent.post('/api/v1/settings/seen').send({ notifications: { seen: [[bobDid, '2026-11-02T00:00:00.000Z']] } });
         await agent.put('/api/v1/settings/preferences').send({ theme: 'dark' });
+        await agent.put('/api/v1/settings/drafts/post').send({ fields: { text: 'Unsaid' }, updated: '2026-12-08T00:00:00.000Z' });
 
         const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
         const removed = await agent.delete('/api/v1/settings');
@@ -1594,6 +1653,7 @@ describe('removing what the service keeps about a user', () => {
 
         expect((await again.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
         expect((await again.get('/api/v1/settings/preferences')).body).toStrictEqual({});
+        expect((await again.get('/api/v1/settings/drafts')).body).toStrictEqual({});
         expect((await again.get('/api/v1/settings/seen')).body).toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [] } });
         expect(await service.getAlias(settingsAlias(aliceDid))).not.toBe(vault);
     }, 120_000);

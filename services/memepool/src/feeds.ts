@@ -145,6 +145,40 @@ interface Settings {
     [field: string]: unknown;
 }
 
+// A draft: what a user has written and not published, as the pages keep it.
+// `fields` are the composer's, which the service does not read. `updated` is
+// when the user last changed it, by the browser's clock, and `version` the
+// version of a publication that an edit's draft was made from.
+export interface Draft {
+    fields: Record<string, unknown>;
+    updated: string;
+    version?: string;
+}
+
+export type Drafts = Record<string, Draft>;
+
+// How a draft is named: the pages name each composer, such as `post`,
+// `reply:<DID>` or `edit:<DID>`.
+const DRAFT_KEY = /^[A-Za-z0-9:._-]{1,200}$/;
+// The most drafts a user keeps, and the most bytes they take in all. Every
+// draft is written to the vault with the rest, so these bound each write.
+export const DRAFTS_LIMIT = 50;
+export const DRAFT_BYTES = 5_000_000;
+
+// A draft as sent, or undefined when it is not one.
+export function draftFrom(value: unknown): Draft | undefined {
+    if (!isObject(value) || !isObject(value.fields) || typeof value.updated !== 'string' || Number.isNaN(Date.parse(value.updated))) {
+        return undefined;
+    }
+    if (value.version !== undefined && typeof value.version !== 'string') {
+        return undefined;
+    }
+
+    return { fields: value.fields, updated: value.updated, ...(value.version !== undefined ? { version: value.version } : {}) };
+}
+
+export const isDraftKey = (key: string) => DRAFT_KEY.test(key);
+
 // How many seen entries are kept for each list, the same as the pages keep.
 export const SEEN_LIMIT = 500;
 // The largest request that writes a feed. The lists have no limit of their
@@ -486,6 +520,7 @@ export class PublishedFeeds {
 type Loaded = { vault: string; settings: Settings };
 
 const settingsKey = (user: string) => `settings ${user}`;
+const draftsKey = (user: string) => `drafts ${user}`;
 const feedKey = (did: string) => `feed ${did}`;
 
 const json = (value: unknown) => Buffer.from(JSON.stringify(value), 'utf8');
@@ -886,6 +921,95 @@ export class FeedStore {
         });
     }
 
+    // A user's drafts, as stored in the item `drafts` of their settings vault.
+    // Called inside `serial`.
+    private async storedDrafts(user: string, vault: string | undefined): Promise<Drafts> {
+        const held = this.cache.get<Drafts>(draftsKey(user));
+
+        if (held) {
+            return held;
+        }
+
+        const stored = vault ? await this.keymaster.getVaultItem(vault, 'drafts') : null;
+        const parsed: unknown = stored ? JSON.parse(stored.toString('utf8')) : {};
+        const drafts: Drafts = {};
+
+        for (const [key, value] of Object.entries(isObject(parsed) ? parsed : {})) {
+            const draft = draftFrom(value);
+
+            if (draft && isDraftKey(key)) {
+                drafts[key] = draft;
+            }
+        }
+        this.cache.set(draftsKey(user), drafts, stored?.length ?? 0);
+
+        return drafts;
+    }
+
+    // Writes a user's drafts. Called inside `serial`.
+    private async saveDrafts(user: string, vault: string, drafts: Drafts): Promise<void> {
+        const bytes = json(drafts);
+
+        this.cache.delete(draftsKey(user));
+        accepted(await this.keymaster.addVaultItem(vault, 'drafts', bytes), 'the drafts');
+        this.cache.set(draftsKey(user), drafts, bytes.length);
+    }
+
+    // A user's drafts. A user with no settings has none.
+    drafts(user: string): Promise<Drafts> {
+        return this.serial(user, async () => this.storedDrafts(user, (await this.load(user, false))?.vault));
+    }
+
+    // Stores a draft under its key, unless the one stored was changed later,
+    // as when a browser sends what it held before another browser changed it.
+    // Gives the draft now stored, or `too-many` / `too-large` when storing it
+    // would keep more than DRAFTS_LIMIT drafts or DRAFT_BYTES bytes.
+    setDraft(user: string, key: string, draft: Draft): Promise<Draft | 'too-many' | 'too-large'> {
+        return this.serial(user, async () => {
+            const { vault } = await this.load(user, true);
+            const drafts = await this.storedDrafts(user, vault);
+            const stored = drafts[key];
+
+            if (stored && Date.parse(stored.updated) > Date.parse(draft.updated)) {
+                return stored;
+            }
+            if (!stored && Object.keys(drafts).length >= DRAFTS_LIMIT) {
+                return 'too-many';
+            }
+
+            const changed = Object.fromEntries([...Object.entries(drafts).filter(([each]) => each !== key), [key, draft]]);
+
+            if (json(changed).length > DRAFT_BYTES) {
+                return 'too-large';
+            }
+            if (JSON.stringify(stored) !== JSON.stringify(draft)) {
+                await this.saveDrafts(user, vault, changed);
+            }
+
+            return draft;
+        });
+    }
+
+    // Removes a draft. A draft changed after `before`, where it is given, is
+    // kept: another browser changed it after this one put it away.
+    removeDraft(user: string, key: string, before?: string): Promise<void> {
+        return this.serial(user, async () => {
+            const loaded = await this.load(user, false);
+
+            if (!loaded) {
+                return;
+            }
+
+            const drafts = await this.storedDrafts(user, loaded.vault);
+            const stored = drafts[key];
+
+            if (!stored || (before !== undefined && Date.parse(stored.updated) > Date.parse(before))) {
+                return;
+            }
+            await this.saveDrafts(user, loaded.vault, Object.fromEntries(Object.entries(drafts).filter(([each]) => each !== key)));
+        });
+    }
+
     // Removes everything the service keeps for a user: each feed's vault and
     // the settings vault are revoked, the settings alias is removed from the
     // service's wallet, and the cache forgets them. A user who then asks for
@@ -963,6 +1087,7 @@ export class FeedStore {
             }
 
             this.cache.delete(settingsKey(user));
+            this.cache.delete(draftsKey(user));
             if (!await revoked(vault)) {
                 await keepLeft();
                 throw new Error('the node did not revoke the settings vault');
@@ -1421,6 +1546,48 @@ export function feedRoutes(
             return;
         }
         signOut(user, res);
+        res.json(true);
+    }));
+
+    // The user's drafts, by key.
+    router.get('/settings/drafts', guarded(async (req, res) => {
+        res.json(await store.drafts(userOf(req)));
+    }));
+
+    // Stores a draft, `{ fields, updated, version? }`. A draft stored with a
+    // later `updated` is kept, and is what the answer gives.
+    router.put('/settings/drafts/:key', guarded(async (req, res) => {
+        const key = String(req.params.key);
+        const draft = draftFrom(req.body);
+
+        if (!isDraftKey(key) || !draft) {
+            res.status(400).json({ error: 'a draft is { fields: object, updated: time, version?: string }, under a key of letters, digits and :._-' });
+            return;
+        }
+
+        const stored = await store.setDraft(userOf(req), key, draft);
+
+        if (stored === 'too-many') {
+            res.status(409).json({ error: `you keep ${DRAFTS_LIMIT} drafts already` });
+            return;
+        }
+        if (stored === 'too-large') {
+            res.status(413).json({ error: `your drafts would take more than ${DRAFT_BYTES} bytes` });
+            return;
+        }
+        res.json(stored);
+    }));
+
+    // Removes a draft. With `?before=<time>`, a draft changed after that time is kept.
+    router.delete('/settings/drafts/:key', guarded(async (req, res) => {
+        const key = String(req.params.key);
+        const before = typeof req.query.before === 'string' ? req.query.before : undefined;
+
+        if (!isDraftKey(key) || (before !== undefined && Number.isNaN(Date.parse(before)))) {
+            res.status(400).json({ error: 'no such draft key or time' });
+            return;
+        }
+        await store.removeDraft(userOf(req), key, before);
         res.json(true);
     }));
 

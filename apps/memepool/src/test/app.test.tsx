@@ -5,7 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, collectionProblem, namesOf, relationTargetIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
-import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
+import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, Draft, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
+import { DRAFTS } from '../drafts';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
 import { passageAgain } from '../passage';
 
@@ -193,6 +194,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         publishes: [] as { feed: string; did: string }[],
         // The user's preferences at the service.
         preferences: {} as Preferences,
+        drafts: {} as Record<string, Draft>,
         // The file assets the service describes, by DID and version.
         fileAssets: {} as Record<string, EmbeddedFile>,
         // What the admin routes answer.
@@ -447,6 +449,22 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             return { did, entries: state.collectionEntries[did] };
         }),
         preferences: vi.fn(async () => state.preferences),
+        drafts: vi.fn(async () => state.drafts),
+        saveDraft: vi.fn(async (key: string, draft: Draft) => {
+            const kept = state.drafts[key];
+
+            if (kept && kept.updated > draft.updated) {
+                return kept;
+            }
+            state.drafts[key] = draft;
+
+            return draft;
+        }),
+        removeDraft: vi.fn(async (key: string, before: string) => {
+            if (state.drafts[key] && state.drafts[key].updated <= before) {
+                delete state.drafts[key];
+            }
+        }),
         // The service merges the keys it is sent, and removes a key sent as null.
         setPreferences: vi.fn(async (changes: Preferences) => {
             state.preferences = Object.fromEntries([
@@ -1361,6 +1379,8 @@ describe('reading and publishing', () => {
         await screen.findByRole('button', { name: 'Sign in with your wallet' });
 
         state.me = { did: BOB, grant: 'did:cid:g2', registry: 'BTC:mainnet' };
+        // The service keeps each user's drafts apart.
+        state.drafts = {};
         vi.mocked(api.login).mockResolvedValue({ did: BOB });
         await user.click(screen.getByRole('button', { name: 'Sign in with your wallet' }));
         await user.click(await screen.findByText('My wallet gave me a response to paste'));
@@ -5093,10 +5113,11 @@ describe('adding an image to what is written', () => {
         await user.click(screen.getByRole('button', { name: 'Cancel' }));
         stored();
 
-        // The article is gone, and its image is put into nothing that is there.
+        // The article is gone, and its image is put into nothing that is
+        // there: the post is its draft, with the image added to it before.
         const post = await screen.findByLabelText('Post') as HTMLTextAreaElement;
         await new Promise(resolve => setTimeout(resolve, 20));
-        expect(post.value).not.toContain('bagaaieraimage');
+        expect(post.value).toBe('See this.\n\n' + EMBED);
         expect(screen.queryByRole('alert')).toBeNull();
         expect(state.published).toStrictEqual([]);
     });
@@ -15969,5 +15990,136 @@ describe('passages', () => {
         await screen.findByText(TEXT);
         expect(document.querySelector('.markdown [data-t]')).toBeNull();
         expect(screen.queryByRole('group', { name: 'Selected passage' })).toBeNull();
+    });
+});
+
+describe('drafts', () => {
+    const LOCAL = `${DRAFTS}${ALICE}`;
+    const local = () => JSON.parse(localStorage.getItem(LOCAL) ?? 'null');
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 8, 0, minute)).toISOString();
+    // Sends what the page holds, as it does when the page is hidden or closed.
+    const leave = () => fireEvent(window, new Event('pagehide'));
+
+    beforeEach(() => {
+        localStorage.clear();
+        window.history.replaceState(null, '', '/');
+    });
+
+    it('keeps a post being written in this browser and at the service, gives it back after a reload, and removes it once it is published', async () => {
+        const { api, state } = services({ me: granted });
+        const { unmount } = render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await screen.findByLabelText('Post'), 'Half a thought');
+        expect(local().drafts.post.fields.text).toBe('Half a thought');
+        leave();
+        await waitFor(() => expect(state.drafts.post?.fields.text).toBe('Half a thought'));
+        unmount();
+
+        render(<App api={api} />);
+        expect(((await screen.findByLabelText('Post')) as HTMLTextAreaElement).value).toBe('Half a thought');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+
+        await waitFor(() => expect(state.drafts).toStrictEqual({}));
+        expect(local()?.drafts ?? {}).toStrictEqual({});
+        expect(((await screen.findByLabelText('Post')) as HTMLTextAreaElement).value).toBe('');
+    });
+
+    it('starts from the draft changed last, in this browser or another', async () => {
+        const { api, state } = services({ me: granted });
+        state.drafts = {
+            post: { fields: { text: 'From the other browser' }, updated: at(5) },
+            article: { fields: { title: 'Older here' }, updated: at(1) },
+        };
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { article: { fields: { title: 'Newer here', body: 'Body.' }, updated: at(3) } }, removed: {} }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(((await screen.findByLabelText('Post')) as HTMLTextAreaElement).value).toBe('From the other browser');
+        await user.click(screen.getByRole('button', { name: 'Continue your article' }));
+        expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Newer here');
+        expect((screen.getByLabelText('Article') as HTMLTextAreaElement).value).toBe('Body.');
+        // What this browser had that the service did not is sent to it.
+        leave();
+        await waitFor(() => expect(state.drafts.article?.fields.title).toBe('Newer here'));
+    });
+
+    it('keeps an article when it is cancelled, and removes it when it is discarded', async () => {
+        const { api, state } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Write an article' }));
+        await user.type(screen.getByLabelText('Title'), 'On DIDs');
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        await user.click(screen.getByRole('button', { name: 'Continue your article' }));
+        expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('On DIDs');
+
+        await user.click(screen.getByRole('button', { name: 'Discard draft' }));
+        expect(screen.getByRole('button', { name: 'Write an article' })).toBeTruthy();
+        expect(local()?.drafts ?? {}).toStrictEqual({});
+        leave();
+        await waitFor(() => expect(api.removeDraft).toHaveBeenCalledWith('article', expect.any(String)));
+        expect(state.drafts).toStrictEqual({});
+    });
+
+    it('keeps a reply under the publication it answers', async () => {
+        const { api, state } = services({ me: granted });
+        state.known['did:cid:1'] = post('did:cid:1', BOB, 'A post.');
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { 'reply:did:cid:1': { fields: { text: 'My answer' }, updated: at(1) } }, removed: {} }));
+        window.history.replaceState(null, '', pathOf({ publication: 'did:cid:1' }));
+        render(<App api={api} />);
+
+        expect(((await screen.findByLabelText('Reply')) as HTMLTextAreaElement).value).toBe('My answer');
+        expect(screen.queryByLabelText('Post')).toBeNull();
+    });
+
+    it('gives back an edit of the version it was made from, and offers one of another version without writing over it', async () => {
+        const mine = under(post('did:cid:1', ALICE, 'A post.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await user.type(screen.getByLabelText('Edit'), ' More.');
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        const version = local().drafts['edit:did:cid:1'].version;
+
+        expect(version).toEqual(expect.any(String));
+        await user.click(screen.getByRole('button', { name: 'Continue editing' }));
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('A post. More.');
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        // Made from another version: offered, and kept as it is until taken up.
+        cleanup();
+        await waitFor(() => expect(state.drafts['edit:did:cid:1']).toBeDefined());
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { 'edit:did:cid:1': { fields: { text: 'Written long ago' }, updated: at(1), version: 'another' } }, removed: {} }));
+        state.drafts = {};
+        render(<App api={api} />);
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('button', { name: 'Continue editing' }));
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('A post.');
+        expect(screen.getByText(/written against an earlier version/)).toBeTruthy();
+        await user.type(screen.getByLabelText('Edit'), '!');
+        expect(local().drafts['edit:did:cid:1'].fields.text).toBe('Written long ago');
+
+        await user.click(screen.getByRole('button', { name: 'Use it' }));
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('Written long ago');
+        await waitFor(() => expect(local().drafts['edit:did:cid:1'].version).toBe(version));
+    });
+
+    it('leaves no draft in the browser once the user signs out with every draft sent', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await screen.findByLabelText('Post'), 'Not for the next user');
+        expect(local()).not.toBeNull();
+        await signOutFrom(user);
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+
+        expect(localStorage.getItem(LOCAL)).toBeNull();
+        expect(api.saveDraft).toHaveBeenCalledWith('post', expect.objectContaining({ fields: expect.objectContaining({ text: 'Not for the next user' }) }), false);
     });
 });

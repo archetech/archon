@@ -456,7 +456,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             next();
             return;
         }
-        (under(req, '/objects') ? large : under(req, '/collections') ? collection : small)(req, res, next);
+        // A draft may hold an article's body, as an object may.
+        (under(req, '/objects') || under(req, '/settings/drafts') ? large : under(req, '/collections') ? collection : small)(req, res, next);
     });
 
     router.get('/ready', (_req, res) => {
