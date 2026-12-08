@@ -16073,7 +16073,7 @@ describe('drafts', () => {
         expect(screen.getByRole('button', { name: 'Write an article' })).toBeTruthy();
         expect(local()?.drafts ?? {}).toStrictEqual({});
         leave();
-        await waitFor(() => expect(api.removeDraft).toHaveBeenCalledWith('article', expect.any(String)));
+        await waitFor(() => expect(api.removeDraft).toHaveBeenCalledWith('article', expect.any(String), false));
         expect(state.drafts).toStrictEqual({});
     });
 
@@ -16259,6 +16259,24 @@ describe('drafts', () => {
         finally {
             full.mockRestore();
         }
+    });
+
+    it('keeps a draft another tab writes while the user is being signed out', async () => {
+        const { api } = services({ me: granted });
+        const written = { fields: { text: 'Typed while signing out' }, updated: '2099-01-01T00:00:00.000Z' };
+        vi.mocked(api.logout).mockImplementation(async () => {
+            localStorage.setItem(LOCAL, JSON.stringify({ drafts: { ...local()?.drafts, post: written }, removed: {} }));
+            // The session has ended, so nothing more is stored at the service.
+            vi.mocked(api.saveDraft).mockRejectedValue(new ApiError(401, 'not signed in'));
+        });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await screen.findByLabelText('Post'), 'Sent before');
+        await signOutFrom(user);
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+
+        expect(local().drafts).toStrictEqual({ post: written });
     });
 
     it('leaves no draft in the browser once the user signs out with every draft sent', async () => {

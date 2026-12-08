@@ -16,15 +16,6 @@ export const DRAFTS = 'memepool.drafts.';
 export const DRAFT_WRITE_MS = 3000;
 
 
-// Removes the drafts this browser keeps for a user.
-export function forgetDrafts(reader: string): void {
-    try {
-        localStorage.removeItem(DRAFTS + reader);
-    }
-    catch {
-        // Nothing is kept in a browser that keeps nothing.
-    }
-}
 
 // What this browser keeps: the drafts, each marked `sent` once the service
 // has that revision, and the time each draft it removed had been changed at,
@@ -53,6 +44,15 @@ function readLocal(reader: string): Local {
     catch {
         return { drafts: {}, removed: {} };
     }
+}
+
+// Removes from this browser the drafts the service has, as they are stored
+// now: a draft another tab wrote since the last flush, and a removal the
+// service has not had, are kept rather than lost.
+export function forgetSent(reader: string): void {
+    const now = readLocal(reader);
+
+    writeLocal(reader, { drafts: Object.fromEntries(Object.entries(now.drafts).filter(([, draft]) => !draft.sent)), removed: now.removed });
 }
 
 // Writes what this browser keeps, and gives whether it was written.
@@ -193,7 +193,7 @@ export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: stri
             if (sendingNow.current.has(id)) {
                 continue;
             }
-            track(id, api.removeDraft(key, before).then(
+            track(id, api.removeDraft(key, before, leaving).then(
                 () => change(now => {
                     if (now.removed[key] === before) {
                         delete now.removed[key];

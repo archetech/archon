@@ -12,7 +12,7 @@ import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './
 import type { Passage, PassageRange } from './passage';
 import type { FindRoute } from './route';
 import type { FoundAuthor } from './api';
-import { DRAFTS, DraftsContext, forgetDrafts, useDraft, useDraftStore, useDrafts } from './drafts';
+import { DRAFTS, DraftsContext, forgetSent, useDraft, useDraftStore, useDrafts } from './drafts';
 import type { DraftStore } from './drafts';
 
 // Memepool's pages. A reader signs in with a wallet, grants the service once,
@@ -11178,20 +11178,13 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Signed out only when the service says so: the session is a cookie the
     // page cannot remove, and a reader who is told they are signed out must be.
     // What is seen, and the changes to the feeds, preferences and drafts, are sent while the session still exists.
-    // Whether the service had every draft when the user last left.
-    const draftsSent = useRef(false);
-    const leaving = async () => {
-        const [, , , sent] = await Promise.all([flushSeen(), feeds.flush(), flushPreferences(), drafts.flush()]);
-
-        draftsSent.current = sent;
-    };
+    const leaving = () => Promise.all([flushSeen(), feeds.flush(), flushPreferences(), drafts.flush()]);
     // Once the session has ended, the pages are shown as to a visitor, in the
     // system's theme. A browser may be shared, so the drafts the service has
-    // are not left in it; drafts it could not send are kept rather than lost.
+    // are not left in it; drafts it does not have, including one another tab
+    // wrote while the session was ending, are kept rather than lost.
     const signedOut = () => {
-        if (draftsSent.current) {
-            forgetDrafts(me.did);
-        }
+        forgetSent(me.did);
         applyTheme('system');
         onSignedOut();
     };

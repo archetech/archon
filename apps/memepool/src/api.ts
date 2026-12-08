@@ -574,7 +574,8 @@ export interface Api {
     saveDraft(key: string, draft: Draft, leaving?: boolean): Promise<Draft | { removed: string }>;
     // Removes the draft that was changed at or before `before`, the time of
     // the draft this browser removed.
-    removeDraft(key: string, before: string): Promise<void>;
+    // `leaving` sends it so that it is still sent as the page closes.
+    removeDraft(key: string, before: string, leaving?: boolean): Promise<void>;
     // Removes everything the service keeps for the user, which also signs them
     // out. Throws StillPublished while any of their feeds is published.
     removeSettings(): Promise<void>;
@@ -1124,8 +1125,10 @@ export function createApi(
 
             return json(response);
         },
-        async removeDraft(key, before) {
-            await json(await post(`/settings/drafts/${encodeURIComponent(key)}?before=${encodeURIComponent(before)}`, undefined, 'DELETE'));
+        async removeDraft(key, before, leaving) {
+            await json(await call(bases.memepool, `/settings/drafts/${encodeURIComponent(key)}?before=${encodeURIComponent(before)}`, {
+                method: 'DELETE', ...(leaving ? { keepalive: true } : {}),
+            }));
         },
         async removeSettings() {
             const response = await post('/settings', undefined, 'DELETE');
