@@ -16407,6 +16407,24 @@ describe('drafts', () => {
         await act(async () => { await new Promise(settled => setTimeout(settled, 50)); });
 
         expect(await readDrafts(ALICE)).toStrictEqual({});
+        expect(screen.getByText(/Draft not saved/).textContent).toContain('when you signed out in another tab');
+    });
+
+    it('goes on storing drafts in the tab whose sign-out failed after discarding them', async () => {
+        const { api } = services({ me: granted });
+        vi.mocked(api.logout).mockRejectedValue(new ApiError(502, 'the service did not answer'));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await postBox(), 'Before');
+        await signOutFrom(user);
+        await user.click(await screen.findByRole('button', { name: 'Discard them' }));
+        await screen.findByText(/You are still signed in/);
+        await user.click(screen.getByRole('link', { name: 'Memepool' }));
+        await user.type(await postBox(), 'After');
+        leave();
+
+        await waitFor(async () => expect((await stored('post'))?.current.fields.text).toBe('After'));
     });
 
     it('takes no change to an article before its body is read, since it would be kept nowhere', async () => {

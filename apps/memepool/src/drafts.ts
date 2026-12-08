@@ -299,8 +299,8 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     const announce = useRef<BroadcastChannel | undefined>(undefined);
     // Revisions removed or dropped here, which a failed write does not bring back.
     const dropped = useRef(new Set<string>());
-    // Whether the user's drafts were removed from this browser, here or in
-    // another tab at sign-out, after which nothing more is stored.
+    // Whether another tab removed the user's drafts from this browser as they
+    // signed out, after which this tab stores nothing more.
     const ended = useRef(false);
     // A change of what is stored is a change of the store.
     const [changed, setChanged] = useState(0);
@@ -447,7 +447,10 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     }, [keeping, reader, flush, reread, shown]);
 
     const keep = useCallback((key: string, fields: Record<string, unknown>, base: string | undefined, version?: string) => {
+        // Shown as not saved, and warned of before the page closes.
         if (ended.current) {
+            failures.current.set(key, 'your drafts were removed from this browser when you signed out in another tab');
+            shown();
             return base ?? '';
         }
 
@@ -517,14 +520,8 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         timers.current.clear();
         waiting.current.clear();
         await Promise.all(writing.current.values());
-        ended.current = true;
-        try {
-            await clearDrafts(reader);
-        }
-        catch (failure) {
-            ended.current = false;
-            throw failure;
-        }
+        await clearDrafts(reader);
+        // This tab goes on storing where signing out then fails; the others stop.
         announce.current?.postMessage({ reader, cleared: true });
         records.current.clear();
         stored.current.clear();
