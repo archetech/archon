@@ -7523,7 +7523,7 @@ function NoticeItem({ notice, unread, targetOf }: {
 // that keep an "unread" marker until the user leaves the page.
 // The publications the user saved, newest saved first, each read as it is now
 // through the user's feed. Only the user is shown what they saved.
-function SavedPage({ api, me, saving, onOpen }: { api: Api; me: Me; saving: Saving; onOpen: (publication: Publication) => void }) {
+function SavedPage({ api, me, saving, onOpen }: { api: Api; me: Me; saving: Saving; onOpen: (publication: Publication, inThread?: boolean) => void }) {
     const [shown, setShown] = useState(SAVED_PAGE);
     const { saved } = saving;
 
@@ -7547,7 +7547,7 @@ function SavedPage({ api, me, saving, onOpen }: { api: Api; me: Me; saving: Savi
 // withdrawn, by the user too where that waits, or the feed or the site hides
 // it, says so and can be removed. The user's own is shown as their pending
 // edit leaves it, as everywhere.
-function SavedItem({ api, me, did, saving, onOpen }: { api: Api; me: Me; did: string; saving: Saving; onOpen: (publication: Publication) => void }) {
+function SavedItem({ api, me, did, saving, onOpen }: { api: Api; me: Me; did: string; saving: Saving; onOpen: (publication: Publication, inThread?: boolean) => void }) {
     const read = useContext(Publications);
     const taken = useContext(Withdrawn).dids;
     const [found, setFound] = useState<Publication | null | undefined>(undefined);
@@ -7595,7 +7595,15 @@ function SavedItem({ api, me, did, saving, onOpen }: { api: Api; me: Me; did: st
         );
     }
 
-    return <Post publication={edit ? { ...found, memeplex: edit } : found} waiting={Boolean(edit)} onOpen={onOpen} />;
+    // A saved reply is opened in its thread, at the reply, as a listed one is.
+    return (
+        <Post
+            publication={edit ? { ...found, memeplex: edit } : found}
+            waiting={Boolean(edit)}
+            answers
+            onOpen={opened => onOpen(opened, opened.did === found.did)}
+        />
+    );
 }
 
 function Notifications({ api, me, seen, onShown }: {
@@ -11747,7 +11755,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onOpen={setOpen}
                     />
                 ) : savedShown && saving ? (
-                    <SavedPage api={api} me={me} saving={saving} onOpen={setOpen} />
+                    <SavedPage api={api} me={me} saving={saving} onOpen={opening} />
                 ) : settingsShown ? (
                     <Settings
                         api={base}

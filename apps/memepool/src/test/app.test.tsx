@@ -3007,6 +3007,19 @@ describe('a reply opened in its thread', () => {
     const markedText = () => document.querySelector('.marked .text, .marked .markdown')?.textContent ?? null;
     const atBobsReplies = () => window.history.replaceState(null, '', `/a/${BOB}/replies`);
 
+    it('opens a saved reply in the thread of the post it answers, marked', async () => {
+        const { api, state } = setup();
+        state.saved = [{ did: DIRECT, at: '2026-12-01T00:00:00.000Z' }];
+        window.history.replaceState(null, '', pathOf({ saved: true }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Bob answers the post.')).closest('article')!);
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}/r/${DIRECT}`));
+        await waitFor(() => expect(markedText()).toBe('Bob answers the post.'));
+    });
+
     it('opens a reply on the Replies tab in the thread of the post it answers, marked and scrolled to', async () => {
         const { api } = setup();
         atBobsReplies();
