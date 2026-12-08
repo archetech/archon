@@ -12,6 +12,8 @@ import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './
 import type { Passage, PassageRange } from './passage';
 import type { FindRoute } from './route';
 import type { FoundAuthor } from './api';
+import { DraftsContext, readDrafts, useDraft, useDraftStore, useDrafts } from './drafts';
+import type { DraftRecord, DraftStatus, DraftStore } from './drafts';
 
 // Memepool's pages. A reader signs in with a wallet, grants the service once,
 // and then reads the authors they follow and publishes posts and replies.
@@ -735,6 +737,21 @@ function Menu({ items }: { items: { label: string; act: () => Promise<string | v
 function Ask({ label, children, busy = false, onContinue, onCancel }: {
     label: string; children: ReactNode; busy?: boolean; onContinue: () => void; onCancel: () => void;
 }) {
+    return (
+        <Modal label={label} busy={busy} onCancel={onCancel}>
+            <p>{children}</p>
+            <button disabled={busy} onClick={onContinue}>Continue</button>{' '}
+            <button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button>
+        </Modal>
+    );
+}
+
+// A dialog over the page, which is inert until the dialog closes: Tab moves
+// among its buttons, Escape cancels it unless it is busy, and the focus goes
+// back to what opened it.
+function Modal({ label, children, busy = false, onCancel }: {
+    label: string; children: ReactNode; busy?: boolean; onCancel: () => void;
+}) {
     const box = useRef<HTMLDivElement>(null);
     const [host] = useState(() => document.createElement('div'));
     const [opener] = useState(() => document.activeElement);
@@ -779,12 +796,101 @@ function Ask({ label, children, busy = false, onContinue, onCancel }: {
                     }
                 }}
             >
-                <p>{children}</p>
-                <button disabled={busy} onClick={onContinue}>Continue</button>{' '}
-                <button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button>
+                {children}
             </div>
         </div>,
         host,
+    );
+}
+
+// What a draft's key names, for the user: the composer it was written in.
+function draftNamed(key: string): string {
+    const [kind, ...rest] = key.split(':');
+    const did = rest.join(':');
+
+    if (kind === 'reply') {
+        return `A reply to ${short(did)}`;
+    }
+    if (kind === 'edit') {
+        return `An edit of ${short(did)}`;
+    }
+
+    const named = { post: 'A post', article: 'An article', paper: 'A paper' }[kind] ?? 'A draft';
+    const related = key.match(/^[a-z]+:([a-z-]+):(did:.+)$/);
+
+    return related ? `${named} (${RELATED_DRAFTS[related[1]] ?? related[1]} of ${short(related[2])})` : named;
+}
+
+// The start of what a draft holds, to tell drafts apart.
+function draftGist(fields: Record<string, unknown> | undefined): string {
+    const said = [fields?.title, fields?.text, fields?.body].find(each => typeof each === 'string' && each.trim()) as string | undefined;
+
+    return said ? `: "${said.trim().slice(0, 60)}${said.trim().length > 60 ? '…' : ''}"` : '';
+}
+
+// Saves the user's drafts to a file, each with the text another tab wrote
+// beside it where there is one.
+function downloadDrafts(records: DraftRecord[]): void {
+    const kept = records.map(({ key, current, others }) => ({
+        key,
+        fields: current.fields,
+        updated: current.updated,
+        ...(others.length > 0 ? { otherTabs: others.map(each => ({ fields: each.fields, updated: each.updated })) } : {}),
+    }));
+    const address = URL.createObjectURL(new Blob([JSON.stringify(kept, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+
+    link.href = address;
+    link.download = 'memepool-drafts.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(address), 0);
+}
+
+// Asks a user who is signing out what becomes of their drafts in this
+// browser, which may be shared: they are saved to a file, kept on this device
+// (only where the browser stores them) or discarded. Nothing is removed, or
+// left behind, without that choice.
+function SigningOutDrafts({ drafts, onDone }: { drafts: DraftStore; onDone: (signOut: boolean) => void }) {
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const all = drafts.all();
+    const here = drafts.storesLocally();
+    const discard = async () => {
+        setBusy(true);
+        try {
+            await drafts.clear();
+        }
+        catch (failure) {
+            setBusy(false);
+            setError(`The drafts were not removed from this browser: ${message(failure)}`);
+            return;
+        }
+        onDone(true);
+    };
+
+    return (
+        <Modal label="Drafts in this browser" busy={busy} onCancel={() => onDone(false)}>
+            <p>{all.length === 1 ? 'You have a draft' : `You have ${all.length} drafts`} in this browser:</p>
+            <ul>
+                {all.map(({ key, current, others }) => (
+                    <li key={key}>
+                        {draftNamed(key)}{draftGist(current.fields)}
+                        {others.length > 0 && ' (also changed in another tab)'}
+                        {drafts.errorOf(key) && <span className="muted">. Storing it failed: {drafts.errorOf(key)}</span>}
+                    </li>
+                ))}
+            </ul>
+            <p>
+                {here
+                    ? 'Someone else who uses this browser could read drafts kept here.'
+                    : 'This browser is not storing drafts, so they are lost unless they are saved to a file.'}
+            </p>
+            {error && <p role="alert">{error}</p>}
+            <button className="quiet" disabled={busy} onClick={() => downloadDrafts(all)}>Save to a file</button>{' '}
+            {here && <><button className="quiet" disabled={busy} onClick={() => onDone(true)}>Keep them on this device</button>{' '}</>}
+            <button className="quiet" disabled={busy} onClick={discard}>Discard them</button>{' '}
+            <button className="quiet" disabled={busy} onClick={() => onDone(false)}>Cancel</button>
+        </Modal>
     );
 }
 
@@ -1311,7 +1417,7 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, children }: {
+function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, drafts, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     // How a link to a publication asks for one of its versions to be shown.
     showVersion?: (did: string, version: string) => void;
@@ -1323,6 +1429,8 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
     upload?: Uploading; blocking: Blocking; reading: Reading; children: ReactNode;
     // How an admin blocks a DID on the site, where they can.
     siteBlocking?: SiteBlocking;
+    // The reader's drafts.
+    drafts: DraftStore;
 }) {
     return (
         <Publications.Provider value={reading}>
@@ -1336,7 +1444,9 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
                                         <Embeds.Provider value={embedding}>
                                             <Blocks.Provider value={blocking}>
                                                 <SiteBlocks.Provider value={siteBlocking}>
-                                                    <ShowsVersion.Provider value={showVersion}><Names.Provider value={naming}>{children}</Names.Provider></ShowsVersion.Provider>
+                                                    <ShowsVersion.Provider value={showVersion}>
+                                                        <Names.Provider value={naming}><DraftsContext.Provider value={drafts}>{children}</DraftsContext.Provider></Names.Provider>
+                                                    </ShowsVersion.Provider>
                                                 </SiteBlocks.Provider>
                                             </Blocks.Provider>
                                         </Embeds.Provider>
@@ -3778,12 +3888,98 @@ function Draft({ label, value, onChange, disabled, rows, before, published = val
 // is answered is something reviewed.
 const VERDICT = 300;
 
+// A text field of a draft, or empty.
+const stringIn = (value: unknown) => (typeof value === 'string' ? value : '');
+
+// The relations a draft kept, where it kept any.
+const relationsKept = (fields: Record<string, unknown> | undefined): RelationEntry[] | undefined =>
+    (Array.isArray(fields?.relations) ? fields.relations as RelationEntry[] : undefined);
+
+// What a draft begun as a relation to a publication is, as the timeline offers it.
+const RELATED_DRAFTS: Record<string, string> = {
+    'translation-of': 'translation',
+    corrects: 'correction',
+    retracts: 'retraction',
+    uses: 'publication that uses another',
+    'part-of': 'part of a collection',
+};
+
+// The drafts begun as a relation to a publication: the timeline composer each
+// is of, and the relation and target it was begun with, read from its key,
+// since the user may have changed the relations it states since.
+function relatedDrafts(store: DraftStore): { key: string; kind: 'post' | 'article' | 'paper'; origin: DraftOrigin; relations: RelationEntry[] }[] {
+    return store.keys().flatMap(key => {
+        const found = /^(post|article|paper):([a-z-]+):(did:.+)$/.exec(key);
+
+        if (!found) {
+            return [];
+        }
+
+        const [, kind, relation, target] = found;
+
+        return [{ key, kind: kind as 'post' | 'article' | 'paper', origin: { relation: relation as Relation, target }, relations: relationsKept(store.draftOf(key)?.fields) ?? [] }];
+    });
+}
+
+// The passage a reply's draft quotes, where it kept a well-formed one.
+function quotingIn(fields: Record<string, unknown> | undefined): { passage: Passage; version: string; review: boolean; n: number } | null {
+    const kept = fields?.quoting as { passage?: Partial<Passage>; version?: unknown; review?: unknown } | undefined;
+    const passage = kept?.passage;
+
+    return passage && Number.isInteger(passage.start) && Number.isInteger(passage.end) && typeof passage.exact === 'string' && typeof kept.version === 'string'
+        ? { passage: { start: passage.start!, end: passage.end!, exact: passage.exact }, version: kept.version, review: kept.review === true, n: 0 }
+        : null;
+}
+
+// The relation and target a composer on the timeline was opened with, from a
+// publication's menu.
+interface DraftOrigin {
+    relation: Relation;
+    target: string;
+}
+
+// The key of a draft written from the timeline: `post`, `article` or `paper`,
+// or for one begun as a relation to a publication, that relation and its
+// target, whatever relations it states now.
+const timelineDraft = (kind: 'post' | 'article' | 'paper', origin: DraftOrigin | undefined) =>
+    (origin ? `${kind}:${origin.relation}:${origin.target}` : kind);
+
+// Whether a composer's draft is stored in this browser, and why storing it
+// failed. Where another tab changed the draft too, the user chooses which
+// text to keep.
+function DraftState({ status, onResolve }: {
+    status?: DraftStatus; onResolve: (choice: 'theirs' | 'mine') => void;
+}) {
+    if (!status) {
+        return null;
+    }
+    if (status.other) {
+        return (
+            <p role="alert" className="note">
+                This draft was also changed in another tab.{' '}
+                <button className="quiet" onClick={() => onResolve('theirs')}>Use the other text</button>{' '}
+                <button className="quiet" onClick={() => onResolve('mine')}>Keep this text</button>
+            </p>
+        );
+    }
+    if (status.error) {
+        return <p className="muted draft-state">Draft not saved: {status.error}. It is lost if this page closes.</p>;
+    }
+
+    return status.saved ? <p className="muted draft-state">Draft saved in this browser.</p> : null;
+}
+
 function Verdict({ verdict }: { verdict: string }) {
     return <p className="verdict"><span className="badge">Review</span> {verdict}</p>;
 }
 
-function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting }: {
+function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey, context }: {
     label: string; onPublish: (text: string, verdict?: string, relations?: RelationEntry[]) => Promise<void>;
+    // The key what is written is kept under as a draft (`drafts.ts`), and
+    // what the draft keeps with it that the composer does not hold, such as
+    // the passage a reply quotes.
+    draftKey?: string;
+    context?: Record<string, unknown>;
     // The passage of the target that what is written is about, with the way to
     // make it about the whole target again.
     quoting?: { exact: string; onRemove: () => void };
@@ -3796,19 +3992,50 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
 }) {
     // Whether an image is being stored for what is written.
     const [storing, setStoring] = useState(false);
-    const [text, setText] = useState('');
-    const [relations, setRelations] = useState<RelationEntry[]>(relating?.initial ?? []);
+    const draft = useDraft(draftKey);
+    const kept = draft.initial?.fields;
+    const [text, setText] = useState(stringIn(kept?.text));
+    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsKept(kept) ?? relating?.initial ?? []);
     // Whether a relation being added is still being looked up, which what is published waits for.
     const [lookingUp, setLookingUp] = useState(false);
-    const [verdict, setVerdict] = useState('');
+    const [verdict, setVerdict] = useState(stringIn(kept?.verdict));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    const blank = !text.trim() && !verdict.trim();
+
+    const contextKept = JSON.stringify(context ?? {});
+
+    useEffect(() => {
+        draft.keep({ text, verdict, relations, ...context }, blank);
+        // `draft` and `context` are made again on each render; what is kept is what changed.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [text, verdict, relations, blank, contextKept]);
+    // Puts away what was written, and what it was written with.
+    const discardDraft = () => {
+        draft.discard();
+        setText('');
+        setVerdict('');
+        setRelations(relating?.initial ?? []);
+        quoting?.onRemove();
+    };
+    // Ends a choice between this tab's text and another tab's, and shows the
+    // text kept.
+    const resolveDraft = (choice: 'theirs' | 'mine') => {
+        const now = draft.resolve(choice);
+
+        if (choice === 'theirs') {
+            setText(stringIn(now?.fields.text));
+            setVerdict(stringIn(now?.fields.verdict));
+            setRelations(relationsKept(now?.fields) ?? relating?.initial ?? []);
+        }
+    };
 
     const publish = async () => {
         setBusy(true);
         setError('');
         try {
             await onPublish(text.trim(), reviewing && verdict.trim() ? verdict.trim() : undefined, ...(relating ? [relations] : []));
+            draft.discard();
             setText('');
             setVerdict('');
             setRelations([]);
@@ -3855,6 +4082,8 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
             {error && <p role="alert" className="error">{error}</p>}
             <button disabled={busy || storing || lookingUp || !text.trim()} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : 'Publish'}</button>
             {onCancel && <>{' '}<button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></>}
+            {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy} onClick={discardDraft}>Discard draft</button></>}
+            <DraftState status={draft.status} onResolve={resolveDraft} />
         </div>
     );
 }
@@ -3876,7 +4105,7 @@ const AUTHORS = 100;
 // An article, or a paper: a paper has an abstract, and lists who wrote it with
 // its publisher. Listing someone is the publisher's claim, which each of them
 // confirms for themselves.
-function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }: {
+function ArticleComposer({ onPublish, onCancel, paper = false, store, relating, draftKey }: {
     onPublish: (article: {
         title: string; subtitle?: string; body: string; summary?: string; coauthors?: string[]; pdf?: FileRef; source?: FileRef;
         firstPublished?: string; original?: string; relations?: RelationEntry[];
@@ -3887,8 +4116,12 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
     store?: (kind: 'pdf' | 'source', file: Blob) => Promise<FileRef>;
     // Where what is written may state relations, and those it starts with.
     relating?: { api: Api; initial: RelationEntry[] };
+    // The key what is written is kept under as a draft (`drafts.ts`).
+    draftKey?: string;
 }) {
-    const [relations, setRelations] = useState<RelationEntry[]>(relating?.initial ?? []);
+    const draft = useDraft(draftKey);
+    const kept = draft.initial?.fields;
+    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsKept(kept) ?? relating?.initial ?? []);
     // Whether a relation being added is still being looked up, which what is published waits for.
     const [lookingUp, setLookingUp] = useState(false);
     const [pdf, setPdf] = useState<(FileRef & { name: string }) | null>(null);
@@ -3896,18 +4129,43 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
     // How many of the paper's files are being stored.
     const [filing, setFiling] = useState(0);
     const reference = (file: (FileRef & { name: string }) | null) => (file ? { cid: file.cid, type: file.type, bytes: file.bytes } : undefined);
-    const [title, setTitle] = useState('');
-    const [subtitle, setSubtitle] = useState('');
-    const [summary, setSummary] = useState('');
-    const [listed, setListed] = useState('');
-    const [first, setFirst] = useState('');
-    const [original, setOriginal] = useState('');
-    const [body, setBody] = useState('');
+    const [title, setTitle] = useState(stringIn(kept?.title));
+    const [subtitle, setSubtitle] = useState(stringIn(kept?.subtitle));
+    const [summary, setSummary] = useState(stringIn(kept?.summary));
+    const [listed, setListed] = useState(stringIn(kept?.coauthors));
+    const [first, setFirst] = useState(stringIn(kept?.firstPublished));
+    const [original, setOriginal] = useState(stringIn(kept?.original));
+    const [body, setBody] = useState(stringIn(kept?.body));
     const others = coauthorsIn(listed);
     const [busy, setBusy] = useState(false);
     // Whether an image is being stored for what is written.
     const [storing, setStoring] = useState(false);
     const [error, setError] = useState('');
+    // A paper's files are not kept in a draft, since the service publishes
+    // only files it stored within the hour.
+    const blank = ![title, subtitle, summary, listed, first, original, body].some(each => each.trim());
+
+    useEffect(() => {
+        draft.keep({ title, subtitle, summary, coauthors: listed, firstPublished: first, original, body, relations }, blank);
+        // `draft` is made again on each render; what it keeps is what changed.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [title, subtitle, summary, listed, first, original, body, relations, blank]);
+    // Ends a choice between this tab's text and another tab's, and shows the
+    // text kept.
+    const resolveDraft = (choice: 'theirs' | 'mine') => {
+        const fields = draft.resolve(choice)?.fields;
+
+        if (choice === 'theirs') {
+            setTitle(stringIn(fields?.title));
+            setSubtitle(stringIn(fields?.subtitle));
+            setSummary(stringIn(fields?.summary));
+            setListed(stringIn(fields?.coauthors));
+            setFirst(stringIn(fields?.firstPublished));
+            setOriginal(stringIn(fields?.original));
+            setBody(stringIn(fields?.body));
+            setRelations(relationsKept(fields) ?? relating?.initial ?? []);
+        }
+    };
 
     const publish = async () => {
         setBusy(true);
@@ -3924,6 +4182,7 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
                 ...(original.trim() ? { original: original.trim() } : {}),
                 ...(relating ? { relations } : {}),
             });
+            draft.discard();
         }
         catch (failure) {
             setError(message(failure));
@@ -3933,6 +4192,7 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
 
     return (
         <div className="composer">
+            {paper && kept && <p className="muted note">This is your draft. Add the PDF and source again, if it has them: a draft keeps no files.</p>}
             <label>
                 Title
                 <input value={title} disabled={busy} onChange={event => setTitle(event.target.value)} />
@@ -4008,7 +4268,10 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating }
             >
                 {paper ? 'Publish paper' : 'Publish article'}
             </button>{' '}
+            {/* Cancel puts the composer away and keeps the draft, which opens again with it. */}
             <button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button>
+            {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy} onClick={() => { draft.discard(); onCancel(); }}>Discard draft</button></>}
+            <DraftState status={draft.status} onResolve={resolveDraft} />
         </div>
     );
 }
@@ -4954,26 +5217,40 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
 // `continuing` is what the reader is told where saving continues the
 // publication here, which is asked each time before it is saved. `onDone` is
 // given the continuation the service made, where it made one.
-function Edit({ api, publication, continuing, onDone }: {
+//
+// What is written is kept as a draft under `draftKey`, with `version`, the
+// version the editor opened on. A draft of that version is where the editor
+// starts. One of another version is offered, since it was written against
+// text that has changed since, and is kept unchanged until the user takes it
+// up or discards it.
+function Edit({ api, publication, continuing, onDone, draftKey, version }: {
     api: Api; publication: Publication; continuing?: string; onDone: (saved?: boolean, continuation?: string | void) => void;
+    draftKey?: string; version?: string;
 }) {
     // The version the editor opened on. What is saved is an edit of that version,
     // whatever a later read shows.
     const [object] = useState(publication.memeplex!);
     const article = object.text === undefined && object.content !== undefined;
-    const [text, setText] = useState(object.text ?? '');
-    const [title, setTitle] = useState(object.title ?? '');
-    const [subtitle, setSubtitle] = useState(typeof object.subtitle === 'string' ? object.subtitle : '');
-    const [summary, setSummary] = useState(typeof object.summary === 'string' ? object.summary : '');
+    const draft = useDraft(draftKey);
+    // A draft of another version, until the user takes it up or discards it.
+    const [older, setOlder] = useState(draft.initial && draft.initial.version !== version ? draft.initial : undefined);
+    const kept = draft.initial && !older ? draft.initial.fields : undefined;
+    const keptOr = (field: string, otherwise: string) => (typeof kept?.[field] === 'string' ? kept[field] as string : otherwise);
+    const [text, setText] = useState(keptOr('text', object.text ?? ''));
+    const [title, setTitle] = useState(keptOr('title', object.title ?? ''));
+    const [subtitle, setSubtitle] = useState(keptOr('subtitle', typeof object.subtitle === 'string' ? object.subtitle : ''));
+    const [summary, setSummary] = useState(keptOr('summary', typeof object.summary === 'string' ? object.summary : ''));
     const was = {
         first: typeof object.firstPublished === 'string' ? object.firstPublished : '',
         original: typeof object.original === 'string' ? object.original : '',
+        subtitle: typeof object.subtitle === 'string' ? object.subtitle : '',
+        summary: typeof object.summary === 'string' ? object.summary : '',
     };
-    const [first, setFirst] = useState(was.first);
-    const [original, setOriginal] = useState(was.original);
+    const [first, setFirst] = useState(keptOr('firstPublished', was.first));
+    const [original, setOriginal] = useState(keptOr('original', was.original));
     // A post or a paper states relations; a reply states none.
     const relatable = object.kind === 'post' || object.kind === 'paper';
-    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsIn(object));
+    const [relations, setRelations] = useState<RelationEntry[]>(() => relationsKept(kept) ?? relationsIn(object));
     const sameRelations = JSON.stringify(relations) === JSON.stringify(relationsIn(object));
     // Whether a relation being added is still being looked up, which a save waits for.
     const [lookingUp, setLookingUp] = useState(false);
@@ -5006,7 +5283,7 @@ function Edit({ api, publication, continuing, onDone }: {
                     return;
                 }
                 setHeld(read);
-                setBody(read);
+                setBody(keptOr('body', read));
             },
             failure => { if (!stale) setError(message(failure)); },
         );
@@ -5015,6 +5292,61 @@ function Edit({ api, publication, continuing, onDone }: {
         // The body is that of the version the editor was opened on.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [api, article, publication.did]);
+
+    const unchanged = (article
+        ? title.trim() === object.title && body === held
+            && subtitle.trim() === (typeof object.subtitle === 'string' ? object.subtitle : '')
+            && summary.trim() === (typeof object.summary === 'string' ? object.summary : '')
+            && first === was.first && original.trim() === was.original
+        : text.trim() === object.text) && sameRelations;
+
+    // Kept once an article's body has been read, and not while a draft of
+    // another version waits for the user, which would be written over.
+    useEffect(() => {
+        if (!older && (!article || held !== undefined)) {
+            draft.keep({ text, title, subtitle, summary, firstPublished: first, original, ...(article ? { body } : {}), relations }, unchanged, version);
+        }
+        // `draft` is made again on each render; what it keeps is what changed.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [older, held, text, title, subtitle, summary, first, original, body, relations, unchanged]);
+
+    // Shows a draft's fields in place of what the editor shows.
+    const takeUp = (fields: Record<string, unknown> = older!.fields) => {
+        const field = (name: string, set: (value: string) => void) => {
+            if (typeof fields[name] === 'string') {
+                set(fields[name] as string);
+            }
+        };
+
+        field('text', setText);
+        field('title', setTitle);
+        field('subtitle', setSubtitle);
+        field('summary', setSummary);
+        field('firstPublished', setFirst);
+        field('original', setOriginal);
+        field('body', setBody);
+        setRelations(relationsKept(fields) ?? relations);
+        setOlder(undefined);
+    };
+    // Ends a choice between this tab's text and another tab's, and shows the
+    // text kept.
+    const resolveDraft = (choice: 'theirs' | 'mine') => {
+        const now = draft.resolve(choice);
+
+        if (now) {
+            takeUp(now.fields);
+        }
+    };
+    const olderNote = older && (
+        <p className="muted note">
+            You have an unsaved edit of this, written against an earlier version of it.{' '}
+            <button className="quiet" onClick={() => takeUp()} disabled={article && held === undefined}>Use it</button>{' '}
+            <button className="quiet" onClick={() => { draft.discard(); setOlder(undefined); }}>Discard it</button>
+        </p>
+    );
+    const discarding = draftKey && !unchanged && !older && (
+        <>{' '}<button className="quiet" disabled={busy} onClick={() => { draft.discard(); onDone(); }}>Discard changes</button></>
+    );
 
     const save = async () => {
         setAsking(false);
@@ -5027,7 +5359,10 @@ function Edit({ api, publication, continuing, onDone }: {
 
             void _v; void _author; void _grant;
             if (!article) {
-                onDone(true, await api.edit(publication.did!, { ...fields, text: text.trim() }));
+                const continuation = await api.edit(publication.did!, { ...fields, text: text.trim() });
+
+                draft.discard();
+                onDone(true, continuation);
                 return;
             }
 
@@ -5046,6 +5381,7 @@ function Edit({ api, publication, continuing, onDone }: {
                 ...(original.trim() ? { original: original.trim() } : {}),
                 ...(body === held ? { content } : { body }),
             });
+            draft.discard();
             onDone(true, continuation);
         }
         catch (failure) {
@@ -5060,13 +5396,10 @@ function Edit({ api, publication, continuing, onDone }: {
     );
 
     if (article) {
-        const unchanged = title.trim() === object.title && body === held
-            && subtitle.trim() === (typeof object.subtitle === 'string' ? object.subtitle : '')
-            && summary.trim() === (typeof object.summary === 'string' ? object.summary : '')
-            && first === was.first && original.trim() === was.original && sameRelations;
-
         return (
             <div className="composer">
+                {olderNote}
+                <DraftState status={draft.status} onResolve={resolveDraft} />
                 <label>
                     Title
                     <input value={title} disabled={busy} onChange={event => setTitle(event.target.value)} />
@@ -5096,18 +5429,22 @@ function Edit({ api, publication, continuing, onDone }: {
                 {ask}
                 <button disabled={busy || storing || lookingUp || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
                 <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
+                {discarding}
             </div>
         );
     }
 
     return (
         <div className="composer">
+            {olderNote}
+            <DraftState status={draft.status} onResolve={resolveDraft} />
             <Draft label="Edit" value={text} onChange={setText} disabled={busy} rows={3} published={text.trim()} onStoring={setStoring} />
             {relatable && <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
             {ask}
-            <button disabled={busy || storing || lookingUp || !text.trim() || (text.trim() === object.text && sameRelations)} onClick={saving}>Save</button>{' '}
+            <button disabled={busy || storing || lookingUp || !text.trim() || unchanged} onClick={saving}>Save</button>{' '}
             <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
+            {discarding}
         </div>
     );
 }
@@ -5139,6 +5476,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     onRead?: (shown: string[]) => void;
 }) {
     const open = useContext(Opens);
+    // The reader's drafts, for whether an edit of the post waits in one.
+    const draftStore = useDraftStore();
     // A reply the reader withdrew is shown as withdrawn from when they did.
     const taken = useContext(Withdrawn);
     // Where the reader's objects being moved are going.
@@ -5303,7 +5642,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const [selected, setSelected] = useState<{ passage: Passage; version: string } | { refused: string } | undefined>(undefined);
     // The passage a reply or review being written is about, on the version it
     // was selected in; `n` counts each time one is chosen.
-    const [quoting, setQuoting] = useState<{ passage: Passage; version: string; review: boolean; n: number } | null>(null);
+    // The passage a reply is about, which the reply's draft keeps.
+    const [quoting, setQuoting] = useState<{ passage: Passage; version: string; review: boolean; n: number } | null>(
+        () => quotingIn(draftStore.draftOf(`reply:${opened.did}`)?.fields),
+    );
     // The passage being tagged.
     const [tagging, setTagging] = useState<{ passage: Passage; version: string } | undefined>(undefined);
     // The tags on the post, from Respond.
@@ -5721,9 +6063,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         document.getSelection()?.removeAllRanges();
     };
 
-    // The composer is brought into view, ready to write in, when a passage is chosen for it.
+    // The composer is brought into view, ready to write in, when a passage is
+    // chosen for it. A passage a draft kept (`n` 0) was not chosen now.
     useEffect(() => {
-        if (!quoting) {
+        if (!quoting || quoting.n === 0) {
             return;
         }
 
@@ -5885,7 +6228,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 {/* An edit is made of the post's last version, pending or not, so Edit is offered only
                     once the node has said which version that is. */}
                 {mine && !gone && (current.memeplex?.text !== undefined || current.memeplex?.content !== undefined) && !editing && edited === undefined && waits !== undefined && (
-                    <button className="quiet" onClick={() => setEditing(true)}>Edit</button>
+                    <button className="quiet" onClick={() => setEditing(true)}>{draftStore.draftOf(`edit:${root.did}`) ? 'Continue editing' : 'Edit'}</button>
                 )}
                 {/* An editor is of one version. When another is shown it starts again from that one,
                     so that what is saved was written against what the reader saw. */}
@@ -5913,6 +6256,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         key={lastId ?? versionKey(root)}
                         api={api}
                         publication={current}
+                        draftKey={`edit:${root.did}`}
+                        version={lastId ?? versionKey(root)}
                         continuing={elsewhere ? continuingEdit(kindIn(root.memeplex), root.memeplex?.grant) : undefined}
                         onDone={(saved, changed) => {
                             setEditing(false);
@@ -5996,6 +6341,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     <div ref={composing}>
                         <Composer
                             label="Reply"
+                            draftKey={`reply:${root.did}`}
+                            context={quoting ? { quoting: { passage: quoting.passage, version: quoting.version, review: quoting.review } } : undefined}
                             onPublish={reply}
                             reviewing={root.memeplex?.kind === 'paper'}
                             quoting={quoting ? { exact: quoting.passage.exact, onRemove: () => setQuoting(null) } : undefined}
@@ -6725,13 +7072,15 @@ const heldFrom = (list: FeedList, held: HeldFeed[] = []): Feeds => ({
     }),
 });
 
-// What the pages keep of a signed-in user at the service, read before their
-// pages are shown: their feeds, their seen state and their preferences.
-// `preferences` is undefined where they could not be read.
+// What the pages keep of a signed-in user, read before their pages are shown:
+// their feeds, their seen state and their preferences at the service, and
+// their drafts in this browser. `preferences` and `drafts` are undefined where
+// they could not be read.
 interface Kept {
     feeds: Feeds;
     seen: SeenState;
     preferences?: Preferences;
+    drafts?: Record<string, DraftRecord>;
 }
 
 // Reads what the service keeps of the user. A user with no feeds yet is given
@@ -6742,9 +7091,10 @@ async function keptFor(api: Api, reader: string, site: SiteDefaults): Promise<Ke
     let feeds = await api.feeds();
     // Read beside the rest. Where they cannot be read, the pages go on without them.
     const preferences = api.preferences().catch(() => undefined);
+    const drafts = readDrafts(reader).catch(() => undefined);
 
     if (feeds.feeds.length > 0) {
-        return { feeds: await withCurrent(api, feeds), seen: await api.seen(), preferences: await preferences };
+        return { feeds: await withCurrent(api, feeds), seen: await api.seen(), preferences: await preferences, drafts: await drafts };
     }
 
     // The browser's seen state is added first: adding it again does nothing,
@@ -6775,7 +7125,7 @@ async function keptFor(api: Api, reader: string, site: SiteDefaults): Promise<Ke
         feeds = { feeds: feeds.feeds.filter(each => each.did !== made), current: feeds.current === made ? first : feeds.current };
     }
 
-    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen(), preferences: await preferences };
+    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen(), preferences: await preferences, drafts: await drafts };
 }
 
 // The listed feeds with the current one's document. Where it cannot be read
@@ -8708,7 +9058,7 @@ function AdminPage(props: {
     api: Api; me: Me; blocklists: ReturnType<typeof useSiteBlocklists>;
     // Ending the admin's own session signs them out: what the session still
     // has to send is sent first, and the pages are then shown as signed out.
-    onLeaving: () => Promise<unknown>;
+    onLeaving: () => Promise<boolean>;
     onSignedOut: () => void;
 }) {
     if (!props.me.admin) {
@@ -8719,7 +9069,7 @@ function AdminPage(props: {
 }
 
 function AdminSections({ api, blocklists, onLeaving, onSignedOut }: {
-    api: Api; blocklists: ReturnType<typeof useSiteBlocklists>; onLeaving: () => Promise<unknown>; onSignedOut: () => void;
+    api: Api; blocklists: ReturnType<typeof useSiteBlocklists>; onLeaving: () => Promise<boolean>; onSignedOut: () => void;
 }) {
     const status = useAdminRead(useCallback(() => api.admin.status(), [api]));
     const settings = useAdminRead(useCallback(() => api.admin.settings(), [api]));
@@ -8737,8 +9087,8 @@ function AdminSections({ api, blocklists, onLeaving, onSignedOut }: {
     };
     const end = async (id: string, own: boolean) => {
         try {
-            if (own) {
-                await onLeaving();
+            if (own && !await onLeaving()) {
+                return;
             }
 
             const { self } = await api.admin.endSession(id);
@@ -9672,6 +10022,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const feeds = useFeeds(base, stored?.feeds);
     // The user's preferences, which a visitor has none of.
     const { preferences, known: preferencesKnown, change: prefer, error: preferenceError, flush: flushPreferences } = usePreferences(base, stored?.preferences, !visitor);
+    // What the user has written and not published.
+    const drafts = useDrafts(me.did, stored?.drafts, !visitor);
     const theme = themeOf(preferences);
 
     // The theme the user chose, once it is known. Until then the copy this
@@ -9819,7 +10171,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // What the composer was opened with from a publication's menu: the
     // relation to the version shown, and, for a retraction, that its text is
     // the reason. `n` counts the times, so that each opens a new composer.
-    const [drafting, setDrafting] = useState<{ relations: RelationEntry[]; retraction: boolean; n: number } | null>(null);
+    const [drafting, setDrafting] = useState<{ relations: RelationEntry[]; retraction: boolean; n: number; origin: DraftOrigin } | null>(null);
     const [open, setOpened] = useState<Publication | null>(null);
     // The reply the open thread was opened at. It applies only while that root is open.
     const [focus, setFocus] = useState<{ root: string; reply: string } | null>(null);
@@ -10537,7 +10889,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         window.history.pushState(null, '', pathOf(null));
         await arrive();
         setWriting(shape);
-        setDrafting(now => ({ relations: [{ relation, target: publication.did!, targetVersion: version }], retraction: relation === 'retracts', n: (now?.n ?? 0) + 1 }));
+        setDrafting(now => ({
+            relations: [{ relation, target: publication.did!, targetVersion: version }],
+            retraction: relation === 'retracts',
+            n: (now?.n ?? 0) + 1,
+            origin: { relation, target: publication.did! },
+        }));
     }, [arrive]);
 
     // Shows an author's posts, or the author's replies. What was shown is the
@@ -10991,15 +11348,30 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
     // Signed out only when the service says so: the session is a cookie the
     // page cannot remove, and a reader who is told they are signed out must be.
-    // What is seen, and the changes to the feeds and preferences, are sent while the session still exists.
-    const leaving = () => Promise.all([flushSeen(), feeds.flush(), flushPreferences()]);
-    // Once the session has ended, the pages are shown as to a visitor, in the system's theme.
+    // What is seen, and the changes to the feeds and preferences, are sent
+    // while the session still exists. A browser may be shared, so where the
+    // user has drafts in it, they choose first whether to save them to a
+    // file, keep them on this device or discard them, and may stay signed in.
+    // Gives whether to go on.
+    const [askingDrafts, setAskingDrafts] = useState<((signOut: boolean) => void) | undefined>(undefined);
+    const leaving = async () => {
+        await Promise.all([flushSeen(), feeds.flush(), flushPreferences(), drafts.flush()]);
+
+        return drafts.all().length === 0 || new Promise<boolean>(done => setAskingDrafts(() => (signOut: boolean) => {
+            setAskingDrafts(undefined);
+            done(signOut);
+        }));
+    };
+    // Once the session has ended, the pages are shown as to a visitor, in the
+    // system's theme.
     const signedOut = () => {
         applyTheme('system');
         onSignedOut();
     };
     const signOut = async () => {
-        await leaving();
+        if (!await leaving()) {
+            return;
+        }
         try {
             await api.logout();
         }
@@ -11015,7 +11387,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // afterwards. The service signs the user out; this browser then forgets
     // what it kept for them.
     const removeAll = async (): Promise<PublishedOwn[] | string | undefined> => {
-        await Promise.all([flushSeen(), feeds.flush(), flushPreferences()]);
+        if (!await leaving()) {
+            return 'you cancelled';
+        }
         try {
             await base.removeSettings();
         }
@@ -11053,7 +11427,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage && !finding;
 
     return (
-        <Ways visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
+        <Ways drafts={drafts} visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
+            {askingDrafts && <SigningOutDrafts drafts={drafts} onDone={askingDrafts} />}
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
             <main
@@ -11284,6 +11659,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             <>
                                 <Composer
                                     key={drafting?.n ?? 0}
+                                    draftKey={timelineDraft('post', drafting?.origin)}
                                     label={drafting?.retraction ? 'Reason for the retraction' : 'Post'}
                                     relating={{ api, initial: drafting?.relations ?? [] }}
                                     onCancel={drafting ? () => setDrafting(null) : undefined}
@@ -11297,14 +11673,31 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     }}
                                 />
                                 <p>
-                                    <button className="quiet" onClick={() => setWriting('article')}>Write an article</button>{' '}
-                                    <button className="quiet" onClick={() => setWriting('paper')}>Write a paper</button>
+                                    <button className="quiet" onClick={() => setWriting('article')}>{drafts.draftOf(timelineDraft('article', drafting?.origin)) ? 'Continue your article' : 'Write an article'}</button>{' '}
+                                    <button className="quiet" onClick={() => setWriting('paper')}>{drafts.draftOf(timelineDraft('paper', drafting?.origin)) ? 'Continue your paper' : 'Write a paper'}</button>
+                                    {/* Drafts begun from a publication's menu, which open with what they state. */}
+                                    {!drafting && relatedDrafts(drafts).map(each => (
+                                        <span key={each.key}>
+                                            {' '}
+                                            <button
+                                                className="quiet"
+                                                title={each.origin.target}
+                                                onClick={() => {
+                                                    setDrafting(now => ({ relations: each.relations, retraction: each.origin.relation === 'retracts', n: (now?.n ?? 0) + 1, origin: each.origin }));
+                                                    setWriting(each.kind === 'post' ? false : each.kind);
+                                                }}
+                                            >
+                                                Continue your {RELATED_DRAFTS[each.origin.relation] ?? 'draft'}{each.kind === 'post' ? '' : ` (${each.kind})`}
+                                            </button>
+                                        </span>
+                                    ))}
                                 </p>
                             </>
                         )}
                         {!author && may(me, 'memeplex:post') && writing && (
                             <ArticleComposer
                                 key={`${writing} ${drafting?.n ?? 0}`}
+                                draftKey={timelineDraft(writing === 'paper' ? 'paper' : 'article', drafting?.origin)}
                                 paper={writing === 'paper'}
                                 store={api.file}
                                 relating={{ api, initial: drafting?.relations ?? [] }}
