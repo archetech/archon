@@ -168,6 +168,9 @@ const LANDING = 'Posts, articles and papers, each published under its author\'s 
 // What the page on getting a wallet says of itself.
 const WALLET = 'The kinds of Archon wallet and where to get each.';
 const NOTIFICATIONS = 'Replies, reactions and coauthor requests on what you published.';
+// What the page of saved publications says of itself, which is nothing of
+// what the user saved.
+const SAVED = 'Publications you saved to read later. Only you can see them.';
 // What the settings page says of itself, which is nothing about the user.
 const SETTINGS = 'Your identity, grant, feeds and reading preferences on this site.';
 // What the admin page says of itself. Who the admins are is not public.
@@ -357,6 +360,9 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
     });
     router.get('/notifications', async (req, res) => {
         await page(res, './', headOf({ title: 'Notifications', line: NOTIFICATIONS, kind: 'website' }, site, root && `${root}${req.path}`, root));
+    });
+    router.get('/saved', async (req, res) => {
+        await page(res, './', headOf({ title: 'Saved', line: SAVED, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
     router.get('/settings', async (req, res) => {
         await page(res, './', headOf({ title: 'Settings', line: SETTINGS, kind: 'website' }, site, root && `${root}${req.path}`, root));

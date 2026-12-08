@@ -142,7 +142,16 @@ interface Settings {
     current?: string;
     seen: { notifications: Seen; timeline: Seen };
     preferences: Preferences;
+    // The publications the user saved to read later, as `[did, time saved]`,
+    // newest first.
+    saved: [string, string][];
     [field: string]: unknown;
+}
+
+// A publication the user saved, and when.
+export interface Saved {
+    did: string;
+    at: string;
 }
 
 // How many seen entries are kept for each list, the same as the pages keep.
@@ -285,8 +294,13 @@ function settingsFrom(value: unknown): Settings {
         current: typeof stored.current === 'string' && feeds.includes(stored.current) ? stored.current : feeds[0],
         seen: { ...seen, notifications: storedSeen(seen.notifications), timeline: storedSeen(seen.timeline) },
         preferences: isObject(stored.preferences) ? stored.preferences : {},
+        saved: Array.isArray(stored.saved)
+            ? stored.saved.filter((each): each is [string, string] => Array.isArray(each) && each.length === 2 && isDid(each[0]) && typeof each[1] === 'string')
+            : [],
     };
 }
+
+const savedFrom = (saved: [string, string][]): Saved[] => saved.map(([did, at]) => ({ did, at }));
 
 // Merges changed preferences into the stored ones: a key sent as null is
 // removed, and any other key is set to the value sent.
@@ -886,6 +900,36 @@ export class FeedStore {
         });
     }
 
+    // The publications a user saved, newest first. A user with no settings has
+    // saved none.
+    saved(user: string): Promise<Saved[]> {
+        return this.serial(user, async () => savedFrom((await this.load(user, false))?.settings.saved ?? []));
+    }
+
+    // Saves a publication for a user, or removes it, and gives what is then
+    // saved. Saving one already saved leaves it where it is.
+    setSaved(user: string, did: string, saving: boolean): Promise<Saved[]> {
+        return this.serial(user, async () => {
+            if (!saving && !await this.load(user, false)) {
+                return [];
+            }
+
+            const { vault, settings } = await this.load(user, true);
+            const has = settings.saved.some(([each]) => each === did);
+
+            if (has === saving) {
+                return savedFrom(settings.saved);
+            }
+
+            const saved: [string, string][] = saving
+                ? [[did, new Date().toISOString()], ...settings.saved]
+                : settings.saved.filter(([each]) => each !== did);
+
+            await this.save(user, vault, { ...settings, saved });
+            return savedFrom(saved);
+        });
+    }
+
     // Removes everything the service keeps for a user: each feed's vault and
     // the settings vault are revoked, the settings alias is removed from the
     // service's wallet, and the cache forgets them. A user who then asks for
@@ -1408,6 +1452,27 @@ export function feedRoutes(
             return;
         }
         res.json(await store.setPreferences(userOf(req), req.body));
+    }));
+
+    router.get('/settings/saved', guarded(async (req, res) => {
+        res.json({ saved: await store.saved(userOf(req)) });
+    }));
+
+    // Saves a publication, by the DID the pages address it by, to read later.
+    // The service does not check what the DID names: the pages read each
+    // saved one through the user's feed, which says what can be shown.
+    router.put('/settings/saved/:did', guarded(async (req, res) => {
+        const did = String(req.params.did);
+
+        if (!isDid(did)) {
+            res.status(400).json({ error: 'save a publication by its DID' });
+            return;
+        }
+        res.json({ saved: await store.setSaved(userOf(req), did, true) });
+    }));
+
+    router.delete('/settings/saved/:did', guarded(async (req, res) => {
+        res.json({ saved: await store.setSaved(userOf(req), String(req.params.did), false) });
     }));
 
     // Removes the user's feeds and settings, and signs them out everywhere.

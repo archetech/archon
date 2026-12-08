@@ -409,6 +409,7 @@ describe('a user\'s feeds', () => {
             await agent.put('/api/v1/settings/current').send({ feed: bobDid }),
             await agent.post('/api/v1/settings/seen').send({ timeline: { seen: [] } }),
             await agent.put('/api/v1/settings/preferences').send({ theme: 'dark' }),
+            await agent.put(`/api/v1/settings/saved/${bobDid}`),
         ]) {
             expect([answer.status, answer.body]).toStrictEqual([403, { error: 'this site does not publish for you' }]);
         }
@@ -1567,6 +1568,42 @@ describe('preferences', () => {
     }, 120_000);
 });
 
+describe('saved publications', () => {
+    it('saves a publication once, lists the newest first, and removes one', async () => {
+        const agent = await signIn(alice);
+        const [one, two] = ['did:cid:bagaaierasavedone', 'did:cid:bagaaierasavedtwo'];
+
+        expect((await agent.get('/api/v1/settings/saved')).body).toStrictEqual({ saved: [] });
+        // Removing from nothing saved creates no settings vault.
+        expect((await agent.delete(`/api/v1/settings/saved/${one}`)).body).toStrictEqual({ saved: [] });
+        expect(await service.getAlias(settingsAlias(aliceDid))).toBeNull();
+
+        await agent.put(`/api/v1/settings/saved/${one}`);
+        const first = (await agent.get('/api/v1/settings/saved')).body.saved[0];
+
+        await agent.put(`/api/v1/settings/saved/${two}`);
+        // Saving it again leaves it where it was.
+        const again = (await agent.put(`/api/v1/settings/saved/${one}`)).body.saved;
+
+        expect(again.map((each: { did: string }) => each.did)).toStrictEqual([two, one]);
+        expect(again[1]).toStrictEqual(first);
+        expect((await agent.delete(`/api/v1/settings/saved/${two}`)).body).toStrictEqual({ saved: [first] });
+
+        // Kept in the settings vault, which only the service and the user can read.
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+
+        expect(JSON.parse((await alice.getVaultItem(vault, 'settings'))!.toString())).toMatchObject({ saved: [[one, first.at]] });
+        // Another user's list is their own.
+        expect((await (await signIn(bob)).get('/api/v1/settings/saved')).body).toStrictEqual({ saved: [] });
+    }, 120_000);
+
+    it('refuses to save what is not a DID', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.put('/api/v1/settings/saved/not-a-did')).status).toBe(400);
+    }, 120_000);
+});
+
 describe('removing what the service keeps about a user', () => {
     it('revokes every vault of the user\'s, removes the alias, signs them out everywhere, and starts them as a new user when they sign in again', async () => {
         const [agent, elsewhere] = [await signIn(alice), await signIn(alice)];
@@ -1575,6 +1612,7 @@ describe('removing what the service keeps about a user', () => {
 
         await agent.post('/api/v1/settings/seen').send({ notifications: { seen: [[bobDid, '2026-11-02T00:00:00.000Z']] } });
         await agent.put('/api/v1/settings/preferences').send({ theme: 'dark' });
+        await agent.put(`/api/v1/settings/saved/${bobDid}`);
 
         const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
         const removed = await agent.delete('/api/v1/settings');
@@ -1594,6 +1632,7 @@ describe('removing what the service keeps about a user', () => {
 
         expect((await again.get('/api/v1/feeds')).body).toStrictEqual({ feeds: [], current: null });
         expect((await again.get('/api/v1/settings/preferences')).body).toStrictEqual({});
+        expect((await again.get('/api/v1/settings/saved')).body).toStrictEqual({ saved: [] });
         expect((await again.get('/api/v1/settings/seen')).body).toStrictEqual({ notifications: { seen: [] }, timeline: { seen: [] } });
         expect(await service.getAlias(settingsAlias(aliceDid))).not.toBe(vault);
     }, 120_000);

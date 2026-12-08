@@ -106,6 +106,8 @@ export function normalizePath(path: string): string {
         // the identity whose avatar or name it serves, an image it serves, a
         // file asset it describes, a user's feed, a published feed, a collection, and an object read through a feed.
         .replace(/\/memepool\/api\/v1\/(objects|avatars|identities|images|file-assets|feeds|published|collections|publications|threads|boosts|tags|relations)\/[^/]+/, '/memepool/api/v1/$1/:did')
+        // A publication the user saves or removes from what they saved.
+        .replace(/\/memepool\/api\/v1\/settings\/saved\/[^/]+/, '/memepool/api/v1/settings/saved/:did')
         // An address (name@domain) that Memepool looks up the DID of.
         .replace(/\/memepool\/api\/v1\/addresses\/[^/]+/, '/memepool/api/v1/addresses/:address')
         // The page at the address of a publication, an author, a user's feed
@@ -134,7 +136,7 @@ export function normalizePath(path: string): string {
     return label;
 }
 
-const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|settings|articles|papers|feeds\/:did|f\/:did(?:\/(?:articles|papers))?|p\/:did(?:\/boosts|\/related|\/r\/:reply)?|a\/:did(?:\/(?:articles|papers|replies|feeds|collections))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|moves|objects(?:\/:did(?:\/(?:state|target))?)?|images|files|file-assets|(?:avatars|identities|images|file-assets|published)\/:did|addresses\/:address|feeds(?:\/:did(?:\/publish)?)?|collections(?:\/:did(?:\/entries)?)?|settings(?:\/(?:current|seen|preferences))?|timeline|activity|(?:publications|threads|boosts|tags|relations)\/:did))$/;
+const MEMEPOOL_ROUTES = /^\/memepool\/(?:wallet|notifications|settings|saved|articles|papers|feeds\/:did|f\/:did(?:\/(?:articles|papers))?|p\/:did(?:\/boosts|\/related|\/r\/:reply)?|a\/:did(?:\/(?:articles|papers|replies|feeds|collections))?|api\/v1\/(?:ready|version|config|challenge|callback|login|logout|me|moves|objects(?:\/:did(?:\/(?:state|target))?)?|images|files|file-assets|(?:avatars|identities|images|file-assets|published)\/:did|addresses\/:address|feeds(?:\/:did(?:\/publish)?)?|collections(?:\/:did(?:\/entries)?)?|settings(?:\/(?:current|seen|preferences|saved(?:\/:did)?))?|timeline|activity|(?:publications|threads|boosts|tags|relations)\/:did))$/;
 // The admin page and its routes.
 const MEMEPOOL_ADMIN_ROUTES = /^\/memepool\/(?:admin|api\/v1\/admin\/(?:status|settings|use|sessions(?:\/:id)?|blocklists|blocklist(?:\/members(?:\/:did)?)?))$/;
 const MEMEPLEX_ROUTES = /^\/memeplex\/api\/v1\/(?:ready|version|status|timeline|activity|feeds|collections|grants|(?:publications|threads|boosts|ratings|tags|relations|coauthors)\/:did)$/;

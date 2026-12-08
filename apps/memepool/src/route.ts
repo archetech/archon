@@ -2,7 +2,7 @@
 // given to someone else: a publication of any kind by its DID, and an author
 // by theirs, with the author's articles, papers, replies, published feeds and
 // collections each apart from their posts, the page on getting a wallet by `wallet`, the
-// signed-in user's settings by `settings`, the page of one of the user's feeds
+// signed-in user's settings by `settings`, what they saved by `saved`, the page of one of the user's feeds
 // by `feeds/<DID>`, and a published feed by `f/<DID>`.
 //
 // The thread of a publication can also be opened at one of its replies, which
@@ -41,6 +41,8 @@ export type Route =
     | { notifications: true }
     // The signed-in user's settings.
     | { settings: true }
+    // The publications the signed-in user saved.
+    | { saved: true }
     // The site's admin page.
     | { admin: true }
     // The page of one of the signed-in user's feeds.
@@ -75,6 +77,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (kind === 'settings' && parts.length === 1) {
         return { settings: true };
+    }
+    if (kind === 'saved' && parts.length === 1) {
+        return { saved: true };
     }
     if (kind === 'admin' && parts.length === 1) {
         return { admin: true };
@@ -193,6 +198,9 @@ export function pathOf(route: Route): string {
     }
     if ('settings' in route) {
         return `${root}settings`;
+    }
+    if ('saved' in route) {
+        return `${root}saved`;
     }
     if ('admin' in route) {
         return `${root}admin`;
