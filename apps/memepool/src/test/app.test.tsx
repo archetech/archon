@@ -6594,7 +6594,6 @@ describe('an article', () => {
         await waitFor(() => expect((screen.getByLabelText('Article') as HTMLTextAreaElement).value).toBe('Rewritten elsewhere.'));
         expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('On every DID');
         // What was typed against the earlier version is offered, and the editor waits until the user decides.
-        expect(screen.getByText(/written against an earlier version/)).toBeTruthy();
         expect((screen.getByLabelText('Summary') as HTMLTextAreaElement).disabled).toBe(true);
         await user.click(screen.getByRole('button', { name: 'Discard it' }));
 
@@ -16313,45 +16312,6 @@ describe('drafts', () => {
 
             expect((await replyBox()).value).toBe('Theirs');
             expect((document.querySelector('.passage-quoting') as HTMLElement).textContent).toContain('A post');
-            leave();
-            await waitFor(async () => expect((await stored('reply:did:cid:1')).current.fields.quoting).toStrictEqual(quoting(0, 6, 'A post')));
-        });
-
-        it('says that this tab\'s text is not saved where storing it fails as well', async () => {
-            const { api } = services({ me: granted });
-            render(<App api={api} />);
-            const user = userEvent.setup();
-
-            await forked(user);
-            const full = failing();
-
-            try {
-                await user.type(await postBox(), ' again');
-                leave();
-                await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('This text is not saved: the browser is out of space.'));
-                expect(screen.getByRole('alert').textContent).toContain('also changed in another tab');
-            }
-            finally {
-                full.mockRestore();
-            }
-        });
-
-        it('asks again where the text chosen was replaced in another tab before the choice was stored', async () => {
-            const { api } = services({ me: granted });
-            render(<App api={api} />);
-            const user = userEvent.setup();
-
-            await forked(user);
-            const mineThen = (await stored('post')).others[0];
-            // The other tab replaces its text, and this tab has not heard yet.
-            await storeDrafts([record('post', draft({ text: 'Start, third time' }, 'third'), [mineThen])]);
-            await user.click(screen.getByRole('button', { name: 'Use the other text' }));
-            leave();
-
-            // Nothing is lost: the text chosen is the draft, with the third beside it.
-            await waitFor(async () => expect((await stored('post')).current.fields.text).toBe('Start there'));
-            expect((await stored('post')).others.map(each => each.fields.text)).toStrictEqual(['Start, third time']);
-            expect((await screen.findByRole('alert')).textContent).toContain('also changed in another tab');
         });
 
         it('still asks after a reload', async () => {
@@ -16372,7 +16332,7 @@ describe('drafts', () => {
         });
     });
 
-    it('does not take an edit while a draft of another version is offered, since it would be kept nowhere', async () => {
+    it('does not take an edit while a draft of another version is offered, since no draft would keep it', async () => {
         const mine = under(post('did:cid:1', ALICE, 'A post.'), 'did:cid:grant');
         const { api } = services({ me: granted, timeline: [mine] });
         await storeDrafts([record('edit:did:cid:1', draft({ text: 'Written long ago' }, 'old', { version: 'another' }))]);
@@ -16386,69 +16346,11 @@ describe('drafts', () => {
 
         await user.click(screen.getByRole('button', { name: 'Discard it' }));
         expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).disabled).toBe(false);
-        await waitFor(async () => expect(await stored('edit:did:cid:1')).toBeUndefined());
     });
 
-    it('does not bring back a discarded draft whose write failed', async () => {
-        const { api } = services({ me: granted });
-        render(<App api={api} />);
-        const user = userEvent.setup();
-
-        await postBox();
-        const full = failing();
-
-        await user.type(screen.getByLabelText('Post'), 'Thrown away');
-        leave();
-        await screen.findByText(/Draft not saved/);
-        await user.click(screen.getByRole('button', { name: 'Discard draft' }));
-        await act(async () => { await new Promise(settled => setTimeout(settled, 0)); });
-        full.mockRestore();
-        leave();
-        await act(async () => { await new Promise(settled => setTimeout(settled, 50)); });
-
-        expect(await readDrafts(ALICE)).toStrictEqual({});
-    });
-
-    it('stores nothing more once another tab removed the user\'s drafts as they signed out', async () => {
-        const { api } = services({ me: granted });
-        render(<App api={api} />);
-        const user = userEvent.setup();
-
-        await user.type(await postBox(), 'Typed here');
-        const channel = new BroadcastChannel('memepool-drafts');
-
-        channel.postMessage({ reader: ALICE, cleared: true });
-        channel.close();
-        await act(async () => { await new Promise(settled => setTimeout(settled, 20)); });
-        await user.type(await postBox(), ' and more');
-        leave();
-        await act(async () => { await new Promise(settled => setTimeout(settled, 50)); });
-
-        expect(await readDrafts(ALICE)).toStrictEqual({});
-        expect(screen.getByText(/Draft not saved/).textContent).toContain('when you signed out in another tab');
-    });
-
-    it('goes on storing drafts in the tab whose sign-out failed after discarding them', async () => {
-        const { api } = services({ me: granted });
-        vi.mocked(api.logout).mockRejectedValue(new ApiError(502, 'the service did not answer'));
-        render(<App api={api} />);
-        const user = userEvent.setup();
-
-        await user.type(await postBox(), 'Before');
-        await signOutFrom(user);
-        await user.click(await screen.findByRole('button', { name: 'Discard them' }));
-        await screen.findByText(/You are still signed in/);
-        await user.click(screen.getByRole('link', { name: 'Memepool' }));
-        await user.type(await postBox(), 'After');
-        leave();
-
-        await waitFor(async () => expect((await stored('post'))?.current.fields.text).toBe('After'));
-    });
-
-    it('takes no change to an article before its body is read, since it would be kept nowhere', async () => {
+    it('takes no change to an article before its body is read, since no draft would keep it', async () => {
         const mine = under({ ...post('did:cid:1', ALICE, ''), memeplex: { kind: 'post', author: ALICE, title: 'On DIDs', content: { cid: 'bafkreibody', type: 'text/markdown', bytes: 5 } } }, 'did:cid:grant');
-        const { api, state } = services({ me: granted, timeline: [mine] });
-        state.bodies.bafkreibody = 'Body.';
+        const { api } = services({ me: granted, timeline: [mine] });
         window.history.replaceState(null, '', '/articles');
         render(<App api={api} />);
         const user = userEvent.setup();
@@ -16458,117 +16360,6 @@ describe('drafts', () => {
         await user.click(await screen.findByRole('button', { name: 'Edit' }));
 
         expect((screen.getByLabelText('Title') as HTMLInputElement).disabled).toBe(true);
-        expect((screen.getByLabelText('Subtitle') as HTMLInputElement).disabled).toBe(true);
-    });
-
-    it('writes a change made from one that could not be stored as made from what that one was made from', async () => {
-        const { api } = services({ me: granted });
-        render(<App api={api} />);
-        const user = userEvent.setup();
-
-        await user.type(await postBox(), 'Zero');
-        leave();
-        await screen.findByText('Draft saved in this browser.');
-        // The next write waits, and then fails, after a later change is queued behind it.
-        let abort = () => undefined as void;
-        const hung = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
-            const failing = {
-                error: new DOMException('the browser is out of space', 'QuotaExceededError'),
-                objectStore: () => ({ get: () => ({}) }),
-                set onabort(handler: () => void) { abort = handler; },
-            };
-
-            return failing as unknown as IDBTransaction;
-        });
-
-        try {
-            await user.type(await postBox(), ' one');
-            leave();
-            await user.type(await postBox(), ' two');
-            leave();
-            abort();
-            await waitFor(async () => expect((await stored('post'))?.current.fields.text).toBe('Zero one two'));
-        }
-        finally {
-            hung.mockRestore();
-        }
-        expect((await stored('post')).others).toStrictEqual([]);
-        expect(screen.queryByRole('alert')).toBeNull();
-    });
-
-    it('removes the stored text, where the text published was never stored', async () => {
-        const { api } = services({ me: granted });
-        render(<App api={api} />);
-        const user = userEvent.setup();
-
-        await user.type(await postBox(), 'Stored');
-        leave();
-        await screen.findByText('Draft saved in this browser.');
-        const full = failing();
-
-        await user.type(await postBox(), ' and not');
-        leave();
-        await screen.findByText(/Draft not saved/);
-        full.mockRestore();
-        // Writing it again as it is published fails too; removing it does not.
-        const once = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
-            throw new DOMException('the browser is out of space', 'QuotaExceededError');
-        });
-
-        await user.click(screen.getByRole('button', { name: 'Publish' }));
-        await waitFor(() => expect(api.publish).toHaveBeenCalled());
-        await waitFor(() => expect(once.mock.calls.length).toBeGreaterThan(1));
-        once.mockRestore();
-
-        await waitFor(async () => expect(await readDrafts(ALICE)).toStrictEqual({}));
-    });
-
-    it('writes again a change that could not be stored', async () => {
-        const { api } = services({ me: granted });
-        render(<App api={api} />);
-        const user = userEvent.setup();
-
-        await postBox();
-        const full = failing();
-
-        await user.type(screen.getByLabelText('Post'), 'Stored later');
-        leave();
-        await screen.findByText(/Draft not saved/);
-        full.mockRestore();
-        leave();
-
-        await screen.findByText('Draft saved in this browser.');
-        expect((await stored('post')).current.fields.text).toBe('Stored later');
-    });
-
-    it('asks about a draft at sign-out where removing it failed', async () => {
-        const { api } = services({ me: granted });
-        await storeDrafts([record('post', draft({ text: 'Still here' }, 'r1'))]);
-        render(<App api={api} />);
-        const user = userEvent.setup();
-
-        expect((await postBox()).value).toBe('Still here');
-        const full = failing();
-
-        await user.click(screen.getByRole('button', { name: 'Discard draft' }));
-        await act(async () => { await new Promise(settled => setTimeout(settled, 0)); });
-        full.mockRestore();
-        await signOutFrom(user);
-
-        expect((await screen.findByRole('alertdialog', { name: 'Drafts in this browser' })).textContent).toContain('A post: "Still here"');
-    });
-
-    it('asks about the drafts in this browser at sign-out where what the service keeps could not be read', async () => {
-        const { api } = services({ me: granted });
-        vi.mocked(api.feeds).mockRejectedValue(new ApiError(502, 'the node did not answer'));
-        await storeDrafts([record('post', draft({ text: 'Private words' }, 'r1'))]);
-        render(<App api={api} />);
-        const user = userEvent.setup();
-
-        await signOutFrom(user);
-
-        expect((await screen.findByRole('alertdialog', { name: 'Drafts in this browser' })).textContent).toContain('A post: "Private words"');
-        expect(api.logout).not.toHaveBeenCalled();
     });
 
     it('says when a draft could not be stored, and warns before the page closes', async () => {
@@ -16672,27 +16463,6 @@ describe('drafts', () => {
             }
         });
 
-        it('signs out anyway, where the user chooses, when the drafts cannot be removed', async () => {
-            const { api } = services({ me: granted });
-            render(<App api={api} />);
-            const user = userEvent.setup();
-
-            await postBox();
-            const full = failing();
-
-            try {
-                await asked(user);
-                await user.click(screen.getByRole('button', { name: 'Discard them' }));
-                expect((await screen.findByText(/The drafts were not removed from this browser/)).textContent).toContain('Signing out anyway leaves them in it.');
-                await user.click(screen.getByRole('button', { name: 'Sign out anyway' }));
-                await screen.findByRole('button', { name: 'Sign in with your wallet' });
-                expect(api.logout).toHaveBeenCalled();
-            }
-            finally {
-                full.mockRestore();
-            }
-        });
-
         it('does not offer to keep them in a browser that is not storing them', async () => {
             const { api } = services({ me: granted });
             render(<App api={api} />);
@@ -16740,25 +16510,10 @@ describe('a draft\'s revisions', () => {
         expect(removed({ ...both, others: [] }, 'r1')).toBeUndefined();
     });
 
-    it('keeps every tab\'s text until the user chooses', () => {
-        let forked = written(undefined, ALICE, 'post', one('a', 'r0'), undefined);
-
-        for (let tab = 1; tab <= 8; tab++) {
-            forked = written(forked, ALICE, 'post', one(`from tab ${tab}`, `t${tab}`), 'r0');
-        }
-
-        expect(forked.others).toHaveLength(7);
-    });
-
-    it('keeps the text chosen and drops the other, and keeps what another tab wrote since', () => {
+    it('keeps the text chosen and drops the other', () => {
         const both = { reader: ALICE, key: 'post', current: one('a', 'r1'), others: [one('b', 'r2')] };
 
-        expect(chosen(both, ALICE, 'post', one('b', 'r2'), 'r1')).toStrictEqual({ ...both, current: one('b', 'r2'), others: [] });
-        expect(chosen(both, ALICE, 'post', one('a', 'r1'), 'r2')).toStrictEqual({ ...both, others: [] });
-        // Another tab replaced the text chosen with r3, and removed r1.
-        const since = { ...both, current: one('c', 'r3'), others: [] };
-
-        expect(chosen(since, ALICE, 'post', one('a', 'r1'), 'r2')).toStrictEqual({ ...both, current: one('a', 'r1'), others: [one('c', 'r3')] });
-        expect(chosen(undefined, ALICE, 'post', one('a', 'r1'), 'r2')).toStrictEqual({ ...both, others: [] });
+        expect(chosen(both, 'r2', 'r1')).toStrictEqual({ ...both, current: one('b', 'r2'), others: [] });
+        expect(chosen(both, 'r1', 'r2')).toStrictEqual({ ...both, others: [] });
     });
 });

@@ -83,14 +83,16 @@ export function removed(record: DraftRecord | undefined, revision: string): Draf
     return next ? { ...record, current: next, others } : undefined;
 }
 
-// The draft once the user keeps one text of it and drops another. The text
-// kept is the draft's, even where another tab removed or replaced it first;
-// what that tab wrote is kept beside it.
-export function chosen(record: DraftRecord | undefined, reader: string, key: string, keep: Draft, drop: string): DraftRecord {
-    const others = (record ? [record.current, ...record.others] : [])
-        .filter(each => each.revision !== drop && each.revision !== keep.revision);
+// The draft once the user keeps one text of it and drops another.
+export function chosen(record: DraftRecord | undefined, keep: string, drop: string): DraftRecord | undefined {
+    if (!record) {
+        return undefined;
+    }
 
-    return { reader, key, current: keep, others };
+    const left = [record.current, ...record.others].filter(each => each.revision !== drop);
+    const kept = left.find(each => each.revision === keep);
+
+    return kept ? { ...record, current: kept, others: left.filter(each => each !== kept) } : record;
 }
 
 let opening: Promise<IDBDatabase> | undefined;
@@ -220,16 +222,12 @@ export interface DraftStore {
     // Removes one revision of a draft.
     discard(key: string, revision: string): void;
     // Keeps one text of a draft and drops another.
-    choose(key: string, keep: Draft, drop: string): void;
+    choose(key: string, keep: string, drop: string): void;
     // Writes what waits to be written.
     flush(): Promise<void>;
     // Every draft, and whether this browser stored each of them.
     all(): DraftRecord[];
     storesLocally(): boolean;
-    // Reads the drafts this browser stores again, and gives whether it could.
-    // Why they could not be read, where the last read failed.
-    refresh(): Promise<boolean>;
-    unreadReason(): string | undefined;
     // Removes every draft of the user's from this browser.
     clear(): Promise<void>;
 }
@@ -247,8 +245,6 @@ const NONE: DraftStore = {
     flush: async () => undefined,
     all: () => [],
     storesLocally: () => true,
-    refresh: async () => true,
-    unreadReason: () => undefined,
     clear: async () => undefined,
 };
 
@@ -292,39 +288,14 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     const failures = useRef(new Map<string, string>());
     // The drafts this browser has stored: those it read, and those written here.
     const stored = useRef(new Set(Object.keys(initial ?? {})));
-    // Why the drafts this browser stores could not be read, until a read succeeds.
-    const unread = useRef<string | undefined>(initial ? undefined : 'they could not be read');
     const announce = useRef<BroadcastChannel | undefined>(undefined);
-    // Revisions removed or dropped here, which a failed write does not bring back.
-    const dropped = useRef(new Set<string>());
-    // Each revision whose write failed, with the revision it was made from: a
-    // change made from it is written as made from that one instead.
-    const unstored = useRef(new Map<string, string | undefined>());
-    // The newest revision of each draft made here, the only one retried.
-    const latest = useRef(new Map<string, string>());
-    // Whether another tab removed the user's drafts from this browser as they
-    // signed out, after which this tab stores nothing more.
-    const ended = useRef(false);
     // A change of what is stored is a change of the store.
     const [changed, setChanged] = useState(0);
     const shown = useCallback(() => setChanged(count => count + 1), []);
 
-    // Takes in what the database holds for a draft, where no change of it
-    // waits here.
-    const reread = useCallback((key: string) => readDraft(reader, key).then(now => {
-        if (!queued.current.get(key) && !waiting.current.has(key)) {
-            put(records.current, key, now);
-            if (now) {
-                stored.current.add(key);
-            }
-        }
-        shown();
-    }, () => undefined), [reader, shown]);
-
     // Runs a change of one draft after the ones before it, and takes in what
-    // is then stored. Where it fails, the draft is shown as not stored, and
-    // `failed` is called.
-    const queue = useCallback((key: string, how: (record: DraftRecord | undefined) => DraftRecord | undefined, failed?: () => void, succeeded?: () => void) => {
+    // is then stored. Where it fails, the draft is shown as not stored.
+    const queue = useCallback((key: string, how: (record: DraftRecord | undefined) => DraftRecord | undefined) => {
         queued.current.set(key, (queued.current.get(key) ?? 0) + 1);
 
         const work = (writing.current.get(key) ?? Promise.resolve()).then(async () => {
@@ -339,13 +310,11 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
                 }
                 stored.current.add(key);
                 failures.current.delete(key);
-                succeeded?.();
                 announce.current?.postMessage({ reader, key });
             }
             catch (failure) {
                 queued.current.set(key, queued.current.get(key)! - 1);
                 failures.current.set(key, reason(failure));
-                failed?.();
             }
             shown();
         });
@@ -353,19 +322,6 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         writing.current.set(key, work);
         return work;
     }, [reader, shown]);
-
-    // The revision the database holds in place of one whose write failed:
-    // the one it was made from, past any others whose write failed.
-    const storedFrom = useCallback((revision: string | undefined) => {
-        const passed = new Set<string>();
-        let at = revision;
-
-        while (at !== undefined && unstored.current.has(at) && !passed.has(at)) {
-            passed.add(at);
-            at = unstored.current.get(at);
-        }
-        return at;
-    }, []);
 
     const write = useCallback((key: string) => {
         clearTimeout(timers.current.get(key));
@@ -378,17 +334,8 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         }
         waiting.current.delete(key);
 
-        // A change that was not stored waits to be written again, where it is
-        // still the newest made here, so that the next write or flush tries
-        // it and another tab's write does not replace it here.
-        return queue(key, record => written(record, reader, key, next.draft, storedFrom(next.base)), () => {
-            unstored.current.set(next.draft.revision, next.base);
-            if (latest.current.get(key) === next.draft.revision && !waiting.current.has(key)
-                && !dropped.current.has(next.draft.revision) && !ended.current) {
-                waiting.current.set(key, next);
-            }
-        }, () => unstored.current.delete(next.draft.revision));
-    }, [queue, reader, storedFrom]);
+        return queue(key, record => written(record, reader, key, next.draft, next.base));
+    }, [queue, reader]);
 
     const flush = useCallback(async () => {
         await Promise.all([...waiting.current.keys()].map(write));
@@ -402,27 +349,16 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         announce.current = channel();
 
         const heard = (event: MessageEvent) => {
-            const { reader: whose, key, cleared } = event.data as { reader?: string; key?: string; cleared?: boolean };
+            const { reader: whose, key } = event.data as { reader?: string; key?: string };
 
-            if (whose !== reader) {
-                return;
-            }
-            // Another tab removed the user's drafts as they signed out: what
-            // waits here is dropped, and nothing more is stored.
-            if (cleared) {
-                ended.current = true;
-                for (const timer of timers.current.values()) {
-                    clearTimeout(timer);
-                }
-                timers.current.clear();
-                waiting.current.clear();
-                records.current.clear();
-                stored.current.clear();
-                failures.current.clear();
-                shown();
-            }
-            else if (typeof key === 'string') {
-                void reread(key);
+            if (whose === reader && typeof key === 'string') {
+                readDraft(reader, key).then(now => {
+                    if (!queued.current.get(key) && !waiting.current.has(key)) {
+                        put(records.current, key, now);
+                        stored.current.add(key);
+                    }
+                    shown();
+                }, () => undefined);
             }
         };
         const hidden = () => {
@@ -431,10 +367,8 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
             }
         };
         const leaving = () => void flush();
-        // What waits is written as the page starts to close. A draft whose
-        // last write failed is held only by this page, so the user is warned.
+        // A draft whose last write failed is held only by this page.
         const warn = (event: BeforeUnloadEvent) => {
-            void flush();
             if (failures.current.size > 0) {
                 event.preventDefault();
             }
@@ -454,16 +388,9 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
             window.removeEventListener('pagehide', leaving);
             window.removeEventListener('beforeunload', warn);
         };
-    }, [keeping, reader, flush, reread, shown]);
+    }, [keeping, reader, flush, shown]);
 
     const keep = useCallback((key: string, fields: Record<string, unknown>, base: string | undefined, version?: string) => {
-        // Shown as not saved, and warned of before the page closes.
-        if (ended.current) {
-            failures.current.set(key, 'your drafts were removed from this browser when you signed out in another tab');
-            shown();
-            return base ?? '';
-        }
-
         const draft: Draft = { fields, revision: newRevision(), updated: new Date().toISOString(), ...(version !== undefined ? { version } : {}) };
         const before = waiting.current.get(key);
         // A change that was not written yet is replaced, and this one is
@@ -472,7 +399,6 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         const from = before && before.draft.revision === base ? before.base : base;
 
         waiting.current.set(key, { draft, base: from });
-        latest.current.set(key, draft.revision);
         records.current.set(key, written(records.current.get(key), reader, key, draft, base));
         clearTimeout(timers.current.get(key));
         timers.current.set(key, setTimeout(() => void write(key), DRAFT_WRITE_MS));
@@ -482,55 +408,20 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     }, [reader, shown, write]);
 
     // A change waiting to be written is queued first, so that the database
-    // holds the revision a removal or a choice names. Where the removal or
-    // choice fails, what the database still holds is shown again.
-    // A revision whose write failed is removed as the one the database holds
-    // in its place, where that is still there.
+    // holds the revision a removal or a choice names.
     const discard = useCallback((key: string, revision: string) => {
-        const held = storedFrom(revision);
-        const both = (record: DraftRecord | undefined) => (held === undefined || held === revision ? removed(record, revision) : removed(removed(record, revision), held));
-
-        dropped.current.add(revision);
-        if (held !== undefined) {
-            dropped.current.add(held);
-        }
-        put(records.current, key, both(records.current.get(key)));
+        put(records.current, key, removed(records.current.get(key), revision));
         shown();
         void write(key);
-        void queue(key, both, () => void reread(key));
-    }, [queue, reread, shown, storedFrom, write]);
+        void queue(key, record => removed(record, revision));
+    }, [queue, shown, write]);
 
-    const choose = useCallback((key: string, keep: Draft, drop: string) => {
-        dropped.current.add(drop);
-        put(records.current, key, chosen(records.current.get(key), reader, key, keep, drop));
+    const choose = useCallback((key: string, keep: string, drop: string) => {
+        put(records.current, key, chosen(records.current.get(key), keep, drop));
         shown();
         void write(key);
-        void queue(key, record => chosen(record, reader, key, keep, drop), () => void reread(key));
-    }, [queue, reader, reread, shown, write]);
-
-    const refresh = useCallback(async () => {
-        try {
-            const read = await readDrafts(reader);
-
-            for (const key of new Set([...records.current.keys(), ...Object.keys(read)])) {
-                if (!queued.current.get(key) && !waiting.current.has(key)) {
-                    put(records.current, key, read[key]);
-                    if (read[key]) {
-                        stored.current.add(key);
-                    }
-                }
-            }
-            unread.current = undefined;
-            return true;
-        }
-        catch (failure) {
-            unread.current = reason(failure);
-            return false;
-        }
-        finally {
-            shown();
-        }
-    }, [reader, shown]);
+        void queue(key, record => chosen(record, keep, drop));
+    }, [queue, shown, write]);
 
     const clear = useCallback(async () => {
         for (const timer of timers.current.values()) {
@@ -540,12 +431,9 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         waiting.current.clear();
         await Promise.all(writing.current.values());
         await clearDrafts(reader);
-        // This tab goes on storing where signing out then fails; the others stop.
-        announce.current?.postMessage({ reader, cleared: true });
         records.current.clear();
         stored.current.clear();
         failures.current.clear();
-        unread.current = undefined;
         shown();
     }, [reader, shown]);
 
@@ -555,15 +443,14 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     const errorOf = useCallback((key: string) => failures.current.get(key), []);
     const savedOf = useCallback((key: string) => stored.current.has(key) && !failures.current.has(key), []);
     const all = useCallback(() => [...records.current.values()], []);
-    const storesLocally = useCallback(() => failures.current.size === 0 && unread.current === undefined, []);
-    const unreadReason = useCallback(() => unread.current, []);
+    const storesLocally = useCallback(() => failures.current.size === 0, []);
 
     return useMemo(
-        () => (keeping ? { recordOf, draftOf, keys, errorOf, savedOf, keep, discard, choose, flush, all, storesLocally, refresh, unreadReason, clear } : NONE),
+        () => (keeping ? { recordOf, draftOf, keys, errorOf, savedOf, keep, discard, choose, flush, all, storesLocally, clear } : NONE),
         // `changed` makes a new store when what is stored changes, so that
         // composers show it.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [keeping, recordOf, draftOf, keys, errorOf, savedOf, keep, discard, choose, flush, all, storesLocally, refresh, unreadReason, clear, changed],
+        [keeping, recordOf, draftOf, keys, errorOf, savedOf, keep, discard, choose, flush, all, storesLocally, clear, changed],
     );
 }
 
@@ -623,14 +510,10 @@ export function useDraft(key: string | undefined) {
                 return undefined;
             }
             if (choice === 'mine') {
-                const own = record && [record.current, ...record.others].find(each => each.revision === mine.current);
-
-                if (own) {
-                    store.choose(key, own, other.revision);
-                }
+                store.choose(key, mine.current, other.revision);
                 return undefined;
             }
-            store.choose(key, other, mine.current);
+            store.choose(key, other.revision, mine.current);
             mine.current = other.revision;
             last.current = JSON.stringify([other.fields, other.version]);
 
