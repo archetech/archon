@@ -35,8 +35,6 @@ const DATABASE = 'memepool-drafts';
 const STORE = 'drafts';
 // How long after the last change a draft is written.
 export const DRAFT_WRITE_MS = 500;
-// How many texts from other tabs a draft keeps beside its own.
-const OTHERS_KEPT = 5;
 
 // A revision's name: 128 random bits in base64url.
 export function newRevision(): string {
@@ -65,7 +63,7 @@ export function written(record: DraftRecord | undefined, reader: string, key: st
         others.push(draft);
     }
 
-    return { ...record, others: others.slice(-OTHERS_KEPT) };
+    return { ...record, others };
 }
 
 // The draft once one revision of it is removed, as when what it holds is
@@ -230,6 +228,10 @@ export interface DraftStore {
     // Every draft, and whether this browser stored each of them.
     all(): DraftRecord[];
     storesLocally(): boolean;
+    // Reads the drafts this browser stores again, and gives whether it could.
+    // Why they could not be read, where the last read failed.
+    refresh(): Promise<boolean>;
+    unreadReason(): string | undefined;
     // Removes every draft of the user's from this browser.
     clear(): Promise<void>;
 }
@@ -247,6 +249,8 @@ const NONE: DraftStore = {
     flush: async () => undefined,
     all: () => [],
     storesLocally: () => true,
+    refresh: async () => true,
+    unreadReason: () => undefined,
     clear: async () => undefined,
 };
 
@@ -290,14 +294,29 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     const failures = useRef(new Map<string, string>());
     // The drafts this browser has stored: those it read, and those written here.
     const stored = useRef(new Set(Object.keys(initial ?? {})));
+    // Why the drafts this browser stores could not be read, until a read succeeds.
+    const unread = useRef<string | undefined>(initial ? undefined : 'they could not be read');
     const announce = useRef<BroadcastChannel | undefined>(undefined);
     // A change of what is stored is a change of the store.
     const [changed, setChanged] = useState(0);
     const shown = useCallback(() => setChanged(count => count + 1), []);
 
+    // Takes in what the database holds for a draft, where no change of it
+    // waits here.
+    const reread = useCallback((key: string) => readDraft(reader, key).then(now => {
+        if (!queued.current.get(key) && !waiting.current.has(key)) {
+            put(records.current, key, now);
+            if (now) {
+                stored.current.add(key);
+            }
+        }
+        shown();
+    }, () => undefined), [reader, shown]);
+
     // Runs a change of one draft after the ones before it, and takes in what
-    // is then stored. Where it fails, the draft is shown as not stored.
-    const queue = useCallback((key: string, how: (record: DraftRecord | undefined) => DraftRecord | undefined) => {
+    // is then stored. Where it fails, the draft is shown as not stored, and
+    // `failed` is called.
+    const queue = useCallback((key: string, how: (record: DraftRecord | undefined) => DraftRecord | undefined, failed?: () => void) => {
         queued.current.set(key, (queued.current.get(key) ?? 0) + 1);
 
         const work = (writing.current.get(key) ?? Promise.resolve()).then(async () => {
@@ -317,6 +336,7 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
             catch (failure) {
                 queued.current.set(key, queued.current.get(key)! - 1);
                 failures.current.set(key, reason(failure));
+                failed?.();
             }
             shown();
         });
@@ -336,7 +356,20 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         }
         waiting.current.delete(key);
 
-        return queue(key, record => written(record, reader, key, next.draft, next.base));
+        // A change that was not stored waits to be written again, so that the
+        // next write or flush tries it, and another tab's write does not
+        // replace it here. A later change made from it is written as made
+        // from what it was made from.
+        return queue(key, record => written(record, reader, key, next.draft, next.base), () => {
+            const later = waiting.current.get(key);
+
+            if (!later) {
+                waiting.current.set(key, next);
+            }
+            else if (later.base === next.draft.revision) {
+                waiting.current.set(key, { ...later, base: next.base });
+            }
+        });
     }, [queue, reader]);
 
     const flush = useCallback(async () => {
@@ -354,13 +387,7 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
             const { reader: whose, key } = event.data as { reader?: string; key?: string };
 
             if (whose === reader && typeof key === 'string') {
-                readDraft(reader, key).then(now => {
-                    if (!queued.current.get(key) && !waiting.current.has(key)) {
-                        put(records.current, key, now);
-                        stored.current.add(key);
-                    }
-                    shown();
-                }, () => undefined);
+                void reread(key);
             }
         };
         const hidden = () => {
@@ -369,8 +396,10 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
             }
         };
         const leaving = () => void flush();
-        // A draft whose last write failed is held only by this page.
+        // What waits is written as the page starts to close. A draft whose
+        // last write failed is held only by this page, so the user is warned.
         const warn = (event: BeforeUnloadEvent) => {
+            void flush();
             if (failures.current.size > 0) {
                 event.preventDefault();
             }
@@ -390,7 +419,7 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
             window.removeEventListener('pagehide', leaving);
             window.removeEventListener('beforeunload', warn);
         };
-    }, [keeping, reader, flush, shown]);
+    }, [keeping, reader, flush, reread]);
 
     const keep = useCallback((key: string, fields: Record<string, unknown>, base: string | undefined, version?: string) => {
         const draft: Draft = { fields, revision: newRevision(), updated: new Date().toISOString(), ...(version !== undefined ? { version } : {}) };
@@ -410,20 +439,45 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     }, [reader, shown, write]);
 
     // A change waiting to be written is queued first, so that the database
-    // holds the revision a removal or a choice names.
+    // holds the revision a removal or a choice names. Where the removal or
+    // choice fails, what the database still holds is shown again.
     const discard = useCallback((key: string, revision: string) => {
         put(records.current, key, removed(records.current.get(key), revision));
         shown();
         void write(key);
-        void queue(key, record => removed(record, revision));
-    }, [queue, shown, write]);
+        void queue(key, record => removed(record, revision), () => void reread(key));
+    }, [queue, reread, shown, write]);
 
     const choose = useCallback((key: string, keep: string, drop: string) => {
         put(records.current, key, chosen(records.current.get(key), keep, drop));
         shown();
         void write(key);
-        void queue(key, record => chosen(record, keep, drop));
-    }, [queue, shown, write]);
+        void queue(key, record => chosen(record, keep, drop), () => void reread(key));
+    }, [queue, reread, shown, write]);
+
+    const refresh = useCallback(async () => {
+        try {
+            const read = await readDrafts(reader);
+
+            for (const key of new Set([...records.current.keys(), ...Object.keys(read)])) {
+                if (!queued.current.get(key) && !waiting.current.has(key)) {
+                    put(records.current, key, read[key]);
+                    if (read[key]) {
+                        stored.current.add(key);
+                    }
+                }
+            }
+            unread.current = undefined;
+            return true;
+        }
+        catch (failure) {
+            unread.current = reason(failure);
+            return false;
+        }
+        finally {
+            shown();
+        }
+    }, [reader, shown]);
 
     const clear = useCallback(async () => {
         for (const timer of timers.current.values()) {
@@ -436,6 +490,7 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         records.current.clear();
         stored.current.clear();
         failures.current.clear();
+        unread.current = undefined;
         shown();
     }, [reader, shown]);
 
@@ -445,14 +500,15 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     const errorOf = useCallback((key: string) => failures.current.get(key), []);
     const savedOf = useCallback((key: string) => stored.current.has(key) && !failures.current.has(key), []);
     const all = useCallback(() => [...records.current.values()], []);
-    const storesLocally = useCallback(() => failures.current.size === 0, []);
+    const storesLocally = useCallback(() => failures.current.size === 0 && unread.current === undefined, []);
+    const unreadReason = useCallback(() => unread.current, []);
 
     return useMemo(
-        () => (keeping ? { recordOf, draftOf, keys, errorOf, savedOf, keep, discard, choose, flush, all, storesLocally, clear } : NONE),
+        () => (keeping ? { recordOf, draftOf, keys, errorOf, savedOf, keep, discard, choose, flush, all, storesLocally, refresh, unreadReason, clear } : NONE),
         // `changed` makes a new store when what is stored changes, so that
         // composers show it.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [keeping, recordOf, draftOf, keys, errorOf, savedOf, keep, discard, choose, flush, all, storesLocally, clear, changed],
+        [keeping, recordOf, draftOf, keys, errorOf, savedOf, keep, discard, choose, flush, all, storesLocally, refresh, unreadReason, clear, changed],
     );
 }
 

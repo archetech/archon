@@ -6593,6 +6593,10 @@ describe('an article', () => {
 
         await waitFor(() => expect((screen.getByLabelText('Article') as HTMLTextAreaElement).value).toBe('Rewritten elsewhere.'));
         expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('On every DID');
+        // What was typed against the earlier version is offered, and the editor waits until the user decides.
+        expect(screen.getByText(/written against an earlier version/)).toBeTruthy();
+        expect((screen.getByLabelText('Summary') as HTMLTextAreaElement).disabled).toBe(true);
+        await user.click(screen.getByRole('button', { name: 'Discard it' }));
 
         await user.clear(screen.getByLabelText('Summary'));
         await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -16277,6 +16281,42 @@ describe('drafts', () => {
             expect((await stored('post')).current.fields.text).toBe('Start there');
         });
 
+        it('does not let the choice change while the text is being published', async () => {
+            const { api } = services({ me: granted });
+            vi.mocked(api.publish).mockReturnValue(new Promise(() => undefined));
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await forked(user);
+            await user.click(screen.getByRole('button', { name: 'Publish' }));
+            expect((screen.getByRole('button', { name: 'Use the other text' }) as HTMLButtonElement).disabled).toBe(true);
+            expect((screen.getByRole('button', { name: 'Keep this text' }) as HTMLButtonElement).disabled).toBe(true);
+        });
+
+        it('takes the passage of another tab\'s reply with its text', async () => {
+            const { api, state } = services({ me: granted });
+            state.known['did:cid:1'] = post('did:cid:1', BOB, 'A post.');
+            const quoting = (start: number, end: number, exact: string) => ({ passage: { start, end, exact }, version: 'op-did:cid:1', review: false });
+            await storeDrafts([record('reply:did:cid:1', draft({ text: 'Mine', quoting: quoting(2, 6, 'post') }, 'r1'))]);
+            window.history.replaceState(null, '', pathOf({ publication: 'did:cid:1' }));
+            render(<App api={api} />);
+            const user = userEvent.setup();
+            const replyBox = async () => (await screen.findByLabelText('Reply')) as HTMLTextAreaElement;
+
+            await user.type(await replyBox(), ' here');
+            leave();
+            await screen.findByText('Draft saved in this browser.');
+            await otherTab(record('reply:did:cid:1', draft({ text: 'Theirs', quoting: quoting(0, 6, 'A post') }, 'theirs')));
+            await user.type(await replyBox(), '!');
+            leave();
+            await user.click(await screen.findByRole('button', { name: 'Use the other text' }));
+
+            expect((await replyBox()).value).toBe('Theirs');
+            expect((document.querySelector('.passage-quoting') as HTMLElement).textContent).toContain('A post');
+            leave();
+            await waitFor(async () => expect((await stored('reply:did:cid:1')).current.fields.quoting).toStrictEqual(quoting(0, 6, 'A post')));
+        });
+
         it('still asks after a reload', async () => {
             const { api } = services({ me: granted });
             const { unmount } = render(<App api={api} />);
@@ -16293,6 +16333,71 @@ describe('drafts', () => {
             await waitFor(async () => expect((await stored('post')).current.fields.text).toBe('Start here'));
             expect((await stored('post')).others).toStrictEqual([]);
         });
+    });
+
+    it('does not take an edit while a draft of another version is offered, since it would be kept nowhere', async () => {
+        const mine = under(post('did:cid:1', ALICE, 'A post.'), 'did:cid:grant');
+        const { api } = services({ me: granted, timeline: [mine] });
+        await storeDrafts([record('edit:did:cid:1', draft({ text: 'Written long ago' }, 'old', { version: 'another' }))]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(await screen.findByRole('button', { name: 'Continue editing' }));
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).disabled).toBe(true);
+        expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+
+        await user.click(screen.getByRole('button', { name: 'Discard it' }));
+        expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).disabled).toBe(false);
+        await waitFor(async () => expect(await stored('edit:did:cid:1')).toBeUndefined());
+    });
+
+    it('writes again a change that could not be stored', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await postBox();
+        const full = failing();
+
+        await user.type(screen.getByLabelText('Post'), 'Stored later');
+        leave();
+        await screen.findByText(/Draft not saved/);
+        full.mockRestore();
+        leave();
+
+        await screen.findByText('Draft saved in this browser.');
+        expect((await stored('post')).current.fields.text).toBe('Stored later');
+    });
+
+    it('asks about a draft at sign-out where removing it failed', async () => {
+        const { api } = services({ me: granted });
+        await storeDrafts([record('post', draft({ text: 'Still here' }, 'r1'))]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect((await postBox()).value).toBe('Still here');
+        const full = failing();
+
+        await user.click(screen.getByRole('button', { name: 'Discard draft' }));
+        await act(async () => { await new Promise(settled => setTimeout(settled, 0)); });
+        full.mockRestore();
+        await signOutFrom(user);
+
+        expect((await screen.findByRole('alertdialog', { name: 'Drafts in this browser' })).textContent).toContain('A post: "Still here"');
+    });
+
+    it('asks about the drafts in this browser at sign-out where what the service keeps could not be read', async () => {
+        const { api } = services({ me: granted });
+        vi.mocked(api.feeds).mockRejectedValue(new ApiError(502, 'the node did not answer'));
+        await storeDrafts([record('post', draft({ text: 'Private words' }, 'r1'))]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await signOutFrom(user);
+
+        expect((await screen.findByRole('alertdialog', { name: 'Drafts in this browser' })).textContent).toContain('A post: "Private words"');
+        expect(api.logout).not.toHaveBeenCalled();
     });
 
     it('says when a draft could not be stored, and warns before the page closes', async () => {
@@ -16441,6 +16546,16 @@ describe('a draft\'s revisions', () => {
         expect(removed(both, 'r2')).toStrictEqual({ ...both, others: [] });
         expect(removed(both, 'r1')).toStrictEqual({ ...both, current: one('b', 'r2'), others: [] });
         expect(removed({ ...both, others: [] }, 'r1')).toBeUndefined();
+    });
+
+    it('keeps every tab\'s text until the user chooses', () => {
+        let forked = written(undefined, ALICE, 'post', one('a', 'r0'), undefined);
+
+        for (let tab = 1; tab <= 8; tab++) {
+            forked = written(forked, ALICE, 'post', one(`from tab ${tab}`, `t${tab}`), 'r0');
+        }
+
+        expect(forked.others).toHaveLength(7);
     });
 
     it('keeps the text chosen and drops the other', () => {

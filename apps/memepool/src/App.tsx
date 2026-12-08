@@ -870,23 +870,27 @@ function SigningOutDrafts({ drafts, onDone }: { drafts: DraftStore; onDone: (sig
 
     return (
         <Modal label="Drafts in this browser" busy={busy} onCancel={() => onDone(false)}>
-            <p>{all.length === 1 ? 'You have a draft' : `You have ${all.length} drafts`} in this browser:</p>
-            <ul>
-                {all.map(({ key, current, others }) => (
-                    <li key={key}>
-                        {draftNamed(key)}{draftGist(current.fields)}
-                        {others.length > 0 && ' (also changed in another tab)'}
-                        {drafts.errorOf(key) && <span className="muted">. Storing it failed: {drafts.errorOf(key)}</span>}
-                    </li>
-                ))}
-            </ul>
-            <p>
-                {here
-                    ? 'Someone else who uses this browser could read drafts kept here.'
-                    : 'This browser is not storing drafts, so they are lost unless they are saved to a file.'}
-            </p>
+            {all.length > 0 && (
+                <>
+                    <p>{all.length === 1 ? 'You have a draft' : `You have ${all.length} drafts`} in this browser:</p>
+                    <ul>
+                        {all.map(({ key, current, others }) => (
+                            <li key={key}>
+                                {draftNamed(key)}{draftGist(current.fields)}
+                                {others.length > 0 && ' (also changed in another tab)'}
+                                {drafts.errorOf(key) && <span className="muted">. Storing it failed: {drafts.errorOf(key)}</span>}
+                            </li>
+                        ))}
+                    </ul>
+                </>
+            )}
+            {drafts.unreadReason() && (
+                <p>This browser may hold {all.length > 0 ? 'other drafts' : 'drafts'} of yours, which could not be read: {drafts.unreadReason()}.</p>
+            )}
+            {here && <p>Someone else who uses this browser could read drafts kept here.</p>}
+            {!here && all.length > 0 && <p>This browser is not storing drafts, so they are lost unless they are saved to a file.</p>}
             {error && <p role="alert">{error}</p>}
-            <button className="quiet" disabled={busy} onClick={() => downloadDrafts(all)}>Save to a file</button>{' '}
+            {all.length > 0 && <><button className="quiet" disabled={busy} onClick={() => downloadDrafts(all)}>Save to a file</button>{' '}</>}
             {here && <><button className="quiet" disabled={busy} onClick={() => onDone(true)}>Keep them on this device</button>{' '}</>}
             <button className="quiet" disabled={busy} onClick={discard}>Discard them</button>{' '}
             <button className="quiet" disabled={busy} onClick={() => onDone(false)}>Cancel</button>
@@ -3947,8 +3951,11 @@ const timelineDraft = (kind: 'post' | 'article' | 'paper', origin: DraftOrigin |
 // Whether a composer's draft is stored in this browser, and why storing it
 // failed. Where another tab changed the draft too, the user chooses which
 // text to keep.
-function DraftState({ status, onResolve }: {
+function DraftState({ status, onResolve, busy = false }: {
     status?: DraftStatus; onResolve: (choice: 'theirs' | 'mine') => void;
+    // Whether what is written is being published or saved, which the choice
+    // would change under.
+    busy?: boolean;
 }) {
     if (!status) {
         return null;
@@ -3957,8 +3964,8 @@ function DraftState({ status, onResolve }: {
         return (
             <p role="alert" className="note">
                 This draft was also changed in another tab.{' '}
-                <button className="quiet" onClick={() => onResolve('theirs')}>Use the other text</button>{' '}
-                <button className="quiet" onClick={() => onResolve('mine')}>Keep this text</button>
+                <button className="quiet" disabled={busy} onClick={() => onResolve('theirs')}>Use the other text</button>{' '}
+                <button className="quiet" disabled={busy} onClick={() => onResolve('mine')}>Keep this text</button>
             </p>
         );
     }
@@ -3973,13 +3980,16 @@ function Verdict({ verdict }: { verdict: string }) {
     return <p className="verdict"><span className="badge">Review</span> {verdict}</p>;
 }
 
-function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey, context }: {
+function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey, context, onTaken }: {
     label: string; onPublish: (text: string, verdict?: string, relations?: RelationEntry[]) => Promise<void>;
     // The key what is written is kept under as a draft (`drafts.ts`), and
     // what the draft keeps with it that the composer does not hold, such as
     // the passage a reply quotes.
     draftKey?: string;
     context?: Record<string, unknown>;
+    // Given the fields of another tab's draft the user chose, so that what the
+    // draft keeps beside the composer's own, such as the passage, is shown too.
+    onTaken?: (fields: Record<string, unknown>) => void;
     // The passage of the target that what is written is about, with the way to
     // make it about the whole target again.
     quoting?: { exact: string; onRemove: () => void };
@@ -4023,10 +4033,11 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
     const resolveDraft = (choice: 'theirs' | 'mine') => {
         const now = draft.resolve(choice);
 
-        if (choice === 'theirs') {
-            setText(stringIn(now?.fields.text));
-            setVerdict(stringIn(now?.fields.verdict));
-            setRelations(relationsKept(now?.fields) ?? relating?.initial ?? []);
+        if (now) {
+            setText(stringIn(now.fields.text));
+            setVerdict(stringIn(now.fields.verdict));
+            setRelations(relationsKept(now.fields) ?? relating?.initial ?? []);
+            onTaken?.(now.fields);
         }
     };
 
@@ -4083,7 +4094,7 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
             <button disabled={busy || storing || lookingUp || !text.trim()} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : 'Publish'}</button>
             {onCancel && <>{' '}<button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></>}
             {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy} onClick={discardDraft}>Discard draft</button></>}
-            <DraftState status={draft.status} onResolve={resolveDraft} />
+            <DraftState status={draft.status} onResolve={resolveDraft} busy={busy} />
         </div>
     );
 }
@@ -4271,7 +4282,7 @@ function ArticleComposer({ onPublish, onCancel, paper = false, store, relating, 
             {/* Cancel puts the composer away and keeps the draft, which opens again with it. */}
             <button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button>
             {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy} onClick={() => { draft.discard(); onCancel(); }}>Discard draft</button></>}
-            <DraftState status={draft.status} onResolve={resolveDraft} />
+            <DraftState status={draft.status} onResolve={resolveDraft} busy={busy} />
         </div>
     );
 }
@@ -5339,7 +5350,7 @@ function Edit({ api, publication, continuing, onDone, draftKey, version }: {
     };
     const olderNote = older && (
         <p className="muted note">
-            You have an unsaved edit of this, written against an earlier version of it.{' '}
+            You have an unsaved edit of this, written against an earlier version of it. Use it or discard it to edit.{' '}
             <button className="quiet" onClick={() => takeUp()} disabled={article && held === undefined}>Use it</button>{' '}
             <button className="quiet" onClick={() => { draft.discard(); setOlder(undefined); }}>Discard it</button>
         </p>
@@ -5395,39 +5406,43 @@ function Edit({ api, publication, continuing, onDone, draftKey, version }: {
         <Ask label="Continue this publication here" onContinue={save} onCancel={() => setAsking(false)}>{continuing}</Ask>
     );
 
+    // Nothing is written while a draft of another version waits for the user,
+    // since what is written then would be kept nowhere.
+    const frozen = busy || Boolean(older);
+
     if (article) {
         return (
             <div className="composer">
                 {olderNote}
-                <DraftState status={draft.status} onResolve={resolveDraft} />
+                <DraftState status={draft.status} onResolve={resolveDraft} busy={busy} />
                 <label>
                     Title
-                    <input value={title} disabled={busy} onChange={event => setTitle(event.target.value)} />
+                    <input value={title} disabled={frozen} onChange={event => setTitle(event.target.value)} />
                 </label>
                 <label>
                     Subtitle
-                    <input value={subtitle} disabled={busy} maxLength={300} onChange={event => setSubtitle(event.target.value)} />
+                    <input value={subtitle} disabled={frozen} maxLength={300} onChange={event => setSubtitle(event.target.value)} />
                 </label>
                 {summarized && (
                     <label>
                         Summary
-                        <textarea value={summary} disabled={busy} onChange={event => setSummary(event.target.value)} rows={2} />
+                        <textarea value={summary} disabled={frozen} onChange={event => setSummary(event.target.value)} rows={2} />
                     </label>
                 )}
                 <Draft
                     label="Article"
                     value={body}
                     onChange={setBody}
-                    disabled={busy || held === undefined}
+                    disabled={frozen || held === undefined}
                     rows={14}
                     before={<Heading title={title} subtitle={subtitle} summary={summary} />}
                     onStoring={setStoring}
                 />
-                <FirstFields date={first} original={original} disabled={busy} onDate={setFirst} onOriginal={setOriginal} />
-                {relatable && <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
+                <FirstFields date={first} original={original} disabled={frozen} onDate={setFirst} onOriginal={setOriginal} />
+                {relatable && <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={frozen} />}
                 {error && <p role="alert" className="error">{error}</p>}
                 {ask}
-                <button disabled={busy || storing || lookingUp || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
+                <button disabled={frozen || storing || lookingUp || held === undefined || !title.trim() || !body.trim() || unchanged || Boolean(original.trim() && !isOriginal(original.trim()))} onClick={saving}>Save</button>{' '}
                 <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
                 {discarding}
             </div>
@@ -5437,12 +5452,12 @@ function Edit({ api, publication, continuing, onDone, draftKey, version }: {
     return (
         <div className="composer">
             {olderNote}
-            <DraftState status={draft.status} onResolve={resolveDraft} />
-            <Draft label="Edit" value={text} onChange={setText} disabled={busy} rows={3} published={text.trim()} onStoring={setStoring} />
-            {relatable && <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
+            <DraftState status={draft.status} onResolve={resolveDraft} busy={busy} />
+            <Draft label="Edit" value={text} onChange={setText} disabled={frozen} rows={3} published={text.trim()} onStoring={setStoring} />
+            {relatable && <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={frozen} />}
             {error && <p role="alert" className="error">{error}</p>}
             {ask}
-            <button disabled={busy || storing || lookingUp || !text.trim() || unchanged} onClick={saving}>Save</button>{' '}
+            <button disabled={frozen || storing || lookingUp || !text.trim() || unchanged} onClick={saving}>Save</button>{' '}
             <button className="quiet" disabled={busy} onClick={() => onDone()}>Cancel</button>
             {discarding}
         </div>
@@ -6346,6 +6361,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                             onPublish={reply}
                             reviewing={root.memeplex?.kind === 'paper'}
                             quoting={quoting ? { exact: quoting.passage.exact, onRemove: () => setQuoting(null) } : undefined}
+                            onTaken={fields => setQuoting(quotingIn(fields))}
                         />
                     </div>
                 )}
@@ -7072,15 +7088,13 @@ const heldFrom = (list: FeedList, held: HeldFeed[] = []): Feeds => ({
     }),
 });
 
-// What the pages keep of a signed-in user, read before their pages are shown:
-// their feeds, their seen state and their preferences at the service, and
-// their drafts in this browser. `preferences` and `drafts` are undefined where
-// they could not be read.
+// What the pages keep of a signed-in user at the service, read before their
+// pages are shown: their feeds, their seen state and their preferences.
+// `preferences` is undefined where it could not be read.
 interface Kept {
     feeds: Feeds;
     seen: SeenState;
     preferences?: Preferences;
-    drafts?: Record<string, DraftRecord>;
 }
 
 // Reads what the service keeps of the user. A user with no feeds yet is given
@@ -7091,10 +7105,9 @@ async function keptFor(api: Api, reader: string, site: SiteDefaults): Promise<Ke
     let feeds = await api.feeds();
     // Read beside the rest. Where they cannot be read, the pages go on without them.
     const preferences = api.preferences().catch(() => undefined);
-    const drafts = readDrafts(reader).catch(() => undefined);
 
     if (feeds.feeds.length > 0) {
-        return { feeds: await withCurrent(api, feeds), seen: await api.seen(), preferences: await preferences, drafts: await drafts };
+        return { feeds: await withCurrent(api, feeds), seen: await api.seen(), preferences: await preferences };
     }
 
     // The browser's seen state is added first: adding it again does nothing,
@@ -7125,7 +7138,7 @@ async function keptFor(api: Api, reader: string, site: SiteDefaults): Promise<Ke
         feeds = { feeds: feeds.feeds.filter(each => each.did !== made), current: feeds.current === made ? first : feeds.current };
     }
 
-    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen(), preferences: await preferences, drafts: await drafts };
+    return { feeds: await withCurrent(api, feeds), seen: seen ?? await api.seen(), preferences: await preferences };
 }
 
 // The listed feeds with the current one's document. Where it cannot be read
@@ -9986,6 +9999,9 @@ function Visiting(props: ReaderProps) {
 function Signed(props: ReaderProps) {
     const { api, me, site } = props;
     const [kept, setKept] = useState<{ found?: Kept; failure?: string; siteReads?: string } | undefined>(undefined);
+    // The user's drafts in this browser, read whether or not the service
+    // answers; undefined where they could not be read.
+    const [drafts, setDrafts] = useState<{ read?: Record<string, DraftRecord> } | undefined>(undefined);
 
     useEffect(() => {
         let current = true;
@@ -9998,18 +10014,24 @@ function Signed(props: ReaderProps) {
                 if (current) setKept({ failure: message(failure), siteReads });
             },
         );
+        readDrafts(me.did).then(
+            read => { if (current) setDrafts({ read }); },
+            () => { if (current) setDrafts({}); },
+        );
 
         return () => { current = false; };
     }, [api, me.did, site]);
 
-    if (!kept) {
+    if (!kept || !drafts) {
         return <main><Title /><p className="muted">Loading…</p></main>;
     }
 
-    return <Reader {...props} stored={kept.found} unstored={kept.failure} siteReads={kept.siteReads} />;
+    return <Reader {...props} stored={kept.found} unstored={kept.failure} siteReads={kept.siteReads} drafted={drafts.read} />;
 }
 
-function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featured, site, siteReads, stored, unstored }: ReaderProps & {
+function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featured, site, siteReads, stored, unstored, drafted }: ReaderProps & {
+    // The user's drafts in this browser, where they could be read.
+    drafted?: Record<string, DraftRecord>;
     // What the service keeps of a signed-in user: their feeds and seen state.
     stored?: Kept;
     // Why that could not be read.
@@ -10023,7 +10045,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // The user's preferences, which a visitor has none of.
     const { preferences, known: preferencesKnown, change: prefer, error: preferenceError, flush: flushPreferences } = usePreferences(base, stored?.preferences, !visitor);
     // What the user has written and not published.
-    const drafts = useDrafts(me.did, stored?.drafts, !visitor);
+    const drafts = useDrafts(me.did, drafted, !visitor);
     const theme = themeOf(preferences);
 
     // The theme the user chose, once it is known. Until then the copy this
@@ -11356,8 +11378,11 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const [askingDrafts, setAskingDrafts] = useState<((signOut: boolean) => void) | undefined>(undefined);
     const leaving = async () => {
         await Promise.all([flushSeen(), feeds.flush(), flushPreferences(), drafts.flush()]);
+        // What the browser holds now, which may differ from what this page
+        // shows where a read or a removal failed.
+        const read = await drafts.refresh();
 
-        return drafts.all().length === 0 || new Promise<boolean>(done => setAskingDrafts(() => (signOut: boolean) => {
+        return (read && drafts.all().length === 0) || new Promise<boolean>(done => setAskingDrafts(() => (signOut: boolean) => {
             setAskingDrafts(undefined);
             done(signOut);
         }));
