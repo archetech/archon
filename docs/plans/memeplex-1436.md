@@ -505,6 +505,29 @@ feed and its moderation: the site's block lists, the authors the reader hides,
 and the reader's labellers. A relation is filed under the target's publication,
 so a relation to any object of a chain is a relation to the publication.
 
+## Mentions
+
+A post, a paper or a reply can mention users, so that each one is told:
+`mentions` lists them by DID, at most 16. A user is named in the text by a link
+to their DID whose words begin with `@`, such as `[@alice](did:cid:…)`, and the
+field is what makes the name a mention; a reader that does not know the field
+still shows the link. A client writes the field from those links, and may let
+its users type an address, `@alice@example.org`, writing it as a link to the DID
+the address's domain gives for it when the object is published, so that the
+text names the DID the address had then and every reader sees the same link.
+
+A mention is data of the version that states it, so an edit can add or remove
+one. It is the claim of whoever writes it: it attributes nothing to the user
+named and asks nothing of them. Anyone can name anyone, so a mention reaches
+users who do not follow its author. An indexer lists a publication that
+mentions a user in that user's activity, with the responses to their
+publications, through the same block lists and hidden authors as the rest of
+it; the author's own mention of themselves is not listed. Activity is listed
+in the order things happened, and a mention happens when the version that makes
+it is anchored: a mention made by an edit is listed at the edit, not at the
+publication's creation, so that it is new to the user named. A mention an edit
+removes is no longer listed, and one a later edit makes again happens again.
+
 ## Collections
 
 A book whose chapters are separate publications, a periodical, an anthology, a

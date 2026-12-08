@@ -43,6 +43,9 @@
             "type": "string",
             "maxLength": 300
         },
+        "mentions": {
+            "$ref": "#/$defs/mentions"
+        },
         "title": false,
         "subtitle": false,
         "summary": false,
@@ -149,6 +152,15 @@
         "text": {
             "type": "string",
             "maxLength": 10000
+        },
+        "mentions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+                "$ref": "#/$defs/did"
+            }
         },
         "passage": {
             "type": "object",

@@ -1026,10 +1026,12 @@ export class IndexerClient {
         return await this.read('/timeline', { ...page, authors }) as { total: number; publications: Labelled[] };
     }
 
-    // What others did to an author's objects, newest first: responses to them and
-    // papers that list the author as a coauthor. `kinds` limits the kinds returned.
-    async activity(author: string, page: { limit?: number; offset?: number; kinds?: string[] } & ReadLists = {}): Promise<{ total: number; publications: Labelled[] }> {
-        return await this.read('/activity', { ...page, authors: [author] }) as { total: number; publications: Labelled[] };
+    // What others did to an author's objects, newest first: responses to them,
+    // papers that list the author as a coauthor, and publications that mention
+    // the author, each with `mentionedAt` where the mention began after the
+    // creation. `kinds` limits the kinds returned.
+    async activity(author: string, page: { limit?: number; offset?: number; kinds?: string[] } & ReadLists = {}): Promise<{ total: number; publications: (Labelled & { mentionedAt?: string })[] }> {
+        return await this.read('/activity', { ...page, authors: [author] }) as { total: number; publications: (Labelled & { mentionedAt?: string })[] };
     }
 
     // The feeds an author has published and not withdrawn, newest first.

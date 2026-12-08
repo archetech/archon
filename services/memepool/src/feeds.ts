@@ -246,14 +246,14 @@ const timeOf = (time: string | undefined) => {
 
 const later = (one: string | undefined, other: string | undefined) => (timeOf(other) > timeOf(one) ? other : one);
 
-// Adds seen state to what is stored. An entry already stored keeps its time,
-// the later cutoff wins, and only the newest SEEN_LIMIT entries are kept: the
+// Adds seen state to what is stored. An entry already stored keeps the later
+// of its two times, the later cutoff wins, and only the newest SEEN_LIMIT entries are kept: the
 // cutoff then moves up to the newest of those dropped, as the pages do it.
 export function mergeSeen(current: Seen, added: Seen): Seen {
     const entries = new Map(current.seen);
 
     for (const [did, time] of added.seen) {
-        if (!entries.has(did)) {
+        if (!entries.has(did) || timeOf(time) > timeOf(entries.get(did))) {
             entries.set(did, time);
         }
     }

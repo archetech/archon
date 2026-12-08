@@ -284,8 +284,9 @@ const timeline: Read = (index, params) => {
     return listsError(params) ?? paged(index.timeline(authors, kinds, titled, params.hides ?? NONE), limit, offset, labelling(index, params));
 };
 
-// What others did to one author's objects: responses to them and papers that
-// list the author as a coauthor.
+// What others did to one author's objects: responses to them, papers that
+// list the author as a coauthor, and publications that mention the author,
+// with `mentionedAt` where the mention began after the creation.
 const activity: Read = (index, params) => {
     const { authors } = params;
     const limit = count(params.limit, DEFAULT_LIMIT, MAX_LIMIT);

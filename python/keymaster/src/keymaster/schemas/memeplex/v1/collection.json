@@ -48,6 +48,7 @@
         "source": false,
         "firstPublished": false,
         "original": false,
+        "mentions": false,
         "pdf": false,
         "verdict": false,
         "rating": false,

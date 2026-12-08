@@ -63,6 +63,9 @@ export const schemas = {
             "relations": {
                 "$ref": "#/$defs/relations"
             },
+            "mentions": {
+                "$ref": "#/$defs/mentions"
+            },
             "authors": false,
             "source": false,
             "pdf": false,
@@ -226,6 +229,15 @@ export const schemas = {
                     "$ref": "#/$defs/relation"
                 }
             },
+            "mentions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                    "$ref": "#/$defs/did"
+                }
+            },
             "passage": {
                 "type": "object",
                 "required": [
@@ -317,6 +329,9 @@ export const schemas = {
             },
             "relations": {
                 "$ref": "#/$defs/relations"
+            },
+            "mentions": {
+                "$ref": "#/$defs/mentions"
             },
             "text": false,
             "target": false,
@@ -478,6 +493,15 @@ export const schemas = {
                 "items": {
                     "$ref": "#/$defs/relation"
                 }
+            },
+            "mentions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                    "$ref": "#/$defs/did"
+                }
             }
         }
     },
@@ -525,6 +549,9 @@ export const schemas = {
             "verdict": {
                 "type": "string",
                 "maxLength": 300
+            },
+            "mentions": {
+                "$ref": "#/$defs/mentions"
             },
             "title": false,
             "subtitle": false,
@@ -633,6 +660,15 @@ export const schemas = {
                 "type": "string",
                 "maxLength": 10000
             },
+            "mentions": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "uniqueItems": true,
+                "items": {
+                    "$ref": "#/$defs/did"
+                }
+            },
             "passage": {
                 "type": "object",
                 "required": [
@@ -718,6 +754,7 @@ export const schemas = {
             "firstPublished": false,
             "original": false,
             "relations": false,
+            "mentions": false,
             "pdf": false,
             "verdict": false,
             "tag": false,
@@ -828,6 +865,7 @@ export const schemas = {
             "firstPublished": false,
             "original": false,
             "relations": false,
+            "mentions": false,
             "pdf": false,
             "verdict": false,
             "rating": false,
@@ -932,6 +970,7 @@ export const schemas = {
             "firstPublished": false,
             "original": false,
             "relations": false,
+            "mentions": false,
             "pdf": false,
             "verdict": false,
             "rating": false,
@@ -1043,6 +1082,7 @@ export const schemas = {
             "source": false,
             "firstPublished": false,
             "original": false,
+            "mentions": false,
             "pdf": false,
             "verdict": false,
             "rating": false,

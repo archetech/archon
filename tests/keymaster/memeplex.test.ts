@@ -367,6 +367,21 @@ describe('changing an object', () => {
         expect(await agent.memeplexStatus(tag)).toMatchObject({ state: 'published', memeplex: { passage: later } });
     });
 
+    it('publishes and edits the users a post or a reply mentions, and refuses a mention that is not a DID', async () => {
+        const { did: readerDid } = await keymasterFor('mentioned');
+        const post = await agent.memeplexPublish({ kind: 'post', text: 'Hello.', mentions: [readerDid] }, { registry: REGISTRY });
+        expect(await memeplexOf(post)).toMatchObject({ mentions: [readerDid] });
+
+        // An edit that does not state the mentions removes them, as it does any other field.
+        expect(await agent.memeplexEdit(post, { kind: 'post', text: 'Hello again.' })).toBe(true);
+        expect(await memeplexOf(post)).not.toHaveProperty('mentions');
+
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Hello.', mentions: ['reader@example.org'] }, { registry: REGISTRY }))
+            .rejects.toThrow('not a valid post: schema');
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Hello.', mentions: [readerDid, readerDid] }, { registry: REGISTRY }))
+            .rejects.toThrow('not a valid post: schema');
+    });
+
     it('refuses an object it does not hold, one held under a grant to another client, and a change to what is fixed', async () => {
         const { keymaster: reader, did: readerDid } = await keymasterFor('reader');
         const theirs = await grantFor(reader);

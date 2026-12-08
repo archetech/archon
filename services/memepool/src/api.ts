@@ -1835,14 +1835,28 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // The DID an address belongs to, as the address's domain says, for a user
     // who typed an address where a DID is asked for, such as following an
-    // author. The browser can't ask another domain itself, so the service asks.
+    // author or mentioning one. The browser can't ask another domain itself,
+    // so the service asks.
+    //
+    // A name without a domain is an address at the site's own host name, the
+    // host of its public address, so that `david` on the site at 4tress.org is
+    // `david@4tress.org`. A site with no public address completes no name.
     //
     // It is for signed-in users only, since each lookup is a request to a
     // domain the caller chose. Answers are cached, as an identity's address is.
     const addressOwners = new Expiring<Promise<string | null>>(IDENTITY_KEPT, now);
+    const siteHost = (() => {
+        try {
+            return options.publicURL ? new URL(options.publicURL).hostname.toLowerCase() : '';
+        }
+        catch {
+            return '';
+        }
+    })();
 
     router.get('/addresses/:address', async (req, res) => {
-        const address = String(req.params.address).trim().toLowerCase();
+        const typed = String(req.params.address).trim().toLowerCase();
+        const address = typed.includes('@') || !siteHost ? typed : `${typed}@${siteHost}`;
         const none = () => { res.status(404).json({ error: 'no DID for that address' }); };
 
         if (!addresses || address.length > ADDRESS_LIMIT || !ADDRESS.test(address)) {

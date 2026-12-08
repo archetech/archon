@@ -75,17 +75,24 @@ const REPLIES = ['reply'];
 const postsReads = (api: Api) => vi.mocked(api.timeline).mock.calls.filter(([, , kinds, titled]) => kinds?.[0] === 'post' && titled === false);
 
 // Seen state merged as the service merges it: an entry already stored keeps
-// its time, the later cutoff counts, and only the newest 500 entries are kept,
-// with the cutoff moved up to the newest of those dropped.
+// the later of its two times, the later cutoff counts, and only the newest 500
+// entries are kept, with the cutoff moved up to the newest of those dropped.
 const mergedSeen = (stored: Seen, added: Seen | undefined): Seen => {
     if (!added) {
         return stored;
     }
 
-    const known = new Set(stored.seen.map(([did]) => did));
+    const entries = new Map(stored.seen);
     const times = (list: (string | undefined)[]) => list.filter((each): each is string => each !== undefined).sort();
     let cutoff = times([stored.cutoff, added.cutoff]).pop();
-    let seen = [...stored.seen, ...added.seen.filter(([did]) => !known.has(did))];
+
+    for (const [did, time] of added.seen) {
+        if (!entries.has(did) || time > entries.get(did)!) {
+            entries.set(did, time);
+        }
+    }
+
+    let seen = [...entries];
 
     if (seen.length > 500) {
         const newestFirst = [...seen].sort((a, b) => (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0));
@@ -9819,6 +9826,28 @@ describe('the services\' client', () => {
         await expect(api.addressOwner('bob@example.org')).rejects.toThrow('the service answered 502');
     });
 
+    it('publishes and edits a text with the users it mentions, each address written as a link to its DID', async () => {
+        const sent: { url: string; body: unknown }[] = [];
+        const fetcher = (async (url: string, init?: RequestInit) => {
+            if (url.includes('/addresses/')) {
+                const address = decodeURIComponent(url.split('/addresses/')[1]);
+
+                return address === 'bob' ? new Response(JSON.stringify({ address: 'bob@example.org', did: BOB }), { status: 200 }) : new Response('{}', { status: 404 });
+            }
+            sent.push({ url, body: JSON.parse(String(init?.body)) });
+            return new Response(JSON.stringify({ did: 'did:cid:new' }), { status: 200 });
+        }) as unknown as typeof fetch;
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, fetcher);
+
+        await api.publish({ kind: 'post', text: 'Hello @bob and @nobody@example.org.' });
+        await api.edit('did:cid:new', { kind: 'post', text: `Hello [@bob](${BOB}).`, mentions: [BOB, ALICE] });
+
+        expect(sent).toStrictEqual([
+            { url: '/memepool/api/v1/objects', body: { kind: 'post', text: `Hello [@bob](${BOB}) and @nobody@example.org.`, mentions: [BOB] } },
+            { url: '/memepool/api/v1/objects/did%3Acid%3Anew', body: { kind: 'post', text: `Hello [@bob](${BOB}).`, mentions: [BOB] } },
+        ]);
+    });
+
     it('reads a body from the node by its CID, as text, and none when the node has none', async () => {
         const asked: { url: string; init?: RequestInit }[] = [];
         const fetcher = (async (url: string, init?: RequestInit) => {
@@ -10130,6 +10159,25 @@ describe('notifications', () => {
         ]);
         // The page asks for the user's publication once, however many entries are about it.
         expect(vi.mocked(api.publication).mock.calls.filter(([did]) => did === MINE)).toHaveLength(1);
+    });
+
+    it('shows a mention with its text, and opens a reply that mentions the user in its thread', async () => {
+        const { api } = setup([
+            entry('did:cid:mention', BOB, { kind: 'post', text: `Ask [@alice](${ALICE}).`, mentions: [ALICE] }, 3),
+            entry('did:cid:mentionreply', CAROL, { kind: 'reply', target: 'did:cid:theirs', text: `cc [@alice](${ALICE})`, mentions: [ALICE] }, 2),
+            entry('did:cid:both', DAN, { kind: 'paper', title: 'Joint work', summary: 'Together.', authors: [DAN, ALICE], mentions: [ALICE] }, 1),
+        ]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await screen.findByRole('heading', { name: 'Notifications' });
+        await waitFor(() => expect(notices().map(said)).toStrictEqual(['mentioned you', 'mentioned you', 'listed you as a coauthor of Joint work']));
+
+        const all = notices();
+
+        expect(all.map(each => each.querySelector('.excerpt')?.textContent ?? null)).toStrictEqual(['Ask @alice.', 'cc @alice', null]);
+        expect(all[0].querySelector('.excerpt a.mention')!.getAttribute('href')).toBe(`/a/${ALICE}`);
+        expect(all.map(each => each.querySelector('a.when')!.getAttribute('href'))).toStrictEqual(['/p/did:cid:mention', '/p/did:cid:mentionreply', '/p/did:cid:both']);
     });
 
     it('renders reply text through Markdown and does not turn raw HTML in it into elements', async () => {
@@ -10515,6 +10563,20 @@ describe('notifications', () => {
         await waitFor(() => expect(notices()).toHaveLength(2));
         await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications'));
         expect(notices().map(each => each.classList.contains('unread'))).toStrictEqual([true, false]);
+    });
+
+    it('marks a mention that an edit made as new, at the time of the edit, though the publication was seen before', async () => {
+        localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: [['did:cid:m1', minute(1)], ['did:cid:m2', minute(1)]], cutoff: minute(2) }));
+        const mentioned = (did: string, since: string) => ({ ...entry(did, BOB, { kind: 'post', text: 'Hello.', mentions: [ALICE] }, 1), mentionedAt: since });
+        const { api, state } = setup([mentioned('did:cid:m1', minute(5)), mentioned('did:cid:m2', minute(4))]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices()).toHaveLength(2));
+        expect(notices().map(each => each.classList.contains('unread'))).toStrictEqual([true, true]);
+        expect(notices().map(each => each.querySelector('time')!.textContent)).toStrictEqual([new Date(minute(5)).toLocaleString(), new Date(minute(4)).toLocaleString()]);
+        // What is stored is the time of the mention, so it is seen from then on.
+        await waitFor(() => expect(storedSeen(state)?.seen).toEqual(expect.arrayContaining([['did:cid:m1', minute(5)], ['did:cid:m2', minute(4)]])));
     });
 
     it('refetches the list when the header link is followed while the page is open', async () => {
