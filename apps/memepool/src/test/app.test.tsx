@@ -9255,6 +9255,7 @@ describe('the web wallet the site names, and the page on getting a wallet', () =
     });
 
     it('is taken for none where the page names something that is not an http or https address', async () => {
+        // eslint-disable-next-line no-script-url -- an address the pages must refuse
         naming('javascript:alert(1)');
         const { api } = services();
         render(<App api={api} />);

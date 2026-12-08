@@ -316,7 +316,8 @@ export default class Gatekeeper implements GatekeeperInterface {
         await this.ensureHistoryReady();
         const dids = await this.getDIDs() as string[];
         const progress = new ProgressLogger('search indexing', dids.length);
-        let completed = 0;
+        // Counted in an object, since each chunk's reads are callbacks made in the loop.
+        const done = { count: 0 };
         // Like status scans, bound concurrent reads without paying one network
         // round trip per DID. Each chunk observes completed history publication.
         for (let offset = 0; offset < dids.length; offset += 32) {
@@ -327,7 +328,7 @@ export default class Gatekeeper implements GatekeeperInterface {
                 } catch {
                     // Skip DIDs that can't be resolved
                 }
-                progress.update(++completed);
+                progress.update(++done.count);
             })));
             if (offset + 32 < dids.length) await new Promise(resolve => setTimeout(resolve, 0));
         }

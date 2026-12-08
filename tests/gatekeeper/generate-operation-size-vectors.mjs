@@ -32,7 +32,7 @@ function add(name, type, character, limit, fixedRepeat) {
     cases.push({ name, accepted: serialized.length <= 65536, units: serialized.length, bytes: Buffer.byteLength(serialized), padding: { character, repeat, ascii }, operation: { ...operation, sizePadding: '' } });
 }
 // Raw JSON covers number spellings that serde_json and ECMAScript serialize differently.
-const measurements = ['null', 'true', 'false', '[]', '{}', '{"é":["😀","\\u0000","\\n","\\\"","\\\\"]}', '1.0', '-0.0', '1e-6', '1e-7', '1e20', '1e21', '9007199254740993', '{"n":1.2345678901234567}'].map(json => ({ json, units: JSON.stringify(JSON.parse(json)).length }));
+const measurements = ['null', 'true', 'false', '[]', '{}', '{"é":["😀","\\u0000","\\n","\\"","\\\\"]}', '1.0', '-0.0', '1e-6', '1e-7', '1e20', '1e21', '9007199254740993', '{"n":1.2345678901234567}'].map(json => ({ json, units: JSON.stringify(JSON.parse(json)).length }));
 // Old Rust serialized these numeric arrays below 64 KiB; TypeScript rejects
 // their expanded decimal representation. Matching TypeScript must not add an
 // old-Rust fallback that would preserve cross-port disagreement.
