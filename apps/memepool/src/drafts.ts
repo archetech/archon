@@ -299,6 +299,11 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     const announce = useRef<BroadcastChannel | undefined>(undefined);
     // Revisions removed or dropped here, which a failed write does not bring back.
     const dropped = useRef(new Set<string>());
+    // Each revision whose write failed, with the revision it was made from: a
+    // change made from it is written as made from that one instead.
+    const unstored = useRef(new Map<string, string | undefined>());
+    // The newest revision of each draft made here, the only one retried.
+    const latest = useRef(new Map<string, string>());
     // Whether another tab removed the user's drafts from this browser as they
     // signed out, after which this tab stores nothing more.
     const ended = useRef(false);
@@ -321,7 +326,7 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     // Runs a change of one draft after the ones before it, and takes in what
     // is then stored. Where it fails, the draft is shown as not stored, and
     // `failed` is called.
-    const queue = useCallback((key: string, how: (record: DraftRecord | undefined) => DraftRecord | undefined, failed?: () => void) => {
+    const queue = useCallback((key: string, how: (record: DraftRecord | undefined) => DraftRecord | undefined, failed?: () => void, succeeded?: () => void) => {
         queued.current.set(key, (queued.current.get(key) ?? 0) + 1);
 
         const work = (writing.current.get(key) ?? Promise.resolve()).then(async () => {
@@ -336,6 +341,7 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
                 }
                 stored.current.add(key);
                 failures.current.delete(key);
+                succeeded?.();
                 announce.current?.postMessage({ reader, key });
             }
             catch (failure) {
@@ -361,23 +367,29 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         }
         waiting.current.delete(key);
 
-        // A change that was not stored waits to be written again, so that the
-        // next write or flush tries it, and another tab's write does not
-        // replace it here. A later change made from it is written as made
-        // from what it was made from.
-        return queue(key, record => written(record, reader, key, next.draft, next.base), () => {
-            const later = waiting.current.get(key);
+        // The revision a change is written as made from, past any whose write
+        // failed, which the database does not hold.
+        const storedFrom = (base: string | undefined) => {
+            const passed = new Set<string>();
+            let at = base;
 
-            if (dropped.current.has(next.draft.revision) || ended.current) {
-                return;
+            while (at !== undefined && unstored.current.has(at) && !passed.has(at)) {
+                passed.add(at);
+                at = unstored.current.get(at);
             }
-            if (!later) {
+            return at;
+        };
+
+        // A change that was not stored waits to be written again, where it is
+        // still the newest made here, so that the next write or flush tries
+        // it and another tab's write does not replace it here.
+        return queue(key, record => written(record, reader, key, next.draft, storedFrom(next.base)), () => {
+            unstored.current.set(next.draft.revision, next.base);
+            if (latest.current.get(key) === next.draft.revision && !waiting.current.has(key)
+                && !dropped.current.has(next.draft.revision) && !ended.current) {
                 waiting.current.set(key, next);
             }
-            else if (later.base === next.draft.revision) {
-                waiting.current.set(key, { ...later, base: next.base });
-            }
-        });
+        }, () => unstored.current.delete(next.draft.revision));
     }, [queue, reader]);
 
     const flush = useCallback(async () => {
@@ -462,6 +474,7 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         const from = before && before.draft.revision === base ? before.base : base;
 
         waiting.current.set(key, { draft, base: from });
+        latest.current.set(key, draft.revision);
         records.current.set(key, written(records.current.get(key), reader, key, draft, base));
         clearTimeout(timers.current.get(key));
         timers.current.set(key, setTimeout(() => void write(key), DRAFT_WRITE_MS));
@@ -609,7 +622,9 @@ export function useDraft(key: string | undefined) {
             }
             store.choose(key, other.revision, mine.current);
             mine.current = other.revision;
-            last.current = JSON.stringify([other.fields, other.version]);
+            // The text taken is written again as a revision of its own, since
+            // another tab may have replaced it before the choice is stored.
+            last.current = undefined;
 
             return other;
         },

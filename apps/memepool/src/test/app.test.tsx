@@ -16336,6 +16336,24 @@ describe('drafts', () => {
             }
         });
 
+        it('asks again where the text chosen was replaced in another tab before the choice was stored', async () => {
+            const { api } = services({ me: granted });
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await forked(user);
+            const mineThen = (await stored('post')).others[0];
+            // The other tab replaces its text, and this tab has not heard yet.
+            await storeDrafts([record('post', draft({ text: 'Start, third time' }, 'third'), [mineThen])]);
+            await user.click(screen.getByRole('button', { name: 'Use the other text' }));
+            leave();
+
+            // Nothing is lost: the text chosen is stored again beside the third.
+            await waitFor(async () => expect((await stored('post')).others.map(each => each.fields.text)).toContain('Start there'));
+            expect((await stored('post')).current.fields.text).toBe('Start, third time');
+            expect((await screen.findByRole('alert')).textContent).toContain('also changed in another tab');
+        });
+
         it('still asks after a reload', async () => {
             const { api } = services({ me: granted });
             const { unmount } = render(<App api={api} />);
@@ -16441,6 +16459,41 @@ describe('drafts', () => {
 
         expect((screen.getByLabelText('Title') as HTMLInputElement).disabled).toBe(true);
         expect((screen.getByLabelText('Subtitle') as HTMLInputElement).disabled).toBe(true);
+    });
+
+    it('writes a change made from one that could not be stored as made from what that one was made from', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await postBox(), 'Zero');
+        leave();
+        await screen.findByText('Draft saved in this browser.');
+        // The next write waits, and then fails, after a later change is queued behind it.
+        let abort = () => undefined as void;
+        const hung = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+            const failing = {
+                error: new DOMException('the browser is out of space', 'QuotaExceededError'),
+                objectStore: () => ({ get: () => ({}) }),
+                set onabort(handler: () => void) { abort = handler; },
+            };
+
+            return failing as unknown as IDBTransaction;
+        });
+
+        try {
+            await user.type(await postBox(), ' one');
+            leave();
+            await user.type(await postBox(), ' two');
+            leave();
+            abort();
+            await waitFor(async () => expect((await stored('post'))?.current.fields.text).toBe('Zero one two'));
+        }
+        finally {
+            hung.mockRestore();
+        }
+        expect((await stored('post')).others).toStrictEqual([]);
+        expect(screen.queryByRole('alert')).toBeNull();
     });
 
     it('writes again a change that could not be stored', async () => {
