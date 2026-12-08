@@ -669,15 +669,11 @@ export class MemeplexIndex {
         }
         // The users the version shown mentions, without its own author, each
         // with when the mention began.
-        const mentioned = new Map<string, number>();
+        const mentioned = this.mentionedSince(publication);
 
-        for (const user of new Set(mentionsOf(publication.memeplex))) {
-            const since = user === author ? undefined : this.mentionedSince(publication, user);
-
-            if (since !== undefined) {
-                mentioned.set(user, since);
-                this.link(this.byMentioned, user, did);
-            }
+        mentioned.delete(author);
+        for (const user of mentioned.keys()) {
+            this.link(this.byMentioned, user, did);
         }
         if (mentioned.size > 0) {
             filed.mentioned = mentioned;
@@ -711,13 +707,24 @@ export class MemeplexIndex {
         this.filed.set(did, filed);
     }
 
-    // When a publication's mention of a user began: when the first version was
-    // anchored of the attributed versions up to the version shown that all
-    // mention the user. A mention made by an edit began with that edit, and one
-    // an edit removed and a later edit made again began again. Nothing when the
-    // version shown does not mention the user.
-    private mentionedSince(publication: Publication, user: string): number | undefined {
-        let since: number | undefined;
+    // The users the version shown of a publication mentions, each with when
+    // the mention began: when the first version was anchored of the attributed
+    // versions up to the version shown that all mention the user. A mention
+    // made by an edit began with that edit, and one an edit removed and a later
+    // edit made again began again.
+    private mentionedSince(publication: Publication): Map<string, number> {
+        // Each object's versions by versionId, read once.
+        const byVersion = new Map<string, Map<string, ResolvedVersion>>();
+        const resolvedAt = (object: string, opid: string | undefined) => {
+            let versions = byVersion.get(object);
+
+            if (!versions) {
+                versions = new Map((this.histories.get(object) ?? []).map(each => [each.didDocumentMetadata?.versionId ?? '', each]));
+                byVersion.set(object, versions);
+            }
+            return opid === undefined ? undefined : versions.get(opid);
+        };
+        let since = new Map<string, number>();
 
         for (let at = 0; at <= (publication.current ?? -1); at++) {
             const version = publication.versions[at];
@@ -726,16 +733,14 @@ export class MemeplexIndex {
                 continue;
             }
 
-            const object = version.did ?? publication.did!;
-            const resolved = this.histories.get(object)?.find(each => each.didDocumentMetadata?.versionId === version.opid);
-            const data = version.type === 'delete' ? undefined : (resolved?.didDocumentData as { memeplex?: Record<string, unknown> } | undefined)?.memeplex;
+            const resolved = version.type === 'delete' ? undefined : resolvedAt(version.did ?? publication.did!, version.opid);
+            const time = Date.parse(version.position.time);
+            const now = new Map<string, number>();
 
-            if (mentionsOf(data).includes(user)) {
-                since ??= Date.parse(version.position.time);
+            for (const user of mentionsOf((resolved?.didDocumentData as { memeplex?: Record<string, unknown> } | undefined)?.memeplex)) {
+                now.set(user, since.get(user) ?? time);
             }
-            else {
-                since = undefined;
-            }
+            since = now;
         }
 
         return since;
