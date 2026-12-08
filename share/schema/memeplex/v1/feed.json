@@ -40,6 +40,7 @@
         "firstPublished": false,
         "original": false,
         "relations": false,
+        "mentions": false,
         "pdf": false,
         "verdict": false,
         "rating": false,

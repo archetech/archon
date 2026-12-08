@@ -63,6 +63,9 @@
         "relations": {
             "$ref": "#/$defs/relations"
         },
+        "mentions": {
+            "$ref": "#/$defs/mentions"
+        },
         "text": false,
         "target": false,
         "targetVersion": false,
@@ -222,6 +225,15 @@
             "uniqueItems": true,
             "items": {
                 "$ref": "#/$defs/relation"
+            }
+        },
+        "mentions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+                "$ref": "#/$defs/did"
             }
         }
     }

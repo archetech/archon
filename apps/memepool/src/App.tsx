@@ -6479,14 +6479,15 @@ const addSeen = (current: Seen, entries: Publication[]): Seen =>
 const isSeen = (dids: ReadonlySet<string>, cutoff: string | undefined, entry: Publication) =>
     dids.has(entry.did ?? '') || (cutoff !== undefined && createdAt(entry) !== '' && timeOf(createdAt(entry)) <= timeOf(cutoff));
 
-type Happened = 'reviewed' | 'replied' | 'quoted' | 'boosted' | 'confirmed' | 'liked' | 'thumbs-up' | 'thumbs-down' | 'tagged' | 'listed';
+type Happened = 'reviewed' | 'replied' | 'quoted' | 'boosted' | 'confirmed' | 'liked' | 'thumbs-up' | 'thumbs-down' | 'tagged' | 'listed' | 'mentioned';
 
 // One line on the notifications page: a single entry, or several grouped
 // reactions to one publication. `members` is newest first.
 interface Notice {
     key: string;
     happened: Happened;
-    // The user's publication the entry is about. A coauthor listing has none: it is about the paper itself.
+    // The user's publication the entry is about. A coauthor listing and a
+    // mention have none: each is about the entry itself.
     target?: string;
     tag?: string;
     members: Publication[];
@@ -6494,13 +6495,26 @@ interface Notice {
 
 const GROUPED: ReadonlySet<Happened> = new Set(['boosted', 'liked', 'thumbs-up', 'thumbs-down', 'tagged']);
 
-// What an activity entry is, from its memeplex fields. Undefined for anything these pages do not show.
-function happenedOf(entry: Publication): { happened: Happened; target?: string; tag?: string } | undefined {
+// What an activity entry is, from its memeplex fields, for the user `me`.
+// Undefined for anything these pages do not show.
+//
+// A paper that lists the user is a coauthor listing, whether or not it also
+// mentions them. Any other post, paper or reply that mentions the user is a
+// mention: a reply or quote that mentions them may be one of something that
+// is not theirs, so it is not called a reply to their post.
+function happenedOf(entry: Publication, me: string): { happened: Happened; target?: string; tag?: string } | undefined {
     const object = entry.memeplex;
     const target = typeof object?.target === 'string' ? object.target : undefined;
 
     if (!object) {
         return undefined;
+    }
+
+    const listed = object.kind === 'paper' && Array.isArray(object.authors) && object.authors.includes(me);
+    const mentioned = Array.isArray(object.mentions) && object.mentions.includes(me);
+
+    if (mentioned && !listed && ['post', 'paper', 'reply'].includes(object.kind as string)) {
+        return { happened: 'mentioned' };
     }
     if (object.kind === 'paper') {
         return { happened: 'listed' };
@@ -6532,12 +6546,12 @@ function happenedOf(entry: Publication): { happened: Happened; target?: string; 
 
 // Groups reactions and boosts by target, what happened and tag. A group sits
 // at the position of its newest member; entries are given newest first.
-function noticesOf(entries: Publication[]): Notice[] {
+function noticesOf(entries: Publication[], me: string): Notice[] {
     const notices: Notice[] = [];
     const groups = new Map<string, Notice>();
 
     for (const entry of entries) {
-        const what = happenedOf(entry);
+        const what = happenedOf(entry, me);
 
         if (!what || !entry.did) {
             continue;
@@ -6581,6 +6595,7 @@ const NOTICE_KINDS = [
     ['tagged', 'Tags'],
     ['coauthor', 'Coauthor confirmations'],
     ['listed', 'Being listed as a coauthor'],
+    ['mentioned', 'Mentions'],
 ] as const;
 
 type NoticeKind = typeof NOTICE_KINDS[number][0];
@@ -6598,10 +6613,10 @@ const quietKinds = (preferences: Preferences): ReadonlySet<NoticeKind> =>
 // least one unseen entry, of the kinds that count, or "50+" when the page is
 // full and nothing on it has been seen. Where some kinds do not count, a full
 // unseen page is counted by its notices of the kinds that do, with a "+".
-function unreadCount(firstPage: Publication[], seen: Seen, quiet: ReadonlySet<NoticeKind> = new Set()): string {
+function unreadCount(firstPage: Publication[], seen: Seen, me: string, quiet: ReadonlySet<NoticeKind> = new Set()): string {
     const dids = new Set(seen.seen.map(([did]) => did));
     const unseen = (entry: Publication) => !isSeen(dids, seen.cutoff, entry);
-    const counted = noticesOf(firstPage).filter(notice => !quiet.has(kindOf(notice)));
+    const counted = noticesOf(firstPage, me).filter(notice => !quiet.has(kindOf(notice)));
     const full = firstPage.length >= ACTIVITY_PAGE && firstPage.every(unseen);
 
     if (full && quiet.size === 0) {
@@ -6959,11 +6974,13 @@ function NoticeItem({ notice, unread, targetOf }: {
     const [unopened, setUnopened] = useState(false);
     const newest = notice.members[0];
     const object = newest.memeplex!;
-    // Replies, reviews, quotes and coauthor listings open the entry itself;
-    // reactions, boosts and coauthor confirmations open the user's publication.
-    const opensEntry = ['reviewed', 'replied', 'quoted', 'listed'].includes(notice.happened);
-    // A reply or a review is opened in its thread, at the reply.
-    const inThread = notice.happened === 'reviewed' || notice.happened === 'replied';
+    // Replies, reviews, quotes, coauthor listings and mentions open the entry
+    // itself; reactions, boosts and coauthor confirmations open the user's
+    // publication.
+    const opensEntry = ['reviewed', 'replied', 'quoted', 'listed', 'mentioned'].includes(notice.happened);
+    // A reply or a review, or a reply that mentions the user, is opened in
+    // its thread, at the reply.
+    const inThread = notice.happened === 'reviewed' || notice.happened === 'replied' || (notice.happened === 'mentioned' && object.kind === 'reply');
     const opensDid = opensEntry || !notice.target ? newest.did! : notice.target;
     const target = notice.target ? <TargetName read={targetOf(notice.target)} /> : null;
     // A coauthor tag is a confirmation only on the user's paper that lists
@@ -7021,8 +7038,9 @@ function NoticeItem({ notice, unread, targetOf }: {
         tagged: <>tagged {target} <span className="tag">{notice.tag}</span></>,
         // A paper labelled spam or nsfw is not quoted.
         listed: <>listed you as a coauthor of <q className="target">{(collapsingLabels(newest, reader).length === 0 && snippetOf(newest)) || 'a paper'}</q></>,
+        mentioned: <>mentioned you</>,
     }[confirmed ? 'confirmed' : notice.happened];
-    const hasText = ['reviewed', 'replied', 'quoted'].includes(notice.happened);
+    const hasText = ['reviewed', 'replied', 'quoted', 'mentioned'].includes(notice.happened);
 
     return (
         <article
@@ -7128,7 +7146,7 @@ function Notifications({ api, me, seen, onShown }: {
         return () => { loads.current += 1; };
     }, [load]);
 
-    const notices = useMemo(() => noticesOf(entries ?? []), [entries]);
+    const notices = useMemo(() => noticesOf(entries ?? [], me.did), [entries, me.did]);
 
     return (
         <section>
@@ -10153,7 +10171,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     }, [home, me.did, visitor, refreshSeen, refreshFeeds]);
 
     const quiet = useMemo(() => quietKinds(preferences), [preferences]);
-    const unread = useMemo(() => unreadCount(firstPage, seen, quiet), [firstPage, seen, quiet]);
+    const unread = useMemo(() => unreadCount(firstPage, seen, me.did, quiet), [firstPage, seen, me.did, quiet]);
 
     // A publication opened from anywhere is shown in place of a feed's page.
     useLayoutEffect(() => {

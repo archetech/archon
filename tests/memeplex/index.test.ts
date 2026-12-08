@@ -450,6 +450,44 @@ describe('activity', () => {
             expect(index.activity(author.did)).toStrictEqual(filled().activity(author.did));
         }
     });
+
+    it('lists posts, papers and replies by others whose version shown mentions the author', async () => {
+        const erin = await agent(0x57);
+        const signers = [...agents, erin];
+        const by = (user: Signer, grant: History) => ({ v: 1, author: user.did, grant: grant.did });
+        const at = async (history: History, length = history.steps.length) => (await exported(signers, history.steps.slice(0, length))).history;
+        const index = filled();
+
+        // Bob mentions Erin and himself; an edit takes Erin out.
+        const mentioning = await (await History.create(bot, { memeplex: { ...by(bob, bobGrant), kind: 'post', text: 'Hello Erin.', mentions: [erin.did, bob.did] } }, 600))
+            .update(bot, { didDocumentData: { memeplex: { ...by(bob, bobGrant), kind: 'post', text: 'Hello.' } } }, 620);
+        // Carol mentions Erin in a reply to Alice's post, and in a post she withdrew.
+        const replying = await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'reply', target: post, targetVersion: version, text: 'Erin?', mentions: [erin.did] } }, 610);
+        const withdrawnMention = await (await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'post', text: 'Erin!', mentions: [erin.did] } }, 611))
+            .delete(web, 612);
+        // Erin mentions herself.
+        const erinGrant = await grantTo(erin, web);
+        const own = await History.create(web, { memeplex: { ...by(erin, erinGrant), kind: 'post', text: 'Me.', mentions: [erin.did] } }, 613);
+
+        index.put(erinGrant.did, await at(erinGrant));
+        index.put(mentioning.did, await at(mentioning, 1));
+        index.put(replying.did, await at(replying));
+        index.put(withdrawnMention.did, await at(withdrawnMention));
+        index.put(own.did, await at(own));
+
+        expect(index.activity(erin.did).map(each => each.did)).toStrictEqual([replying.did, mentioning.did]);
+        expect(index.activity(erin.did, ['reply']).map(each => each.did)).toStrictEqual([replying.did]);
+        expect(index.activity(erin.did, undefined, new Set([bob.did])).map(each => each.did)).toStrictEqual([replying.did]);
+        expect(index.activity(bob.did)).toStrictEqual(filled().activity(bob.did));
+        // The reply is also a response to Alice's post, and is listed for her once.
+        expect(index.activity(alice.did).filter(each => each.did === replying.did)).toHaveLength(1);
+
+        index.put(mentioning.did, await at(mentioning));
+        expect(index.activity(erin.did).map(each => each.did)).toStrictEqual([replying.did]);
+
+        index.setBlocked([carol.did]);
+        expect(index.activity(erin.did)).toStrictEqual([]);
+    });
 });
 
 describe('block lists', () => {

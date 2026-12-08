@@ -1,0 +1,75 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import Markdown from '../Markdown';
+import { MENTION_LIMIT, linkMentions, mentioning, mentionsIn, typedMentions } from '../mentions';
+
+// Mentions: docs/plans/memeplex-1436.md, "Mentions".
+
+const ALICE = 'did:cid:bagaaieraalice';
+const BOB = 'did:cid:bagaaierabob';
+const owners: Record<string, string> = { 'alice@example.org': ALICE, alice: ALICE, 'bob@example.org': BOB };
+const owner = vi.fn(async (address: string) => owners[address]);
+
+describe('typed mentions', () => {
+    it('finds `@name` and `@name@domain` where they begin a word, and gives where each is', () => {
+        const text = 'Ask @alice or @Bob@Example.org. Not bob@example.org, a@b or @.';
+
+        expect(typedMentions(text)).toStrictEqual([
+            { start: 4, end: 10, address: 'alice' },
+            { start: 14, end: 30, address: 'Bob@Example.org' },
+        ]);
+    });
+
+    it('finds none in code, links, images or escaped text', () => {
+        expect(typedMentions('`@alice` [@alice](https://example.org) ![@alice](v:bafy) \\@alice\n\n    @alice')).toStrictEqual([]);
+    });
+});
+
+describe('linking mentions', () => {
+    it('writes each address that has a DID as a link to it, asks once for each, and leaves the rest as typed', async () => {
+        owner.mockClear();
+
+        expect(await linkMentions('@alice and @Alice, @carol@example.org.', owner))
+            .toBe(`[@alice](${ALICE}) and [@Alice](${ALICE}), @carol@example.org.`);
+        expect(owner.mock.calls.map(([address]) => address)).toStrictEqual(['alice', 'carol@example.org']);
+    });
+
+    it('reads the DIDs of links whose words begin with `@`, once each', () => {
+        expect(mentionsIn(`[@alice](${ALICE}) [Alice](${ALICE}) [@bob](${BOB}) [@a](${ALICE}) [@x](https://example.org) \`[@c](did:cid:c)\``))
+            .toStrictEqual([ALICE, BOB]);
+    });
+});
+
+describe('an object as it is published', () => {
+    it('links the addresses in its text and its body and lists the DIDs it mentions', async () => {
+        expect(await mentioning({ kind: 'post', text: 'Hi @alice.' }, owner)).toStrictEqual({ kind: 'post', text: `Hi [@alice](${ALICE}).`, mentions: [ALICE] });
+        expect(await mentioning({ kind: 'paper', title: 'T', body: '@bob@example.org' }, owner))
+            .toStrictEqual({ kind: 'paper', title: 'T', body: `[@bob@example.org](${BOB})`, mentions: [BOB] });
+    });
+
+    it('takes out the mentions an edit no longer makes, and keeps those of a body it keeps by reference', async () => {
+        expect(await mentioning({ kind: 'reply', text: 'Thanks.', mentions: [ALICE] }, owner)).toStrictEqual({ kind: 'reply', text: 'Thanks.' });
+        expect(await mentioning({ kind: 'post', title: 'T', content: { cid: 'bafy' }, mentions: [ALICE] }, owner))
+            .toStrictEqual({ kind: 'post', title: 'T', content: { cid: 'bafy' }, mentions: [ALICE] });
+    });
+
+    it('changes nothing in a kind that mentions no one, and refuses more users than an object can mention', async () => {
+        expect(await mentioning({ kind: 'tag', tag: '@alice' }, owner)).toStrictEqual({ kind: 'tag', tag: '@alice' });
+
+        const many = Array.from({ length: MENTION_LIMIT + 1 }, (_, at) => `[@u${at}](did:cid:u${at})`).join(' ');
+
+        await expect(mentioning({ kind: 'post', text: many }, owner)).rejects.toThrow(`at most ${MENTION_LIMIT} users`);
+    });
+});
+
+describe('a mention as it is shown', () => {
+    it('links to the author\'s page, and leaves any other DID link unfollowed', () => {
+        render(<Markdown text={`[@alice](${ALICE}) and [a post](did:cid:bagaaierapost)`} />);
+
+        const link = screen.getByRole('link', { name: '@alice' });
+
+        expect(link.getAttribute('href')).toMatch(new RegExp(`a/${ALICE}$`));
+        expect(link.className).toContain('own');
+        expect(screen.queryByRole('link', { name: 'a post' })).toBeNull();
+    });
+});

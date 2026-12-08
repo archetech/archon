@@ -366,6 +366,21 @@ def test_publishes_and_edits_the_passage_a_response_names_and_refuses_a_passage_
         run(bed.agent.memeplex_edit(reply, {"kind": "reply", "target": original, "text": "Upside down.", "passage": {**passage, "start": 30}}))
 
 
+def test_publishes_and_edits_the_users_a_post_mentions_and_refuses_a_mention_that_is_not_a_did(bed):
+    mentioned = bed.alice_did
+    post = run(bed.agent.memeplex_publish({"kind": "post", "text": "Hello.", "mentions": [mentioned]}, {"registry": REGISTRY}))
+    assert bed.memeplex_of(post)["mentions"] == [mentioned]
+
+    # An edit that does not state the mentions removes them, as it does any other field.
+    assert run(bed.agent.memeplex_edit(post, {"kind": "post", "text": "Hello again."})) is True
+    assert "mentions" not in bed.memeplex_of(post)
+
+    with refuses("not a valid post: schema$"):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "Hello.", "mentions": ["reader@example.org"]}, {"registry": REGISTRY}))
+    with refuses("not a valid post: schema$"):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "Hello.", "mentions": [mentioned, mentioned]}, {"registry": REGISTRY}))
+
+
 def test_an_edit_a_withdrawal_or_a_handover_the_node_refuses_is_false(bed, monkeypatch):
     grant = bed.grant_for(bed.agent)
     bed.node.anchor()

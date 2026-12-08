@@ -310,6 +310,8 @@ interface Filed {
     author?: string;
     target?: string;
     coauthors?: string[];
+    // The users the version shown mentions.
+    mentioned?: string[];
     // The CID of the body a search reads, for a published article or paper.
     body?: string;
     // The objects the version shown states a relation to.
@@ -343,6 +345,8 @@ export class MemeplexIndex {
     private byAuthor = new Map<string, Set<string>>();
     private byTarget = new Map<string, Set<string>>();
     private byCoauthor = new Map<string, Set<string>>();
+    // The publications, by their first DID, whose version shown mentions each user.
+    private byMentioned = new Map<string, Set<string>>();
     // The publications, by their first DID, whose version shown states a
     // relation to each object.
     private byRelated = new Map<string, Set<string>>();
@@ -600,6 +604,9 @@ export class MemeplexIndex {
             for (const coauthor of before.coauthors ?? []) {
                 this.unlink(this.byCoauthor, coauthor, did);
             }
+            for (const user of before.mentioned ?? []) {
+                this.unlink(this.byMentioned, user, did);
+            }
             for (const related of before.related ?? []) {
                 this.unlink(this.byRelated, related, did);
             }
@@ -645,6 +652,18 @@ export class MemeplexIndex {
             filed.coauthors = [...new Set(authors.filter((each: unknown) => typeof each === 'string' && each !== author))] as string[];
             for (const coauthor of filed.coauthors) {
                 this.link(this.byCoauthor, coauthor, did);
+            }
+        }
+        // The users the version shown mentions, without its own author.
+        const mentions = publication.memeplex!.mentions;
+        if (Array.isArray(mentions)) {
+            const mentioned = [...new Set(mentions.filter((each: unknown) => typeof each === 'string' && each !== author))] as string[];
+
+            if (mentioned.length > 0) {
+                filed.mentioned = mentioned;
+                for (const user of mentioned) {
+                    this.link(this.byMentioned, user, did);
+                }
             }
         }
         // The objects the version shown states a relation to, each filed under
@@ -786,14 +805,16 @@ export class MemeplexIndex {
 
     // What others have done to an author's objects, newest first: their published
     // responses to any object attributed to the author (replies, boosts, quote
-    // posts, tags and ratings), and their published papers that list the author
-    // as a coauthor. `kinds` limits the result to those kinds.
+    // posts, tags and ratings), their published papers that list the author
+    // as a coauthor, and their published posts, papers and replies whose
+    // version shown mentions the author. `kinds` limits the result to those kinds.
     activity(author: string, kinds: readonly string[] = ACTIVITY_KINDS, hides: Hidden = NONE): Publication[] {
         // Responses to a blocked object of the author's are not blocked themselves.
         const responses = this.under(this.byAuthor, author, NONE, true).flatMap(object => this.responses(object.did!, hides));
         const papers = this.under(this.byCoauthor, author, hides);
+        const mentioning = this.under(this.byMentioned, author, hides);
 
-        return [...new Set([...responses, ...papers])]
+        return [...new Set([...responses, ...papers, ...mentioning])]
             .filter(each => each.state === 'published' && each.memeplex!.author !== author && kinds.includes(kindOf(each)!))
             .sort(newestFirst);
     }

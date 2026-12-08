@@ -123,6 +123,7 @@ const FOREIGN: Record<string, unknown> = {
         target: 'did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq',
         targetVersion: 'bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq',
     }],
+    mentions: ['did:cid:bagaaieratn3qyhvyjd5nb2wa55knrb5zkx2sscb7hqgq6nxu5pwcd7ymuhpq'],
     verdict: 'accept',
     rating: 3,
     min: 1,
@@ -137,15 +138,15 @@ const CONTINUES = ['continues', 'continuesVersion'];
 // The fields each kind may carry and the ones it must, from the field table.
 export const KINDS: Record<string, { allowed: string[]; required: string[] }> = {
     post: {
-        allowed: ['text', 'content', 'target', 'targetVersion', 'passage', 'tags', 'title', 'subtitle', 'summary', 'firstPublished', 'original', 'relations', ...CONTINUES],
+        allowed: ['text', 'content', 'target', 'targetVersion', 'passage', 'tags', 'title', 'subtitle', 'summary', 'firstPublished', 'original', 'relations', 'mentions', ...CONTINUES],
         required: ['author'],
     },
     paper: {
-        allowed: ['content', 'tags', 'title', 'subtitle', 'summary', 'authors', 'source', 'pdf', 'firstPublished', 'original', 'relations', ...CONTINUES],
+        allowed: ['content', 'tags', 'title', 'subtitle', 'summary', 'authors', 'source', 'pdf', 'firstPublished', 'original', 'relations', 'mentions', ...CONTINUES],
         required: ['author', 'title', 'summary', 'authors', 'content'],
     },
     reply: {
-        allowed: ['text', 'content', 'target', 'targetVersion', 'passage', 'tags', 'verdict', ...CONTINUES],
+        allowed: ['text', 'content', 'target', 'targetVersion', 'passage', 'tags', 'verdict', 'mentions', ...CONTINUES],
         required: ['author', 'target', 'targetVersion'],
     },
     rating: {
@@ -290,6 +291,15 @@ export async function build(): Promise<Vectors> {
     });
     await objectCase('post: text and content', memepool, 'schema', { ...post, content: markdown });
 
+    // A post, a paper or a reply names the users it mentions.
+    await objectCase('post: mentions two users', memepool, 'valid', { ...post, mentions: [bob.did, carol.did] });
+    await objectCase('post: 16 mentions', memepool, 'valid', { ...post, mentions: Array.from({ length: 16 }, (_, at) => `${bob.did}${at}`) });
+    await objectCase('post: 17 mentions', memepool, 'schema', { ...post, mentions: Array.from({ length: 17 }, (_, at) => `${bob.did}${at}`) });
+    await objectCase('post: no mentions listed', memepool, 'schema', { ...post, mentions: [] });
+    await objectCase('post: a user mentioned twice', memepool, 'schema', { ...post, mentions: [bob.did, bob.did] });
+    await objectCase('post: a mention that is an address', memepool, 'schema', { ...post, mentions: ['bob@example.org'] });
+    await objectCase('post: mentions that are not a list', memepool, 'schema', { ...post, mentions: bob.did });
+
     // A post or a paper states how it relates to a version of another object.
     const related = (relation: string) => ({ relation, ...aimed });
     await objectCase('post: a translation of another post', memepool, 'valid', { ...post, relations: [related('translation-of')] });
@@ -401,10 +411,12 @@ export async function build(): Promise<Vectors> {
         ...paper, relations: [{ relation: 'corrects', ...revision }, { relation: 'uses', target: alicePost.did, targetVersion: versionId(alicePost) }],
     });
     await objectCase('paper: an author twice', aliceClient, 'schema', { ...paper, authors: [alice.did, alice.did] });
+    await objectCase('paper: mentions a user it does not list as an author', aliceClient, 'valid', { ...paper, mentions: [carol.did] });
     await objectCase('paper: authors without the author', aliceClient, 'paper-authors', { ...paper, authors: [bob.did, carol.did] });
 
     const reply = { ...by(bob, bobGrant), kind: 'reply', ...aimed, text: 'Including the reactions?' };
     await objectCase('reply: text', memepool, 'valid', reply);
+    await objectCase('reply: mentions a user', memepool, 'valid', { ...reply, mentions: [carol.did] });
     await objectCase('reply: content', memepool, 'valid', { ...without(reply, 'text'), content: markdown });
     await objectCase('reply: a review', memepool, 'valid', {
         ...by(carol, carolGrant), kind: 'reply', ...revision,

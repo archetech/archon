@@ -41,6 +41,7 @@ defined in the core. Examples below show asset data with abbreviated identifiers
 | `original` | `https` URL, at most 2,000 characters: where the work first appeared | post, paper |
 | `passage` | `{ start, end, exact }`: a passage of the target version's source text, by byte offsets and a quote of 1–1,000 code points (see [Passages](#passages)) | post with a `target`; reply, rating, tag |
 | `relations` | 1–16 distinct entries, each `{ relation, target, targetVersion }`: a relation (`translation-of`, `corrects`, `retracts`, `uses` or `part-of`), a DID and a `versionId` (see [Relations](memeplex-1436.md#relations)) | post, paper, collection |
+| `mentions` | 1–16 distinct DIDs: the users the object mentions (see [Mentions](memeplex-1436.md#mentions)) | post, paper, reply |
 | `verdict` | string, at most 300 code points | reply |
 | `rating`, `min`, `max` | integers from −100 to 100 (see Ratings) | rating; required |
 | `tag` | string, 1–64 code points (see Tags and reactions) | tag; required |
@@ -74,6 +75,11 @@ defined in the core. Examples below show asset data with abbreviated identifiers
   response does, by DID and `versionId`. The relations are data of the version
   that states them: an edit can add or remove them. They are the claim of whoever
   states them and attribute nothing to either object.
+- **Mentions.** `mentions` lists the users the object mentions, by DID, so that
+  each can be told. It is data of the version that states it, as `relations`
+  are, and a claim of whoever states it: it attributes nothing to anyone and asks
+  no one to confirm it. A user is named in a text by a `did:` link; the field is
+  what makes the name a mention.
 - **Body.** `text` and `content` are mutually exclusive. A reply has one of them; a
   paper has `content`; a post has `text` or `content`, or neither when it has a
   `target` (a plain boost). A feed and a collection have `content` and no `text`.
@@ -211,6 +217,7 @@ and grants, valid and invalid, each with the outcome these rules give it.
     }
   },
   "relations": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/relation"}},
+  "mentions": {"type": "array", "minItems": 1, "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/$defs/did"}},
   "passage": {
     "type": "object",
     "required": ["start", "end", "exact"],
@@ -265,6 +272,7 @@ ignored, as the strictness rule requires.
     "firstPublished": {"$ref": "#/$defs/date"},
     "original": {"$ref": "#/$defs/link"},
     "relations": {"$ref": "#/$defs/relations"},
+    "mentions": {"$ref": "#/$defs/mentions"},
     "authors": false, "source": false, "pdf": false, "verdict": false,
     "rating": false, "min": false, "max": false, "tag": false, "image": false
   },
@@ -321,6 +329,7 @@ ignored, as the strictness rule requires.
     "firstPublished": {"$ref": "#/$defs/date"},
     "original": {"$ref": "#/$defs/link"},
     "relations": {"$ref": "#/$defs/relations"},
+    "mentions": {"$ref": "#/$defs/mentions"},
     "text": false, "target": false, "targetVersion": false, "passage": false,
     "verdict": false, "rating": false, "min": false, "max": false, "tag": false,
     "image": false
@@ -353,6 +362,7 @@ ignored, as the strictness rule requires.
     "passage": {"$ref": "#/$defs/passage"},
     "tags": {"$ref": "#/$defs/tags"},
     "verdict": {"type": "string", "maxLength": 300},
+    "mentions": {"$ref": "#/$defs/mentions"},
     "title": false, "subtitle": false, "summary": false, "authors": false,
     "firstPublished": false, "original": false, "relations": false,
     "source": false, "pdf": false, "rating": false, "min": false, "max": false,
@@ -396,7 +406,7 @@ ignored, as the strictness rule requires.
     "max": {"type": "integer", "minimum": -100, "maximum": 100},
     "text": false, "content": false, "tags": false, "title": false,
     "subtitle": false, "summary": false, "authors": false, "source": false,
-    "firstPublished": false, "original": false, "relations": false,
+    "firstPublished": false, "original": false, "relations": false, "mentions": false,
     "pdf": false, "verdict": false, "tag": false, "image": false
   },
   "required": ["v", "kind", "author", "target", "targetVersion", "rating", "min", "max"],
@@ -427,7 +437,7 @@ ignored, as the strictness rule requires.
     "image": {"$ref": "#/$defs/pinnedDidUrl"},
     "text": false, "content": false, "tags": false, "title": false,
     "subtitle": false, "summary": false, "authors": false, "source": false,
-    "firstPublished": false, "original": false, "relations": false,
+    "firstPublished": false, "original": false, "relations": false, "mentions": false,
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false
   },
   "required": ["v", "kind", "author", "target", "targetVersion", "tag"],
@@ -455,7 +465,7 @@ ignored, as the strictness rule requires.
     "content": {"$ref": "#/$defs/json"},
     "text": false, "target": false, "targetVersion": false, "passage": false,
     "tags": false, "subtitle": false, "summary": false, "authors": false, "source": false,
-    "firstPublished": false, "original": false, "relations": false,
+    "firstPublished": false, "original": false, "relations": false, "mentions": false,
     "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
     "tag": false, "image": false
   },
@@ -487,7 +497,7 @@ ignored, as the strictness rule requires.
     "relations": {"$ref": "#/$defs/relations"},
     "text": false, "target": false, "targetVersion": false, "passage": false,
     "tags": false, "authors": false, "source": false, "firstPublished": false, "original": false,
-    "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
+    "mentions": false, "pdf": false, "verdict": false, "rating": false, "min": false, "max": false,
     "tag": false, "image": false
   },
   "required": ["v", "kind", "author", "title", "content"],
@@ -1212,6 +1222,7 @@ cover the controller, which is why objects carry `author` in their data.
 | Objects an author tagged | `{ "where": { "memeplex.tags[*]": { "$in": ["cryptography"] } } }` |
 | Tags others applied (their `target`s are the tagged objects) | `{ "where": { "memeplex.tag": { "$in": ["cryptography"] } } }` |
 | Relations stated to an object | `{ "where": { "memeplex.relations[*].target": { "$in": ["did:cid:…"] } } }` |
+| Objects that mention a user | `{ "where": { "memeplex.mentions[*]": { "$in": ["did:cid:…"] } } }` |
 
 A thread is loaded by repeating the `target` query one level at a time, keeping
 `reply` objects (subject to the limit below); an indexer builds complete thread trees
@@ -1273,6 +1284,10 @@ paper or collection states in its version shown under the publication each one
 names, as it files responses. A publication's view lists, as `related`, the relations stated
 about it by publications of its own author; `/relations/:did` lists every author's,
 through the reader's block lists, hidden authors and labels.
+
+A user's activity lists the published posts, papers and replies by others whose
+version shown [mentions](memeplex-1436.md#mentions) the user, with the responses
+to the user's publications and the papers that list the user as a coauthor.
 
 A response's [passage](#passages) is returned as published wherever the response
 is. The indexer does not keep the text of a target and does not check a passage

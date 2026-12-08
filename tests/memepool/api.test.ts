@@ -2576,6 +2576,20 @@ describe('looking up an address', () => {
 
         expect((await ownerOf('alice@example.org')).status).toBe(404);
     }, 120_000);
+
+    it('takes a name without a domain as an address at the site\'s own host name', async () => {
+        owners['alice@example.org'] = aliceDid;
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, addresses, publicURL: 'https://Example.org/memepool',
+        });
+        reader = await signIn(bob);
+
+        expect((await ownerOf('Alice')).body).toStrictEqual({ address: 'alice@example.org', did: aliceDid });
+        expect((await ownerOf('alice@example.org')).body).toStrictEqual({ address: 'alice@example.org', did: aliceDid });
+        expect((await ownerOf('alice@other')).status).toBe(404);
+        expect(lookups).toStrictEqual(['alice@example.org']);
+    }, 120_000);
 });
 
 describe('block lists', () => {

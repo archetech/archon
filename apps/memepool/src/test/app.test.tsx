@@ -9819,6 +9819,28 @@ describe('the services\' client', () => {
         await expect(api.addressOwner('bob@example.org')).rejects.toThrow('the service answered 502');
     });
 
+    it('publishes and edits a text with the users it mentions, each address written as a link to its DID', async () => {
+        const sent: { url: string; body: unknown }[] = [];
+        const fetcher = (async (url: string, init?: RequestInit) => {
+            if (url.includes('/addresses/')) {
+                const address = decodeURIComponent(url.split('/addresses/')[1]);
+
+                return address === 'bob' ? new Response(JSON.stringify({ address: 'bob@example.org', did: BOB }), { status: 200 }) : new Response('{}', { status: 404 });
+            }
+            sent.push({ url, body: JSON.parse(String(init?.body)) });
+            return new Response(JSON.stringify({ did: 'did:cid:new' }), { status: 200 });
+        }) as unknown as typeof fetch;
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, fetcher);
+
+        await api.publish({ kind: 'post', text: 'Hello @bob and @nobody@example.org.' });
+        await api.edit('did:cid:new', { kind: 'post', text: `Hello [@bob](${BOB}).`, mentions: [BOB, ALICE] });
+
+        expect(sent).toStrictEqual([
+            { url: '/memepool/api/v1/objects', body: { kind: 'post', text: `Hello [@bob](${BOB}) and @nobody@example.org.`, mentions: [BOB] } },
+            { url: '/memepool/api/v1/objects/did%3Acid%3Anew', body: { kind: 'post', text: `Hello [@bob](${BOB}).`, mentions: [BOB] } },
+        ]);
+    });
+
     it('reads a body from the node by its CID, as text, and none when the node has none', async () => {
         const asked: { url: string; init?: RequestInit }[] = [];
         const fetcher = (async (url: string, init?: RequestInit) => {
@@ -10130,6 +10152,25 @@ describe('notifications', () => {
         ]);
         // The page asks for the user's publication once, however many entries are about it.
         expect(vi.mocked(api.publication).mock.calls.filter(([did]) => did === MINE)).toHaveLength(1);
+    });
+
+    it('shows a mention with its text, and opens a reply that mentions the user in its thread', async () => {
+        const { api } = setup([
+            entry('did:cid:mention', BOB, { kind: 'post', text: `Ask [@alice](${ALICE}).`, mentions: [ALICE] }, 3),
+            entry('did:cid:mentionreply', CAROL, { kind: 'reply', target: 'did:cid:theirs', text: `cc [@alice](${ALICE})`, mentions: [ALICE] }, 2),
+            entry('did:cid:both', DAN, { kind: 'paper', title: 'Joint work', summary: 'Together.', authors: [DAN, ALICE], mentions: [ALICE] }, 1),
+        ]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await screen.findByRole('heading', { name: 'Notifications' });
+        await waitFor(() => expect(notices().map(said)).toStrictEqual(['mentioned you', 'mentioned you', 'listed you as a coauthor of Joint work']));
+
+        const all = notices();
+
+        expect(all.map(each => each.querySelector('.excerpt')?.textContent ?? null)).toStrictEqual(['Ask @alice.', 'cc @alice', null]);
+        expect(all[0].querySelector('.excerpt a.mention')!.getAttribute('href')).toBe(`/a/${ALICE}`);
+        expect(all.map(each => each.querySelector('a.when')!.getAttribute('href'))).toStrictEqual(['/p/did:cid:mention', '/p/did:cid:mentionreply', '/p/did:cid:both']);
     });
 
     it('renders reply text through Markdown and does not turn raw HTML in it into elements', async () => {

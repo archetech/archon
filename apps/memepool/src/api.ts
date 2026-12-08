@@ -1,4 +1,5 @@
 import type { Passage } from './passage';
+import { mentioning } from './mentions';
 
 // The two services the pages talk to, both on the node's own host: Memepool,
 // which signs the user in and publishes for them, and the Memeplex indexer,
@@ -385,6 +386,9 @@ export interface Api {
     // confirm, or signed in.
     login(body?: { response?: string; confirm?: string }): Promise<{ waiting?: true; answered?: string; did?: string }>;
     logout(): Promise<void>;
+    // Publishes an object. In a post, paper or reply, each address typed as
+    // `@name@domain` or `@name` is written as a link to its DID, and those
+    // DIDs are the object's `mentions` (mentions.ts); `edit` does the same.
     publish(object: Record<string, unknown>): Promise<string>;
     // Replaces one of the reader's publications with another version of it,
     // through any DID of it. Where another site, or the reader's own key,
@@ -482,8 +486,9 @@ export interface Api {
     // What an identity says of itself: the name it gives itself, which is a
     // claim, and the address its domain confirms is its own.
     identity(did: string): Promise<Person>;
-    // The DID an address (name@domain) belongs to, as the address's domain
-    // says, or nothing when it gives none. For a signed-in user.
+    // The DID an address (name@domain, or a name at the site's own domain)
+    // belongs to, as the address's domain says, or nothing when it gives none.
+    // For a signed-in user.
     addressOwner(address: string): Promise<string | undefined>;
     // The same services, with every read of publications from the indexer
     // (timeline, activity, thread, publication, revision and relations) asking for the
@@ -700,6 +705,24 @@ export function createApi(
         return labelling(query);
     };
 
+    // The DID an address belongs to, as the service finds out from its domain.
+    // A name without a domain is at the site's own.
+    const addressOwner = async (address: string): Promise<string | undefined> => {
+        const response = await call(bases.memepool, `/addresses/${encodeURIComponent(address)}`);
+
+        // Only a 404 says the address has no DID. Any other failure is a lookup that did not happen.
+        if (response.status === 404) {
+            return undefined;
+        }
+        if (!response.ok) {
+            throw await failure(response);
+        }
+
+        const { did } = await response.json() as { did?: unknown };
+
+        return typeof did === 'string' && /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/.test(did) ? did : undefined;
+    };
+
     const admin: AdminApi = {
         status: async () => json(await call(bases.memepool, '/admin/status')),
         settings: async () => json(await call(bases.memepool, '/admin/settings')),
@@ -728,8 +751,8 @@ export function createApi(
         async logout() {
             await json(await post('/logout'));
         },
-        publish: async object => (await json(await post('/objects', object))).did,
-        edit: async (did, object) => changedIn(await json(await post(`/objects/${encodeURIComponent(did)}`, object, 'PUT'))),
+        publish: async object => (await json(await post('/objects', await mentioning(object, addressOwner)))).did,
+        edit: async (did, object) => changedIn(await json(await post(`/objects/${encodeURIComponent(did)}`, await mentioning(object, addressOwner), 'PUT'))),
         withdraw: async did => changedIn(await json(await post(`/objects/${encodeURIComponent(did)}`, undefined, 'DELETE'))),
         moves: async did => json(await call(bases.memepool, did ? `/moves?${new URLSearchParams({ did })}` : '/moves')),
         move: async (to, dids) => (await json(await post('/moves', { to, dids }))).results,
@@ -972,21 +995,7 @@ export function createApi(
 
             return { name: typeof name === 'string' ? name : undefined, address: typeof address === 'string' ? address : undefined };
         },
-        async addressOwner(address) {
-            const response = await call(bases.memepool, `/addresses/${encodeURIComponent(address)}`);
-
-            // Only a 404 says the address has no DID. Any other failure is a lookup that did not happen.
-            if (response.status === 404) {
-                return undefined;
-            }
-            if (!response.ok) {
-                throw await failure(response);
-            }
-
-            const { did } = await response.json() as { did?: unknown };
-
-            return typeof did === 'string' && /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/.test(did) ? did : undefined;
-        },
+        addressOwner,
         labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding, undefined, owners),
         through: did => createApi(bases, fetcher, [], [], did, owners),
         feeds: async () => json(await call(bases.memepool, '/feeds')),

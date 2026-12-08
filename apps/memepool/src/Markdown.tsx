@@ -9,6 +9,7 @@ import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { recordingType } from './api';
 import type { EmbeddedFile } from './api';
+import { pathOf } from './route';
 
 // Text as Memeplex says a client shows it: docs/plans/memeplex-reference-1436.md,
 // "Text formatting". It is GitHub Flavored Markdown, and it is written by
@@ -892,9 +893,18 @@ function Image({ src, alt, lifted }: { src?: unknown; alt?: string; lifted?: str
     return <span className="muted" title={address || undefined}>{words}</span>;
 }
 
+const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
+
+// The words of an element, as text.
+function textOf(node: unknown): string {
+    const { value, children } = (node ?? {}) as { value?: unknown; children?: unknown[] };
+
+    return typeof value === 'string' ? value : (children ?? []).map(textOf).join('');
+}
+
 const components: Components = {
     mark: props => <PassageMark {...props as Record<string, unknown>} />,
-    a({ href, children }) {
+    a({ href, children, node }) {
         // What is inside is the words of a link whether or not the link is
         // followed, so an image there is a description wherever it points.
         const words = <InLink.Provider value={true}>{children}</InLink.Provider>;
@@ -903,7 +913,11 @@ const components: Components = {
         if (!href) {
             return <span>{words}</span>;
         }
-        // A DID is not somewhere a browser can go.
+        // A mention, `[@name](did:…)`, is followed to the author's page here.
+        if (DID.test(href) && textOf(node).startsWith('@')) {
+            return <a className="own mention" href={pathOf({ author: href })} title={href}>{words}</a>;
+        }
+        // Any other DID is not somewhere a browser can go.
         if (scheme(href) === 'did') {
             return <span className="mono" title={href}>{words}</span>;
         }
