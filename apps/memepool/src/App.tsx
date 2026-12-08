@@ -5417,7 +5417,7 @@ function Edit({ api, publication, continuing, onDone, draftKey, version }: {
         return (
             <div className="composer">
                 {olderNote}
-                <DraftState status={draft.status} onResolve={resolveDraft} busy={busy} />
+                <DraftState status={draft.status} onResolve={resolveDraft} busy={frozen} />
                 <label>
                     Title
                     <input value={title} disabled={frozen} onChange={event => setTitle(event.target.value)} />
@@ -5455,7 +5455,7 @@ function Edit({ api, publication, continuing, onDone, draftKey, version }: {
     return (
         <div className="composer">
             {olderNote}
-            <DraftState status={draft.status} onResolve={resolveDraft} busy={busy} />
+            <DraftState status={draft.status} onResolve={resolveDraft} busy={frozen} />
             <Draft label="Edit" value={text} onChange={setText} disabled={frozen} rows={3} published={text.trim()} onStoring={setStoring} />
             {relatable && <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={frozen} />}
             {error && <p role="alert" className="error">{error}</p>}

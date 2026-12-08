@@ -16348,9 +16348,9 @@ describe('drafts', () => {
             await user.click(screen.getByRole('button', { name: 'Use the other text' }));
             leave();
 
-            // Nothing is lost: the text chosen is stored again beside the third.
-            await waitFor(async () => expect((await stored('post')).others.map(each => each.fields.text)).toContain('Start there'));
-            expect((await stored('post')).current.fields.text).toBe('Start, third time');
+            // Nothing is lost: the text chosen is the draft, with the third beside it.
+            await waitFor(async () => expect((await stored('post')).current.fields.text).toBe('Start there'));
+            expect((await stored('post')).others.map(each => each.fields.text)).toStrictEqual(['Start, third time']);
             expect((await screen.findByRole('alert')).textContent).toContain('also changed in another tab');
         });
 
@@ -16494,6 +16494,33 @@ describe('drafts', () => {
         }
         expect((await stored('post')).others).toStrictEqual([]);
         expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('removes the stored text, where the text published was never stored', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await postBox(), 'Stored');
+        leave();
+        await screen.findByText('Draft saved in this browser.');
+        const full = failing();
+
+        await user.type(await postBox(), ' and not');
+        leave();
+        await screen.findByText(/Draft not saved/);
+        full.mockRestore();
+        // Writing it again as it is published fails too; removing it does not.
+        const once = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(() => {
+            throw new DOMException('the browser is out of space', 'QuotaExceededError');
+        });
+
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await waitFor(() => expect(api.publish).toHaveBeenCalled());
+        await waitFor(() => expect(once.mock.calls.length).toBeGreaterThan(1));
+        once.mockRestore();
+
+        await waitFor(async () => expect(await readDrafts(ALICE)).toStrictEqual({}));
     });
 
     it('writes again a change that could not be stored', async () => {
@@ -16723,10 +16750,15 @@ describe('a draft\'s revisions', () => {
         expect(forked.others).toHaveLength(7);
     });
 
-    it('keeps the text chosen and drops the other', () => {
+    it('keeps the text chosen and drops the other, and keeps what another tab wrote since', () => {
         const both = { reader: ALICE, key: 'post', current: one('a', 'r1'), others: [one('b', 'r2')] };
 
-        expect(chosen(both, 'r2', 'r1')).toStrictEqual({ ...both, current: one('b', 'r2'), others: [] });
-        expect(chosen(both, 'r1', 'r2')).toStrictEqual({ ...both, others: [] });
+        expect(chosen(both, ALICE, 'post', one('b', 'r2'), 'r1')).toStrictEqual({ ...both, current: one('b', 'r2'), others: [] });
+        expect(chosen(both, ALICE, 'post', one('a', 'r1'), 'r2')).toStrictEqual({ ...both, others: [] });
+        // Another tab replaced the text chosen with r3, and removed r1.
+        const since = { ...both, current: one('c', 'r3'), others: [] };
+
+        expect(chosen(since, ALICE, 'post', one('a', 'r1'), 'r2')).toStrictEqual({ ...both, current: one('a', 'r1'), others: [one('c', 'r3')] });
+        expect(chosen(undefined, ALICE, 'post', one('a', 'r1'), 'r2')).toStrictEqual({ ...both, others: [] });
     });
 });
