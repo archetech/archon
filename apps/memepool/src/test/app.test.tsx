@@ -452,7 +452,12 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         preferences: vi.fn(async () => state.preferences),
         // As the service keeps drafts: the one changed later, and no copy of one removed.
         drafts: vi.fn(async () => ({ drafts: { ...state.drafts }, removed: { ...state.removedDrafts } })),
-        saveDraft: vi.fn(async (key: string, draft: Draft) => {
+        // As the service refuses a draft for another user than the one signed in.
+        saveDraft: vi.fn(async (key: string, draft: Draft, user: string) => {
+            if (user !== state.me?.did) {
+                throw new ApiError(409, 'another user is signed in');
+            }
+
             const kept = state.drafts[key];
             const removed = state.removedDrafts[key];
 
@@ -467,7 +472,10 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
 
             return draft;
         }),
-        removeDraft: vi.fn(async (key: string, before: string) => {
+        removeDraft: vi.fn(async (key: string, before: string, user: string) => {
+            if (user !== state.me?.did) {
+                throw new ApiError(409, 'another user is signed in');
+            }
             if (state.drafts[key] && state.drafts[key].updated <= before) {
                 delete state.drafts[key];
             }
@@ -16008,6 +16016,22 @@ describe('passages', () => {
 });
 
 describe('drafts', () => {
+    it('keeps a draft in the browser, rather than at the service for another user, when someone else signs in in another tab', async () => {
+        const { api, state } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await screen.findByLabelText('Post'), 'Only for me');
+        // Another tab signs out and signs in as someone else.
+        state.me = { ...granted, did: 'did:cid:someone-else' };
+        leave();
+        await waitFor(() => expect(api.saveDraft).toHaveBeenCalledWith('post', expect.anything(), granted.did, true));
+
+        expect(state.drafts).toStrictEqual({});
+        expect(local().drafts.post).toMatchObject({ fields: { text: 'Only for me' } });
+        expect(local().drafts.post.sent).toBeUndefined();
+    });
+
     it('never sends a key made only of dots, which fetch would resolve to another route', () => {
         expect(draftPath('reply:did:cid:1')).toBe('/settings/drafts/reply%3Adid%3Acid%3A1');
         for (const key of ['', '.', '..', '...']) {
@@ -16080,7 +16104,7 @@ describe('drafts', () => {
         expect(screen.getByRole('button', { name: 'Write an article' })).toBeTruthy();
         expect(local()?.drafts ?? {}).toStrictEqual({});
         leave();
-        await waitFor(() => expect(api.removeDraft).toHaveBeenCalledWith('article', expect.any(String), false));
+        await waitFor(() => expect(api.removeDraft).toHaveBeenCalledWith('article', expect.any(String), granted.did, false));
         expect(state.drafts).toStrictEqual({});
     });
 
@@ -16297,6 +16321,6 @@ describe('drafts', () => {
         await screen.findByRole('button', { name: 'Sign in with your wallet' });
 
         expect(localStorage.getItem(LOCAL)).toBeNull();
-        expect(api.saveDraft).toHaveBeenCalledWith('post', expect.objectContaining({ fields: expect.objectContaining({ text: 'Not for the next user' }) }), false);
+        expect(api.saveDraft).toHaveBeenCalledWith('post', expect.objectContaining({ fields: expect.objectContaining({ text: 'Not for the next user' }) }), granted.did, false);
     });
 });

@@ -1598,10 +1598,31 @@ export function feedRoutes(
         res.json(await store.drafts(userOf(req)));
     }));
 
+    // A draft is written only for the user `?user=<DID>` names, who must be
+    // the one signed in: a page that a user left open keeps their unsent
+    // drafts, and sends them with the cookie of whoever signed in since, in
+    // another tab. Answers false after answering 400 or 409.
+    const forReader = (req: Request, res: Response) => {
+        if (typeof req.query.user !== 'string') {
+            res.status(400).json({ error: '`user`, the DID the draft is for' });
+            return false;
+        }
+        if (req.query.user !== userOf(req)) {
+            res.status(409).json({ error: 'another user is signed in' });
+            return false;
+        }
+
+        return true;
+    };
+
     // Stores a draft, `{ fields, updated, version? }`. A draft stored with a
     // later `updated` is kept, and is what the answer gives. A copy of a
     // removed draft is not stored: 410 with `{ removed }`.
     router.put('/settings/drafts/:key', guarded(async (req, res) => {
+        if (!forReader(req, res)) {
+            return;
+        }
+
         const key = String(req.params.key);
         const draft = draftFrom(req.body);
 
@@ -1630,6 +1651,10 @@ export function feedRoutes(
     // Removes the draft changed at or before `?before=<time>`, the time of the
     // draft the browser removed, and refuses later copies of it.
     router.delete('/settings/drafts/:key', guarded(async (req, res) => {
+        if (!forReader(req, res)) {
+            return;
+        }
+
         const key = String(req.params.key);
         const before = typeof req.query.before === 'string' ? req.query.before : '';
 

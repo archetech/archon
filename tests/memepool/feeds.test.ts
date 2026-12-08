@@ -1578,8 +1578,8 @@ describe('drafts', () => {
         const key = `edit:${bobDid}`;
 
         expect((await agent.get('/api/v1/settings/drafts')).body).toStrictEqual(NONE);
-        expect((await agent.put('/api/v1/settings/drafts/post').send(post)).body).toStrictEqual(post);
-        expect((await agent.put(`/api/v1/settings/drafts/${key}`).send(edit)).body).toStrictEqual(edit);
+        expect((await agent.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send(post)).body).toStrictEqual(post);
+        expect((await agent.put(`/api/v1/settings/drafts/${key}`).query({ user: aliceDid }).send(edit)).body).toStrictEqual(edit);
         expect((await agent.get('/api/v1/settings/drafts')).body).toStrictEqual({ drafts: { post, [key]: edit }, removed: {} });
 
         const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
@@ -1587,34 +1587,44 @@ describe('drafts', () => {
         expect(JSON.parse((await alice.getVaultItem(vault, 'drafts'))!.toString())).toStrictEqual({ drafts: { post, [key]: edit }, removed: {} });
         expect(JSON.parse((await alice.getVaultItem(vault, 'settings'))!.toString())).not.toHaveProperty('drafts');
 
-        expect((await agent.delete(`/api/v1/settings/drafts/post?before=${at(1)}`)).body).toBe(true);
+        expect((await agent.delete(`/api/v1/settings/drafts/post?before=${at(1)}`).query({ user: aliceDid })).body).toBe(true);
         expect((await agent.get('/api/v1/settings/drafts')).body).toStrictEqual({ drafts: { [key]: edit }, removed: { post: at(1) } });
+    }, 120_000);
+
+    it('writes a draft only for the user signed in, as the request names them', async () => {
+        const agent = await signIn(alice);
+        const post = { fields: { text: 'Alice wrote this' }, updated: at(1) };
+
+        expect((await agent.put('/api/v1/settings/drafts/post').send(post)).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/drafts/post').query({ user: bobDid }).send(post)).status).toBe(409);
+        expect((await agent.delete(`/api/v1/settings/drafts/post?before=${at(1)}`).query({ user: bobDid })).status).toBe(409);
+        expect((await agent.get('/api/v1/settings/drafts')).body).toStrictEqual(NONE);
     }, 120_000);
 
     it('keeps the draft changed last, whichever browser sends it last', async () => {
         const [one, other] = [await signIn(alice), await signIn(alice)];
         const later = { fields: { text: 'Written later' }, updated: at(5) };
 
-        await one.put('/api/v1/settings/drafts/post').send(later);
-        expect((await other.put('/api/v1/settings/drafts/post').send({ fields: { text: 'Written before' }, updated: at(4) })).body).toStrictEqual(later);
+        await one.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send(later);
+        expect((await other.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send({ fields: { text: 'Written before' }, updated: at(4) })).body).toStrictEqual(later);
         expect((await other.get('/api/v1/settings/drafts')).body.drafts).toStrictEqual({ post: later });
 
         // A browser that removed the draft before it was changed elsewhere does not remove it.
-        await other.delete(`/api/v1/settings/drafts/post?before=${at(4)}`);
+        await other.delete(`/api/v1/settings/drafts/post?before=${at(4)}`).query({ user: aliceDid });
         expect((await one.get('/api/v1/settings/drafts')).body.drafts).toStrictEqual({ post: later });
-        await other.delete(`/api/v1/settings/drafts/post?before=${at(5)}`);
+        await other.delete(`/api/v1/settings/drafts/post?before=${at(5)}`).query({ user: aliceDid });
         expect((await one.get('/api/v1/settings/drafts')).body.drafts).toStrictEqual({});
     }, 120_000);
 
     it('does not store again a copy of a draft that was removed, and stores one changed after it', async () => {
         const agent = await signIn(alice);
 
-        await agent.put('/api/v1/settings/drafts/post').send({ fields: { text: 'Published' }, updated: at(3) });
-        await agent.delete(`/api/v1/settings/drafts/post?before=${at(3)}`);
+        await agent.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send({ fields: { text: 'Published' }, updated: at(3) });
+        await agent.delete(`/api/v1/settings/drafts/post?before=${at(3)}`).query({ user: aliceDid });
 
         // Another browser that kept the same text, or an earlier one, sends it later.
         for (const updated of [at(3), at(2)]) {
-            const sent = await agent.put('/api/v1/settings/drafts/post').send({ fields: { text: 'Published' }, updated });
+            const sent = await agent.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send({ fields: { text: 'Published' }, updated });
 
             expect([sent.status, sent.body]).toStrictEqual([410, { error: 'this draft was removed', removed: at(3) }]);
         }
@@ -1622,29 +1632,29 @@ describe('drafts', () => {
 
         const next = { fields: { text: 'The next post' }, updated: at(4) };
 
-        expect((await agent.put('/api/v1/settings/drafts/post').send(next)).body).toStrictEqual(next);
+        expect((await agent.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send(next)).body).toStrictEqual(next);
         expect((await agent.get('/api/v1/settings/drafts')).body).toStrictEqual({ drafts: { post: next }, removed: {} });
     }, 120_000);
 
     it(`refuses a draft that is not one, under a key that is not one, and more than ${DRAFTS_LIMIT} drafts`, async () => {
         const agent = await signIn(alice);
 
-        expect((await agent.put('/api/v1/settings/drafts/post').send({ fields: 'text', updated: at(1) })).status).toBe(400);
-        expect((await agent.put('/api/v1/settings/drafts/post').send({ fields: {}, updated: 'yesterday' })).status).toBe(400);
-        expect((await agent.put('/api/v1/settings/drafts/post').send({ fields: {}, updated: at(1), version: 3 })).status).toBe(400);
-        expect((await agent.put('/api/v1/settings/drafts/a%20b').send({ fields: {}, updated: at(1) })).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send({ fields: 'text', updated: at(1) })).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send({ fields: {}, updated: 'yesterday' })).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send({ fields: {}, updated: at(1), version: 3 })).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/drafts/a%20b').query({ user: aliceDid }).send({ fields: {}, updated: at(1) })).status).toBe(400);
         // A key of dots only, which in a path would be a dot segment.
-        expect((await agent.put('/api/v1/settings/drafts/%2E%2E').send({ fields: {}, updated: at(1) })).status).toBe(400);
-        expect((await agent.delete(`/api/v1/settings/drafts/%2E?before=${at(1)}`)).status).toBe(400);
-        expect((await agent.delete('/api/v1/settings/drafts/post?before=soon')).status).toBe(400);
-        expect((await agent.delete('/api/v1/settings/drafts/post')).status).toBe(400);
+        expect((await agent.put('/api/v1/settings/drafts/%2E%2E').query({ user: aliceDid }).send({ fields: {}, updated: at(1) })).status).toBe(400);
+        expect((await agent.delete(`/api/v1/settings/drafts/%2E?before=${at(1)}`).query({ user: aliceDid })).status).toBe(400);
+        expect((await agent.delete('/api/v1/settings/drafts/post?before=soon').query({ user: aliceDid })).status).toBe(400);
+        expect((await agent.delete('/api/v1/settings/drafts/post').query({ user: aliceDid })).status).toBe(400);
 
         for (let index = 0; index < DRAFTS_LIMIT; index++) {
-            expect((await agent.put(`/api/v1/settings/drafts/reply:${index}`).send({ fields: {}, updated: at(1) })).status).toBe(200);
+            expect((await agent.put(`/api/v1/settings/drafts/reply:${index}`).query({ user: aliceDid }).send({ fields: {}, updated: at(1) })).status).toBe(200);
         }
-        expect((await agent.put('/api/v1/settings/drafts/one-more').send({ fields: {}, updated: at(1) })).status).toBe(409);
+        expect((await agent.put('/api/v1/settings/drafts/one-more').query({ user: aliceDid }).send({ fields: {}, updated: at(1) })).status).toBe(409);
         // A draft already kept can still be changed.
-        expect((await agent.put('/api/v1/settings/drafts/reply:0').send({ fields: { text: 'x' }, updated: at(2) })).status).toBe(200);
+        expect((await agent.put('/api/v1/settings/drafts/reply:0').query({ user: aliceDid }).send({ fields: { text: 'x' }, updated: at(2) })).status).toBe(200);
     }, 600_000);
 });
 
@@ -1656,7 +1666,7 @@ describe('removing what the service keeps about a user', () => {
 
         await agent.post('/api/v1/settings/seen').send({ notifications: { seen: [[bobDid, '2026-11-02T00:00:00.000Z']] } });
         await agent.put('/api/v1/settings/preferences').send({ theme: 'dark' });
-        await agent.put('/api/v1/settings/drafts/post').send({ fields: { text: 'Unsaid' }, updated: '2026-12-08T00:00:00.000Z' });
+        await agent.put('/api/v1/settings/drafts/post').query({ user: aliceDid }).send({ fields: { text: 'Unsaid' }, updated: '2026-12-08T00:00:00.000Z' });
 
         const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
         const removed = await agent.delete('/api/v1/settings');

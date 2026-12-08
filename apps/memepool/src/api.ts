@@ -570,12 +570,14 @@ export interface Api {
     // Stores a draft and gives the draft the service then keeps under its key,
     // which is another browser's where that one was changed later, or
     // `{ removed }` where this is a copy of a draft that was removed.
+    // `user` is the DID the draft is for: the service refuses it with 409
+    // where another user has signed in since, in another tab.
     // `leaving` sends a small one so that it is still sent as the page closes.
-    saveDraft(key: string, draft: Draft, leaving?: boolean): Promise<Draft | { removed: string }>;
+    saveDraft(key: string, draft: Draft, user: string, leaving?: boolean): Promise<Draft | { removed: string }>;
     // Removes the draft that was changed at or before `before`, the time of
     // the draft this browser removed.
     // `leaving` sends it so that it is still sent as the page closes.
-    removeDraft(key: string, before: string, leaving?: boolean): Promise<void>;
+    removeDraft(key: string, before: string, user: string, leaving?: boolean): Promise<void>;
     // Removes everything the service keeps for the user, which also signs them
     // out. Throws StillPublished while any of their feeds is published.
     removeSettings(): Promise<void>;
@@ -1117,8 +1119,8 @@ export function createApi(
         preferences: async () => json(await call(bases.memepool, '/settings/preferences')),
         setPreferences: async changes => json(await post('/settings/preferences', changes, 'PUT')),
         drafts: async () => json(await call(bases.memepool, '/settings/drafts')),
-        async saveDraft(key, draft, leaving) {
-            const path = draftPath(key);
+        async saveDraft(key, draft, user, leaving) {
+            const path = `${draftPath(key)}?user=${encodeURIComponent(user)}`;
             const body = JSON.stringify(draft);
             // A browser sends at most 64 KB in all as a page closes.
             const small = new TextEncoder().encode(body).length < 60_000;
@@ -1136,8 +1138,8 @@ export function createApi(
 
             return json(response);
         },
-        async removeDraft(key, before, leaving) {
-            await json(await call(bases.memepool, `${draftPath(key)}?before=${encodeURIComponent(before)}`, {
+        async removeDraft(key, before, user, leaving) {
+            await json(await call(bases.memepool, `${draftPath(key)}?user=${encodeURIComponent(user)}&before=${encodeURIComponent(before)}`, {
                 method: 'DELETE', ...(leaving ? { keepalive: true } : {}),
             }));
         },

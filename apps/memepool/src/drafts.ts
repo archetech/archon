@@ -193,7 +193,7 @@ export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: stri
             if (sendingNow.current.has(id)) {
                 continue;
             }
-            track(id, api.removeDraft(key, before, leaving).then(
+            track(id, api.removeDraft(key, before, reader, leaving).then(
                 () => change(now => {
                     if (now.removed[key] === before) {
                         delete now.removed[key];
@@ -209,7 +209,7 @@ export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: stri
             if (draft.sent || sendingNow.current.has(id)) {
                 continue;
             }
-            track(id, api.saveDraft(key, plain(draft), leaving).then(
+            track(id, api.saveDraft(key, plain(draft), reader, leaving).then(
                 answer => change(now => {
                     const held = now.drafts[key];
 
