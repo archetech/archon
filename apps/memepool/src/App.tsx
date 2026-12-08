@@ -4088,7 +4088,7 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
             {error && <p role="alert" className="error">{error}</p>}
             <button disabled={busy || storing || lookingUp || !text.trim()} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : 'Publish'}</button>
             {onCancel && <>{' '}<button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></>}
-            {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy} onClick={discardDraft}>Discard draft</button></>}
+            {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy || storing} onClick={discardDraft}>Discard draft</button></>}
             <DraftState status={draft.status} onResolve={resolveDraft} busy={busy} />
         </div>
     );

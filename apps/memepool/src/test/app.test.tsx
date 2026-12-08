@@ -5107,6 +5107,8 @@ describe('adding an image to what is written', () => {
         // While it is being stored the post is not whole, and is not to be published.
         expect(await screen.findByRole('button', { name: 'Storing the image…' })).toBeTruthy();
         expect((screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement).disabled).toBe(true);
+        // Nor is it put away, which the image would then be put back into.
+        expect((screen.getByRole('button', { name: 'Discard draft' }) as HTMLButtonElement).disabled).toBe(true);
         expect(state.published).toStrictEqual([]);
 
         stored();
