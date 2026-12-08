@@ -1175,8 +1175,9 @@ function Article({ api, cid, source, marking }: { api: Api; cid: string; source?
         );
 }
 
-// The files an open publication's text embeds, listed after the text, each
-// once and in the order the text first embeds it, with a link that downloads
+// The files an open article's or paper's text embeds, listed after the text,
+// where they may be far apart in a long text. A post's text is short, so its
+// cards are not listed again. Each file is listed once and in the order the text first embeds it, with a link that downloads
 // each, as the embed itself has. An embed that is no file asset is left out.
 function EmbeddedFiles({ text }: { text: string }) {
     const embeds = useContext(Embeds);
@@ -1250,8 +1251,6 @@ function Body({ object, full, embeds = true, source, marking }: {
             {/* A post's text is Markdown. An article's or a collection's summary is a line about it, shown as it is. */}
             {words && (article || collection) && <p className="text summary">{words}</p>}
             {words && !article && !collection && (source ? <pre className="source">{words}</pre> : <Markdown text={words} embeds={embeds} {...markingOf(marking, words)} />)}
-            {/* An open post lists the files its text embeds; a list shows only the text. */}
-            {words && !article && !collection && !source && full && embeds && <EmbeddedFiles text={words} />}
             {article && (full && typeof cid === 'string' ? <Article api={full} cid={cid} source={source} marking={marking} /> : <p className="muted">Open it to read the full text.</p>)}
             {!words && !article && !collection && object.target && (
                 <p className="muted">A boost of <span className="mono" title={object.target}>{short(object.target)}</span></p>

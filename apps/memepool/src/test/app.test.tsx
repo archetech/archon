@@ -5205,6 +5205,18 @@ describe('a file embedded in what is written', () => {
     const file = (name: string, type: string, bytes = 100) => new File([new Uint8Array(bytes)], name, { type });
     const fileChooser = (label: string) => screen.getByLabelText('A file to add to ' + label) as HTMLInputElement;
     const EMBED = '![counts.csv](v:bagaaierafilestoredversion)';
+    // An article whose body is `text`, stored under `cid`.
+    const articleOf = (text: string, cid = 'bafkreibody'): Publication => ({
+        ...post('did:cid:1', ALICE, ''),
+        memeplex: { kind: 'post', author: ALICE, title: 'A dataset', content: { cid, type: 'text/markdown', bytes: text.length } },
+    });
+    // Opens an article whose body is `text`.
+    const openArticle = (state: ReturnType<typeof services>['state'], text: string, cid = 'bafkreibody') => {
+        state.bodies[cid] = text;
+        state.known['did:cid:1'] = articleOf(text, cid);
+        state.timeline = [state.known['did:cid:1']];
+        window.history.replaceState(null, '', '/p/did:cid:1');
+    };
     const withFiles = (state: ReturnType<typeof services>['state']) => {
         state.owners[SHORT] = DATA;
         state.fileAssets[`${DATA} ${SHORT}`] = COUNTS;
@@ -5231,11 +5243,23 @@ describe('a file embedded in what is written', () => {
         expect(screen.queryByRole('region', { name: 'Files' })).toBeNull();
     });
 
-    it('is listed after the text of an open post with the other files, each once, in the order the text embeds them', async () => {
+    it('is shown once in an open post, as its card in the text, with no list of files', async () => {
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, TEXT)] });
         withFiles(state);
         state.known['did:cid:1'] = state.timeline[0];
         window.history.replaceState(null, '', '/p/did:cid:1');
+        render(<App api={api} />);
+
+        await screen.findByText('The data behind the chart.');
+        await waitFor(() => expect(screen.getAllByRole('link', { name: 'Download counts.csv' })).toHaveLength(2));
+        expect(screen.getAllByRole('link', { name: 'Download raw.parquet' })).toHaveLength(1);
+        expect(screen.queryByRole('region', { name: 'Files' })).toBeNull();
+    });
+
+    it('is listed after the body of an open article with the other files, each once, in the order the text embeds them', async () => {
+        const { api, state } = services({ me: granted });
+        withFiles(state);
+        openArticle(state, TEXT);
         render(<App api={api} />);
 
         const files = await screen.findByRole('region', { name: 'Files' });
@@ -5253,10 +5277,9 @@ describe('a file embedded in what is written', () => {
     });
 
     it('lists no file of an earlier text under the text that replaced it, while that text\'s files are looked up', async () => {
-        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, `Before.\n\n![counts.csv](${DATA}?versionId=${SHORT})`)] });
+        const { api, state } = services({ me: granted });
         withFiles(state);
-        state.known['did:cid:1'] = state.timeline[0];
-        window.history.replaceState(null, '', '/p/did:cid:1');
+        openArticle(state, `Before.\n\n![counts.csv](${DATA}?versionId=${SHORT})`, 'bafkreibefore');
         render(<App api={api} />);
         const user = userEvent.setup();
 
@@ -5267,8 +5290,7 @@ describe('a file embedded in what is written', () => {
         const looking: ((file: EmbeddedFile) => void)[] = [];
         const answered = vi.mocked(api.fileAsset).getMockImplementation()!;
         vi.mocked(api.fileAsset).mockImplementation((did, version) => (did === RAW ? new Promise(resolve => { looking.push(resolve); }) : answered(did, version)));
-        state.known['did:cid:1'] = post('did:cid:1', ALICE, `After.\n\n![raw.parquet](${RAW}?versionId=bafyraw)`);
-        state.timeline = [state.known['did:cid:1']];
+        openArticle(state, `After.\n\n![raw.parquet](${RAW}?versionId=bafyraw)`, 'bafkreiafter');
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
 
         await screen.findByText('After.');
@@ -5281,13 +5303,12 @@ describe('a file embedded in what is written', () => {
         await waitFor(() => expect(within(listed).getAllByRole('link').map(link => link.getAttribute('aria-label'))).toStrictEqual(['Download raw.parquet']));
     });
 
-    it('is listed after the body of an open article', async () => {
-        const article: Publication = { ...post('did:cid:1', ALICE, ''), memeplex: { kind: 'post', author: ALICE, title: 'A dataset', content: { cid: 'bafkreibody', type: 'text/markdown', bytes: TEXT.length } } };
-        const { api, state } = services({ me: granted, timeline: [article] });
+    it('is listed after the body of an open paper', async () => {
+        const { api, state } = services({ me: granted });
         withFiles(state);
-        state.bodies.bafkreibody = TEXT;
-        state.known['did:cid:1'] = article;
-        window.history.replaceState(null, '', '/p/did:cid:1');
+        openArticle(state, TEXT);
+        state.known['did:cid:1'] = { ...state.known['did:cid:1'], memeplex: { ...state.known['did:cid:1'].memeplex!, kind: 'paper', summary: 'On counting.', authors: [ALICE] } };
+        state.timeline = [state.known['did:cid:1']];
         render(<App api={api} />);
 
         const files = await screen.findByRole('region', { name: 'Files' });
@@ -5295,10 +5316,9 @@ describe('a file embedded in what is written', () => {
         await waitFor(() => expect(within(files).getAllByRole('link')).toHaveLength(2));
     });
 
-    it('lists nothing after a text that embeds no file', async () => {
-        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, '![a chart](v:bagaaieraimagestoredversion)')] });
-        state.known['did:cid:1'] = state.timeline[0];
-        window.history.replaceState(null, '', '/p/did:cid:1');
+    it('lists nothing after an article that embeds no file', async () => {
+        const { api, state } = services({ me: granted });
+        openArticle(state, 'A chart.\n\n![a chart](v:bagaaieraimagestoredversion)');
         render(<App api={api} />);
 
         await waitFor(() => expect(document.querySelector('.embed img')).not.toBeNull());
@@ -5332,11 +5352,10 @@ describe('a file embedded in what is written', () => {
             document.head.querySelectorAll('meta[name="memepool:labellers"]').forEach(tag => tag.remove());
         });
 
-        it('is listed after the text of an open post with Play, and plays from the node\'s stream as its type, with no name', async () => {
-            const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, TALKING)] });
+        it('is listed after the body of an open article with Play, and plays from the node\'s stream as its type, with no name', async () => {
+            const { api, state } = services({ me: granted });
             recordings(state);
-            state.known['did:cid:1'] = state.timeline[0];
-            window.history.replaceState(null, '', '/p/did:cid:1');
+            openArticle(state, TALKING);
             render(<App api={api} />);
             const user = userEvent.setup();
 
@@ -5390,9 +5409,8 @@ describe('a file embedded in what is written', () => {
             const user = userEvent.setup();
             const pause = vi.mocked(HTMLMediaElement.prototype.pause);
             const playTalk = async () => {
-                const files = await screen.findByRole('region', { name: 'Files' });
-                await user.click(await within(files).findByRole('button', { name: 'Play talk.mp3' }));
-                return files.querySelector('audio')!;
+                await user.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+                return document.querySelector('.embed.card audio')!;
             };
 
             const audio = await playTalk();
@@ -5400,13 +5418,13 @@ describe('a file embedded in what is written', () => {
             expect(await screen.findByText('As it was first.')).toBeTruthy();
             expect(pause.mock.contexts).toStrictEqual([audio]);
 
+            // The latest version's text is shown again, with a card of its own.
             await user.click(screen.getByRole('button', { name: 'Latest version' }));
-            await user.click(audio);
-            fireEvent.play(audio);
+            const again = await playTalk();
             pause.mockClear();
             await user.click(await screen.findByRole('link', { name: '1 boost' }));
             await screen.findByRole('heading', { name: 'Boosts' });
-            expect(pause.mock.contexts).toStrictEqual([audio]);
+            expect(pause.mock.contexts).toStrictEqual([again]);
         });
 
         it('in a publication a label collapses, reads nothing until Show, and then nothing of the file until Play', async () => {

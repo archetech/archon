@@ -267,11 +267,13 @@ asset as a card with its name, type and size and a Download link to the node's
 `GET /api/v1/ipfs/stream/:cid`, which asks for it under its name as
 `application/octet-stream` so that the browser saves it. Nothing in the file is
 read until the reader follows the link, and nothing in it is shown. An open
-publication lists the files its text embeds after the text, under "Files".
+article or paper lists the files its text embeds after the text, under "Files";
+a post, whose text is short, shows each file only as its card in the text.
 
 A file asset whose type is one of `audio/mpeg`, `audio/mp4`, `audio/aac`,
 `audio/ogg`, `audio/opus`, `audio/webm`, `audio/wav`, `video/mp4` and `video/webm`
-is a recording. Its card also has a Play button, in the text and under "Files".
+is a recording. Its card also has a Play button, in the text and, for an
+article or paper, under "Files".
 Nothing of the file is read before the reader presses Play: the audio or video
 element is made only then, with its source, which is the node's
 `GET /api/v1/ipfs/stream/:cid` with `type` set to that type from the list and no
