@@ -90,6 +90,13 @@ describe('an object as it is published', () => {
         const many = Array.from({ length: MENTION_LIMIT + 1 }, (_, at) => `[@u${at}](did:cid:u${at})`).join(' ');
 
         await expect(mentioning({ kind: 'post', text: many }, owner)).rejects.toThrow(`at most ${MENTION_LIMIT} users`);
+
+        // Typed addresses are counted before any is looked up.
+        owner.mockClear();
+        const typed = Array.from({ length: MENTION_LIMIT + 1 }, (_, at) => `@user${at}@example.org`).join(' ');
+
+        await expect(mentioning({ kind: 'post', text: typed }, owner)).rejects.toThrow(`at most ${MENTION_LIMIT} users`);
+        expect(owner).not.toHaveBeenCalled();
     });
 });
 

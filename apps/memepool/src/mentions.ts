@@ -186,6 +186,18 @@ export async function mentioning(object: Record<string, unknown>, owner: (addres
 
     const changed: Record<string, unknown> = { ...object };
     const found: string[] = [];
+    const tooMany = (count: number) => new Error(`A publication can mention at most ${MENTION_LIMIT} users, and this one mentions ${count}.`);
+    // Every address typed is asked about, so a text that would mention too
+    // many users is refused before any is.
+    const texts = ['text', 'body'].map(field => changed[field]).filter((each): each is string => typeof each === 'string');
+    const named = new Set([
+        ...texts.flatMap(each => typedMentions(each).map(typed => typed.address.toLowerCase())),
+        ...texts.flatMap(mentionsIn),
+    ]);
+
+    if (named.size > MENTION_LIMIT) {
+        throw tooMany(named.size);
+    }
 
     for (const field of ['text', 'body']) {
         if (typeof changed[field] === 'string') {
@@ -200,7 +212,7 @@ export async function mentioning(object: Record<string, unknown>, owner: (addres
     const mentions = [...new Set([...found, ...kept])];
 
     if (mentions.length > MENTION_LIMIT) {
-        throw new Error(`A publication can mention at most ${MENTION_LIMIT} users, and this one mentions ${mentions.length}.`);
+        throw tooMany(mentions.length);
     }
     delete changed.mentions;
 
