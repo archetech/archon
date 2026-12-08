@@ -169,6 +169,7 @@ describe('the Memepool service\'s settings', () => {
         ['ARCHON_MEMEPOOL_GATEKEEPER_TIMEOUT', '0', /must be a positive integer/],
         ['ARCHON_MEMEPOOL_TRUSTED_PROXIES', '-1', /ARCHON_MEMEPOOL_TRUSTED_PROXIES must be a whole number, not "-1"/],
         ['ARCHON_MEMEPOOL_TRUSTED_PROXIES', '1.5', /must be a whole number/],
+        // eslint-disable-next-line no-script-url -- an address the service must refuse
         ['ARCHON_MEMEPOOL_WALLET_URL', 'javascript:alert(1)', /ARCHON_MEMEPOOL_WALLET_URL must be an http or https address, not "javascript:alert\(1\)"/],
         ['ARCHON_MEMEPOOL_WALLET_URL', 'archon://x', /must be an http or https address/],
         ['ARCHON_MEMEPOOL_WALLET_URL', 'not a url', /must be an http or https address/],
