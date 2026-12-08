@@ -1,7 +1,6 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-// @ts-expect-error -- a plain script, with no types of its own
 import { allows, missingNative } from '../../scripts/npm-ci.mjs';
 
 let dir: string;
@@ -22,7 +21,7 @@ const installed = (path: string, version: string) => {
     writeFileSync(join(dir, path, 'package.json'), JSON.stringify({ version }));
 };
 
-const LINUX = { platform: 'linux', arch: 'x64', libc: 'glibc' };
+const LINUX = { platform: 'linux', arch: 'x64', libc: 'glibc' } as const;
 
 describe('allows', () => {
     it('reads a lockfile list as npm does', () => {
