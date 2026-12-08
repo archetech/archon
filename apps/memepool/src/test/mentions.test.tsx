@@ -29,6 +29,16 @@ describe('typed mentions', () => {
         expect(typedMentions('Hello &amp; goodbye @bob')).toStrictEqual([{ start: 20, end: 24, address: 'bob' }]);
     });
 
+    it('finds none in a bare address or in math, and keeps its place after math', () => {
+        expect(typedMentions('See https://example.org/@alice and www.example.org/@bob, then @carol.').map(each => each.address)).toStrictEqual(['carol']);
+        expect(typedMentions('$\\text{@alice@example.org}$ and $$@bob$$')).toStrictEqual([]);
+
+        const text = 'Costs $5 and $6 to ask @alice.';
+
+        expect(typedMentions(text)).toStrictEqual([{ start: 23, end: 29, address: 'alice' }]);
+        expect(text.slice(23, 29)).toBe('@alice');
+    });
+
     it('finds none in code, links, images or escaped text', () => {
         expect(typedMentions('`@alice` [@alice](https://example.org) ![@alice](v:bafy) \\@alice\n\n    @alice')).toStrictEqual([]);
     });
@@ -46,6 +56,10 @@ describe('linking mentions', () => {
     it('reads the DIDs of links whose words begin with `@`, once each', () => {
         expect(mentionsIn(`[@alice](${ALICE}) [Alice](${ALICE}) [@bob](${BOB}) [@a](${ALICE}) [@x](https://example.org) \`[@c](did:cid:c)\``))
             .toStrictEqual([ALICE, BOB]);
+    });
+
+    it('reads no DID in math', () => {
+        expect(mentionsIn(`$[@alice](${ALICE})$`)).toStrictEqual([]);
     });
 
     it('reads the DIDs of reference links through their definitions', () => {

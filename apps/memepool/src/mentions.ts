@@ -1,5 +1,7 @@
+import remarkMath from 'remark-math';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { settled } from './Markdown';
 
 // Mentions: docs/plans/memeplex-1436.md, "Mentions".
 //
@@ -23,9 +25,27 @@ const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
 // so that `@alice@other` is not read as `@alice`.
 const TYPED = /(^|[^\p{L}\p{N}@._+\\-])@([A-Za-z0-9._+-]+(?:@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)?)(?![\p{L}\p{N}@_+\\-])/gu;
 
-// The parse finds code and links, where `@` is no mention. GFM is left out,
-// since it would read `alice@example.org` as an email link.
-const parser = unified().use(remarkParse);
+// An address written bare, which is a link as it stands, as GFM reads one.
+const BARE = /(?:https?:\/\/|www\.)[^\s<]*/gi;
+
+// The parse finds code, math and links, where `@` is no mention. It reads the
+// text with its dollars settled, as the renderer does, so that math is where
+// the renderer finds it. GFM is left out, since it would read
+// `alice@example.org` as an email link; bare addresses are found by BARE.
+const parser = unified().use(remarkParse).use(remarkMath);
+const NOT_TEXT = ['code', 'inlineCode', 'math', 'inlineMath'];
+
+// The text parsed as the renderer reads it, and a function that gives the
+// offset in the text as written of an offset in what was parsed.
+function parse(text: string): { tree: Node; read: string; writtenAt: (offset: number) => number } {
+    const { text: read, added } = settled(text);
+
+    return {
+        tree: parser.parse(read) as Node,
+        read,
+        writtenAt: offset => offset - added.filter(at => at < offset).length,
+    };
+}
 
 interface Node {
     type: string;
@@ -44,14 +64,16 @@ function walk(node: Node, visit: (node: Node) => boolean): void {
 }
 
 // The addresses typed in a text, each with where it is in the text: in text
-// that is shown as written, not in code, a link or an image. The source of a
-// text node is read, not its words, so that each address found is where it
-// was typed; one with a backslash before its `@`, `\@alice`, is not a mention.
+// that is shown as written, not in code, math, a link, a bare address or an
+// image. The source of a text node is read, not its words, so that each
+// address found is where it was typed; one with a backslash before its `@`,
+// `\@alice`, is not a mention.
 export function typedMentions(text: string): { start: number; end: number; address: string }[] {
     const found: { start: number; end: number; address: string }[] = [];
+    const { tree, read, writtenAt } = parse(text);
 
-    walk(parser.parse(text) as Node, node => {
-        if (['code', 'inlineCode', 'link', 'linkReference', 'image', 'imageReference', 'html', 'definition'].includes(node.type)) {
+    walk(tree, node => {
+        if ([...NOT_TEXT, 'link', 'linkReference', 'image', 'imageReference', 'html', 'definition'].includes(node.type)) {
             return false;
         }
         if (node.type === 'text' && node.value !== undefined) {
@@ -61,12 +83,17 @@ export function typedMentions(text: string): { start: number; end: number; addre
             if (from === undefined || to === undefined) {
                 return false;
             }
-            for (const match of text.slice(from, to).matchAll(TYPED)) {
+
+            const source = read.slice(from, to);
+            const bare = [...source.matchAll(BARE)].map(each => [each.index!, each.index! + each[0].length]);
+
+            for (const match of source.matchAll(TYPED)) {
                 // A full stop after a name ends the sentence, not the name.
                 const address = match[2].replace(/\.+$/, '');
+                const at = match.index! + match[1].length;
 
-                if (/^[A-Za-z0-9]/.test(address)) {
-                    const start = from + match.index! + match[1].length;
+                if (/^[A-Za-z0-9]/.test(address) && !bare.some(([start, end]) => at >= start && at < end)) {
+                    const start = writtenAt(from + at);
 
                     found.push({ start, end: start + 1 + address.length, address });
                 }
@@ -117,7 +144,7 @@ function wordsOf(node: Node): string {
 // address is in a definition.
 export function mentionsIn(text: string): string[] {
     const found = new Set<string>();
-    const tree = parser.parse(text) as Node;
+    const { tree } = parse(text);
     const defined = new Map<string, string>();
 
     walk(tree, node => {
@@ -138,7 +165,7 @@ export function mentionsIn(text: string): string[] {
             found.add(url);
         }
 
-        return !['code', 'inlineCode'].includes(node.type);
+        return !NOT_TEXT.includes(node.type);
     });
 
     return [...found];
