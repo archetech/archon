@@ -85,8 +85,10 @@ function install(args) {
         process.exit(npm.status ?? 1);
     }
 
-    // As npm decides whether to install dev dependencies.
-    const omitDev = process.env.NODE_ENV === 'production' || /\bdev\b/.test(process.env.npm_config_omit ?? '');
+    // Whether dev dependencies were left out, as npm works it out from these
+    // arguments, NODE_ENV, the environment and npmrc files.
+    const omit = spawnSync('npm', ['config', 'get', 'omit', ...args], { encoding: 'utf8' });
+    const omitDev = omit.status === 0 && /\bdev\b/.test(omit.stdout);
 
     return missingNative(process.cwd(), { omitDev });
 }
