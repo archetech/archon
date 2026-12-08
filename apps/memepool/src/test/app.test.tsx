@@ -10150,6 +10150,57 @@ describe('saved publications', () => {
         expect(state.saved.map(each => each.did)).toStrictEqual(['did:cid:1']);
     });
 
+    it('removes two at once whichever answer comes first', async () => {
+        const { api, state } = services({ me: granted });
+        state.saved = [{ did: 'did:cid:gone1', at: '2026-12-01T00:00:00.000Z' }, { did: 'did:cid:gone2', at: '2026-11-30T00:00:00.000Z' }];
+        const answers: (() => void)[] = [];
+        const remove = vi.mocked(api.setSaved).getMockImplementation()!;
+        // The service applies each change as it comes, and its answer is held back.
+        vi.mocked(api.setSaved).mockImplementation(async (did, on) => {
+            const list = await remove(did, on);
+
+            return new Promise(resolve => { answers.push(() => resolve(list)); });
+        });
+        window.history.replaceState(null, '', pathOf({ saved: true }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(screen.getAllByText(/cannot be shown/)).toHaveLength(2));
+        for (const button of screen.getAllByRole('button', { name: 'Remove' })) {
+            await user.click(button);
+        }
+        await waitFor(() => expect(answers).toHaveLength(2));
+        // The answer to the first, which still lists the second, arrives last.
+        const [first, second] = answers;
+
+        second();
+        first();
+        await waitFor(() => expect(screen.queryByText(/cannot be shown/)).toBeNull());
+    });
+
+    it('shows the user\'s own as their pending edit leaves it, and as withdrawn once they withdraw it', async () => {
+        const mine = under(post('did:cid:1', ALICE, 'Mine.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        state.known['did:cid:1'] = mine;
+        state.saved = [{ did: 'did:cid:1', at: '2026-12-01T00:00:00.000Z' }];
+        state.unanchored['did:cid:1'] = { versionId: 'bafyedited', memeplex: { ...mine.memeplex!, text: 'Edited.' } };
+        window.history.replaceState(null, '', pathOf({ saved: true }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Edited.')).toBeTruthy();
+        expect(screen.queryByText('Mine.')).toBeNull();
+
+        vi.mocked(api.withdraw).mockResolvedValue(undefined);
+        await user.click(await toOpen());
+        await choose(user, 'Withdraw');
+        await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:1'));
+        await user.click(screen.getByRole('link', { name: 'Saved' }));
+
+        expect(await screen.findByText(/^Withdrawn\./)).toBeTruthy();
+        expect(screen.queryByText('Edited.')).toBeNull();
+    });
+
     it('says when nothing is saved, and offers a visitor nothing to save', async () => {
         const { api } = services({ me: granted });
         window.history.replaceState(null, '', pathOf({ saved: true }));

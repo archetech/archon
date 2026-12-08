@@ -303,9 +303,19 @@ function useSaving(api: Api, signedIn: boolean): Saving | undefined {
         return () => { current = false; };
     }, [api, signedIn]);
 
+    // The change is applied to the list as it is then, not replaced by the
+    // service's answer, so that an answer to an earlier change does not undo
+    // a later one.
     const save = useCallback(async (did: string, on: boolean) => {
         try {
-            setSaved(await api.setSaved(did, on));
+            const answer = await api.setSaved(did, on);
+            const entry = answer.find(each => each.did === did);
+
+            setSaved(list => {
+                const others = (list ?? []).filter(each => each.did !== did);
+
+                return on && entry ? [entry, ...others] : others;
+            });
         }
         catch {
             return on ? 'Could not save this. Try again.' : 'Could not remove this from what you saved. Try again.';
@@ -7513,7 +7523,7 @@ function NoticeItem({ notice, unread, targetOf }: {
 // that keep an "unread" marker until the user leaves the page.
 // The publications the user saved, newest saved first, each read as it is now
 // through the user's feed. Only the user is shown what they saved.
-function SavedPage({ saving, onOpen }: { saving: Saving; onOpen: (publication: Publication) => void }) {
+function SavedPage({ api, me, saving, onOpen }: { api: Api; me: Me; saving: Saving; onOpen: (publication: Publication) => void }) {
     const [shown, setShown] = useState(SAVED_PAGE);
     const { saved } = saving;
 
@@ -7525,7 +7535,7 @@ function SavedPage({ saving, onOpen }: { saving: Saving; onOpen: (publication: P
                     : saved.length === 0 ? <p className="muted">Nothing saved. Save a publication from the menu of its page to read it later. Only you can see what you saved.</p>
                         : (
                             <>
-                                {saved.slice(0, shown).map(each => <SavedItem key={each.did} did={each.did} saving={saving} onOpen={onOpen} />)}
+                                {saved.slice(0, shown).map(each => <SavedItem key={each.did} api={api} me={me} did={each.did} saving={saving} onOpen={onOpen} />)}
                                 {saved.length > shown && <button className="quiet" onClick={() => setShown(count => count + SAVED_PAGE)}>Show more</button>}
                             </>
                         )}
@@ -7534,23 +7544,44 @@ function SavedPage({ saving, onOpen }: { saving: Saving; onOpen: (publication: P
 }
 
 // One saved publication. One that cannot be shown now, because it was
-// withdrawn or the feed or the site hides it, says so and can be removed.
-function SavedItem({ did, saving, onOpen }: { did: string; saving: Saving; onOpen: (publication: Publication) => void }) {
+// withdrawn, by the user too where that waits, or the feed or the site hides
+// it, says so and can be removed. The user's own is shown as their pending
+// edit leaves it, as everywhere.
+function SavedItem({ api, me, did, saving, onOpen }: { api: Api; me: Me; did: string; saving: Saving; onOpen: (publication: Publication) => void }) {
     const read = useContext(Publications);
+    const taken = useContext(Withdrawn).dids;
     const [found, setFound] = useState<Publication | null | undefined>(undefined);
+    const [edit, setEdit] = useState<NonNullable<Publication['memeplex']> | undefined>(undefined);
     const [said, setSaid] = useState('');
 
     useEffect(() => {
         let current = true;
 
         (read ? read.now(did) : Promise.resolve(undefined)).then(
-            publication => { if (current) setFound(publication?.memeplex && publication.state !== 'withdrawn' ? publication : null); },
+            async publication => {
+                const shown = publication?.memeplex && publication.state !== 'withdrawn' ? publication : null;
+                const pending = shown && shown.memeplex!.author === me.did ? awaited(shown, await lastOf(api, me.did, shown)) : undefined;
+
+                if (current) {
+                    setEdit(pending ?? undefined);
+                    setFound(shown);
+                }
+            },
             () => { if (current) setFound(null); },
         );
 
         return () => { current = false; };
-    }, [read, did]);
+    }, [read, did, api, me.did]);
 
+    if (found && taken.has(did)) {
+        return (
+            <article className="post muted">
+                Withdrawn.{' '}
+                <button className="quiet" onClick={async () => setSaid((await saving.save(did, false)) || '')}>Remove</button>
+                {said && <span className="error" role="alert"> {said}</span>}
+            </article>
+        );
+    }
     if (found === undefined) {
         return <p className="muted">Reading <span className="mono" title={did}>{short(did)}</span>.</p>;
     }
@@ -7564,7 +7595,7 @@ function SavedItem({ did, saving, onOpen }: { did: string; saving: Saving; onOpe
         );
     }
 
-    return <Post publication={found} onOpen={onOpen} />;
+    return <Post publication={edit ? { ...found, memeplex: edit } : found} waiting={Boolean(edit)} onOpen={onOpen} />;
 }
 
 function Notifications({ api, me, seen, onShown }: {
@@ -11716,7 +11747,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onOpen={setOpen}
                     />
                 ) : savedShown && saving ? (
-                    <SavedPage saving={saving} onOpen={setOpen} />
+                    <SavedPage api={api} me={me} saving={saving} onOpen={setOpen} />
                 ) : settingsShown ? (
                     <Settings
                         api={base}
