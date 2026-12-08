@@ -1,17 +1,20 @@
 FROM node:22.23.4-trixie-slim AS builder
 
+# npm ci, failing when it skips a native package this platform needs (#2064)
+COPY scripts/npm-ci.mjs /usr/local/lib/npm-ci.mjs
+
 WORKDIR /app
 
 COPY package*.json ./
 COPY packages/ ./packages/
 
 
-RUN npm ci
+RUN node /usr/local/lib/npm-ci.mjs
 RUN npm run build
 
 COPY services/herald/server ./herald/server/
 
-RUN cd herald/server && npm ci && npm run build
+RUN cd herald/server && node /usr/local/lib/npm-ci.mjs && npm run build
 
 # Drop dev dependencies once everything is compiled.
 RUN npm prune --omit=dev \
