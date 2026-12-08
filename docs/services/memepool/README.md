@@ -191,7 +191,8 @@ author is beside the DID.
   for an address at the site's own host name, and write it as a link to the DID,
   `[@name](did:cid:…)`. The object's `mentions` lists the DIDs those links name,
   and the indexer tells each of those users. An address with no DID stays as it was
-  typed. A mention that an edit adds tells no one.
+  typed. A mention that an edit adds is a notification at the time of the edit,
+  and is new even where the publication was seen before.
 
 ### Avatars
 

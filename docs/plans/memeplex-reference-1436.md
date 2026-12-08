@@ -1286,9 +1286,11 @@ about it by publications of its own author; `/relations/:did` lists every author
 through the reader's block lists, hidden authors and labels.
 
 A user's activity lists the published posts, papers and replies by others whose
-creation and version shown both [mention](memeplex-1436.md#mentions) the user,
-with the responses to the user's publications and the papers that list the user
-as a coauthor.
+version shown [mentions](memeplex-1436.md#mentions) the user, with the responses
+to the user's publications and the papers that list the user as a coauthor. A
+publication listed only for a mention that began after its creation is listed
+when the mention began: when the first was anchored of the attributed versions,
+up to the version shown, that all mention the user.
 
 A response's [passage](#passages) is returned as published wherever the response
 is. The indexer does not keep the text of a target and does not check a passage

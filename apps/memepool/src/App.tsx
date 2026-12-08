@@ -473,6 +473,9 @@ const WAITS = 'Waiting to be anchored';
 // What the tooltip on a publication's time says: when it was anchored.
 const anchoredWhen = (publication: Publication) => (when(publication) ? `Anchored ${when(publication)}` : undefined);
 
+// When a notification happened: `when`, or when a mention it is listed for began.
+const noticedWhen = (publication: Publication) => (publication.mentionedAt ? new Date(publication.mentionedAt).toLocaleString() : when(publication));
+
 // When the version shown of an object was anchored, said as a tooltip is.
 const anchoredShown = (publication: Publication) => {
     const time = publication.versions[publication.current ?? 0]?.position?.time;
@@ -6435,20 +6438,30 @@ function storedSeen(key: string): Seen | undefined {
 // merges what it is sent in the same way. Returns `current` itself when
 // nothing changes.
 function mergeSeen(current: Seen, added: Seen): Seen {
-    const known = new Set(current.seen.map(([did]) => did));
+    const known = new Map(current.seen.map(([did], at) => [did, at]));
     const seen: [string, string][] = [...current.seen];
+    let changed = false;
 
     for (const [did, time] of added.seen) {
-        if (!known.has(did)) {
-            known.add(did);
+        const at = known.get(did);
+
+        if (at === undefined) {
+            known.set(did, seen.length);
             seen.push([did, time]);
+            changed = true;
+        }
+        // An entry seen again at a later time, such as a publication that
+        // mentions the user again, keeps the later time.
+        else if (timeOf(time) > timeOf(seen[at][1])) {
+            seen[at] = [did, time];
+            changed = true;
         }
     }
 
     const later = added.cutoff !== undefined && (current.cutoff === undefined || timeOf(added.cutoff) > timeOf(current.cutoff));
     let cutoff = later ? added.cutoff : current.cutoff;
 
-    if (seen.length === current.seen.length && cutoff === current.cutoff) {
+    if (!changed && cutoff === current.cutoff) {
         return current;
     }
     let kept = seen;
@@ -6471,13 +6484,25 @@ const joinSeen = (one: Partial<SeenState>, other: Partial<SeenState>): Partial<S
     ...(one.timeline || other.timeline ? { timeline: mergeSeen(one.timeline ?? { seen: [] }, other.timeline ?? { seen: [] }) } : {}),
 });
 
-// Adds entries to the seen state, by the block time each was created at.
-const addSeen = (current: Seen, entries: Publication[]): Seen =>
-    mergeSeen(current, { seen: entries.filter(each => each.did).map(each => [each.did!, createdAt(each)]) });
+// When an entry happened: when it was created or, for an activity entry
+// listed for a mention that began later, when the mention began.
+const noticedAt = (entry: Publication) => entry.mentionedAt ?? createdAt(entry);
 
-// Whether an entry has been seen, given the set of seen DIDs and the cutoff.
-const isSeen = (dids: ReadonlySet<string>, cutoff: string | undefined, entry: Publication) =>
-    dids.has(entry.did ?? '') || (cutoff !== undefined && createdAt(entry) !== '' && timeOf(createdAt(entry)) <= timeOf(cutoff));
+// Adds entries to the seen state, by the block time each happened at.
+const addSeen = (current: Seen, entries: Publication[]): Seen =>
+    mergeSeen(current, { seen: entries.filter(each => each.did).map(each => [each.did!, noticedAt(each)]) });
+
+// Whether an entry has been seen, given the seen times of DIDs and the cutoff.
+// An entry listed for a mention that began after its creation counts as seen
+// only where it was seen at that time or later, since the publication may have
+// been seen before it mentioned the user.
+const isSeen = (seenAt: ReadonlyMap<string, string>, cutoff: string | undefined, entry: Publication) => {
+    const stored = seenAt.get(entry.did ?? '');
+    const at = noticedAt(entry);
+
+    return (stored !== undefined && (entry.mentionedAt === undefined || timeOf(stored) >= timeOf(at)))
+        || (cutoff !== undefined && at !== '' && timeOf(at) <= timeOf(cutoff));
+};
 
 type Happened = 'reviewed' | 'replied' | 'quoted' | 'boosted' | 'confirmed' | 'liked' | 'thumbs-up' | 'thumbs-down' | 'tagged' | 'listed' | 'mentioned';
 
@@ -6614,7 +6639,7 @@ const quietKinds = (preferences: Preferences): ReadonlySet<NoticeKind> =>
 // full and nothing on it has been seen. Where some kinds do not count, a full
 // unseen page is counted by its notices of the kinds that do, with a "+".
 function unreadCount(firstPage: Publication[], seen: Seen, me: string, quiet: ReadonlySet<NoticeKind> = new Set()): string {
-    const dids = new Set(seen.seen.map(([did]) => did));
+    const dids = new Map(seen.seen);
     const unseen = (entry: Publication) => !isSeen(dids, seen.cutoff, entry);
     const counted = noticesOf(firstPage, me).filter(notice => !quiet.has(kindOf(notice)));
     const full = firstPage.length >= ACTIVITY_PAGE && firstPage.every(unseen);
@@ -6653,7 +6678,7 @@ function freshIn(before: Seen | null, reader: string, posts: Publication[], full
         return NOTHING_NEW;
     }
 
-    const dids = new Set(before.seen.map(([did]) => did));
+    const dids = new Map(before.seen);
     const others = posts.filter(each => each.memeplex?.author !== reader);
     const unseen = others.filter(each => !isSeen(dids, before.cutoff, each));
 
@@ -7054,7 +7079,7 @@ function NoticeItem({ notice, unread, targetOf }: {
                     <span>{sentence}</span>
                 </p>
                 {!opensEntry && withdrawn.dids.has(opensDid)
-                    ? <time title={anchoredWhen(newest)}>{when(newest)}</time>
+                    ? <time title={anchoredWhen(newest)}>{noticedWhen(newest)}</time>
                     : (
                         <a
                             className="when"
@@ -7062,7 +7087,7 @@ function NoticeItem({ notice, unread, targetOf }: {
                             title="Link to this"
                             onClick={inThread ? event => { if (plainClick(event)) { event.preventDefault(); event.stopPropagation(); open(); } } : undefined}
                         >
-                            <time title={anchoredWhen(newest)}>{when(newest)}</time>
+                            <time title={anchoredWhen(newest)}>{noticedWhen(newest)}</time>
                         </a>
                     )}
             </header>
@@ -7123,7 +7148,7 @@ function Notifications({ api, me, seen, onShown }: {
             }
 
             const { seen: stored, cutoff } = latestSeen.current;
-            const dids = new Set(stored.map(([did]) => did));
+            const dids = new Map(stored);
             const known = new Set(older?.shown.map(each => each.did));
 
             setUnread(had => new Set([...had, ...page.publications.filter(each => !isSeen(dids, cutoff, each)).map(each => each.did!)]));

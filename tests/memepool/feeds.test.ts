@@ -1818,6 +1818,18 @@ describe('seen state', () => {
         expect((await one.get('/api/v1/settings/seen')).body.timeline.cutoff).toBe(at(-1));
     }, 120_000);
 
+    it('keeps the later time of an entry seen twice', async () => {
+        const agent = await signIn(alice);
+        const [[did, first]] = entries(0, 1);
+
+        await agent.post('/api/v1/settings/seen').send({ notifications: { seen: [[did, first]] } });
+        await agent.post('/api/v1/settings/seen').send({ notifications: { seen: [[did, at(50)]] } });
+        expect((await agent.get('/api/v1/settings/seen')).body.notifications).toStrictEqual({ seen: [[did, at(50)]] });
+
+        await agent.post('/api/v1/settings/seen').send({ notifications: { seen: [[did, first]] } });
+        expect((await agent.get('/api/v1/settings/seen')).body.notifications).toStrictEqual({ seen: [[did, at(50)]] });
+    }, 120_000);
+
     it(`keeps the newest ${SEEN_LIMIT} entries, and counts everything up to the newest one dropped as seen`, async () => {
         const agent = await signIn(alice);
 

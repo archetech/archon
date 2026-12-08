@@ -39,6 +39,10 @@ describe('typed mentions', () => {
         expect(text.slice(23, 29)).toBe('@alice');
     });
 
+    it('finds a name that begins with a mark the service takes in an address', () => {
+        expect(typedMentions('Ask @_alice@example.org or @.bob, not @. or @-.').map(each => each.address)).toStrictEqual(['_alice@example.org', '.bob']);
+    });
+
     it('finds none in code, links, images or escaped text', () => {
         expect(typedMentions('`@alice` [@alice](https://example.org) ![@alice](v:bafy) \\@alice\n\n    @alice')).toStrictEqual([]);
     });

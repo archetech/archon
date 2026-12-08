@@ -92,7 +92,8 @@ export function typedMentions(text: string): { start: number; end: number; addre
                 const address = match[2].replace(/\.+$/, '');
                 const at = match.index! + match[1].length;
 
-                if (/^[A-Za-z0-9]/.test(address) && !bare.some(([start, end]) => at >= start && at < end)) {
+                // Any name the service takes, such as `_alice`, that has a letter or a digit.
+                if (/[A-Za-z0-9]/.test(address.split('@')[0]) && !bare.some(([start, end]) => at >= start && at < end)) {
                     const start = writtenAt(from + at);
 
                     found.push({ start, end: start + 1 + address.length, address });

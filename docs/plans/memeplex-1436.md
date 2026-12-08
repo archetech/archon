@@ -522,11 +522,11 @@ named and asks nothing of them. Anyone can name anyone, so a mention reaches
 users who do not follow its author. An indexer lists a publication that
 mentions a user in that user's activity, with the responses to their
 publications, through the same block lists and hidden authors as the rest of
-it; the author's own mention of themselves is not listed. A user is told of a
-mention that the publication's creation makes and its version shown still
-makes. An activity list is in order of creation, so a mention first made by an
-edit would be listed among older activity and could count as already read; it
-tells no one, as a mention an edit removes tells no one.
+it; the author's own mention of themselves is not listed. Activity is listed
+in the order things happened, and a mention happens when the version that makes
+it is anchored: a mention made by an edit is listed at the edit, not at the
+publication's creation, so that it is new to the user named. A mention an edit
+removes is no longer listed, and one a later edit makes again happens again.
 
 ## Collections
 

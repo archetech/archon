@@ -305,13 +305,26 @@ export const TIMELINE_KINDS = ['post', 'paper', 'reply'] as const;
 // The kinds of object an author's activity holds.
 export const ACTIVITY_KINDS = ['post', 'paper', 'reply', 'rating', 'tag'] as const;
 
+// The DIDs an object's data mentions.
+function mentionsOf(data: Record<string, unknown> | undefined): string[] {
+    const mentions = data?.mentions;
+
+    return Array.isArray(mentions) ? mentions.filter((each): each is string => typeof each === 'string') : [];
+}
+
+// An entry of an author's activity: a publication, and, where it is listed
+// because it mentions the author and the mention began after its creation,
+// when the mention began.
+export type Activity = Publication & { mentionedAt?: string };
+
 // Where a publication is filed, by the DID of its first object.
 interface Filed {
     author?: string;
     target?: string;
     coauthors?: string[];
-    // The users the version shown mentions.
-    mentioned?: string[];
+    // The users the version shown mentions, each with when its mention of
+    // them began (`mentionedSince`).
+    mentioned?: Map<string, number>;
     // The CID of the body a search reads, for a published article or paper.
     body?: string;
     // The objects the version shown states a relation to.
@@ -604,7 +617,7 @@ export class MemeplexIndex {
             for (const coauthor of before.coauthors ?? []) {
                 this.unlink(this.byCoauthor, coauthor, did);
             }
-            for (const user of before.mentioned ?? []) {
+            for (const user of before.mentioned?.keys() ?? []) {
                 this.unlink(this.byMentioned, user, did);
             }
             for (const related of before.related ?? []) {
@@ -654,20 +667,20 @@ export class MemeplexIndex {
                 this.link(this.byCoauthor, coauthor, did);
             }
         }
-        // The users the version shown mentions that its creation mentioned
-        // too, without its own author. An activity list is in order of
-        // creation and a reader's seen state counts by it, so a mention first
-        // made by an edit would be listed as old and could count as seen: like
-        // a mention removed by an edit, it tells no one.
-        const strings = (value: unknown) => (Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []);
-        const created = new Set(strings((this.histories.get(did)?.[0]?.didDocumentData as { memeplex?: { mentions?: unknown } } | undefined)?.memeplex?.mentions));
-        const mentioned = [...new Set(strings(publication.memeplex!.mentions).filter(each => created.has(each) && each !== author))];
+        // The users the version shown mentions, without its own author, each
+        // with when the mention began.
+        const mentioned = new Map<string, number>();
 
-        if (mentioned.length > 0) {
-            filed.mentioned = mentioned;
-            for (const user of mentioned) {
+        for (const user of new Set(mentionsOf(publication.memeplex))) {
+            const since = user === author ? undefined : this.mentionedSince(publication, user);
+
+            if (since !== undefined) {
+                mentioned.set(user, since);
                 this.link(this.byMentioned, user, did);
             }
+        }
+        if (mentioned.size > 0) {
+            filed.mentioned = mentioned;
         }
         // The objects the version shown states a relation to, each filed under
         // the DID it names, as a response is filed under its target, so that
@@ -696,6 +709,36 @@ export class MemeplexIndex {
         }
 
         this.filed.set(did, filed);
+    }
+
+    // When a publication's mention of a user began: when the first version was
+    // anchored of the attributed versions up to the version shown that all
+    // mention the user. A mention made by an edit began with that edit, and one
+    // an edit removed and a later edit made again began again. Nothing when the
+    // version shown does not mention the user.
+    private mentionedSince(publication: Publication, user: string): number | undefined {
+        let since: number | undefined;
+
+        for (let at = 0; at <= (publication.current ?? -1); at++) {
+            const version = publication.versions[at];
+
+            if (version.outcome !== 'attributed') {
+                continue;
+            }
+
+            const object = version.did ?? publication.did!;
+            const resolved = this.histories.get(object)?.find(each => each.didDocumentMetadata?.versionId === version.opid);
+            const data = version.type === 'delete' ? undefined : (resolved?.didDocumentData as { memeplex?: Record<string, unknown> } | undefined)?.memeplex;
+
+            if (mentionsOf(data).includes(user)) {
+                since ??= Date.parse(version.position.time);
+            }
+            else {
+                since = undefined;
+            }
+        }
+
+        return since;
     }
 
     // The publications filed under a key, without the blocked ones and those
@@ -811,15 +854,26 @@ export class MemeplexIndex {
     // posts, tags and ratings), their published papers that list the author
     // as a coauthor, and their published posts, papers and replies whose
     // version shown mentions the author. `kinds` limits the result to those kinds.
-    activity(author: string, kinds: readonly string[] = ACTIVITY_KINDS, hides: Hidden = NONE): Publication[] {
+    //
+    // Each is listed at its creation, except a publication listed only because
+    // it mentions the author, where the mention began after the creation: it
+    // is listed when the mention began, given as `mentionedAt`, so that a
+    // mention an edit made is new activity.
+    activity(author: string, kinds: readonly string[] = ACTIVITY_KINDS, hides: Hidden = NONE): Activity[] {
         // Responses to a blocked object of the author's are not blocked themselves.
         const responses = this.under(this.byAuthor, author, NONE, true).flatMap(object => this.responses(object.did!, hides));
         const papers = this.under(this.byCoauthor, author, hides);
-        const mentioning = this.under(this.byMentioned, author, hides);
+        const atCreation = new Set([...responses, ...papers]);
+        const mentioning = this.under(this.byMentioned, author, hides).filter(each => !atCreation.has(each)).map((each): Activity => {
+            const since = this.filed.get(each.did!)?.mentioned?.get(author);
 
-        return [...new Set([...responses, ...papers, ...mentioning])]
+            return since !== undefined && since > createdTime(each) ? { ...each, mentionedAt: new Date(since).toISOString() } : each;
+        });
+        const listedAt = (each: Activity) => (each.mentionedAt !== undefined ? Date.parse(each.mentionedAt) : createdTime(each));
+
+        return [...atCreation, ...mentioning]
             .filter(each => each.state === 'published' && each.memeplex!.author !== author && kinds.includes(kindOf(each)!))
-            .sort(newestFirst);
+            .sort((a, b) => listedAt(b) - listedAt(a) || (a.did! < b.did! ? -1 : 1));
     }
 
     // The replies to an object and the replies to those, each directly after the

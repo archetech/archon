@@ -451,7 +451,7 @@ describe('activity', () => {
         }
     });
 
-    it('lists posts, papers and replies by others that mention the author in their creation and their version shown', async () => {
+    it('lists posts, papers and replies by others whose version shown mentions the author, from when the mention began', async () => {
         const erin = await agent(0x57);
         const signers = [...agents, erin];
         const by = (user: Signer, grant: History) => ({ v: 1, author: user.did, grant: grant.did });
@@ -465,9 +465,14 @@ describe('activity', () => {
         const replying = await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'reply', target: post, targetVersion: version, text: 'Erin?', mentions: [erin.did] } }, 610);
         const withdrawnMention = await (await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'post', text: 'Erin!', mentions: [erin.did] } }, 611))
             .delete(web, 612);
-        // Dave adds a mention of Erin in an edit, which tells her nothing.
-        const added = await (await History.create(web, { memeplex: { ...by(dave, daveGrant), kind: 'post', text: 'Hello.' } }, 614))
-            .update(web, { didDocumentData: { memeplex: { ...by(dave, daveGrant), kind: 'post', text: 'Hello Erin.', mentions: [erin.did] } } }, 615);
+        // Dave adds a mention of Erin in an edit, which is listed when it was made.
+        const dave1 = { ...by(dave, daveGrant), kind: 'post', text: 'Hello.' };
+        const added = await (await History.create(web, { memeplex: dave1 }, 614))
+            .update(web, { didDocumentData: { memeplex: { ...dave1, text: 'Hello Erin.', mentions: [erin.did] } } }, 615);
+        // Dave mentions Erin, takes it out, and puts it back: it began again.
+        const again = await (await (await History.create(web, { memeplex: { ...dave1, mentions: [erin.did] } }, 601))
+            .update(web, { didDocumentData: { memeplex: dave1 } }, 602))
+            .update(web, { didDocumentData: { memeplex: { ...dave1, text: 'Hello again.', mentions: [erin.did] } } }, 616);
         // Erin mentions herself.
         const erinGrant = await grantTo(erin, web);
         const own = await History.create(web, { memeplex: { ...by(erin, erinGrant), kind: 'post', text: 'Me.', mentions: [erin.did] } }, 613);
@@ -477,19 +482,29 @@ describe('activity', () => {
         index.put(replying.did, await at(replying));
         index.put(withdrawnMention.did, await at(withdrawnMention));
         index.put(own.did, await at(own));
-        index.put(added.did, await at(added));
+        index.put(added.did, await at(added, 1));
+        index.put(again.did, await at(again, 2));
 
         expect(index.activity(erin.did).map(each => each.did)).toStrictEqual([replying.did, mentioning.did]);
+        expect(index.activity(erin.did).map(each => each.mentionedAt)).toStrictEqual([undefined, undefined]);
         expect(index.activity(erin.did, ['reply']).map(each => each.did)).toStrictEqual([replying.did]);
         expect(index.activity(erin.did, undefined, new Set([bob.did])).map(each => each.did)).toStrictEqual([replying.did]);
-        expect(index.activity(bob.did)).toStrictEqual(filled().activity(bob.did));
-        // The reply is also a response to Alice's post, and is listed for her once.
-        expect(index.activity(alice.did).filter(each => each.did === replying.did)).toHaveLength(1);
+
+        index.put(added.did, await at(added));
+        index.put(again.did, await at(again));
+
+        // When a version was anchored.
+        const anchored = (did: string, version: number) => (index.publication(did)!.versions[version] as { position: { time: string } }).position.time;
+        const edited = index.activity(erin.did);
+
+        expect(edited.map(each => each.did)).toStrictEqual([again.did, added.did, replying.did, mentioning.did]);
+        expect(edited.map(each => each.mentionedAt)).toStrictEqual([anchored(again.did, 2), anchored(added.did, 1), undefined, undefined]);
+        expect(Date.parse(anchored(added.did, 1))).toBeGreaterThan(Date.parse(anchored(added.did, 0)));
 
         index.put(mentioning.did, await at(mentioning));
-        expect(index.activity(erin.did).map(each => each.did)).toStrictEqual([replying.did]);
+        expect(index.activity(erin.did).map(each => each.did)).toStrictEqual([again.did, added.did, replying.did]);
 
-        index.setBlocked([carol.did]);
+        index.setBlocked([carol.did, dave.did]);
         expect(index.activity(erin.did)).toStrictEqual([]);
     });
 });

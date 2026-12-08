@@ -75,17 +75,24 @@ const REPLIES = ['reply'];
 const postsReads = (api: Api) => vi.mocked(api.timeline).mock.calls.filter(([, , kinds, titled]) => kinds?.[0] === 'post' && titled === false);
 
 // Seen state merged as the service merges it: an entry already stored keeps
-// its time, the later cutoff counts, and only the newest 500 entries are kept,
-// with the cutoff moved up to the newest of those dropped.
+// the later of its two times, the later cutoff counts, and only the newest 500
+// entries are kept, with the cutoff moved up to the newest of those dropped.
 const mergedSeen = (stored: Seen, added: Seen | undefined): Seen => {
     if (!added) {
         return stored;
     }
 
-    const known = new Set(stored.seen.map(([did]) => did));
+    const entries = new Map(stored.seen);
     const times = (list: (string | undefined)[]) => list.filter((each): each is string => each !== undefined).sort();
     let cutoff = times([stored.cutoff, added.cutoff]).pop();
-    let seen = [...stored.seen, ...added.seen.filter(([did]) => !known.has(did))];
+
+    for (const [did, time] of added.seen) {
+        if (!entries.has(did) || time > entries.get(did)!) {
+            entries.set(did, time);
+        }
+    }
+
+    let seen = [...entries];
 
     if (seen.length > 500) {
         const newestFirst = [...seen].sort((a, b) => (a[1] < b[1] ? 1 : a[1] > b[1] ? -1 : 0));
@@ -10556,6 +10563,20 @@ describe('notifications', () => {
         await waitFor(() => expect(notices()).toHaveLength(2));
         await waitFor(async () => expect((await headerLink()).textContent).toBe('Notifications'));
         expect(notices().map(each => each.classList.contains('unread'))).toStrictEqual([true, false]);
+    });
+
+    it('marks a mention that an edit made as new, at the time of the edit, though the publication was seen before', async () => {
+        localStorage.setItem(SEEN_KEY, JSON.stringify({ seen: [['did:cid:m1', minute(1)], ['did:cid:m2', minute(1)]], cutoff: minute(2) }));
+        const mentioned = (did: string, since: string) => ({ ...entry(did, BOB, { kind: 'post', text: 'Hello.', mentions: [ALICE] }, 1), mentionedAt: since });
+        const { api, state } = setup([mentioned('did:cid:m1', minute(5)), mentioned('did:cid:m2', minute(4))]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices()).toHaveLength(2));
+        expect(notices().map(each => each.classList.contains('unread'))).toStrictEqual([true, true]);
+        expect(notices().map(each => each.querySelector('time')!.textContent)).toStrictEqual([new Date(minute(5)).toLocaleString(), new Date(minute(4)).toLocaleString()]);
+        // What is stored is the time of the mention, so it is seen from then on.
+        await waitFor(() => expect(storedSeen(state)?.seen).toEqual(expect.arrayContaining([['did:cid:m1', minute(5)], ['did:cid:m2', minute(4)]])));
     });
 
     it('refetches the list when the header link is followed while the page is open', async () => {

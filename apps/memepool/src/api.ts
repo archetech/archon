@@ -11,6 +11,9 @@ export interface Publication {
     versions: { opid?: string; type: string; outcome: string; position?: { block: number; time: string } }[];
     current?: number;
     memeplex?: { kind: string; author: string; text?: string; title?: string; target?: string; [field: string]: unknown };
+    // Only in an author's activity: when a mention of the author began, where
+    // the publication is listed for it and it began after the creation.
+    mentionedAt?: string;
     // For a publication continued across objects: the DIDs of its objects,
     // first to last, and the last, which holds the version shown and is where
     // it is changed.
