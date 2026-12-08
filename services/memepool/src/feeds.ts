@@ -188,7 +188,10 @@ export function draftFrom(value: unknown): Draft | undefined {
     return { fields: value.fields, updated: value.updated, ...(value.version !== undefined ? { version: value.version } : {}) };
 }
 
-export const isDraftKey = (key: string) => DRAFT_KEY.test(key);
+// A key made only of dots is refused: in a path it is a dot segment, which a
+// client resolves before sending, so `/settings/drafts/..` would reach
+// `/settings`.
+export const isDraftKey = (key: string) => DRAFT_KEY.test(key) && !/^\.+$/.test(key);
 
 // How many seen entries are kept for each list, the same as the pages keep.
 export const SEEN_LIMIT = 500;

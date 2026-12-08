@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, collectionProblem, namesOf, relationTargetIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
-import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
+import { ApiError, createApi, draftPath, FeedChanged, FeedConflict, StillPublished } from '../api';
 import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, Draft, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
 import { DRAFTS } from '../drafts';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
@@ -16008,6 +16008,13 @@ describe('passages', () => {
 });
 
 describe('drafts', () => {
+    it('never sends a key made only of dots, which fetch would resolve to another route', () => {
+        expect(draftPath('reply:did:cid:1')).toBe('/settings/drafts/reply%3Adid%3Acid%3A1');
+        for (const key of ['', '.', '..', '...']) {
+            expect(() => draftPath(key)).toThrow('Not a draft key');
+        }
+    });
+
     const LOCAL = `${DRAFTS}${ALICE}`;
     const local = () => JSON.parse(localStorage.getItem(LOCAL) ?? 'null');
     const at = (minute: number) => new Date(Date.UTC(2026, 11, 8, 0, minute)).toISOString();

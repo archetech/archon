@@ -670,6 +670,16 @@ export const BODY_LIMIT = 1_000_000;
 // How many bodies one Api keeps once read.
 const BODIES_KEPT = 4;
 
+// The path of a draft at the service. A key made only of dots would be a dot
+// segment, which fetch resolves, so that `..` would address `/settings`.
+export function draftPath(key: string): string {
+    if (/^\.*$/.test(key)) {
+        throw new Error(`Not a draft key: ${key}`);
+    }
+
+    return `/settings/drafts/${encodeURIComponent(key)}`;
+}
+
 export function createApi(
     bases: { memepool: string; memeplex: string; node?: string },
     fetcher: typeof fetch = (...args) => fetch(...args),
@@ -1108,10 +1118,11 @@ export function createApi(
         setPreferences: async changes => json(await post('/settings/preferences', changes, 'PUT')),
         drafts: async () => json(await call(bases.memepool, '/settings/drafts')),
         async saveDraft(key, draft, leaving) {
+            const path = draftPath(key);
             const body = JSON.stringify(draft);
             // A browser sends at most 64 KB in all as a page closes.
             const small = new TextEncoder().encode(body).length < 60_000;
-            const response = await call(bases.memepool, `/settings/drafts/${encodeURIComponent(key)}`, {
+            const response = await call(bases.memepool, path, {
                 method: 'PUT', body, ...(leaving && small ? { keepalive: true } : {}),
             });
 
@@ -1126,7 +1137,7 @@ export function createApi(
             return json(response);
         },
         async removeDraft(key, before, leaving) {
-            await json(await call(bases.memepool, `/settings/drafts/${encodeURIComponent(key)}?before=${encodeURIComponent(before)}`, {
+            await json(await call(bases.memepool, `${draftPath(key)}?before=${encodeURIComponent(before)}`, {
                 method: 'DELETE', ...(leaving ? { keepalive: true } : {}),
             }));
         },

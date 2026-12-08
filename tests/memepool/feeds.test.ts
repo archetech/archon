@@ -1633,6 +1633,9 @@ describe('drafts', () => {
         expect((await agent.put('/api/v1/settings/drafts/post').send({ fields: {}, updated: 'yesterday' })).status).toBe(400);
         expect((await agent.put('/api/v1/settings/drafts/post').send({ fields: {}, updated: at(1), version: 3 })).status).toBe(400);
         expect((await agent.put('/api/v1/settings/drafts/a%20b').send({ fields: {}, updated: at(1) })).status).toBe(400);
+        // A key of dots only, which in a path would be a dot segment.
+        expect((await agent.put('/api/v1/settings/drafts/%2E%2E').send({ fields: {}, updated: at(1) })).status).toBe(400);
+        expect((await agent.delete(`/api/v1/settings/drafts/%2E?before=${at(1)}`)).status).toBe(400);
         expect((await agent.delete('/api/v1/settings/drafts/post?before=soon')).status).toBe(400);
         expect((await agent.delete('/api/v1/settings/drafts/post')).status).toBe(400);
 
