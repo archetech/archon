@@ -517,13 +517,16 @@ the address's domain gives for it when the object is published, so that the
 text names the DID the address had then and every reader sees the same link.
 
 A mention is data of the version that states it, so an edit can add or remove
-one, and only the version shown counts. It is the claim of whoever writes it:
-it attributes nothing to the user named and asks nothing of them. Anyone can
-name anyone, so a mention reaches users who do not follow its author. An
-indexer lists a publication that mentions a user in that user's activity, with
-the responses to their publications, through the same block lists and hidden
-authors as the rest of it; the author's own mention of themselves is not
-listed.
+one. It is the claim of whoever writes it: it attributes nothing to the user
+named and asks nothing of them. Anyone can name anyone, so a mention reaches
+users who do not follow its author. An indexer lists a publication that
+mentions a user in that user's activity, with the responses to their
+publications, through the same block lists and hidden authors as the rest of
+it; the author's own mention of themselves is not listed. A user is told of a
+mention that the publication's creation makes and its version shown still
+makes. An activity list is in order of creation, so a mention first made by an
+edit would be listed among older activity and could count as already read; it
+tells no one, as a mention an edit removes tells no one.
 
 ## Collections
 

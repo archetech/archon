@@ -654,16 +654,19 @@ export class MemeplexIndex {
                 this.link(this.byCoauthor, coauthor, did);
             }
         }
-        // The users the version shown mentions, without its own author.
-        const mentions = publication.memeplex!.mentions;
-        if (Array.isArray(mentions)) {
-            const mentioned = [...new Set(mentions.filter((each: unknown) => typeof each === 'string' && each !== author))] as string[];
+        // The users the version shown mentions that its creation mentioned
+        // too, without its own author. An activity list is in order of
+        // creation and a reader's seen state counts by it, so a mention first
+        // made by an edit would be listed as old and could count as seen: like
+        // a mention removed by an edit, it tells no one.
+        const strings = (value: unknown) => (Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []);
+        const created = new Set(strings((this.histories.get(did)?.[0]?.didDocumentData as { memeplex?: { mentions?: unknown } } | undefined)?.memeplex?.mentions));
+        const mentioned = [...new Set(strings(publication.memeplex!.mentions).filter(each => created.has(each) && each !== author))];
 
-            if (mentioned.length > 0) {
-                filed.mentioned = mentioned;
-                for (const user of mentioned) {
-                    this.link(this.byMentioned, user, did);
-                }
+        if (mentioned.length > 0) {
+            filed.mentioned = mentioned;
+            for (const user of mentioned) {
+                this.link(this.byMentioned, user, did);
             }
         }
         // The objects the version shown states a relation to, each filed under

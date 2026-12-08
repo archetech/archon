@@ -451,7 +451,7 @@ describe('activity', () => {
         }
     });
 
-    it('lists posts, papers and replies by others whose version shown mentions the author', async () => {
+    it('lists posts, papers and replies by others that mention the author in their creation and their version shown', async () => {
         const erin = await agent(0x57);
         const signers = [...agents, erin];
         const by = (user: Signer, grant: History) => ({ v: 1, author: user.did, grant: grant.did });
@@ -465,6 +465,9 @@ describe('activity', () => {
         const replying = await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'reply', target: post, targetVersion: version, text: 'Erin?', mentions: [erin.did] } }, 610);
         const withdrawnMention = await (await History.create(web, { memeplex: { ...by(carol, carolGrant), kind: 'post', text: 'Erin!', mentions: [erin.did] } }, 611))
             .delete(web, 612);
+        // Dave adds a mention of Erin in an edit, which tells her nothing.
+        const added = await (await History.create(web, { memeplex: { ...by(dave, daveGrant), kind: 'post', text: 'Hello.' } }, 614))
+            .update(web, { didDocumentData: { memeplex: { ...by(dave, daveGrant), kind: 'post', text: 'Hello Erin.', mentions: [erin.did] } } }, 615);
         // Erin mentions herself.
         const erinGrant = await grantTo(erin, web);
         const own = await History.create(web, { memeplex: { ...by(erin, erinGrant), kind: 'post', text: 'Me.', mentions: [erin.did] } }, 613);
@@ -474,6 +477,7 @@ describe('activity', () => {
         index.put(replying.did, await at(replying));
         index.put(withdrawnMention.did, await at(withdrawnMention));
         index.put(own.did, await at(own));
+        index.put(added.did, await at(added));
 
         expect(index.activity(erin.did).map(each => each.did)).toStrictEqual([replying.did, mentioning.did]);
         expect(index.activity(erin.did, ['reply']).map(each => each.did)).toStrictEqual([replying.did]);

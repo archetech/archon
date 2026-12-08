@@ -18,8 +18,10 @@ export const MENTION_LIMIT = 16;
 
 const DID = /^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/;
 // `@`, a name, and a domain or none. What comes before the `@` must not be part
-// of a word or an address, so that `bob@example.org` is no mention.
-const TYPED = /(^|[^\p{L}\p{N}@._+-])@([A-Za-z0-9._+-]+(?:@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)?)/gu;
+// of a word or an address, so that `bob@example.org` is no mention, nor a
+// backslash, which escapes it. What comes after must not continue the address,
+// so that `@alice@other` is not read as `@alice`.
+const TYPED = /(^|[^\p{L}\p{N}@._+\\-])@([A-Za-z0-9._+-]+(?:@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)?)(?![\p{L}\p{N}@_+\\-])/gu;
 
 // The parse finds code and links, where `@` is no mention. GFM is left out,
 // since it would read `alice@example.org` as an email link.
@@ -42,9 +44,9 @@ function walk(node: Node, visit: (node: Node) => boolean): void {
 }
 
 // The addresses typed in a text, each with where it is in the text: in text
-// that is shown as written, not in code, a link or an image. A text node whose
-// words differ from its source, because of an escape or a character
-// reference, is passed over, so that `\@alice` is not a mention.
+// that is shown as written, not in code, a link or an image. The source of a
+// text node is read, not its words, so that each address found is where it
+// was typed; one with a backslash before its `@`, `\@alice`, is not a mention.
 export function typedMentions(text: string): { start: number; end: number; address: string }[] {
     const found: { start: number; end: number; address: string }[] = [];
 
@@ -56,10 +58,10 @@ export function typedMentions(text: string): { start: number; end: number; addre
             const from = node.position?.start.offset;
             const to = node.position?.end.offset;
 
-            if (from === undefined || to === undefined || text.slice(from, to) !== node.value) {
+            if (from === undefined || to === undefined) {
                 return false;
             }
-            for (const match of node.value.matchAll(TYPED)) {
+            for (const match of text.slice(from, to).matchAll(TYPED)) {
                 // A full stop after a name ends the sentence, not the name.
                 const address = match[2].replace(/\.+$/, '');
 
@@ -110,13 +112,30 @@ function wordsOf(node: Node): string {
     return node.value ?? (node.children ?? []).map(wordsOf).join('');
 }
 
-// The DIDs a text mentions, each once, in the order they first appear.
+// The DIDs a text mentions, each once, in the order they first appear: those
+// of its links whose words begin with `@`, including reference links, whose
+// address is in a definition.
 export function mentionsIn(text: string): string[] {
     const found = new Set<string>();
+    const tree = parser.parse(text) as Node;
+    const defined = new Map<string, string>();
 
-    walk(parser.parse(text) as Node, node => {
-        if (node.type === 'link' && node.url && DID.test(node.url) && wordsOf(node).startsWith('@')) {
-            found.add(node.url);
+    walk(tree, node => {
+        if (node.type === 'definition' && node.url) {
+            const key = (node as Node & { identifier?: string }).identifier;
+
+            if (key !== undefined && !defined.has(key)) {
+                defined.set(key, node.url);
+            }
+        }
+
+        return true;
+    });
+    walk(tree, node => {
+        const url = node.type === 'linkReference' ? defined.get((node as Node & { identifier?: string }).identifier ?? '') : node.type === 'link' ? node.url : undefined;
+
+        if (url && DID.test(url) && wordsOf(node).startsWith('@')) {
+            found.add(url);
         }
 
         return !['code', 'inlineCode'].includes(node.type);
