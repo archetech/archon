@@ -150,7 +150,7 @@ it('lets a signed-in user keep preferences and drafts, and remove what the site 
     const draft = { fields: { body: 'x'.repeat(300_000) }, updated: '2026-12-08T00:00:00.000Z' };
 
     expect((await browser.put('/memepool/api/v1/settings/drafts/article').send(draft)).body).toStrictEqual(draft);
-    expect((await browser.get('/memepool/api/v1/settings/drafts')).body).toStrictEqual({ article: draft });
+    expect((await browser.get('/memepool/api/v1/settings/drafts')).body).toStrictEqual({ drafts: { article: draft }, removed: {} });
 
     const removed = await browser.delete('/memepool/api/v1/settings');
 

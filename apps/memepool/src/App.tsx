@@ -5,7 +5,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
-import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, Draft as KeptDraft, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, KeptDrafts, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
 import Markdown, { Embeds, FileCard, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
@@ -3791,6 +3791,36 @@ const stringIn = (value: unknown) => (typeof value === 'string' ? value : '');
 const relationsKept = (fields: Record<string, unknown> | undefined): RelationEntry[] | undefined =>
     (Array.isArray(fields?.relations) ? fields.relations as RelationEntry[] : undefined);
 
+// What a draft begun as a relation to a publication is, as the timeline offers it.
+const RELATED_DRAFTS: Record<string, string> = {
+    'translation-of': 'translation',
+    corrects: 'correction',
+    retracts: 'retraction',
+    uses: 'publication that uses another',
+    'part-of': 'part of a collection',
+};
+
+// The drafts begun as a relation to a publication, by the timeline composer
+// they are of and the relation they state.
+function relatedDrafts(store: DraftStore): { key: string; kind: 'post' | 'article' | 'paper'; entry: RelationEntry }[] {
+    return store.keys().flatMap(key => {
+        const kind = /^(post|article|paper):/.exec(key)?.[1] as 'post' | 'article' | 'paper' | undefined;
+        const entry = relationsKept(store.draftOf(key)?.fields)?.[0];
+
+        return kind && entry && key === timelineDraft(kind, [entry]) ? [{ key, kind, entry }] : [];
+    });
+}
+
+// The passage a reply's draft quotes, where it kept a well-formed one.
+function quotingIn(fields: Record<string, unknown> | undefined): { passage: Passage; version: string; review: boolean; n: number } | null {
+    const kept = fields?.quoting as { passage?: Partial<Passage>; version?: unknown; review?: unknown } | undefined;
+    const passage = kept?.passage;
+
+    return passage && Number.isInteger(passage.start) && Number.isInteger(passage.end) && typeof passage.exact === 'string' && typeof kept.version === 'string'
+        ? { passage: { start: passage.start!, end: passage.end!, exact: passage.exact }, version: kept.version, review: kept.review === true, n: 0 }
+        : null;
+}
+
 // The key of a draft written from the timeline: `post`, `article` or `paper`,
 // or for one begun as a relation to a publication, that relation and its target.
 const timelineDraft = (kind: 'post' | 'article' | 'paper', relations: RelationEntry[] | undefined) =>
@@ -3800,10 +3830,13 @@ function Verdict({ verdict }: { verdict: string }) {
     return <p className="verdict"><span className="badge">Review</span> {verdict}</p>;
 }
 
-function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey }: {
+function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey, context }: {
     label: string; onPublish: (text: string, verdict?: string, relations?: RelationEntry[]) => Promise<void>;
-    // The key what is written is kept under as a draft (`drafts.ts`).
+    // The key what is written is kept under as a draft (`drafts.ts`), and
+    // what the draft keeps with it that the composer does not hold, such as
+    // the passage a reply quotes.
     draftKey?: string;
+    context?: Record<string, unknown>;
     // The passage of the target that what is written is about, with the way to
     // make it about the whole target again.
     quoting?: { exact: string; onRemove: () => void };
@@ -3827,11 +3860,21 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
     const [error, setError] = useState('');
     const blank = !text.trim() && !verdict.trim();
 
+    const contextKept = JSON.stringify(context ?? {});
+
     useEffect(() => {
-        draft.keep({ text, verdict, relations }, blank);
-        // `draft` is made again on each render; what it keeps is what changed.
+        draft.keep({ text, verdict, relations, ...context }, blank);
+        // `draft` and `context` are made again on each render; what is kept is what changed.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [text, verdict, relations, blank]);
+    }, [text, verdict, relations, blank, contextKept]);
+    // Puts away what was written, and what it was written with.
+    const discardDraft = () => {
+        draft.discard();
+        setText('');
+        setVerdict('');
+        setRelations(relating?.initial ?? []);
+        quoting?.onRemove();
+    };
 
     const publish = async () => {
         setBusy(true);
@@ -3885,7 +3928,7 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
             {error && <p role="alert" className="error">{error}</p>}
             <button disabled={busy || storing || lookingUp || !text.trim()} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : 'Publish'}</button>
             {onCancel && <>{' '}<button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></>}
-            {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy} onClick={() => { setText(''); setVerdict(''); }}>Discard draft</button></>}
+            {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy} onClick={discardDraft}>Discard draft</button></>}
         </div>
     );
 }
@@ -5415,7 +5458,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const [selected, setSelected] = useState<{ passage: Passage; version: string } | { refused: string } | undefined>(undefined);
     // The passage a reply or review being written is about, on the version it
     // was selected in; `n` counts each time one is chosen.
-    const [quoting, setQuoting] = useState<{ passage: Passage; version: string; review: boolean; n: number } | null>(null);
+    // The passage a reply is about, which the reply's draft keeps.
+    const [quoting, setQuoting] = useState<{ passage: Passage; version: string; review: boolean; n: number } | null>(
+        () => quotingIn(draftStore.draftOf(`reply:${opened.did}`)?.fields),
+    );
     // The passage being tagged.
     const [tagging, setTagging] = useState<{ passage: Passage; version: string } | undefined>(undefined);
     // The tags on the post, from Respond.
@@ -5833,9 +5879,10 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         document.getSelection()?.removeAllRanges();
     };
 
-    // The composer is brought into view, ready to write in, when a passage is chosen for it.
+    // The composer is brought into view, ready to write in, when a passage is
+    // chosen for it. A passage a draft kept (`n` 0) was not chosen now.
     useEffect(() => {
-        if (!quoting) {
+        if (!quoting || quoting.n === 0) {
             return;
         }
 
@@ -6111,6 +6158,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         <Composer
                             label="Reply"
                             draftKey={`reply:${root.did}`}
+                            context={quoting ? { quoting: { passage: quoting.passage, version: quoting.version, review: quoting.review } } : undefined}
                             onPublish={reply}
                             reviewing={root.memeplex?.kind === 'paper'}
                             quoting={quoting ? { exact: quoting.passage.exact, onRemove: () => setQuoting(null) } : undefined}
@@ -6847,7 +6895,7 @@ interface Kept {
     feeds: Feeds;
     seen: SeenState;
     preferences?: Preferences;
-    drafts?: Record<string, KeptDraft>;
+    drafts?: KeptDrafts;
 }
 
 // Reads what the service keeps of the user. A user with no feeds yet is given
@@ -11111,26 +11159,31 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // Signed out only when the service says so: the session is a cookie the
     // page cannot remove, and a reader who is told they are signed out must be.
     // What is seen, and the changes to the feeds, preferences and drafts, are sent while the session still exists.
-    const leaving = () => Promise.all([flushSeen(), feeds.flush(), flushPreferences(), drafts.flush()]);
-    // Once the session has ended, the pages are shown as to a visitor, in the system's theme.
+    // Whether the service had every draft when the user last left.
+    const draftsSent = useRef(false);
+    const leaving = async () => {
+        const [, , , sent] = await Promise.all([flushSeen(), feeds.flush(), flushPreferences(), drafts.flush()]);
+
+        draftsSent.current = sent;
+    };
+    // Once the session has ended, the pages are shown as to a visitor, in the
+    // system's theme. A browser may be shared, so the drafts the service has
+    // are not left in it; drafts it could not send are kept rather than lost.
     const signedOut = () => {
+        if (draftsSent.current) {
+            forgetDrafts(me.did);
+        }
         applyTheme('system');
         onSignedOut();
     };
     const signOut = async () => {
-        const [, , , saved] = await leaving();
-
+        await leaving();
         try {
             await api.logout();
         }
         catch (failure) {
             setError(`You are still signed in: ${message(failure)}`);
             return;
-        }
-        // A browser may be shared, so drafts the service has are not left in
-        // it. Drafts it could not send are kept, rather than lost.
-        if (saved) {
-            forgetDrafts(me.did);
         }
         signedOut();
     };
@@ -11425,6 +11478,22 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 <p>
                                     <button className="quiet" onClick={() => setWriting('article')}>{drafts.draftOf(timelineDraft('article', drafting?.relations)) ? 'Continue your article' : 'Write an article'}</button>{' '}
                                     <button className="quiet" onClick={() => setWriting('paper')}>{drafts.draftOf(timelineDraft('paper', drafting?.relations)) ? 'Continue your paper' : 'Write a paper'}</button>
+                                    {/* Drafts begun from a publication's menu, which open with what they state. */}
+                                    {!drafting && relatedDrafts(drafts).map(each => (
+                                        <span key={each.key}>
+                                            {' '}
+                                            <button
+                                                className="quiet"
+                                                title={each.entry.target}
+                                                onClick={() => {
+                                                    setDrafting(now => ({ relations: [each.entry], retraction: each.entry.relation === 'retracts', n: (now?.n ?? 0) + 1 }));
+                                                    setWriting(each.kind === 'post' ? false : each.kind);
+                                                }}
+                                            >
+                                                Continue your {RELATED_DRAFTS[each.entry.relation] ?? 'draft'}{each.kind === 'post' ? '' : ` (${each.kind})`}
+                                            </button>
+                                        </span>
+                                    ))}
                                 </p>
                             </>
                         )}

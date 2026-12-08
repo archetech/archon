@@ -195,6 +195,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         // The user's preferences at the service.
         preferences: {} as Preferences,
         drafts: {} as Record<string, Draft>,
+        removedDrafts: {} as Record<string, string>,
         // The file assets the service describes, by DID and version.
         fileAssets: {} as Record<string, EmbeddedFile>,
         // What the admin routes answer.
@@ -449,20 +450,29 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             return { did, entries: state.collectionEntries[did] };
         }),
         preferences: vi.fn(async () => state.preferences),
-        drafts: vi.fn(async () => state.drafts),
+        // As the service keeps drafts: the one changed later, and no copy of one removed.
+        drafts: vi.fn(async () => ({ drafts: { ...state.drafts }, removed: { ...state.removedDrafts } })),
         saveDraft: vi.fn(async (key: string, draft: Draft) => {
             const kept = state.drafts[key];
+            const removed = state.removedDrafts[key];
 
+            if (removed !== undefined && draft.updated <= removed) {
+                return { removed };
+            }
             if (kept && kept.updated > draft.updated) {
                 return kept;
             }
             state.drafts[key] = draft;
+            delete state.removedDrafts[key];
 
             return draft;
         }),
         removeDraft: vi.fn(async (key: string, before: string) => {
             if (state.drafts[key] && state.drafts[key].updated <= before) {
                 delete state.drafts[key];
+            }
+            if (state.removedDrafts[key] === undefined || state.removedDrafts[key] < before) {
+                state.removedDrafts[key] = before;
             }
         }),
         // The service merges the keys it is sent, and removes a key sent as null.
@@ -13371,9 +13381,13 @@ describe('the admin page', () => {
         const user = userEvent.setup();
 
         document.documentElement.dataset.theme = 'dark';
+        localStorage.setItem(`memepool.drafts.${ALICE}`, JSON.stringify({ drafts: { post: { fields: { text: 'Mine' }, updated: '2026-12-08T00:00:00.000Z' } }, removed: {} }));
         await user.click(await screen.findByRole('button', { name: 'End your session' }));
 
         expect(await screen.findByRole('button', { name: /sign in/i })).toBeTruthy();
+        // The draft was sent before the session ended, and is not left in this browser.
+        expect(state.drafts.post?.fields.text).toBe('Mine');
+        expect(localStorage.getItem(`memepool.drafts.${ALICE}`)).toBeNull();
         expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
         // Signed out as Sign out does it, in the system's theme.
         expect(document.documentElement.dataset.theme).toBeUndefined();
@@ -16107,6 +16121,83 @@ describe('drafts', () => {
         await user.click(screen.getByRole('button', { name: 'Use it' }));
         expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).value).toBe('Written long ago');
         await waitFor(() => expect(local().drafts['edit:did:cid:1'].version).toBe(version));
+    });
+
+    it('keeps the passage a reply quotes, and puts it away with the reply', async () => {
+        const { api, state } = services({ me: granted });
+        state.known['did:cid:1'] = post('did:cid:1', BOB, 'A post.');
+        const quoting = { passage: { start: 2, end: 6, exact: 'post' }, version: 'op-did:cid:1', review: false };
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { 'reply:did:cid:1': { fields: { text: 'This word', quoting }, updated: at(1) } }, removed: {} }));
+        window.history.replaceState(null, '', pathOf({ publication: 'did:cid:1' }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(((await screen.findByLabelText('Reply')) as HTMLTextAreaElement).value).toBe('This word');
+        const quoted = document.querySelector('.passage-quoting') as HTMLElement;
+
+        expect(quoted.textContent).toContain('post');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await waitFor(() => expect(api.publish).toHaveBeenCalledWith(expect.objectContaining({ kind: 'reply', text: 'This word', passage: quoting.passage, targetVersion: 'op-did:cid:1' })));
+        await waitFor(() => expect(local()?.drafts ?? {}).toStrictEqual({}));
+    });
+
+    it('puts away the passage and the relations of a draft that is discarded', async () => {
+        const { api, state } = services({ me: granted });
+        state.known['did:cid:1'] = post('did:cid:1', BOB, 'A post.');
+        const quoting = { passage: { start: 2, end: 6, exact: 'post' }, version: 'op-did:cid:1', review: false };
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { 'reply:did:cid:1': { fields: { text: 'This word', quoting }, updated: at(1) } }, removed: {} }));
+        window.history.replaceState(null, '', pathOf({ publication: 'did:cid:1' }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByLabelText('Reply');
+        await user.click(screen.getByRole('button', { name: 'Discard draft' }));
+        expect(((screen.getByLabelText('Reply')) as HTMLTextAreaElement).value).toBe('');
+        expect(document.querySelector('.passage-quoting')).toBeNull();
+        expect(local()?.drafts ?? {}).toStrictEqual({});
+    });
+
+    it('offers a draft begun as a relation to a publication, with what it states', async () => {
+        const { api } = services({ me: granted });
+        const entry = { relation: 'translation-of', target: 'did:cid:9', targetVersion: 'op-did:cid:9' };
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { 'post:translation-of:did:cid:9': { fields: { text: 'Traduction', relations: [entry] }, updated: at(1) } }, removed: {} }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(((await screen.findByLabelText('Post')) as HTMLTextAreaElement).value).toBe('');
+        await user.click(screen.getByRole('button', { name: 'Continue your translation' }));
+        expect(((await screen.findByLabelText('Post')) as HTMLTextAreaElement).value).toBe('Traduction');
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await waitFor(() => expect(api.publish).toHaveBeenCalledWith(expect.objectContaining({ text: 'Traduction', relations: [entry] })));
+    });
+
+    it('does not take back a draft that was removed elsewhere', async () => {
+        const { api, state } = services({ me: granted });
+        // Published from another browser after this one last kept it.
+        state.removedDrafts = { post: at(2) };
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { post: { fields: { text: 'Already published' }, updated: at(2) } }, removed: {} }));
+        render(<App api={api} />);
+
+        expect(((await screen.findByLabelText('Post')) as HTMLTextAreaElement).value).toBe('');
+        expect(local()?.drafts ?? {}).toStrictEqual({});
+        leave();
+        await act(async () => { await Promise.resolve(); });
+        expect(state.drafts).toStrictEqual({});
+    });
+
+    it('does not write over what another tab of the browser kept', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByLabelText('Post');
+        // Another tab keeps a post.
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { post: { fields: { text: 'In the other tab' }, updated: at(1) } }, removed: {} }));
+        await user.click(screen.getByRole('button', { name: 'Write an article' }));
+        await user.type(screen.getByLabelText('Title'), 'Here');
+
+        expect(local().drafts.post.fields.text).toBe('In the other tab');
+        expect(local().drafts.article.fields.title).toBe('Here');
     });
 
     it('leaves no draft in the browser once the user signs out with every draft sent', async () => {

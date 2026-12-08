@@ -330,6 +330,13 @@ export interface Draft {
     version?: string;
 }
 
+// A user's drafts as the service keeps them, and the time each draft that was
+// removed had last been changed, by key.
+export interface KeptDrafts {
+    drafts: Record<string, Draft>;
+    removed: Record<string, string>;
+}
+
 // One of the user's feeds that is published, and the object it is published as.
 export interface PublishedOwn {
     did: string;
@@ -558,13 +565,15 @@ export interface Api {
     // Merges changed preferences into the user's stored ones, a key given as
     // null removing it, and gives the preferences as they then are.
     setPreferences(changes: Preferences): Promise<Preferences>;
-    // The user's drafts at the service, by key.
-    drafts(): Promise<Record<string, Draft>>;
+    // The user's drafts at the service, and the removals it keeps.
+    drafts(): Promise<KeptDrafts>;
     // Stores a draft and gives the draft the service then keeps under its key,
-    // which is another browser's where that one was changed later. `leaving`
-    // sends a small one so that it is still sent as the page closes.
-    saveDraft(key: string, draft: Draft, leaving?: boolean): Promise<Draft>;
-    // Removes a draft, unless it was changed after `before`.
+    // which is another browser's where that one was changed later, or
+    // `{ removed }` where this is a copy of a draft that was removed.
+    // `leaving` sends a small one so that it is still sent as the page closes.
+    saveDraft(key: string, draft: Draft, leaving?: boolean): Promise<Draft | { removed: string }>;
+    // Removes the draft that was changed at or before `before`, the time of
+    // the draft this browser removed.
     removeDraft(key: string, before: string): Promise<void>;
     // Removes everything the service keeps for the user, which also signs them
     // out. Throws StillPublished while any of their feeds is published.
@@ -1099,11 +1108,21 @@ export function createApi(
         drafts: async () => json(await call(bases.memepool, '/settings/drafts')),
         async saveDraft(key, draft, leaving) {
             const body = JSON.stringify(draft);
-
             // A browser sends at most 64 KB in all as a page closes.
-            return json(await call(bases.memepool, `/settings/drafts/${encodeURIComponent(key)}`, {
-                method: 'PUT', body, ...(leaving && body.length < 60_000 ? { keepalive: true } : {}),
-            }));
+            const small = new TextEncoder().encode(body).length < 60_000;
+            const response = await call(bases.memepool, `/settings/drafts/${encodeURIComponent(key)}`, {
+                method: 'PUT', body, ...(leaving && small ? { keepalive: true } : {}),
+            });
+
+            if (response.status === 410) {
+                const said = await response.json().catch(() => undefined) as { removed?: unknown } | undefined;
+
+                if (typeof said?.removed === 'string') {
+                    return { removed: said.removed };
+                }
+            }
+
+            return json(response);
         },
         async removeDraft(key, before) {
             await json(await post(`/settings/drafts/${encodeURIComponent(key)}?before=${encodeURIComponent(before)}`, undefined, 'DELETE'));

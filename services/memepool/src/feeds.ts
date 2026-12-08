@@ -157,6 +157,17 @@ export interface Draft {
 
 export type Drafts = Record<string, Draft>;
 
+// A user's drafts as the service keeps them, with the time each removed draft
+// had last been changed, by key.
+export interface KeptDrafts {
+    drafts: Drafts;
+    removed: Record<string, string>;
+}
+
+// How many removals are kept. A copy of a draft removed before the newest of
+// these is stored again if a browser that kept it sends it.
+const REMOVALS_KEPT = 200;
+
 // How a draft is named: the pages name each composer, such as `post`,
 // `reply:<DID>` or `edit:<DID>`.
 const DRAFT_KEY = /^[A-Za-z0-9:._-]{1,200}$/;
@@ -921,10 +932,10 @@ export class FeedStore {
         });
     }
 
-    // A user's drafts, as stored in the item `drafts` of their settings vault.
-    // Called inside `serial`.
-    private async storedDrafts(user: string, vault: string | undefined): Promise<Drafts> {
-        const held = this.cache.get<Drafts>(draftsKey(user));
+    // A user's drafts and the removals kept, as stored in the item `drafts`
+    // of their settings vault. Called inside `serial`.
+    private async storedDrafts(user: string, vault: string | undefined): Promise<KeptDrafts> {
+        const held = this.cache.get<KeptDrafts>(draftsKey(user));
 
         if (held) {
             return held;
@@ -932,44 +943,58 @@ export class FeedStore {
 
         const stored = vault ? await this.keymaster.getVaultItem(vault, 'drafts') : null;
         const parsed: unknown = stored ? JSON.parse(stored.toString('utf8')) : {};
-        const drafts: Drafts = {};
+        const kept: KeptDrafts = { drafts: {}, removed: {} };
 
-        for (const [key, value] of Object.entries(isObject(parsed) ? parsed : {})) {
-            const draft = draftFrom(value);
+        if (isObject(parsed)) {
+            for (const [key, value] of Object.entries(isObject(parsed.drafts) ? parsed.drafts : {})) {
+                const draft = draftFrom(value);
 
-            if (draft && isDraftKey(key)) {
-                drafts[key] = draft;
+                if (draft && isDraftKey(key)) {
+                    kept.drafts[key] = draft;
+                }
+            }
+            for (const [key, value] of Object.entries(isObject(parsed.removed) ? parsed.removed : {})) {
+                if (isDraftKey(key) && typeof value === 'string' && !Number.isNaN(Date.parse(value))) {
+                    kept.removed[key] = value;
+                }
             }
         }
-        this.cache.set(draftsKey(user), drafts, stored?.length ?? 0);
+        this.cache.set(draftsKey(user), kept, stored?.length ?? 0);
 
-        return drafts;
+        return kept;
     }
 
     // Writes a user's drafts. Called inside `serial`.
-    private async saveDrafts(user: string, vault: string, drafts: Drafts): Promise<void> {
-        const bytes = json(drafts);
+    private async saveDrafts(user: string, vault: string, kept: KeptDrafts): Promise<void> {
+        const bytes = json(kept);
 
         this.cache.delete(draftsKey(user));
         accepted(await this.keymaster.addVaultItem(vault, 'drafts', bytes), 'the drafts');
-        this.cache.set(draftsKey(user), drafts, bytes.length);
+        this.cache.set(draftsKey(user), kept, bytes.length);
     }
 
-    // A user's drafts. A user with no settings has none.
-    drafts(user: string): Promise<Drafts> {
+    // A user's drafts, and when each draft that was removed had last been
+    // changed. A user with no settings has none.
+    drafts(user: string): Promise<KeptDrafts> {
         return this.serial(user, async () => this.storedDrafts(user, (await this.load(user, false))?.vault));
     }
 
     // Stores a draft under its key, unless the one stored was changed later,
     // as when a browser sends what it held before another browser changed it.
-    // Gives the draft now stored, or `too-many` / `too-large` when storing it
-    // would keep more than DRAFTS_LIMIT drafts or DRAFT_BYTES bytes.
-    setDraft(user: string, key: string, draft: Draft): Promise<Draft | 'too-many' | 'too-large'> {
+    // Gives the draft now stored; `{ removed }`, the time the draft removed
+    // under that key had been changed at, when this one was changed no later,
+    // since it is a copy of what was removed; or `too-many` / `too-large` when
+    // storing it would keep more than DRAFTS_LIMIT drafts or DRAFT_BYTES bytes.
+    setDraft(user: string, key: string, draft: Draft): Promise<Draft | { removed: string } | 'too-many' | 'too-large'> {
         return this.serial(user, async () => {
             const { vault } = await this.load(user, true);
-            const drafts = await this.storedDrafts(user, vault);
+            const { drafts, removed } = await this.storedDrafts(user, vault);
             const stored = drafts[key];
+            const gone = removed[key];
 
+            if (gone !== undefined && Date.parse(draft.updated) <= Date.parse(gone)) {
+                return { removed: gone };
+            }
             if (stored && Date.parse(stored.updated) > Date.parse(draft.updated)) {
                 return stored;
             }
@@ -977,12 +1002,15 @@ export class FeedStore {
                 return 'too-many';
             }
 
-            const changed = Object.fromEntries([...Object.entries(drafts).filter(([each]) => each !== key), [key, draft]]);
+            const changed: KeptDrafts = {
+                drafts: Object.fromEntries([...Object.entries(drafts).filter(([each]) => each !== key), [key, draft]]),
+                removed: Object.fromEntries(Object.entries(removed).filter(([each]) => each !== key)),
+            };
 
             if (json(changed).length > DRAFT_BYTES) {
                 return 'too-large';
             }
-            if (JSON.stringify(stored) !== JSON.stringify(draft)) {
+            if (JSON.stringify(stored) !== JSON.stringify(draft) || gone !== undefined) {
                 await this.saveDrafts(user, vault, changed);
             }
 
@@ -990,9 +1018,11 @@ export class FeedStore {
         });
     }
 
-    // Removes a draft. A draft changed after `before`, where it is given, is
-    // kept: another browser changed it after this one put it away.
-    removeDraft(user: string, key: string, before?: string): Promise<void> {
+    // Removes the draft under a key that was changed no later than `before`,
+    // and keeps `before` as when the removed draft had been changed, so that
+    // a copy of it, which another browser may send later, is not stored
+    // again. A draft changed later is kept.
+    removeDraft(user: string, key: string, before: string): Promise<void> {
         return this.serial(user, async () => {
             const loaded = await this.load(user, false);
 
@@ -1000,13 +1030,24 @@ export class FeedStore {
                 return;
             }
 
-            const drafts = await this.storedDrafts(user, loaded.vault);
+            const { drafts, removed } = await this.storedDrafts(user, loaded.vault);
             const stored = drafts[key];
+            const gone = removed[key];
 
-            if (!stored || (before !== undefined && Date.parse(stored.updated) > Date.parse(before))) {
+            if (gone !== undefined && Date.parse(gone) >= Date.parse(before)) {
                 return;
             }
-            await this.saveDrafts(user, loaded.vault, Object.fromEntries(Object.entries(drafts).filter(([each]) => each !== key)));
+
+            const keep = stored !== undefined && Date.parse(stored.updated) > Date.parse(before);
+            // The newest removals, so that the list stays bounded.
+            const kept = Object.entries({ ...removed, [key]: before })
+                .sort(([, one], [, other]) => Date.parse(other) - Date.parse(one))
+                .slice(0, REMOVALS_KEPT);
+
+            await this.saveDrafts(user, loaded.vault, {
+                drafts: keep ? drafts : Object.fromEntries(Object.entries(drafts).filter(([each]) => each !== key)),
+                removed: Object.fromEntries(kept),
+            });
         });
     }
 
@@ -1549,13 +1590,14 @@ export function feedRoutes(
         res.json(true);
     }));
 
-    // The user's drafts, by key.
+    // The user's drafts by key, and when each removed draft had been changed.
     router.get('/settings/drafts', guarded(async (req, res) => {
         res.json(await store.drafts(userOf(req)));
     }));
 
     // Stores a draft, `{ fields, updated, version? }`. A draft stored with a
-    // later `updated` is kept, and is what the answer gives.
+    // later `updated` is kept, and is what the answer gives. A copy of a
+    // removed draft is not stored: 410 with `{ removed }`.
     router.put('/settings/drafts/:key', guarded(async (req, res) => {
         const key = String(req.params.key);
         const draft = draftFrom(req.body);
@@ -1575,16 +1617,21 @@ export function feedRoutes(
             res.status(413).json({ error: `your drafts would take more than ${DRAFT_BYTES} bytes` });
             return;
         }
+        if ('removed' in stored) {
+            res.status(410).json({ error: 'this draft was removed', removed: stored.removed });
+            return;
+        }
         res.json(stored);
     }));
 
-    // Removes a draft. With `?before=<time>`, a draft changed after that time is kept.
+    // Removes the draft changed at or before `?before=<time>`, the time of the
+    // draft the browser removed, and refuses later copies of it.
     router.delete('/settings/drafts/:key', guarded(async (req, res) => {
         const key = String(req.params.key);
-        const before = typeof req.query.before === 'string' ? req.query.before : undefined;
+        const before = typeof req.query.before === 'string' ? req.query.before : '';
 
-        if (!isDraftKey(key) || (before !== undefined && Number.isNaN(Date.parse(before)))) {
-            res.status(400).json({ error: 'no such draft key or time' });
+        if (!isDraftKey(key) || Number.isNaN(Date.parse(before))) {
+            res.status(400).json({ error: 'a draft key, and `before`, the time the removed draft was changed' });
             return;
         }
         await store.removeDraft(userOf(req), key, before);
