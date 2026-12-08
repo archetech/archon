@@ -862,7 +862,7 @@ function SigningOutDrafts({ drafts, onDone }: { drafts: DraftStore; onDone: (sig
         }
         catch (failure) {
             setBusy(false);
-            setError(`The drafts were not removed from this browser: ${message(failure)}`);
+            setError(`The drafts were not removed from this browser: ${message(failure)}. Signing out anyway leaves them in it.`);
             return;
         }
         onDone(true);
@@ -890,6 +890,7 @@ function SigningOutDrafts({ drafts, onDone }: { drafts: DraftStore; onDone: (sig
             {here && <p>Someone else who uses this browser could read drafts kept here.</p>}
             {!here && all.length > 0 && <p>This browser is not storing drafts, so they are lost unless they are saved to a file.</p>}
             {error && <p role="alert">{error}</p>}
+            {error && <><button className="quiet" disabled={busy} onClick={() => onDone(true)}>Sign out anyway</button>{' '}</>}
             {all.length > 0 && <><button className="quiet" disabled={busy} onClick={() => downloadDrafts(all)}>Save to a file</button>{' '}</>}
             {here && <><button className="quiet" disabled={busy} onClick={() => onDone(true)}>Keep them on this device</button>{' '}</>}
             <button className="quiet" disabled={busy} onClick={discard}>Discard them</button>{' '}
@@ -3964,6 +3965,7 @@ function DraftState({ status, onResolve, busy = false }: {
         return (
             <p role="alert" className="note">
                 This draft was also changed in another tab.{' '}
+                {status.error && `This text is not saved: ${status.error}. `}
                 <button className="quiet" disabled={busy} onClick={() => onResolve('theirs')}>Use the other text</button>{' '}
                 <button className="quiet" disabled={busy} onClick={() => onResolve('mine')}>Keep this text</button>
             </p>
@@ -5407,8 +5409,9 @@ function Edit({ api, publication, continuing, onDone, draftKey, version }: {
     );
 
     // Nothing is written while a draft of another version waits for the user,
-    // since what is written then would be kept nowhere.
-    const frozen = busy || Boolean(older);
+    // or before an article's body is read, since what is written then would
+    // be kept nowhere.
+    const frozen = busy || Boolean(older) || (article && held === undefined);
 
     if (article) {
         return (

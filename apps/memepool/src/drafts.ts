@@ -297,6 +297,11 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     // Why the drafts this browser stores could not be read, until a read succeeds.
     const unread = useRef<string | undefined>(initial ? undefined : 'they could not be read');
     const announce = useRef<BroadcastChannel | undefined>(undefined);
+    // Revisions removed or dropped here, which a failed write does not bring back.
+    const dropped = useRef(new Set<string>());
+    // Whether the user's drafts were removed from this browser, here or in
+    // another tab at sign-out, after which nothing more is stored.
+    const ended = useRef(false);
     // A change of what is stored is a change of the store.
     const [changed, setChanged] = useState(0);
     const shown = useCallback(() => setChanged(count => count + 1), []);
@@ -363,6 +368,9 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         return queue(key, record => written(record, reader, key, next.draft, next.base), () => {
             const later = waiting.current.get(key);
 
+            if (dropped.current.has(next.draft.revision) || ended.current) {
+                return;
+            }
             if (!later) {
                 waiting.current.set(key, next);
             }
@@ -384,9 +392,26 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         announce.current = channel();
 
         const heard = (event: MessageEvent) => {
-            const { reader: whose, key } = event.data as { reader?: string; key?: string };
+            const { reader: whose, key, cleared } = event.data as { reader?: string; key?: string; cleared?: boolean };
 
-            if (whose === reader && typeof key === 'string') {
+            if (whose !== reader) {
+                return;
+            }
+            // Another tab removed the user's drafts as they signed out: what
+            // waits here is dropped, and nothing more is stored.
+            if (cleared) {
+                ended.current = true;
+                for (const timer of timers.current.values()) {
+                    clearTimeout(timer);
+                }
+                timers.current.clear();
+                waiting.current.clear();
+                records.current.clear();
+                stored.current.clear();
+                failures.current.clear();
+                shown();
+            }
+            else if (typeof key === 'string') {
                 void reread(key);
             }
         };
@@ -419,9 +444,13 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
             window.removeEventListener('pagehide', leaving);
             window.removeEventListener('beforeunload', warn);
         };
-    }, [keeping, reader, flush, reread]);
+    }, [keeping, reader, flush, reread, shown]);
 
     const keep = useCallback((key: string, fields: Record<string, unknown>, base: string | undefined, version?: string) => {
+        if (ended.current) {
+            return base ?? '';
+        }
+
         const draft: Draft = { fields, revision: newRevision(), updated: new Date().toISOString(), ...(version !== undefined ? { version } : {}) };
         const before = waiting.current.get(key);
         // A change that was not written yet is replaced, and this one is
@@ -442,6 +471,7 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     // holds the revision a removal or a choice names. Where the removal or
     // choice fails, what the database still holds is shown again.
     const discard = useCallback((key: string, revision: string) => {
+        dropped.current.add(revision);
         put(records.current, key, removed(records.current.get(key), revision));
         shown();
         void write(key);
@@ -449,6 +479,7 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
     }, [queue, reread, shown, write]);
 
     const choose = useCallback((key: string, keep: string, drop: string) => {
+        dropped.current.add(drop);
         put(records.current, key, chosen(records.current.get(key), keep, drop));
         shown();
         void write(key);
@@ -486,7 +517,15 @@ export function useDrafts(reader: string, initial: Record<string, DraftRecord> |
         timers.current.clear();
         waiting.current.clear();
         await Promise.all(writing.current.values());
-        await clearDrafts(reader);
+        ended.current = true;
+        try {
+            await clearDrafts(reader);
+        }
+        catch (failure) {
+            ended.current = false;
+            throw failure;
+        }
+        announce.current?.postMessage({ reader, cleared: true });
         records.current.clear();
         stored.current.clear();
         failures.current.clear();

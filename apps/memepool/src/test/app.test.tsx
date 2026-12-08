@@ -16317,6 +16317,25 @@ describe('drafts', () => {
             await waitFor(async () => expect((await stored('reply:did:cid:1')).current.fields.quoting).toStrictEqual(quoting(0, 6, 'A post')));
         });
 
+        it('says that this tab\'s text is not saved where storing it fails as well', async () => {
+            const { api } = services({ me: granted });
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await forked(user);
+            const full = failing();
+
+            try {
+                await user.type(await postBox(), ' again');
+                leave();
+                await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('This text is not saved: the browser is out of space.'));
+                expect(screen.getByRole('alert').textContent).toContain('also changed in another tab');
+            }
+            finally {
+                full.mockRestore();
+            }
+        });
+
         it('still asks after a reload', async () => {
             const { api } = services({ me: granted });
             const { unmount } = render(<App api={api} />);
@@ -16350,6 +16369,60 @@ describe('drafts', () => {
         await user.click(screen.getByRole('button', { name: 'Discard it' }));
         expect((screen.getByLabelText('Edit') as HTMLTextAreaElement).disabled).toBe(false);
         await waitFor(async () => expect(await stored('edit:did:cid:1')).toBeUndefined());
+    });
+
+    it('does not bring back a discarded draft whose write failed', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await postBox();
+        const full = failing();
+
+        await user.type(screen.getByLabelText('Post'), 'Thrown away');
+        leave();
+        await screen.findByText(/Draft not saved/);
+        await user.click(screen.getByRole('button', { name: 'Discard draft' }));
+        await act(async () => { await new Promise(settled => setTimeout(settled, 0)); });
+        full.mockRestore();
+        leave();
+        await act(async () => { await new Promise(settled => setTimeout(settled, 50)); });
+
+        expect(await readDrafts(ALICE)).toStrictEqual({});
+    });
+
+    it('stores nothing more once another tab removed the user\'s drafts as they signed out', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await postBox(), 'Typed here');
+        const channel = new BroadcastChannel('memepool-drafts');
+
+        channel.postMessage({ reader: ALICE, cleared: true });
+        channel.close();
+        await act(async () => { await new Promise(settled => setTimeout(settled, 20)); });
+        await user.type(await postBox(), ' and more');
+        leave();
+        await act(async () => { await new Promise(settled => setTimeout(settled, 50)); });
+
+        expect(await readDrafts(ALICE)).toStrictEqual({});
+    });
+
+    it('takes no change to an article before its body is read, since it would be kept nowhere', async () => {
+        const mine = under({ ...post('did:cid:1', ALICE, ''), memeplex: { kind: 'post', author: ALICE, title: 'On DIDs', content: { cid: 'bafkreibody', type: 'text/markdown', bytes: 5 } } }, 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        state.bodies.bafkreibody = 'Body.';
+        window.history.replaceState(null, '', '/articles');
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        vi.mocked(api.content).mockReturnValue(new Promise(() => undefined));
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+
+        expect((screen.getByLabelText('Title') as HTMLInputElement).disabled).toBe(true);
+        expect((screen.getByLabelText('Subtitle') as HTMLInputElement).disabled).toBe(true);
     });
 
     it('writes again a change that could not be stored', async () => {
@@ -16498,6 +16571,27 @@ describe('drafts', () => {
                 create.mockRestore();
                 revoke.mockRestore();
                 follow.mockRestore();
+            }
+        });
+
+        it('signs out anyway, where the user chooses, when the drafts cannot be removed', async () => {
+            const { api } = services({ me: granted });
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await postBox();
+            const full = failing();
+
+            try {
+                await asked(user);
+                await user.click(screen.getByRole('button', { name: 'Discard them' }));
+                expect((await screen.findByText(/The drafts were not removed from this browser/)).textContent).toContain('Signing out anyway leaves them in it.');
+                await user.click(screen.getByRole('button', { name: 'Sign out anyway' }));
+                await screen.findByRole('button', { name: 'Sign in with your wallet' });
+                expect(api.logout).toHaveBeenCalled();
+            }
+            finally {
+                full.mockRestore();
             }
         });
 
