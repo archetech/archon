@@ -320,6 +320,13 @@ export interface SeenState {
 // the pages choose.
 export type Preferences = Record<string, unknown>;
 
+// A publication the user saved to read later, by the DID the pages address it
+// by, and when it was saved.
+export interface Saved {
+    did: string;
+    at: string;
+}
+
 // One of the user's feeds that is published, and the object it is published as.
 export interface PublishedOwn {
     did: string;
@@ -548,6 +555,10 @@ export interface Api {
     // Merges changed preferences into the user's stored ones, a key given as
     // null removing it, and gives the preferences as they then are.
     setPreferences(changes: Preferences): Promise<Preferences>;
+    // The publications the user saved, newest first.
+    saved(): Promise<Saved[]>;
+    // Saves a publication for the user, or removes it, and gives what is then saved.
+    setSaved(did: string, on: boolean): Promise<Saved[]>;
     // Removes everything the service keeps for the user, which also signs them
     // out. Throws StillPublished while any of their feeds is published.
     removeSettings(): Promise<void>;
@@ -1078,6 +1089,8 @@ export function createApi(
         collectionEntries: async did => json(await call(bases.memepool, `/collections/${encodeURIComponent(did)}/entries`)),
         preferences: async () => json(await call(bases.memepool, '/settings/preferences')),
         setPreferences: async changes => json(await post('/settings/preferences', changes, 'PUT')),
+        saved: async () => (await json(await call(bases.memepool, '/settings/saved'))).saved,
+        setSaved: async (did, on) => (await json(await post(`/settings/saved/${encodeURIComponent(did)}`, undefined, on ? 'PUT' : 'DELETE'))).saved,
         async removeSettings() {
             const response = await post('/settings', undefined, 'DELETE');
 

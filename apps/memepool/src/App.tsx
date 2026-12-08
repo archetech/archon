@@ -5,7 +5,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
-import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Seen, SeenState } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState } from './api';
 import Markdown, { Embeds, FileCard, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
@@ -274,6 +274,46 @@ interface Blocking {
 }
 
 const Blocks = createContext<Blocking>({ me: '' });
+
+// The publications the signed-in user saved, newest first, and how one is
+// saved or removed. `saved` is undefined until it is read and null where it
+// could not be. Undefined for a visitor, who saves nothing.
+interface Saving {
+    saved: Saved[] | null | undefined;
+    save: (did: string, on: boolean) => Promise<string | void>;
+}
+
+const Saves = createContext<Saving | undefined>(undefined);
+
+// How many saved publications the page shows at first, and how many more each time.
+const SAVED_PAGE = 20;
+
+function useSaving(api: Api, signedIn: boolean): Saving | undefined {
+    const [saved, setSaved] = useState<Saved[] | null | undefined>(undefined);
+
+    useEffect(() => {
+        if (!signedIn) {
+            return undefined;
+        }
+
+        let current = true;
+
+        api.saved().then(list => { if (current) setSaved(list); }, () => { if (current) setSaved(null); });
+
+        return () => { current = false; };
+    }, [api, signedIn]);
+
+    const save = useCallback(async (did: string, on: boolean) => {
+        try {
+            setSaved(await api.setSaved(did, on));
+        }
+        catch {
+            return on ? 'Could not save this. Try again.' : 'Could not remove this from what you saved. Try again.';
+        }
+    }, [api]);
+
+    return useMemo(() => (signedIn ? { saved, save } : undefined), [signedIn, saved, save]);
+}
 
 // An admin's way to block a DID on the whole site, where the site applies a
 // block list of its own: the DIDs on it, and how one is added or removed. A
@@ -1416,7 +1456,7 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, reading, drafts, children }: {
+function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, saving, reading, drafts, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     // How a link to a publication asks for one of its versions to be shown.
     showVersion?: (did: string, version: string) => void;
@@ -1430,6 +1470,7 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
     siteBlocking?: SiteBlocking;
     // The reader's drafts.
     drafts: DraftStore;
+    saving?: Saving;
 }) {
     return (
         <Publications.Provider value={reading}>
@@ -1444,7 +1485,7 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
                                             <Blocks.Provider value={blocking}>
                                                 <SiteBlocks.Provider value={siteBlocking}>
                                                     <ShowsVersion.Provider value={showVersion}>
-                                                        <Names.Provider value={naming}><DraftsContext.Provider value={drafts}>{children}</DraftsContext.Provider></Names.Provider>
+                                                        <Names.Provider value={naming}><DraftsContext.Provider value={drafts}><Saves.Provider value={saving}>{children}</Saves.Provider></DraftsContext.Provider></Names.Provider>
                                                     </ShowsVersion.Provider>
                                                 </SiteBlocks.Provider>
                                             </Blocks.Provider>
@@ -1748,6 +1789,14 @@ function Answered({ did, version }: { did: string; version?: string }) {
 // reply is read apart from its thread, and not in the thread itself.
 // What the menu of an open post offers for blocking its author in the
 // current feed: Block, or Unblock. Nothing for a visitor or for the user's own post.
+// What the menu of an open post offers a signed-in user to keep it for later:
+// Save, or Remove from saved. Nothing until what they saved has been read.
+const savingItems = (saving: Saving | undefined, did: string) => (saving?.saved
+    ? [saving.saved.some(each => each.did === did)
+        ? { label: 'Remove from saved', act: () => saving.save(did, false) }
+        : { label: 'Save', act: () => saving.save(did, true) }]
+    : []);
+
 const blockItems = ({ me, hides, block }: Blocking, author: string) => (block && hides && author !== me
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
@@ -1784,6 +1833,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
     const [source, setSource] = useState(false);
     const blocking = useContext(Blocks);
     const siteBlocking = useContext(SiteBlocks);
+    const saving = useContext(Saves);
     const view = useContext(Passages);
     // The open post's text is marked for the version that the view is of, and
     // not while an edit of the reader's that it is not of is shown.
@@ -1815,6 +1865,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
         ...(onWithdraw ? [{ label: 'Withdraw', act: onWithdraw }] : []),
         ...(onMove ? [{ label: 'Move…', act: onMove }] : []),
         ...(onCollect ? [{ label: 'Add to collection…', act: onCollect }] : []),
+        ...savingItems(saving, publication.did),
         { label: 'Copy link', act: copying(link, `Could not copy. The link is ${link}`) },
         ...(shownVersion(publication) && !waiting
             ? [{ label: 'Copy embed', act: copying(embedFor(publication), `Could not copy. The embed is ${embedFor(publication)}`) }]
@@ -7460,6 +7511,62 @@ function NoticeItem({ notice, unread, targetOf }: {
 // The notifications page. Each load of the first page or of an older page
 // marks what it shows as seen (`onShown`); entries that were unseen before
 // that keep an "unread" marker until the user leaves the page.
+// The publications the user saved, newest saved first, each read as it is now
+// through the user's feed. Only the user is shown what they saved.
+function SavedPage({ saving, onOpen }: { saving: Saving; onOpen: (publication: Publication) => void }) {
+    const [shown, setShown] = useState(SAVED_PAGE);
+    const { saved } = saving;
+
+    return (
+        <section className="saved">
+            <h2>Saved</h2>
+            {saved === undefined ? <p className="muted">Reading what you saved.</p>
+                : saved === null ? <p className="error">What you saved could not be read. Reload the page to try again.</p>
+                    : saved.length === 0 ? <p className="muted">Nothing saved. Save a publication from the menu of its page to read it later. Only you can see what you saved.</p>
+                        : (
+                            <>
+                                {saved.slice(0, shown).map(each => <SavedItem key={each.did} did={each.did} saving={saving} onOpen={onOpen} />)}
+                                {saved.length > shown && <button className="quiet" onClick={() => setShown(count => count + SAVED_PAGE)}>Show more</button>}
+                            </>
+                        )}
+        </section>
+    );
+}
+
+// One saved publication. One that cannot be shown now, because it was
+// withdrawn or the feed or the site hides it, says so and can be removed.
+function SavedItem({ did, saving, onOpen }: { did: string; saving: Saving; onOpen: (publication: Publication) => void }) {
+    const read = useContext(Publications);
+    const [found, setFound] = useState<Publication | null | undefined>(undefined);
+    const [said, setSaid] = useState('');
+
+    useEffect(() => {
+        let current = true;
+
+        (read ? read.now(did) : Promise.resolve(undefined)).then(
+            publication => { if (current) setFound(publication?.memeplex && publication.state !== 'withdrawn' ? publication : null); },
+            () => { if (current) setFound(null); },
+        );
+
+        return () => { current = false; };
+    }, [read, did]);
+
+    if (found === undefined) {
+        return <p className="muted">Reading <span className="mono" title={did}>{short(did)}</span>.</p>;
+    }
+    if (found === null) {
+        return (
+            <article className="post muted">
+                <span className="mono" title={did}>{short(did)}</span> cannot be shown: it may have been withdrawn, or its author is blocked.{' '}
+                <button className="quiet" onClick={async () => setSaid((await saving.save(did, false)) || '')}>Remove</button>
+                {said && <span className="error" role="alert"> {said}</span>}
+            </article>
+        );
+    }
+
+    return <Post publication={found} onOpen={onOpen} />;
+}
+
 function Notifications({ api, me, seen, onShown }: {
     api: Api; me: Me; seen: Seen; onShown: (entries: Publication[], first: boolean) => void;
 }) {
@@ -10135,6 +10242,13 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 
         return route !== null && 'settings' in route;
     });
+    // Whether the page of what the user saved is shown in place of the timeline.
+    const [savedShown, setSavedShown] = useState(() => {
+        const route = routeOf(window.location);
+
+        return route !== null && 'saved' in route;
+    });
+    const saving = useSaving(base, !visitor);
     // The search page or a tag's page, where one is shown in place of the timeline.
     const [finding, setFinding] = useState<FindRoute | null>(() => {
         const route = routeOf(window.location);
@@ -10371,7 +10485,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // it, which may be after it was read under another view. The "New"
     // markers last until the user leaves the timeline. A layout effect, so
     // that the page is never painted without its markers.
-    const onTimeline = !visitor && !author && !guide && !open && !notifying && !settingsShown && !adminPage && !arriving && !feedPage && !publishedPage
+    const onTimeline = !visitor && !author && !guide && !open && !notifying && !settingsShown && !savedShown && !adminPage && !arriving && !feedPage && !publishedPage
         && !finding;
 
     useLayoutEffect(() => {
@@ -10389,7 +10503,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : listingRelated ? { related: true as const } : marked ? { reply: marked.reply } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : listingRelated ? { related: true as const } : marked ? { reply: marked.reply } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : savedShown ? { saved: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -10649,6 +10763,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(false);
             setNotifying(false);
             setSettingsShown(false);
+            setSavedShown(false);
             setAdminPage(false);
             setOpen(null);
             setFeedPage(null);
@@ -10672,6 +10787,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setFeedPage(null);
             setPublishedPage(null);
             setSettingsShown(false);
+            setSavedShown(false);
             setAdminPage(true);
             return;
         }
@@ -10680,6 +10796,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(false);
             setNotifying(false);
             setSettingsShown(false);
+            setSavedShown(false);
             setAdminPage(false);
             setOpen(null);
             setPublishedPage(null);
@@ -10691,6 +10808,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(false);
             setNotifying(false);
             setSettingsShown(false);
+            setSavedShown(false);
             setAdminPage(false);
             setOpen(null);
             setFeedPage(null);
@@ -10707,6 +10825,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             // own, or what the site shows a visitor.
             list(null, 'posts');
             setSettingsShown(false);
+            setSavedShown(false);
             setAdminPage(false);
             setNotifying(true);
             return;
@@ -10717,7 +10836,18 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             list(null, 'posts');
             setNotifying(false);
             setAdminPage(false);
+            setSavedShown(false);
             setSettingsShown(true);
+            return;
+        }
+        if (route && 'saved' in route) {
+            setArriving(false);
+            setGuide(false);
+            list(null, 'posts');
+            setNotifying(false);
+            setAdminPage(false);
+            setSettingsShown(false);
+            setSavedShown(true);
             return;
         }
         // The page on getting a wallet is put away with what is shown in its
@@ -10727,6 +10857,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             setGuide(false);
             setNotifying(false);
             setSettingsShown(false);
+            setSavedShown(false);
             setAdminPage(false);
             list(route && 'author' in route ? route.author : null, route && 'author' in route ? route.list ?? 'posts' : route ? route.timeline : 'posts');
             return;
@@ -10858,6 +10989,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         setGuide(false);
         setNotifying(false);
         setSettingsShown(false);
+        setSavedShown(false);
         setAdminPage(false);
         setFeedPage(null);
         setPublishedPage(null);
@@ -10865,7 +10997,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         // The list shown is already this one's: an open post is closed on it,
         // and it is read anew as it is when a post is closed any other way.
         if (did === author) {
-            if (open || notifying || settingsShown || adminPage || feedPage || publishedPage) {
+            if (open || notifying || settingsShown || savedShown || adminPage || feedPage || publishedPage) {
                 setOpen(null);
                 loadTimeline();
             }
@@ -11434,10 +11566,10 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // A visitor whose address names nothing has nothing to read, and signs in.
     // The sign-in is at one place in the page wherever the visitor goes, so
     // that one under way is not put away by going somewhere else.
-    const nowhere = visitor && !open && (!author || notifying || settingsShown) && !guide && !publishedPage && !finding;
+    const nowhere = visitor && !open && (!author || notifying || settingsShown || savedShown) && !guide && !publishedPage && !finding;
 
     return (
-        <Ways drafts={drafts} visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} reading={reading}>
+        <Ways drafts={drafts} visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} saving={saving} reading={reading}>
             {askingDrafts && <SigningOutDrafts drafts={drafts} onDone={askingDrafts} />}
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
@@ -11460,6 +11592,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             Notifications{unread && ` (${unread})`}
                         </a>
                     )}
+                    {!visitor && <a className="own" href={pathOf({ saved: true })}>Saved</a>}
                     {!visitor && feeds.list.length > 0 && (
                         <span className="switcher">
                             <label>
@@ -11582,6 +11715,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onMade={did => { feeds.choose(did); setPublishedPage(null); setReadingFeed(null); setFeedPage(did); }}
                         onOpen={setOpen}
                     />
+                ) : savedShown && saving ? (
+                    <SavedPage saving={saving} onOpen={setOpen} />
                 ) : settingsShown ? (
                     <Settings
                         api={base}

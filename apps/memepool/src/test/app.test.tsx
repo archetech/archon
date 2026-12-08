@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, collectionProblem, namesOf, relationTargetIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
-import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Seen, SeenState } from '../api';
+import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Saved, Seen, SeenState } from '../api';
 import { chosen, readDrafts, removed, written } from '../drafts';
 import type { Draft, DraftRecord } from '../drafts';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
@@ -221,6 +221,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         publishes: [] as { feed: string; did: string }[],
         // The user's preferences at the service.
         preferences: {} as Preferences,
+        // What the user saved, newest first.
+        saved: [] as Saved[],
         // The file assets the service describes, by DID and version.
         fileAssets: {} as Record<string, EmbeddedFile>,
         // What the admin routes answer.
@@ -483,6 +485,13 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             ]);
 
             return state.preferences;
+        }),
+        saved: vi.fn(async () => state.saved),
+        setSaved: vi.fn(async (did: string, on: boolean) => {
+            const others = state.saved.filter(each => each.did !== did);
+
+            state.saved = on ? (others.length < state.saved.length ? state.saved : [{ did, at: new Date().toISOString() }, ...others]) : others;
+            return state.saved;
         }),
         // Refused while a feed is published; otherwise everything kept is gone and the user is signed out.
         removeSettings: vi.fn(async () => {
@@ -3288,7 +3297,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click(more);
         expect(more.getAttribute('aria-expanded')).toBe('true');
-        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Retract']);
+        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Save', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Retract']);
         // The first is where the keyboard is, and the arrows go round.
         expect(document.activeElement?.textContent).toBe('Withdraw');
         await user.keyboard('{ArrowUp}');
@@ -3351,12 +3360,12 @@ describe('a post that is listed, and what an open one offers', () => {
         await user.click((await screen.findByText('As I left it.')).closest('article')!);
         await waitFor(() => expect(editWaits()).not.toBeNull());
         // An embed is of a version, and the one waiting is not one yet.
-        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy DID', 'View source']);
+        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Save', 'Copy link', 'Copy DID', 'View source']);
 
         // An earlier version is there to copy, and is not withdrawn by itself.
         await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
         await screen.findByText('As it was at first.');
-        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Retract']);
+        expect(await offered(user)).toStrictEqual(['Save', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Retract']);
     });
 
     it('shows the text of a post as its author wrote it, and renders none of it', async () => {
@@ -3481,7 +3490,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
         await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:2'));
-        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Block']);
+        expect(await offered(user)).toStrictEqual(['Save', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Block']);
     });
 
     it('opens a reply from the thread it is in, and what a reply answers from the card above it', async () => {
@@ -3589,7 +3598,7 @@ describe('blocking an author', () => {
         const user = userEvent.setup();
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
-        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Block']));
+        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Save', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Block']));
         await choose(user, 'Block');
         await waitFor(() => expect(hidesOf(state, HOME)).toStrictEqual([BOB]));
         cleanup();
@@ -10097,6 +10106,66 @@ describe('the services\' client', () => {
 
         await expect(api.publish({ kind: 'post', text: 'x' })).rejects.toMatchObject({ status: 403, message: 'no grant to publish under' });
         expect(await api.publication('did:cid:none')).toBeUndefined();
+    });
+});
+
+describe('saved publications', () => {
+    it('saves an open post from its menu, lists it on the Saved page, and removes it', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, 'First.'), post('did:cid:2', BOB, 'Second.')] });
+        state.known['did:cid:2'] = post('did:cid:2', BOB, 'Second.');
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Second.')).closest('article')!);
+        await choose(user, 'Save');
+        await waitFor(() => expect(state.saved.map(each => each.did)).toStrictEqual(['did:cid:2']));
+        expect(await offered(user)).toContain('Remove from saved');
+
+        await user.click(screen.getByRole('link', { name: 'Saved' }));
+        expect(window.location.pathname).toBe('/saved');
+        expect(await screen.findByText('Second.')).toBeTruthy();
+
+        // It opens from there like any listed post, and is removed from its menu.
+        await user.click(await toOpen());
+        await choose(user, 'Remove from saved');
+        await waitFor(() => expect(state.saved).toStrictEqual([]));
+        expect(await offered(user)).toContain('Save');
+        localStorage.clear();
+    });
+
+    it('says when a saved publication cannot be shown, and removes it', async () => {
+        const { api, state } = services({ me: granted });
+        state.known['did:cid:1'] = post('did:cid:1', BOB, 'Still here.');
+        state.saved = [{ did: 'did:cid:gone', at: '2026-12-01T00:00:00.000Z' }, { did: 'did:cid:1', at: '2026-11-30T00:00:00.000Z' }];
+        window.history.replaceState(null, '', pathOf({ saved: true }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Still here.')).toBeTruthy();
+        const gone = (await screen.findByText(/cannot be shown/)).closest('article')!;
+
+        await user.click(within(gone as HTMLElement).getByRole('button', { name: 'Remove' }));
+        await waitFor(() => expect(screen.queryByText(/cannot be shown/)).toBeNull());
+        expect(state.saved.map(each => each.did)).toStrictEqual(['did:cid:1']);
+    });
+
+    it('says when nothing is saved, and offers a visitor nothing to save', async () => {
+        const { api } = services({ me: granted });
+        window.history.replaceState(null, '', pathOf({ saved: true }));
+        const { unmount } = render(<App api={api} />);
+
+        expect(await screen.findByText(/Nothing saved/)).toBeTruthy();
+        unmount();
+
+        const visiting = services({ timeline: [post('did:cid:1', BOB, 'Public.')] });
+        window.history.replaceState(null, '', pathOf({ publication: 'did:cid:1' }));
+        visiting.state.known['did:cid:1'] = post('did:cid:1', BOB, 'Public.');
+        render(<App api={visiting.api} />);
+
+        expect(await screen.findByText('Public.')).toBeTruthy();
+        expect(screen.queryByRole('link', { name: 'Saved' })).toBeNull();
+        expect(await offered(userEvent.setup())).not.toContain('Save');
     });
 });
 
