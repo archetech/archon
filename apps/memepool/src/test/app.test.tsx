@@ -16200,6 +16200,67 @@ describe('drafts', () => {
         expect(local().drafts.article.fields.title).toBe('Here');
     });
 
+    it('sends what another tab kept and has not sent before the user signs out', async () => {
+        const { api, state } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByLabelText('Post');
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { article: { fields: { title: 'From the other tab' }, updated: at(1) } }, removed: {} }));
+        await signOutFrom(user);
+        await screen.findByRole('button', { name: 'Sign in with your wallet' });
+
+        expect(state.drafts.article?.fields.title).toBe('From the other tab');
+        expect(localStorage.getItem(LOCAL)).toBeNull();
+    });
+
+    it('does not remove, once a post is published, what another tab wrote in its draft since', async () => {
+        const { api } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.type(await screen.findByLabelText('Post'), 'Mine');
+        const later = { fields: { text: 'Written in the other tab' }, updated: '2099-01-01T00:00:00.000Z' };
+
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { post: later }, removed: {} }));
+        fireEvent(window, new StorageEvent('storage', { key: LOCAL }));
+        await user.click(screen.getByRole('button', { name: 'Publish' }));
+        await waitFor(() => expect(api.publish).toHaveBeenCalled());
+        await act(async () => { await Promise.resolve(); });
+
+        expect(local().drafts.post).toMatchObject(later);
+    });
+
+    it('offers a relation draft whose relations the user changed', async () => {
+        const { api } = services({ me: granted });
+        localStorage.setItem(LOCAL, JSON.stringify({ drafts: { 'post:corrects:did:cid:9': { fields: { text: 'Not a correction after all', relations: [] }, updated: at(1) } }, removed: {} }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Continue your correction' }));
+        expect(((await screen.findByLabelText('Post')) as HTMLTextAreaElement).value).toBe('Not a correction after all');
+    });
+
+    it('keeps what it holds, and sends it, when the browser stops storing', async () => {
+        const { api, state } = services({ me: granted });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByLabelText('Post');
+        const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+
+        try {
+            await user.type(screen.getByLabelText('Post'), 'A post');
+            await user.click(screen.getByRole('button', { name: 'Write an article' }));
+            await user.type(screen.getByLabelText('Title'), 'An article');
+            leave();
+            await waitFor(() => expect(Object.keys(state.drafts).sort()).toStrictEqual(['article', 'post']));
+        }
+        finally {
+            full.mockRestore();
+        }
+    });
+
     it('leaves no draft in the browser once the user signs out with every draft sent', async () => {
         const { api } = services({ me: granted });
         render(<App api={api} />);

@@ -3800,14 +3800,20 @@ const RELATED_DRAFTS: Record<string, string> = {
     'part-of': 'part of a collection',
 };
 
-// The drafts begun as a relation to a publication, by the timeline composer
-// they are of and the relation they state.
-function relatedDrafts(store: DraftStore): { key: string; kind: 'post' | 'article' | 'paper'; entry: RelationEntry }[] {
+// The drafts begun as a relation to a publication: the timeline composer each
+// is of, and the relation and target it was begun with, read from its key,
+// since the user may have changed the relations it states since.
+function relatedDrafts(store: DraftStore): { key: string; kind: 'post' | 'article' | 'paper'; origin: DraftOrigin; relations: RelationEntry[] }[] {
     return store.keys().flatMap(key => {
-        const kind = /^(post|article|paper):/.exec(key)?.[1] as 'post' | 'article' | 'paper' | undefined;
-        const entry = relationsKept(store.draftOf(key)?.fields)?.[0];
+        const found = /^(post|article|paper):([a-z-]+):(did:.+)$/.exec(key);
 
-        return kind && entry && key === timelineDraft(kind, [entry]) ? [{ key, kind, entry }] : [];
+        if (!found) {
+            return [];
+        }
+
+        const [, kind, relation, target] = found;
+
+        return [{ key, kind: kind as 'post' | 'article' | 'paper', origin: { relation: relation as Relation, target }, relations: relationsKept(store.draftOf(key)?.fields) ?? [] }];
     });
 }
 
@@ -3821,10 +3827,18 @@ function quotingIn(fields: Record<string, unknown> | undefined): { passage: Pass
         : null;
 }
 
+// The relation and target a composer on the timeline was opened with, from a
+// publication's menu.
+interface DraftOrigin {
+    relation: Relation;
+    target: string;
+}
+
 // The key of a draft written from the timeline: `post`, `article` or `paper`,
-// or for one begun as a relation to a publication, that relation and its target.
-const timelineDraft = (kind: 'post' | 'article' | 'paper', relations: RelationEntry[] | undefined) =>
-    (relations?.[0] ? `${kind}:${relations[0].relation}:${relations[0].target}` : kind);
+// or for one begun as a relation to a publication, that relation and its
+// target, whatever relations it states now.
+const timelineDraft = (kind: 'post' | 'article' | 'paper', origin: DraftOrigin | undefined) =>
+    (origin ? `${kind}:${origin.relation}:${origin.target}` : kind);
 
 function Verdict({ verdict }: { verdict: string }) {
     return <p className="verdict"><span className="badge">Review</span> {verdict}</p>;
@@ -9986,7 +10000,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // What the composer was opened with from a publication's menu: the
     // relation to the version shown, and, for a retraction, that its text is
     // the reason. `n` counts the times, so that each opens a new composer.
-    const [drafting, setDrafting] = useState<{ relations: RelationEntry[]; retraction: boolean; n: number } | null>(null);
+    const [drafting, setDrafting] = useState<{ relations: RelationEntry[]; retraction: boolean; n: number; origin: DraftOrigin } | null>(null);
     const [open, setOpened] = useState<Publication | null>(null);
     // The reply the open thread was opened at. It applies only while that root is open.
     const [focus, setFocus] = useState<{ root: string; reply: string } | null>(null);
@@ -10704,7 +10718,12 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         window.history.pushState(null, '', pathOf(null));
         await arrive();
         setWriting(shape);
-        setDrafting(now => ({ relations: [{ relation, target: publication.did!, targetVersion: version }], retraction: relation === 'retracts', n: (now?.n ?? 0) + 1 }));
+        setDrafting(now => ({
+            relations: [{ relation, target: publication.did!, targetVersion: version }],
+            retraction: relation === 'retracts',
+            n: (now?.n ?? 0) + 1,
+            origin: { relation, target: publication.did! },
+        }));
     }, [arrive]);
 
     // Shows an author's posts, or the author's replies. What was shown is the
@@ -11462,7 +11481,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             <>
                                 <Composer
                                     key={drafting?.n ?? 0}
-                                    draftKey={timelineDraft('post', drafting?.relations)}
+                                    draftKey={timelineDraft('post', drafting?.origin)}
                                     label={drafting?.retraction ? 'Reason for the retraction' : 'Post'}
                                     relating={{ api, initial: drafting?.relations ?? [] }}
                                     onCancel={drafting ? () => setDrafting(null) : undefined}
@@ -11476,21 +11495,21 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     }}
                                 />
                                 <p>
-                                    <button className="quiet" onClick={() => setWriting('article')}>{drafts.draftOf(timelineDraft('article', drafting?.relations)) ? 'Continue your article' : 'Write an article'}</button>{' '}
-                                    <button className="quiet" onClick={() => setWriting('paper')}>{drafts.draftOf(timelineDraft('paper', drafting?.relations)) ? 'Continue your paper' : 'Write a paper'}</button>
+                                    <button className="quiet" onClick={() => setWriting('article')}>{drafts.draftOf(timelineDraft('article', drafting?.origin)) ? 'Continue your article' : 'Write an article'}</button>{' '}
+                                    <button className="quiet" onClick={() => setWriting('paper')}>{drafts.draftOf(timelineDraft('paper', drafting?.origin)) ? 'Continue your paper' : 'Write a paper'}</button>
                                     {/* Drafts begun from a publication's menu, which open with what they state. */}
                                     {!drafting && relatedDrafts(drafts).map(each => (
                                         <span key={each.key}>
                                             {' '}
                                             <button
                                                 className="quiet"
-                                                title={each.entry.target}
+                                                title={each.origin.target}
                                                 onClick={() => {
-                                                    setDrafting(now => ({ relations: [each.entry], retraction: each.entry.relation === 'retracts', n: (now?.n ?? 0) + 1 }));
+                                                    setDrafting(now => ({ relations: each.relations, retraction: each.origin.relation === 'retracts', n: (now?.n ?? 0) + 1, origin: each.origin }));
                                                     setWriting(each.kind === 'post' ? false : each.kind);
                                                 }}
                                             >
-                                                Continue your {RELATED_DRAFTS[each.entry.relation] ?? 'draft'}{each.kind === 'post' ? '' : ` (${each.kind})`}
+                                                Continue your {RELATED_DRAFTS[each.origin.relation] ?? 'draft'}{each.kind === 'post' ? '' : ` (${each.kind})`}
                                             </button>
                                         </span>
                                     ))}
@@ -11500,7 +11519,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         {!author && may(me, 'memeplex:post') && writing && (
                             <ArticleComposer
                                 key={`${writing} ${drafting?.n ?? 0}`}
-                                draftKey={timelineDraft(writing === 'paper' ? 'paper' : 'article', drafting?.relations)}
+                                draftKey={timelineDraft(writing === 'paper' ? 'paper' : 'article', drafting?.origin)}
                                 paper={writing === 'paper'}
                                 store={api.file}
                                 relating={{ api, initial: drafting?.relations ?? [] }}

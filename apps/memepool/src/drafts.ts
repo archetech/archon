@@ -15,7 +15,6 @@ import type { Api, Draft, KeptDrafts } from './api';
 export const DRAFTS = 'memepool.drafts.';
 export const DRAFT_WRITE_MS = 3000;
 
-export type Drafts = Record<string, Draft>;
 
 // Removes the drafts this browser keeps for a user.
 export function forgetDrafts(reader: string): void {
@@ -27,14 +26,18 @@ export function forgetDrafts(reader: string): void {
     }
 }
 
-// What this browser keeps: the drafts, and the time each draft it removed had
-// been changed at, until the service has the removal too.
-type Local = KeptDrafts;
+// What this browser keeps: the drafts, each marked `sent` once the service
+// has that revision, and the time each draft it removed had been changed at,
+// until the service has the removal too. Every tab reads and writes the same
+// copy, so what is not sent yet is known to every tab.
+type Held = Draft & { sent?: true };
+
+interface Local {
+    drafts: Record<string, Held>;
+    removed: Record<string, string>;
+}
 
 const time = (value: string | undefined) => (value === undefined ? -Infinity : Date.parse(value));
-
-const later = (one: Draft | undefined, other: Draft | undefined) =>
-    (!one ? other : !other ? one : time(other.updated) > time(one.updated) ? other : one);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -43,7 +46,7 @@ function readLocal(reader: string): Local {
         const stored: unknown = JSON.parse(localStorage.getItem(DRAFTS + reader) ?? 'null');
 
         return {
-            drafts: isRecord(stored) && isRecord(stored.drafts) ? stored.drafts as Drafts : {},
+            drafts: isRecord(stored) && isRecord(stored.drafts) ? stored.drafts as Record<string, Held> : {},
             removed: isRecord(stored) && isRecord(stored.removed) ? stored.removed as Record<string, string> : {},
         };
     }
@@ -52,7 +55,8 @@ function readLocal(reader: string): Local {
     }
 }
 
-function writeLocal(reader: string, local: Local): void {
+// Writes what this browser keeps, and gives whether it was written.
+function writeLocal(reader: string, local: Local): boolean {
     try {
         if (Object.keys(local.drafts).length === 0 && Object.keys(local.removed).length === 0) {
             localStorage.removeItem(DRAFTS + reader);
@@ -60,33 +64,33 @@ function writeLocal(reader: string, local: Local): void {
         else {
             localStorage.setItem(DRAFTS + reader, JSON.stringify(local));
         }
+
+        return true;
     }
     catch {
-        // A browser that keeps nothing, or no more, still sends drafts to the service.
+        return false;
     }
 }
 
-// The drafts of two copies, each the one changed later, without those either
-// copy removed when it had been changed no later than that, and the removals
-// of both, each the later.
-export function mergeDrafts(one: Local, other: Local): Local {
-    const removed: Record<string, string> = { ...one.removed };
+// The drafts of what this browser kept and what the service keeps, each the
+// one changed later, without those either removed when it had been changed no
+// later than that. A draft the service has is marked sent; removals the
+// service has are not kept here.
+export function mergeDrafts(local: Local, stored: KeptDrafts): Local {
+    const drafts: Record<string, Held> = {};
 
-    for (const [key, at] of Object.entries(other.removed)) {
-        if (time(at) > time(removed[key])) {
-            removed[key] = at;
-        }
-    }
+    for (const key of new Set([...Object.keys(local.drafts), ...Object.keys(stored.drafts)])) {
+        const mine = local.drafts[key];
+        const theirs = stored.drafts[key];
+        const removed = Math.max(time(local.removed[key]), time(stored.removed[key]));
+        const draft: Held | undefined = theirs && (!mine || time(theirs.updated) >= time(mine.updated)) ? { ...theirs, sent: true } : mine;
 
-    const drafts: Drafts = {};
-
-    for (const key of new Set([...Object.keys(one.drafts), ...Object.keys(other.drafts)])) {
-        const draft = later(one.drafts[key], other.drafts[key]);
-
-        if (draft && time(draft.updated) > time(removed[key])) {
+        if (draft && time(draft.updated) > removed) {
             drafts[key] = draft;
         }
     }
+
+    const removed = Object.fromEntries(Object.entries(local.removed).filter(([key, at]) => time(at) > time(stored.removed[key])));
 
     return { drafts, removed };
 }
@@ -98,10 +102,11 @@ export interface DraftStore {
     keys(): string[];
     // Keeps what a composer holds. A blank one removes the draft.
     keep(key: string, fields: Record<string, unknown>, blank: boolean, version?: string): void;
-    // Removes the draft kept under a key.
-    discard(key: string): void;
-    // Sends what has not been sent, waits for the answers, and gives whether
-    // the service has everything.
+    // Removes the draft kept under a key, or with `upTo`, only where it was
+    // changed no later than that: a draft another tab changed since stays.
+    discard(key: string, upTo?: string): void;
+    // Sends what has not been sent, from any tab, waits for the answers, and
+    // gives whether the service then has everything this browser keeps.
     flush(): Promise<boolean>;
 }
 
@@ -118,59 +123,60 @@ export const DraftsContext = createContext<DraftStore>(NONE);
 
 export const useDraftStore = () => useContext(DraftsContext);
 
+const plain = ({ sent: _sent, ...draft }: Held): Draft => draft;
+
 // The user's drafts: those this browser kept and those the service keeps,
 // which `stored` holds (undefined where they could not be read). Nothing is
 // kept for a visitor (`sending` false).
 //
 // Every tab of the browser shares what it keeps: each change is made to what
 // is stored as it is then, and another tab's changes are read when they are
-// made, so that one tab does not write over what another kept.
+// made, so that one tab does not write over what another kept. Where the
+// browser stops storing, what this tab holds is what counts.
 export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: string, sending: boolean): DraftStore {
     const local = useRef<Local | undefined>(undefined);
-    // The keys whose drafts are not sent yet, and the removals not sent yet.
-    const unsent = useRef(new Set<string>());
-    const unremoved = useRef(new Set<string>());
+    // Whether the last write to localStorage worked.
+    const storing = useRef(true);
+    // The revisions and removals this tab is sending.
+    const sendingNow = useRef(new Set<string>());
     const inFlight = useRef(new Set<Promise<void>>());
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
     // Changes what this browser keeps, as it is stored now.
     const change = useCallback((how: (now: Local) => void) => {
-        const now = readLocal(reader);
+        const now = storing.current || !local.current ? readLocal(reader) : structuredClone(local.current);
 
         how(now);
-        writeLocal(reader, now);
+        storing.current = writeLocal(reader, now);
         local.current = now;
     }, [reader]);
 
     if (sending && !local.current) {
-        const kept = readLocal(reader);
-        const service = stored ?? { drafts: {}, removed: {} };
-        const merged = mergeDrafts(kept, service);
-
-        // What this browser holds that the service does not is sent, and so
-        // is each removal the service may not have had.
-        for (const [key, draft] of Object.entries(merged.drafts)) {
-            if (!stored || later(service.drafts[key], draft) !== service.drafts[key]) {
-                unsent.current.add(key);
+        local.current = mergeDrafts(readLocal(reader), stored ?? { drafts: {}, removed: {} });
+        if (!stored) {
+            // Nothing is known of what the service has, so everything is sent.
+            for (const draft of Object.values(local.current.drafts)) {
+                delete draft.sent;
             }
         }
-        for (const [key, at] of Object.entries(kept.removed)) {
-            if (time(at) > time(service.removed[key])) {
-                unremoved.current.add(key);
-            }
-        }
-        // The service's removals need not be kept here.
-        local.current = {
-            drafts: merged.drafts,
-            removed: Object.fromEntries([...unremoved.current].map(key => [key, kept.removed[key]])),
-        };
-        writeLocal(reader, local.current);
+        storing.current = writeLocal(reader, local.current);
     }
 
-    const track = useCallback((work: Promise<void>) => {
+    const track = useCallback((key: string, work: Promise<void>) => {
+        sendingNow.current.add(key);
         inFlight.current.add(work);
-        void work.finally(() => inFlight.current.delete(work));
+        void work.finally(() => {
+            inFlight.current.delete(work);
+            sendingNow.current.delete(key);
+        });
     }, []);
+
+    // Whether anything this browser keeps is not at the service.
+    const unsent = useCallback(() => {
+        const now = storing.current ? readLocal(reader) : local.current;
+
+        return Boolean(now && (Object.keys(now.removed).length > 0 || Object.values(now.drafts).some(each => !each.sent)));
+    }, [reader]);
 
     const send = useCallback((leaving = false) => {
         clearTimeout(timer.current);
@@ -178,31 +184,32 @@ export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: stri
         if (!local.current) {
             return Promise.resolve();
         }
-        for (const key of unremoved.current) {
-            const before = local.current.removed[key];
+        if (storing.current) {
+            local.current = readLocal(reader);
+        }
+        for (const [key, before] of Object.entries(local.current.removed)) {
+            const id = `remove ${key} ${before}`;
 
-            unremoved.current.delete(key);
-            if (before === undefined) {
+            if (sendingNow.current.has(id)) {
                 continue;
             }
-            track(api.removeDraft(key, before).then(
+            track(id, api.removeDraft(key, before).then(
                 () => change(now => {
                     if (now.removed[key] === before) {
                         delete now.removed[key];
                     }
                 }),
                 // Sent again with the next change.
-                () => { unremoved.current.add(key); },
+                () => undefined,
             ));
         }
-        for (const key of unsent.current) {
-            const draft = local.current.drafts[key];
+        for (const [key, draft] of Object.entries(local.current.drafts)) {
+            const id = `save ${key} ${draft.updated}`;
 
-            unsent.current.delete(key);
-            if (!draft) {
+            if (draft.sent || sendingNow.current.has(id)) {
                 continue;
             }
-            track(api.saveDraft(key, draft, leaving).then(
+            track(id, api.saveDraft(key, plain(draft), leaving).then(
                 answer => change(now => {
                     const held = now.drafts[key];
 
@@ -214,16 +221,16 @@ export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: stri
                         delete now.drafts[key];
                     }
                     // Another browser changed it later: this browser keeps that one.
-                    else if (time(answer.updated) > time(draft.updated)) {
-                        now.drafts[key] = answer;
+                    else {
+                        now.drafts[key] = { ...(time(answer.updated) > time(draft.updated) ? answer : held), sent: true };
                     }
                 }),
-                () => { if (local.current?.drafts[key]) unsent.current.add(key); },
+                () => undefined,
             ));
         }
 
         return Promise.all(inFlight.current).then(() => undefined);
-    }, [api, change, track]);
+    }, [api, change, reader, track]);
 
     const schedule = useCallback(() => {
         clearTimeout(timer.current);
@@ -232,10 +239,10 @@ export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: stri
 
     // What was not sent when the page loaded is sent soon after.
     useEffect(() => {
-        if (unsent.current.size > 0 || unremoved.current.size > 0) {
+        if (unsent()) {
             schedule();
         }
-    }, [schedule]);
+    }, [schedule, unsent]);
 
     useEffect(() => {
         const hidden = () => {
@@ -246,7 +253,7 @@ export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: stri
         const leaving = () => void send(true);
         // Another tab's changes.
         const changed = (event: StorageEvent) => {
-            if (event.key === DRAFTS + reader && local.current) {
+            if (event.key === DRAFTS + reader && local.current && storing.current) {
                 local.current = readLocal(reader);
             }
         };
@@ -263,24 +270,31 @@ export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: stri
         };
     }, [send, reader]);
 
-    const draftOf = useCallback((key: string) => local.current?.drafts[key], []);
-    const keys = useCallback(() => Object.keys(local.current?.drafts ?? {}), []);
-
-    const discard = useCallback((key: string) => {
+    const draftOf = useCallback((key: string): Draft | undefined => {
         const draft = local.current?.drafts[key];
 
-        if (!draft) {
-            return;
-        }
+        return draft && plain(draft);
+    }, []);
+    const keys = useCallback(() => Object.keys(local.current?.drafts ?? {}), []);
+
+    const discard = useCallback((key: string, upTo?: string) => {
+        let removed = false;
+
         change(now => {
+            const draft = now.drafts[key];
+
+            if (!draft || (upTo !== undefined && time(draft.updated) > time(upTo))) {
+                return;
+            }
             delete now.drafts[key];
             if (time(draft.updated) > time(now.removed[key])) {
                 now.removed[key] = draft.updated;
             }
+            removed = true;
         });
-        unsent.current.delete(key);
-        unremoved.current.add(key);
-        void send();
+        if (removed) {
+            void send();
+        }
     }, [change, send]);
 
     const keep = useCallback((key: string, fields: Record<string, unknown>, blank: boolean, version?: string) => {
@@ -301,28 +315,53 @@ export function useDrafts(api: Api, stored: KeptDrafts | undefined, reader: stri
         const draft = { fields, updated: new Date().toISOString(), ...(version !== undefined ? { version } : {}) };
 
         change(held => { held.drafts[key] = draft; });
-        unsent.current.add(key);
         schedule();
     }, [change, discard, schedule]);
 
+    // A change made while this runs is sent too, until nothing is left or a
+    // request fails.
     const flush = useCallback(async () => {
-        await send();
+        for (let round = 0; round < 3 && unsent(); round++) {
+            await send();
+        }
 
-        return unsent.current.size === 0 && unremoved.current.size === 0;
-    }, [send]);
+        return !unsent();
+    }, [send, unsent]);
 
     return useMemo(() => (sending ? { draftOf, keys, keep, discard, flush } : NONE), [sending, draftOf, keys, keep, discard, flush]);
 }
 
 // A composer's draft: what it starts from, and how it keeps what it holds.
-// `key` undefined keeps nothing.
+// `key` undefined keeps nothing. The composer removes only a revision it
+// started from or kept itself, so that publishing, emptying or discarding
+// what one tab holds does not remove what another tab wrote since.
 export function useDraft(key: string | undefined) {
     const store = useDraftStore();
     const [initial] = useState(() => (key ? store.draftOf(key) : undefined));
+    // The last revision this composer started from or kept.
+    const mine = useRef(initial?.updated);
 
     return {
         initial,
-        keep: (fields: Record<string, unknown>, blank: boolean, version?: string) => { if (key) store.keep(key, fields, blank, version); },
-        discard: () => { if (key) store.discard(key); },
+        keep: (fields: Record<string, unknown>, blank: boolean, version?: string) => {
+            if (!key) {
+                return;
+            }
+            if (blank) {
+                if (mine.current) {
+                    store.discard(key, mine.current);
+                }
+                mine.current = undefined;
+                return;
+            }
+            store.keep(key, fields, false, version);
+            mine.current = store.draftOf(key)?.updated;
+        },
+        discard: () => {
+            if (key && mine.current) {
+                store.discard(key, mine.current);
+            }
+            mine.current = undefined;
+        },
     };
 }
