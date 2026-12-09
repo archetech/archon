@@ -337,6 +337,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         coauthors: vi.fn(async (did: string) => state.coauthors[did] ?? []),
         responses: vi.fn(async () => state.responses),
         listedResponses: vi.fn(async (did: string) => state.listed[did] ?? { ...state.responses, replies: 0 }),
+        unlisted: vi.fn(),
         relations: vi.fn(async (did: string, offset = 0) => {
             const all = state.relations[did] ?? [];
 
@@ -2822,6 +2823,21 @@ describe('the row of actions under a listed post', () => {
         }
         expect(vi.mocked(api.listedResponses).mock.calls.filter(([, ahead]) => ahead)).toHaveLength(1);
         expect(api.listedResponses).not.toHaveBeenCalledWith('did:cid:boost');
+        localStorage.clear();
+    });
+
+    it('gives back what a boost card read ahead where its post cannot be shown, and not where its row takes it', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const boostOf = (did: string, target: string) => ({ ...post(did, BOB, ''), memeplex: { kind: 'post', author: BOB, target, targetVersion: `op-${target}` } }) as Publication;
+        const original = under(post('did:cid:orig', ALICE, 'What Alice wrote.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [boostOf('did:cid:b1', 'did:cid:orig'), boostOf('did:cid:b2', 'did:cid:gone')] });
+        state.known['did:cid:orig'] = original;
+        state.revisions['did:cid:orig op-did:cid:orig'] = original;
+        render(<App api={api} />);
+
+        await rowOf('What Alice wrote.');
+        await waitFor(() => expect(api.unlisted).toHaveBeenCalledWith('did:cid:gone'));
+        expect(api.unlisted).not.toHaveBeenCalledWith('did:cid:orig');
         localStorage.clear();
     });
 
@@ -10097,6 +10113,12 @@ describe('the services\' client', () => {
         expect(asked).toHaveLength(6);
         await Promise.all([api.listedResponses('did:cid:9'), api.listedResponses('did:cid:9')]);
         expect(asked).toHaveLength(6);
+
+        // A read ahead given back, by a card whose row will not be shown, is not given to a row shown later.
+        await api.listedResponses('did:cid:10', true);
+        api.unlisted('did:cid:10');
+        await api.listedResponses('did:cid:10');
+        expect(asked).toHaveLength(8);
     });
 
     it('reads through a feed from the Memepool service, naming the feed and no lists of its own', async () => {

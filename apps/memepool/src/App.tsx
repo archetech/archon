@@ -1630,11 +1630,20 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
     const listed = Boolean(onOpen);
     const rowsApi = rows?.api;
     const rowShown = useRef(false);
+    // A read ahead that the row has yet to take, which is given back where the row will not be shown.
+    const reserved = useRef<{ api: Api; did: string } | null>(null);
+    const release = () => {
+        reserved.current?.api.unlisted(reserved.current.did);
+        reserved.current = null;
+    };
 
     useEffect(() => {
         if (rowsApi && listed && !rowShown.current) {
             rowsApi.listedResponses(did, true).catch(() => undefined);
+            reserved.current = { api: rowsApi, did };
         }
+
+        return release;
     }, [rowsApi, listed, did]);
 
     useEffect(() => {
@@ -1708,6 +1717,16 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
     const opens = Boolean(onOpen && shown && !withdrawn);
 
     rowShown.current = opens;
+    // The row takes what was read ahead for the post it is under, or, where no
+    // row is shown for it, that is given back.
+    useEffect(() => {
+        if (opens && shown?.did === did) {
+            reserved.current = null;
+        }
+        else if (answer) {
+            release();
+        }
+    });
 
     return (
         <article
@@ -7781,13 +7800,31 @@ function SavedItem({ api, me, did, saving, onOpen }: { api: Api; me: Me; did: st
     // before the publication is. Once the row is shown, it reads them itself.
     const rowsApi = rows?.api;
     const rowShown = useRef(false);
+    // A read ahead that the row has yet to take, which is given back where the row will not be shown.
+    const reserved = useRef<{ api: Api; did: string } | null>(null);
+    const release = () => {
+        reserved.current?.api.unlisted(reserved.current.did);
+        reserved.current = null;
+    };
 
     rowShown.current = Boolean(found);
     useEffect(() => {
-        if (!rowShown.current) {
-            rowsApi?.listedResponses(did, true).catch(() => undefined);
+        if (rowsApi && !rowShown.current) {
+            rowsApi.listedResponses(did, true).catch(() => undefined);
+            reserved.current = { api: rowsApi, did };
         }
+
+        return release;
     }, [rowsApi, did]);
+    // The row takes what was read ahead, or, where none is shown, that is given back.
+    useEffect(() => {
+        if (found) {
+            reserved.current = null;
+        }
+        else if (found === null) {
+            release();
+        }
+    });
 
     useEffect(() => {
         let current = true;

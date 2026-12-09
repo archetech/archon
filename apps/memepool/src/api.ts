@@ -457,6 +457,9 @@ export interface Api {
     // row that will ask for it later, once what it is under has been read, and
     // the row's first ask takes that answer instead of reading again.
     listedResponses(did: string, ahead?: boolean): Promise<Responses>;
+    // Gives back one read ahead that no row will ask for, so that a row shown
+    // later reads anew and is not given an answer read long before.
+    unlisted(did: string): void;
     // One page of the publications, by any author, that state a relation to
     // an object, newest first, each with what it states (`stated`), and how
     // many there are in all.
@@ -970,6 +973,16 @@ export function createApi(
             }
 
             return reading;
+        },
+        unlisted: did => {
+            const early = readAhead.get(did);
+
+            if (early) {
+                early.left -= 1;
+                if (early.left === 0) {
+                    readAhead.delete(did);
+                }
+            }
         },
         relations: async (did, offset = 0) => json(await call(reader, `/relations/${encodeURIComponent(did)}${querying(reading(paging([], offset)))}`)),
         async publication(did) {
