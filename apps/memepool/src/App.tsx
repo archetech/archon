@@ -1770,7 +1770,8 @@ function Tabs<T extends string>({ label, tabs, selected, onSelect, panel }: {
 
 // What a reply answers, shown above the reply where it is read apart from its
 // thread: the post or reply it is to, as that was at the version answered.
-function Answered({ did, version, passage }: { did: string; version?: string; passage?: unknown }) {
+// What a quote post quotes is shown the same way, under its text, with no `lead`.
+function Answered({ did, version, passage, lead = 'Replying to' }: { did: string; version?: string; passage?: unknown; lead?: string }) {
     const read = useContext(Publications);
     const reads = useContext(Reads);
     const [held, setHeld] = useState<{ of: string; found: Publication | 'no-revision' | null; exact?: string } | undefined>(undefined);
@@ -1795,7 +1796,7 @@ function Answered({ did, version, passage }: { did: string; version?: string; pa
 
     return (
         <div className="answered">
-            <p className="muted">Replying to</p>
+            {lead && <p className="muted">{lead}</p>}
             {found === undefined && <p className="muted">Reading what it answers.</p>}
             {found === 'no-revision' && <p className="muted">A version that is no longer in the history of <span className="mono" title={did}>{short(did)}</span></p>}
             {found === null && <p className="muted"><span className="mono" title={did}>{short(did)}</span>, which cannot be shown</p>}
@@ -1833,7 +1834,7 @@ const blockItems = ({ me, hides, block }: Blocking, author: string) => (block &&
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread, quote }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread, quote, under = false }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
     // The words of its target that a response quotes, where its passage was
     // checked against the target's text, and how its place there is shown.
@@ -1859,6 +1860,8 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
     waiting?: boolean;
     // Whether the post is marked new on the timeline.
     unread?: boolean;
+    // Whether it is listed under the publication it quotes, which is not shown again.
+    under?: boolean;
 }) {
     const object = publication.memeplex;
     // Whether the post's text is shown as its author wrote it, where it has one.
@@ -1957,6 +1960,10 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
                     <Authors key={`${publication.did} ${shownVersion(publication)}`} publication={publication} api={full} reader={waiting ? undefined : reader} past={past} />
                 )}
                 <Body object={object} full={full} source={source && Boolean(more)} marking={source ? undefined : marking} />
+                {/* A quote post: what it quotes, under what its author says of it. */}
+                {object.kind === 'post' && typeof object.target === 'string' && written && !under && (
+                    <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} lead="" />
+                )}
                 {object.kind === 'collection' && opened && <Contents publication={publication} past={past} />}
                 <OwnTags object={object} />
                 {object.kind === 'paper' && full && <Downloads object={object} api={full} />}
@@ -4059,8 +4066,13 @@ function Verdict({ verdict }: { verdict: string }) {
     return <p className="verdict"><span className="badge">Review</span> {verdict}</p>;
 }
 
-function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey, context, onTaken }: {
+function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey, context, onTaken, action = 'Publish', optional = false, held = false }: {
     label: string; onPublish: (text: string, verdict?: string, relations?: RelationEntry[]) => Promise<void>;
+    // What the button that publishes says, and whether it may publish no text.
+    action?: string;
+    optional?: boolean;
+    // Whether publishing waits for something else in progress, such as another response.
+    held?: boolean;
     // The key what is written is kept under as a draft (`drafts.ts`), and
     // what the draft keeps with it that the composer does not hold, such as
     // the passage a reply quotes.
@@ -4170,7 +4182,7 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
             />
             {relating && <RelationsField api={relating.api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
-            <button disabled={busy || storing || lookingUp || !text.trim()} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : 'Publish'}</button>
+            <button disabled={busy || held || storing || lookingUp || (!optional && !text.trim())} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : action}</button>
             {onCancel && <>{' '}<button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></>}
             {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy || storing} onClick={discardDraft}>Discard draft</button></>}
             <DraftState status={draft.status} onResolve={resolveDraft} busy={busy} />
@@ -4518,7 +4530,10 @@ interface Pending {
     version?: string;
     // What the reader is told of it, where it is not published.
     what?: string;
+    // A post that names the target, a boost, and its comment where it has
+    // one, which makes it a quote post.
     boost?: true;
+    text?: string;
     tag?: string;
     // The passage of the target a tag is put on.
     passage?: Passage;
@@ -4546,6 +4561,7 @@ function pendingIn(stored: string | null): Pending[] {
                 ...(typeof each.version === 'string' ? { version: each.version } : {}),
                 ...(typeof each.what === 'string' ? { what: each.what } : {}),
                 ...(each.boost === true ? { boost: true as const } : {}),
+                ...(each.boost === true && typeof each.text === 'string' ? { text: each.text } : {}),
                 ...(typeof each.tag === 'string' ? { tag: each.tag } : {}),
                 ...(passageOf(each.passage) ? { passage: passageOf(each.passage) } : {}),
                 ...(typeof each.via === 'string' ? { via: each.via } : {}),
@@ -4632,14 +4648,14 @@ function readPending(reader: string): Pending[] {
     }
 }
 
-// A boost of the reader's that waits, as the publication it will be. What waits
-// of a boost is kept among the reader's responses and nowhere else: its post
-// and the reader's own lists both show it from there.
+// A boost or quote post of the reader's that waits, as the publication it will
+// be. What waits of one is kept among the reader's responses and nowhere else:
+// its post and the reader's own lists both show it from there.
 const boostIn = (each: Pending, me: Me): Publication => ({
     state: 'published',
     did: each.did,
     versions: [],
-    memeplex: { kind: 'post', author: me.did, grant: me.grant, target: each.target, targetVersion: each.version },
+    memeplex: { kind: 'post', author: me.did, grant: me.grant, target: each.target, targetVersion: each.version, ...(each.text !== undefined ? { text: each.text } : {}) },
 });
 
 // What waits of the reader's responses, and how it is changed: each change is
@@ -5013,7 +5029,30 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
             onTagged?.(done);
         }
     };
-    const boost = () => make('Your boost', { boost: true }, () => api.publish({ kind: 'post', ...about }));
+    // Whether the reader is writing what goes with a boost.
+    const [boosting, setBoosting] = useState(false);
+    // A boost, or with a comment a quote post: a post that names this version,
+    // with the comment as its text where there is one. It fails as the
+    // composer it is written in shows, which keeps the comment.
+    const boost = async (comment: string) => {
+        const text = comment.trim();
+        const made = { boost: true as const, ...(text ? { text } : {}) };
+        const what = text ? 'Your quote post' : 'Your boost';
+
+        setBusy(true);
+        setError('');
+        setTrying([{ ...at, did: UNMADE, what, ...made }]);
+        try {
+            const did = await api.publish({ kind: 'post', ...about, ...(text ? { text } : {}) });
+
+            change(now => [...now, { ...at, did, what, ...made }]);
+            setBoosting(false);
+        }
+        finally {
+            setTrying([]);
+            setBusy(false);
+        }
+    };
 
     // What the reader has made of this that this service can take back: made
     // under a grant of theirs to it, whether or not it waits to be anchored. A
@@ -5245,7 +5284,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                                 Undo boost
                             </button>
                         )
-                        : may(me, 'memeplex:post') && <button className="quiet" disabled={busy} onClick={boost}>Boost</button>}
+                        : may(me, 'memeplex:post') && !boosting && <button className="quiet" disabled={busy} onClick={() => setBoosting(true)}>Boost</button>}
                     {may(me, 'memeplex:tag') && (
                         <>
                             {REACTIONS.filter(reaction => tagged(reaction.tag).length === 0 && !shown.has(reaction.tag)).map(reaction => (
@@ -5297,6 +5336,17 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                 </>
             )}
             <button className="quiet" onClick={load}>Refresh counts</button>
+            {acting && boosting && may(me, 'memeplex:post') && (
+                <Composer
+                    label="Add a comment (optional)"
+                    action="Boost"
+                    optional
+                    held={busy}
+                    draftKey={`boost:${target.did}`}
+                    onPublish={boost}
+                    onCancel={() => setBoosting(false)}
+                />
+            )}
         </div>
     );
 }
@@ -6486,7 +6536,7 @@ function LabelledQuote({ api, me, publication, onOpen }: {
         return <p className="muted">The quote <span className="mono" title={publication.did}>{short(publication.did!)}</span> cannot be shown.</p>;
     }
 
-    return <Post publication={edit ? { ...labelled, memeplex: edit } : labelled} waiting={Boolean(edit)} onOpen={onOpen} />;
+    return <Post publication={edit ? { ...labelled, memeplex: edit } : labelled} waiting={Boolean(edit)} onOpen={onOpen} under />;
 }
 
 // The boosts of one publication, newest first, under a card of the publication.
@@ -6565,9 +6615,10 @@ function BoostList({ api, me, target, shown, version, onBack }: {
                             </p>
                         </article>
                     )
-                    : (
-                        <LabelledQuote key={each.did} api={api} me={me} publication={each} onOpen={open} />
-                    );
+                    // A quote post of the reader's that waits is not in the indexer yet, and is shown as it was written.
+                    : waits.has(each.did!)
+                        ? <Post key={each.did} publication={each} waiting under />
+                        : <LabelledQuote key={each.did} api={api} me={me} publication={each} onOpen={open} />;
             })}
         </section>
     );
@@ -9887,7 +9938,7 @@ function waitingWhat(each: Waiting): string {
 }
 
 function pendingWhat(each: Pending): string {
-    const made = each.boost ? 'Boost' : each.tag !== undefined ? `Tag ${each.tag}` : 'Response';
+    const made = each.boost ? (each.text !== undefined ? 'Quote post' : 'Boost') : each.tag !== undefined ? `Tag ${each.tag}` : 'Response';
 
     return each.withdrawn
         ? `Taking back: ${each.what ?? made} on ${short(each.target)}`
@@ -11952,17 +12003,20 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             )}
                             {timeline === null && <p className="muted">Loading…</p>}
                             {listed?.length === 0 && pending.length === 0 && boosts.length === 0 && blockers.length === 0 && <p className="muted">Nothing here yet.</p>}
-                            <Reads.Provider value={refreshes}>{boosts.map(each => (
-                                <Boost
-                                    key={each.did}
-                                    publication={boostIn(each, me)}
-                                    target={{ did: each.target, version: each.version }}
-                                    waiting
-                                    onOpen={setOpen}
-                                    // A boost being moved is not this site's to take back.
-                                    onWithdraw={moving.where.has(each.did) ? undefined : () => unboost(each.did, each.target)}
-                                />
-                            ))}{listing === 'feeds' && author ? listed?.map(each => <FeedItem key={each.did} publication={each} />) : listing === 'collections' && author
+                            <Reads.Provider value={refreshes}>{boosts.map(each => (each.text !== undefined
+                                // A quote post is the reader's writing, shown as their post is.
+                                ? <Post key={each.did} publication={boostIn(each, me)} waiting />
+                                : (
+                                    <Boost
+                                        key={each.did}
+                                        publication={boostIn(each, me)}
+                                        target={{ did: each.target, version: each.version }}
+                                        waiting
+                                        onOpen={setOpen}
+                                        // A boost being moved is not this site's to take back.
+                                        onWithdraw={moving.where.has(each.did) ? undefined : () => unboost(each.did, each.target)}
+                                    />
+                                )))}{listing === 'feeds' && author ? listed?.map(each => <FeedItem key={each.did} publication={each} />) : listing === 'collections' && author
                                 ? listed?.map(each => (
                                     <CollectionItem
                                         key={each.did}

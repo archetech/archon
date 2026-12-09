@@ -610,6 +610,21 @@ of a kind the user's grants do not allow, which would be created and never
 attributed. With several grants in force, a new object goes under the earliest
 whose scope allows its kind.
 
+## Boosts and quote posts
+
+A boost and a quote post are the same object: a `post` with `target` and
+`targetVersion`, naming the version of the publication it passes on. A boost has
+no text of its own, and a quote post has the comment as its `text`. In the
+pages, Boost under an open publication opens a composer with an optional
+comment and a Boost button. Nothing is published until that is pressed, and
+Cancel publishes nothing. A comment that is empty or only spaces is left out, so
+the post is a plain boost. Both are counted among the publication's boosts and
+listed at `p/<DID>/boosts`. A quote post is shown as a post with what it quotes
+as a card under its text. Undo boost takes back only the reader's plain
+boosts: a quote post is the reader's writing, and is edited and withdrawn like
+their other posts. The comment is kept as a draft under `boost:<DID>`. Boost
+is offered where the user's grant allows `memeplex:post`.
+
 ## Block lists
 
 A site names the block lists it applies in `ARCHON_MEMEPLEX_BLOCKLISTS`, the
