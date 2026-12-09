@@ -93,6 +93,7 @@ through a published feed.
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
 | `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
 | `GET /boosts/:did?feed=`, `GET /tags/:did?feed=` | The indexer's boosts and tags, leaving out the feed's `hides` |
+| `GET /responses?did=…&feed=` | The indexer's boosts, tags and reply count of each of up to 100 objects, in one read, leaving out the feed's `hides` |
 | `GET /relations/:did?feed=` | The indexer's list of the publications that state a relation to the object, with the feed's effective lists. Takes `relation`, `limit` and `offset` as the indexer does. See [Relations](#relations) |
 | `GET /search?feed=&q=`, `GET /tagged?feed=&tag=`, `GET /recent?feed=` | The indexer's search, list by tag and recent list, with the feed's effective `hides`, `labellers` and `hideLabels`. Take `kind`, `titled`, `limit` and `offset` as the indexer does. `400` without `q` or `tag`. See [Finding publications](#finding-publications) |
 | `GET /authors?feed=&q=` | The indexer's authors by name, leaving out the feed's `hides`. Takes `limit` and `offset` |

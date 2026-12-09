@@ -882,6 +882,14 @@ export interface AppliedTag {
     applied: { did?: string; head?: string; author: string; grant?: string; version: string; passage?: Passage }[];
 }
 
+// What was made of one object, as the indexer's `/responses` view gives it.
+export interface ObjectResponses {
+    boosts: Publication[];
+    tags: AppliedTag[];
+    // How many published replies its thread holds, replies to replies among them.
+    replies: number;
+}
+
 export interface IndexerClientOptions {
     // Send each read as a POST with its lists in a JSON body, which has no
     // limit from the length of a URL. Drawbridge's public mount of an indexer
@@ -914,6 +922,7 @@ interface ReadParams extends ReadLists {
     q?: string;
     tag?: string;
     relation?: string;
+    dids?: string[];
 }
 
 // A list in a query is one parameter of comma-separated entries, given only when
@@ -969,6 +978,7 @@ export class IndexerClient {
             if (params.q !== undefined) body.q = params.q;
             if (params.tag !== undefined) body.tag = params.tag;
             if (params.relation !== undefined) body.relation = params.relation;
+            if (params.dids !== undefined) body.dids = params.dids;
 
             return await this.get(path, absent, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         }
@@ -976,6 +986,7 @@ export class IndexerClient {
         const query = new URLSearchParams([
             ...(params.authors ?? []).map(author => ['author', author]),
             ...(params.kinds ?? []).map(kind => ['kind', kind]),
+            ...(params.dids ?? []).map(did => ['did', did]),
             ...listing('labellers', params.labellers),
             ...listing('hides', params.hides),
             ...listing('hideLabels', params.hideLabels),
@@ -1077,6 +1088,13 @@ export class IndexerClient {
         page: { limit?: number; offset?: number; relation?: Relation } & ReadLists = {},
     ): Promise<{ total: number; publications: (Labelled & { stated: Stated[] })[] }> {
         return await this.read(`/relations/${encodeURIComponent(did)}`, page) as { total: number; publications: (Labelled & { stated: Stated[] })[] };
+    }
+
+    // What was made of each of some objects, at most 100, by DID: their boosts
+    // and tags, as `boosts` and `tags` give them, and how many published
+    // replies their threads hold. An object with no publication is given none.
+    async responses(dids: string[], options: Pick<ReadLists, 'hides'> = {}): Promise<Record<string, ObjectResponses>> {
+        return await this.read('/responses', { dids, hides: options.hides }) as Record<string, ObjectResponses>;
     }
 
     // The tags on an object, not counting those applied by the authors in `hides`.

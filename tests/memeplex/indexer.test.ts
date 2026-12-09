@@ -1351,6 +1351,28 @@ describe('the lists a read names', () => {
         expect((await get(`/tags/${first}`, { hides })).body).toStrictEqual([]);
     }, 60_000);
 
+    it('gives what was made of several objects in one read, as each view gives it, with how many replies each thread holds', async () => {
+        for (const query of [{}, { hides: bobDid }]) {
+            const each = async (did: string) => ({
+                boosts: (await get(`/boosts/${did}`, query)).body,
+                tags: (await get(`/tags/${did}`, query)).body,
+                replies: (await get(`/threads/${did}`, query)).body.length,
+            });
+            const answer = await get('/responses', { ...query, did: [first, bobPost, first, 'did:cid:nothing'] });
+
+            expect(answer.status).toBe(200);
+            expect(answer.body).toStrictEqual({ [first]: await each(first), [bobPost]: await each(bobPost), 'did:cid:nothing': { boosts: [], tags: [], replies: 0 } });
+        }
+        // Bob's reply, Alice's under it, and Alice's own.
+        expect((await get('/responses', { did: first })).body[first].replies).toBe(3);
+        expect((await get('/responses', { did: first, hides: bobDid })).body[first].replies).toBe(1);
+
+        for (const query of [{}, { did: 'someone' }, { did: Array.from({ length: 101 }, (_, at) => `did:cid:x${at}`) }, { did: first, hides: 'someone' }]) {
+            expect((await get('/responses', query)).status).toBe(400);
+        }
+        expect((await send('/responses', { dids: 'did:cid:a' })).status).toBe(400);
+    }, 60_000);
+
     it('marks each label whose tag is a hiding label, on every labelled read', async () => {
         const labellers = bobDid;
         const marked = [{ tag: 'spam', author: bobDid, hides: true }];
@@ -1402,6 +1424,9 @@ describe('the lists a read names', () => {
             [`/ratings/${first}`, {}, {}],
             [`/tags/${first}`, { hides: bobDid }, { hides: [bobDid] }],
             [`/tags/${first}`, {}, {}],
+            ['/responses', { did: [first, bobPost] }, { dids: [first, bobPost] }],
+            ['/responses', { did: first, hides: bobDid }, { dids: [first], hides: [bobDid] }],
+            ['/responses', {}, {}],
         ];
 
         for (const [path, query, body] of cases) {

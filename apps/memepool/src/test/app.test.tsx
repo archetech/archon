@@ -193,6 +193,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         published: [] as Record<string, unknown>[],
         edited: [] as { did: string; object: Record<string, unknown> }[],
         responses: { boosts: [], tags: [] } as Responses,
+        // What a list reads of each object it shows, where a test sets it; otherwise `responses`, with no replies.
+        listed: {} as Record<string, Responses>,
         // The publications that state a relation to each object, newest first, by the object's DID.
         relations: {} as Record<string, Publication[]>,
         // The bodies the node has, by CID.
@@ -334,6 +336,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         thread: vi.fn(async () => []),
         coauthors: vi.fn(async (did: string) => state.coauthors[did] ?? []),
         responses: vi.fn(async () => state.responses),
+        listedResponses: vi.fn(async (did: string) => state.listed[did] ?? { ...state.responses, replies: 0 }),
         relations: vi.fn(async (did: string, offset = 0) => {
             const all = state.relations[did] ?? [];
 

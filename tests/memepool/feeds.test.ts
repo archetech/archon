@@ -684,6 +684,14 @@ describe('reading through a feed', () => {
         expect(tags.body).toEqual(await (await fetch(`${indexerURL}/api/v1/tags/${post}?hides=${carolDid}`)).json());
         expect(tags.body.map((each: { tag: string }) => each.tag)).toStrictEqual(['spam']);
 
+        // What was made of a page of objects, in one read, takes the hidden authors too.
+        const responses = await aliceAgent.get(`/api/v1/responses?did=${post}&did=${bobPost}&feed=${feed}`);
+
+        expect(responses.body).toEqual(await (await fetch(`${indexerURL}/api/v1/responses?did=${post}&did=${bobPost}&hides=${carolDid}`)).json());
+        expect(responses.body[post]).toEqual({ boosts: boosts.body, tags: tags.body, replies: 1 });
+        expect((await aliceAgent.get(`/api/v1/responses?feed=${feed}`)).status).toBe(400);
+        expect((await aliceAgent.get(`/api/v1/responses?did=someone&feed=${feed}`)).status).toBe(400);
+
         // What states a relation to a publication takes the feed's lists, and a hidden author's statement is left out.
         const related = await compare(`/relations/${post}`, []);
 

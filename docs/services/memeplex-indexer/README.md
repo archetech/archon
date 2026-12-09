@@ -63,6 +63,7 @@ All routes return JSON. They are `GET` routes; the reads that take lists are als
 | `/api/v1/boosts/:did` | The posts that name the object as their target. |
 | `/api/v1/ratings/:did` | `{ ratings, mean }`: the rating that counts for each author, and their mean on the scale from 0 to 1. |
 | `/api/v1/tags/:did` | `[{ tag, authors, applied }]`: each tag others have applied, with who applied it. `applied` is each object that applies it, `{ did, head, author, grant, version }`, which is what its author withdraws to take the tag away; `version` is the version of the object it was put on, and `grant` is the grant the tag is held under at the version shown, absent for one its author holds under their own key. `passage` is given only for a tag on a passage, as the tag published it. `head` is given only for a tag continued across objects: `did` is then the chain's first object, and `head` the object that holds the version shown, which is the one to withdraw under `grant`. A boost, rating or any other publication a view returns names its head the same way, as `head` beside `chain`. |
+| `/api/v1/responses?did=…` | What was made of each of 1 to 100 objects, for a list that shows them, in one read: `{ <did>: { boosts, tags, replies } }`, with `did` given once for each object. `boosts` and `tags` are as `/boosts/:did` and `/tags/:did` give them, and `replies` is how many published replies the object's thread holds, replies to replies among them. An object with no publication has none of them. |
 | `/api/v1/relations/:did?relation=&limit=&offset=` | `{ total, publications }`: the published posts, papers and collections, by any author, whose version shown states a relation to the object or to any object of its chain, newest first by when their creation was anchored. Each publication carries `stated`, `[{ relation, targetVersion }]`: the relations it states to this object. With `relation` (`translation-of`, `corrects`, `retracts`, `uses` or `part-of`), only the publications that state that relation, each with only those entries; another value answers 400. `limit` is 1 to 500, default 50. |
 | `/api/v1/coauthors/:did` | For a paper, how each listed coauthor stands towards the revision shown: `confirmed`, `confirmed-other` or `listed`. |
 | `/api/v1/grants?user=<did>` | `[{ did, grant }]`: every grant one user created, to any client, by DID, each as the verifier reads it (`status`, `client`, `registry`, its scopes and where it `ended`), pending, ended and deleted ones included. A grant's data names its client and not its user, so a search of the node cannot find a user's grants; a client that moves a user's objects to another client of theirs finds that client's grant here. |
@@ -76,7 +77,7 @@ An object with no attributed version appears in no view: a claim is not a public
 
 `/api/v1/publications/:did` (with or without `versionId`), `/api/v1/timeline`, `/api/v1/activity`, `/api/v1/threads/:did`, `/api/v1/relations/:did`, `/api/v1/search`, `/api/v1/tagged` and `/api/v1/recent` also take `labellers=<did>,<did>,…` and `hideLabels=<label>,<label>,…`. See [Labels](#6-labels).
 
-Those reads, and `/api/v1/boosts/:did`, `/api/v1/ratings/:did`, `/api/v1/tags/:did` and `/api/v1/authors`, also take `hides=<did>,<did>,…`: authors whose publications the read leaves out.
+Those reads, and `/api/v1/boosts/:did`, `/api/v1/ratings/:did`, `/api/v1/tags/:did`, `/api/v1/responses` and `/api/v1/authors`, also take `hides=<did>,<did>,…`: authors whose publications the read leaves out.
 
 - A timeline, activity list or boost list does not include them, and their ratings and tags are not counted.
 - A relation one of them states is in neither `related` nor `/api/v1/relations/:did`. The same holds for a relation stated by a blocked publication.
@@ -106,6 +107,7 @@ A query is limited by the length of a URL, so the reads that take lists are also
 | `titled` | `true` or `false` |
 | `versionId` | a string |
 | `q`, `tag`, `relation` | strings |
+| `dids` | an array of DIDs: the `did` parameters of `/responses`, 1 to 100 |
 
 A body that is not a JSON object, or a field of the wrong type, answers 400; a count is a number in a body, not a string. A request whose content type is not `application/json` answers 415, since its lists would otherwise be dropped unread. Drawbridge's public mount of the indexer answers 405 to a `POST`: these requests are for services on the node's internal network, such as Memepool.
 

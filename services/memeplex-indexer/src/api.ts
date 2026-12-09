@@ -39,6 +39,8 @@ export interface ApiOptions {
 // beyond BODY_LIMIT.
 const MAX_AUTHORS = 1000;
 const MAX_LABELS = 100;
+// The most objects one read of responses asks about: a page of a timeline.
+const MAX_RESPONSES = 100;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 500;
 // The largest JSON body a POST read takes, the same as Drawbridge's body limit.
@@ -112,6 +114,8 @@ interface Params {
     tag: string | undefined | null;
     // The relation a list of relations asks for. Null when not a string.
     relation: string | undefined | null;
+    // The objects a read of responses asks about.
+    dids: string[] | undefined;
 }
 
 // A string parameter, undefined when absent and null when anything else.
@@ -135,6 +139,7 @@ function fromQuery(query: Record<string, unknown>): Params {
         q: text(query.q),
         tag: text(query.tag),
         relation: text(query.relation),
+        dids: strings(query.did),
     };
 }
 
@@ -169,6 +174,7 @@ function fromBody(body: unknown): Params | undefined {
         q: text(fields.q),
         tag: text(fields.tag),
         relation: text(fields.relation),
+        dids: fields.dids === undefined ? [] : Array.isArray(fields.dids) ? strings(fields.dids) : undefined,
     };
 }
 
@@ -311,16 +317,12 @@ const boosts: Read = (index, params, did) => hidesError(params) ?? ok(index.boos
 
 const ratings: Read = (index, params, did) => hidesError(params) ?? ok(index.ratings(did, params.hides ?? NONE));
 
-const tags: Read = (index, params, did) => {
-    const error = hidesError(params);
+const tags: Read = (index, params, did) => hidesError(params) ?? ok(tagsOn(index, did, params.hides ?? NONE));
 
-    if (error) {
-        return error;
-    }
-
+// The tags on an object, each with the authors that applied it and the objects that apply it.
+function tagsOn(index: MemeplexIndex, did: string, hides: ReadonlySet<string>) {
     // Each object that applies a tag, for whoever made one to withdraw,
     // gathered by its tag in one pass.
-    const hides = params.hides ?? NONE;
     // `grant` is the grant the object is held under at the version shown, which a
     // handover can change, and is absent from one its author holds under their own key.
     // A tag continued across objects is identified by its first object (`did`),
@@ -342,7 +344,34 @@ const tags: Read = (index, params, did) => {
         applied.set(tag, made);
     }
 
-    return ok([...index.tags(did, hides)].map(([tag, authors]) => ({ tag, authors, applied: applied.get(tag) ?? [] })));
+    return [...index.tags(did, hides)].map(([tag, authors]) => ({ tag, authors, applied: applied.get(tag) ?? [] }));
+}
+
+// What was made of each of some objects, for a list that shows them: their
+// boosts and tags, as `/boosts/:did` and `/tags/:did` give them, and how many
+// published replies their threads hold. One read answers for a page of a
+// timeline. An object with no publication, or one `hides` leaves out, has
+// none of them.
+const responses: Read = (index, params) => {
+    const { dids } = params;
+
+    if (!dids || dids.length === 0 || dids.length > MAX_RESPONSES || !dids.every(isDid)) {
+        return refused(`expected 1 to ${MAX_RESPONSES} did parameters`);
+    }
+
+    const error = hidesError(params);
+
+    if (error) {
+        return error;
+    }
+
+    const hides = params.hides ?? NONE;
+
+    return ok(Object.fromEntries([...new Set(dids)].map(did => [did, {
+        boosts: index.boosts(did, hides),
+        tags: tagsOn(index, did, hides),
+        replies: index.thread(did, hides).filter(reply => reply.publication.state === 'published').length,
+    }])));
 };
 
 // The publications that state a relation to an object or to any object of its
@@ -441,6 +470,7 @@ const READS: [string, Read][] = [
     ['/boosts/:did', boosts],
     ['/ratings/:did', ratings],
     ['/tags/:did', tags],
+    ['/responses', responses],
     ['/relations/:did', relations],
     ['/search', search],
     ['/tagged', tagged],
