@@ -138,7 +138,12 @@ export interface Responses {
     // withdrawn through its head (`head`), which is held under `grant`.
     // `passage` is the passage the tag names, as published and not checked.
     tags: { tag: string; authors: string[]; applied?: { did: string; head?: string; author: string; grant?: string; version?: string; passage?: Passage }[] }[];
+    // How many published replies the object's thread holds, where it was read with them.
+    replies?: number;
 }
+
+// The most objects one read of responses asks about, which the indexer takes.
+export const RESPONSES_LIMIT = 100;
 
 // Who is signed in: with a grant to publish under, or with the link that asks
 // for one and any grants made and not yet anchored.
@@ -445,6 +450,16 @@ export interface Api {
     // How each coauthor a paper lists stands towards the revision shown.
     coauthors(did: string): Promise<Coauthor[]>;
     responses(did: string): Promise<Responses>;
+    // What was made of an object, with how many replies its thread holds, for
+    // a list that shows it. The objects asked about at once, as a list's
+    // posts are when it is shown, are read together, in one request for up
+    // to `RESPONSES_LIMIT` of them. With `ahead`, the read is made now for a
+    // row that will ask for it later, once what it is under has been read, and
+    // the row's first ask takes that answer instead of reading again.
+    listedResponses(did: string, ahead?: boolean): Promise<Responses>;
+    // Gives back one read ahead that no row will ask for, so that a row shown
+    // later reads anew and is not given an answer read long before.
+    unlisted(did: string): void;
     // One page of the publications, by any author, that state a relation to
     // an object, newest first, each with what it states (`stated`), and how
     // many there are in all.
@@ -726,6 +741,33 @@ export function createApi(
         return labelling(query);
     };
 
+    // The objects whose responses were asked for and not yet read, each with
+    // who asked. They are read together once what is being shown has asked.
+    const listing = new Map<string, { resolve: (responses: Responses) => void; reject: (error: unknown) => void }[]>();
+    // The reads made ahead for rows that have not asked yet, by DID.
+    // Each is taken by as many asks as there were reads ahead (`left`).
+    const readAhead = new Map<string, { reading: Promise<Responses>; left: number }>();
+    const readListed = () => {
+        const asked = [...listing];
+
+        listing.clear();
+        for (let at = 0; at < asked.length; at += RESPONSES_LIMIT) {
+            const part = asked.slice(at, at + RESPONSES_LIMIT);
+            // A feed's hidden authors are applied by the service; the indexer, asked directly, has none to apply.
+            const query = feed ? reading(new URLSearchParams()) : new URLSearchParams();
+
+            part.forEach(([did]) => query.append('did', did));
+            call(reader, `/responses?${query}`).then(json).then(
+                (answer: Record<string, Responses | undefined>) => part.forEach(([did, waiting]) => {
+                    const found = answer[did] ?? { boosts: [], tags: [], replies: 0 };
+
+                    waiting.forEach(each => each.resolve(found));
+                }),
+                (error: unknown) => part.forEach(([, waiting]) => waiting.forEach(each => each.reject(error))),
+            );
+        }
+    };
+
     // The DID an address belongs to, as the service finds out from its domain.
     // A name without a domain is at the site's own.
     const addressOwner = async (address: string): Promise<string | undefined> => {
@@ -896,6 +938,51 @@ export function createApi(
             ));
 
             return { boosts, tags };
+        },
+        listedResponses: (did, ahead = false) => {
+            const early = readAhead.get(did);
+
+            if (early && ahead) {
+                early.left += 1;
+                return early.reading;
+            }
+            if (early) {
+                early.left -= 1;
+                if (early.left === 0) {
+                    readAhead.delete(did);
+                }
+                return early.reading;
+            }
+
+            const reading = new Promise<Responses>((resolve, reject) => {
+                const waiting = listing.get(did) ?? [];
+
+                waiting.push({ resolve, reject });
+                listing.set(did, waiting);
+                if (listing.size === 1 && waiting.length === 1) {
+                    setTimeout(readListed);
+                }
+            });
+
+            if (ahead) {
+                // Kept for as many rows as read ahead, and only while it is read: an answer that failed is read again when asked.
+                const entry = { reading, left: 1 };
+
+                readAhead.set(did, entry);
+                reading.catch(() => readAhead.get(did) === entry && readAhead.delete(did));
+            }
+
+            return reading;
+        },
+        unlisted: did => {
+            const early = readAhead.get(did);
+
+            if (early) {
+                early.left -= 1;
+                if (early.left === 0) {
+                    readAhead.delete(did);
+                }
+            }
         },
         relations: async (did, offset = 0) => json(await call(reader, `/relations/${encodeURIComponent(did)}${querying(reading(paging([], offset)))}`)),
         async publication(did) {

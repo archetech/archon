@@ -230,6 +230,9 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .post.preview { margin: 0.25rem 0 0.5rem; min-height: 3rem; }
 
 .respond { margin: 0.25rem 0 0.75rem; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0.5rem 0 0; font-size: 0.9em; cursor: default; }
+.actions > button.mine { color: var(--accent); }
+.actions > .composer, .actions > [role="alert"] { flex-basis: 100%; }
 .respond .reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.25rem 0 0.5rem; }
 .respond .tag {
     display: inline-flex; align-items: center; gap: 0.25rem; max-width: 100%;

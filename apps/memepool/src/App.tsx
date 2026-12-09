@@ -698,7 +698,9 @@ const plainClick = (event: MouseEvent<HTMLElement>) => event.button === 0 && !ev
 // does something of its own, and not the end of selecting some of its text.
 const onItself = (event: MouseEvent<HTMLElement>) =>
     event.button === 0
-    && !(event.target as Element).closest('a, button, input, textarea, select, label, summary, [role="menu"]')
+    // A click in a dialog rendered elsewhere in the page reaches the publication through React, not through the page.
+    && event.currentTarget.contains(event.target as Node)
+    && !(event.target as Element).closest('a, button, input, textarea, select, label, summary, [role="menu"], .actions')
     && !window.getSelection()?.toString();
 
 // What else can be done with a publication, behind one button: each thing is
@@ -1468,7 +1470,7 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, saving, reading, drafts, children }: {
+function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, saving, reading, drafts, rows, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     // How a link to a publication asks for one of its versions to be shown.
     showVersion?: (did: string, version: string) => void;
@@ -1483,6 +1485,8 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
     // The reader's drafts.
     drafts: DraftStore;
     saving?: Saving;
+    // What the row of actions under a listed publication acts with.
+    rows?: { api: Api; me: Me; grants: Set<string>; reply: (publication: Publication) => void };
 }) {
     return (
         <Publications.Provider value={reading}>
@@ -1497,7 +1501,7 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
                                             <Blocks.Provider value={blocking}>
                                                 <SiteBlocks.Provider value={siteBlocking}>
                                                     <ShowsVersion.Provider value={showVersion}>
-                                                        <Names.Provider value={naming}><DraftsContext.Provider value={drafts}><Saves.Provider value={saving}>{children}</Saves.Provider></DraftsContext.Provider></Names.Provider>
+                                                        <Names.Provider value={naming}><DraftsContext.Provider value={drafts}><Saves.Provider value={saving}><Rows.Provider value={rows}>{children}</Rows.Provider></Saves.Provider></DraftsContext.Provider></Names.Provider>
                                                     </ShowsVersion.Provider>
                                                 </SiteBlocks.Provider>
                                             </Blocks.Provider>
@@ -1619,6 +1623,28 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
     const author = publication.memeplex!.author;
     const { did, version } = target;
     const of = `${did} ${version ?? ''}`;
+    const rows = useContext(Rows);
+
+    // The row's counts are read with the rest of the list's, before the post
+    // is. Once the row is shown, it reads them itself with the list.
+    const listed = Boolean(onOpen);
+    const rowsApi = rows?.api;
+    const rowShown = useRef(false);
+    // A read ahead that the row has yet to take, which is given back where the row will not be shown.
+    const reserved = useRef<{ api: Api; did: string } | null>(null);
+    const release = () => {
+        reserved.current?.api.unlisted(reserved.current.did);
+        reserved.current = null;
+    };
+
+    useEffect(() => {
+        if (rowsApi && listed && !rowShown.current) {
+            rowsApi.listedResponses(did, true).catch(() => undefined);
+            reserved.current = { api: rowsApi, did };
+        }
+
+        return release;
+    }, [rowsApi, listed, did]);
 
     useEffect(() => {
         let current = true;
@@ -1690,6 +1716,18 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
 
     const opens = Boolean(onOpen && shown && !withdrawn);
 
+    rowShown.current = opens;
+    // The row takes what was read ahead for the post it is under, or, where no
+    // row is shown for it, that is given back.
+    useEffect(() => {
+        if (opens && shown?.did === did) {
+            reserved.current = null;
+        }
+        else if (answer) {
+            release();
+        }
+    });
+
     return (
         <article
             className={['post', 'boost', ...(opens ? ['opens'] : []), ...(unread ? ['unread'] : [])].join(' ')}
@@ -1723,6 +1761,8 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
                     </div>
                 </Collapsed>
             )}
+            {/* What is done from the row is done to the post boosted, as it is shown here. */}
+            {onOpen && shown && !withdrawn && <Row publication={shown} />}
             {unopened && <p role="alert" className="error">The post cannot be opened as it is. Refresh, and try once more.</p>}
             {onWithdraw && <footer><button className="quiet" onClick={onWithdraw}>Undo boost</button></footer>}
         </article>
@@ -1834,7 +1874,7 @@ const blockItems = ({ me, hides, block }: Blocking, author: string) => (block &&
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread, quote, under = false }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread, quote, under = false, bare = false }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
     // The words of its target that a response quotes, where its passage was
     // checked against the target's text, and how its place there is shown.
@@ -1862,6 +1902,8 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
     unread?: boolean;
     // Whether it is listed under the publication it quotes, which is not shown again.
     under?: boolean;
+    // Whether a listed publication goes without the row of actions, as a reply in its thread does.
+    bare?: boolean;
 }) {
     const object = publication.memeplex;
     // Whether the post's text is shown as its author wrote it, where it has one.
@@ -1967,6 +2009,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
                 {object.kind === 'collection' && opened && <Contents publication={publication} past={past} />}
                 <OwnTags object={object} />
                 {object.kind === 'paper' && full && <Downloads object={object} api={full} />}
+                {onOpen && !bare && <Row publication={publication} />}
             </article>
         </Collapsed>
     );
@@ -4490,6 +4533,22 @@ const REACTIONS = [
     { tag: LIKE, offer: 'Like', what: 'Your like', undo: 'Unlike' },
 ];
 
+// What the row of actions under a listed publication acts with: the reader,
+// the grants of theirs this service publishes under, the way to read, and how
+// a publication is opened to reply to it. A list outside the reader's pages has none.
+const Rows = createContext<{ api: Api; me: Me; grants: Set<string>; reply: (publication: Publication) => void } | undefined>(undefined);
+
+// The row of actions under a listed publication.
+function Row({ publication }: { publication: Publication }) {
+    const rows = useContext(Rows);
+
+    if (!rows || !publication.did || publication.state === 'withdrawn' || !publication.memeplex) {
+        return null;
+    }
+
+    return <Respond listed api={rows.api} me={rows.me} grants={rows.grants} target={publication} onReply={() => rows.reply(publication)} />;
+}
+
 // Whether the reader's grant lets the service publish with an action. What it
 // does not allow is not offered: it would be refused, or published and never
 // attributed.
@@ -4769,8 +4828,14 @@ interface Untag {
     remove: (dids: string[], what: string, tag: string) => Promise<boolean>;
 }
 
-function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated, onTags, tagging, onTagged, onUntag }: {
+function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated, onTags, tagging, onTagged, onUntag, listed = false, onReply }: {
     api: Api; me: Me; grants: Set<string>; target: Publication;
+    // Whether it is the row of actions under a listed publication: Reply,
+    // Boost, Like, Save and Copy link, with their counts, read together with
+    // those of the rest of the list.
+    listed?: boolean;
+    // Opens the publication to reply to it, from the row.
+    onReply?: () => void;
     // Told the tags on the object, with the reader's that wait, each time they change.
     onTags?: (tags: Responses['tags']) => void;
     // A passage of the version it was selected in that the reader is tagging,
@@ -4827,6 +4892,14 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     const [unpublished, setUnpublished] = useState<string[]>([]);
     const reads = useRef(0);
     const [loads, setLoads] = useState(0);
+    // A list's row is read again with the list.
+    const listReads = useContext(Reads);
+    const listRead = listed ? listReads : 0;
+    const saving = useContext(Saves);
+    // What Save and Copy link in the row have to say of how they went.
+    const [rowSaid, setRowSaid] = useState('');
+    // Whether Save in the row waits for the service.
+    const [savingNow, setSavingNow] = useState(false);
     // The reader's responses whose move arrived after the responses were last
     // read: what was read names the holder before the move, so they are not
     // offered to take back until they are read again.
@@ -4849,8 +4922,8 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
 
         try {
             const [answer, relating] = await Promise.all([
-                api.responses(target.did!),
-                api.relations(target.did!).then(page => page.total, () => undefined),
+                listed ? api.listedResponses(target.did!) : api.responses(target.did!),
+                listed ? undefined : api.relations(target.did!).then(page => page.total, () => undefined),
             ]);
 
             if (mine === reads.current) {
@@ -4877,7 +4950,9 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                 setError(message(failure));
             }
         }
-    }, [api, target.did, me.did, change, confirming]);
+        // A list's row is read again each time the list is.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [api, target.did, me.did, change, confirming, listed, listRead]);
 
     useEffect(() => {
         load();
@@ -5159,6 +5234,95 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     // version than the one shown. They keep a button of their own.
     const badged = new Set(responses?.tags.flatMap(own));
     const unbadged = (value: string) => tagged(value).filter(did => !badged.has(did));
+    const boostComposer = acting && boosting && may(me, 'memeplex:post') && (
+        <Composer
+            label="Add a comment (optional)"
+            action="Boost"
+            optional
+            held={busy}
+            draftKey={`boost:${target.did}`}
+            onPublish={boost}
+            onCancel={() => setBoosting(false)}
+        />
+    );
+
+    if (listed) {
+        const replies = read?.replies ?? 0;
+        const likes = whole?.tags.find(each => each.tag === LIKE)?.authors.length ?? 0;
+        const liked = tagged(LIKE);
+        const saved = saving?.saved?.some(each => each.did === target.did);
+        const link = linkTo({ publication: target.did! });
+        const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+        return (
+            <div className="actions" role="group" aria-label="Actions">
+                {acting && may(me, 'memeplex:reply') && onReply
+                    ? <button className="quiet" aria-label={`Reply, ${replies}`} onClick={onReply}>Reply {replies}</button>
+                    : <span className="muted">{count(replies, 'reply', 'replies')}</span>}
+                {acting && boosts.length > 0
+                    ? (
+                        <button
+                            className="quiet mine"
+                            disabled={busy}
+                            aria-pressed="true"
+                            aria-label={`Undo boost, ${counted}`}
+                            title={said(boosts.map(each => each.did!), boosts[0])}
+                            onClick={() => undo(boosts.map(each => each.did!), 'Your boost')}
+                        >
+                            Boosted {counted}
+                        </button>
+                    )
+                    : acting && may(me, 'memeplex:post')
+                        ? <button className="quiet" disabled={busy || boosting} aria-label={`Boost, ${counted}`} onClick={() => setBoosting(true)}>Boost {counted}</button>
+                        : <span className="muted">{count(counted, 'boost', 'boosts')}</span>}
+                {acting && liked.length > 0
+                    ? (
+                        <button
+                            className="quiet mine"
+                            disabled={busy}
+                            aria-pressed="true"
+                            aria-label={`Unlike, ${likes}`}
+                            title={said(liked)}
+                            onClick={() => undo(liked, 'Your like', LIKE)}
+                        >
+                            {LIKE} {likes}
+                        </button>
+                    )
+                    : acting && may(me, 'memeplex:tag')
+                        ? <button className="quiet" disabled={busy} aria-label={`Like, ${likes}`} onClick={() => tag(LIKE, 'Your like')}>♡ {likes}</button>
+                        : <span className="muted">{count(likes, 'like', 'likes')}</span>}
+                {saving?.saved && (
+                    <button
+                        className={saved ? 'quiet mine' : 'quiet'}
+                        aria-pressed={saved ? 'true' : 'false'}
+                        aria-label={saved ? 'Remove from saved' : 'Save'}
+                        disabled={savingNow}
+                        onClick={async () => {
+                            setSavingNow(true);
+                            try {
+                                setRowSaid((await saving.save(target.did!, !saved)) || '');
+                            }
+                            finally {
+                                setSavingNow(false);
+                            }
+                        }}
+                    >
+                        {saved ? 'Saved' : 'Save'}
+                    </button>
+                )}
+                <button className="quiet" onClick={async () => setRowSaid(await copying(link, `Could not copy. The link is ${link}`)())}>Copy link</button>
+                {rowSaid && <span className="muted" role="status">{rowSaid}</span>}
+                {askingUndo && (
+                    <Ask label="Take this back" busy={busy} onContinue={() => undo(askingUndo.dids, askingUndo.what, askingUndo.tag, true)} onCancel={() => setAskingUndo(null)}>
+                        {continuingUndo(askingUndo.what)}
+                    </Ask>
+                )}
+                {error && <p role="alert" className="error">{error}</p>}
+                {unpublished.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
+                {boostComposer}
+            </div>
+        );
+    }
 
     return (
         <div className="respond">
@@ -5336,17 +5500,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                 </>
             )}
             <button className="quiet" onClick={load}>Refresh counts</button>
-            {acting && boosting && may(me, 'memeplex:post') && (
-                <Composer
-                    label="Add a comment (optional)"
-                    action="Boost"
-                    optional
-                    held={busy}
-                    draftKey={`boost:${target.did}`}
-                    onPublish={boost}
-                    onCancel={() => setBoosting(false)}
-                />
-            )}
+            {boostComposer}
         </div>
     );
 }
@@ -5593,8 +5747,10 @@ function Edit({ api, publication, continuing, onDone, draftKey, version }: {
     );
 }
 
-function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, onRelated, onRelate, showing, marked, onlyAtFirst = false, reread = 0 }: {
+function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, onRelated, onRelate, showing, marked, onlyAtFirst = false, reread = 0, replying }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
+    // Changes each time the reader asks to reply from a list: the reply box is brought into view, ready to write in.
+    replying?: number;
     // Opens the list of the publications that state a relation to the post,
     // under the post as the thread shows it.
     onRelated?: (shown: Publication) => void;
@@ -5797,6 +5953,15 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // The passages last shown by a mark, and each time one is (`n`).
     const [focused, setFocused] = useState<{ ids: string[]; n: number } | null>(null);
     const composing = useRef<HTMLDivElement>(null);
+
+    useEffect(() => {
+        if (!replying) {
+            return;
+        }
+
+        composing.current?.scrollIntoView?.({ block: 'center' });
+        composing.current?.querySelector('textarea')?.focus();
+    }, [replying]);
     // How Respond takes back the reader's tags on a passage.
     const [untag, setUntag] = useState<Untag>();
     const thread = useRef<HTMLElement>(null);
@@ -6471,6 +6636,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                             : answers[each.publication.did ?? ''] ? { ...each.publication, memeplex: answers[each.publication.did ?? ''] } : each.publication}
                         waiting={Boolean(answers[each.publication.did ?? ''])}
                         onOpen={open && each.publication.did ? () => open(each.publication) : undefined}
+                        bare
                         quote={quoteOf(each.publication.did) ?? nestedQuote(each)}
                     />
                 </div>
@@ -7628,6 +7794,37 @@ function SavedItem({ api, me, did, saving, onOpen }: { api: Api; me: Me; did: st
     const [found, setFound] = useState<Publication | null | undefined>(undefined);
     const [edit, setEdit] = useState<NonNullable<Publication['memeplex']> | undefined>(undefined);
     const [said, setSaid] = useState('');
+    const rows = useContext(Rows);
+
+    // The row's counts are read with those of the other saved publications,
+    // before the publication is. Once the row is shown, it reads them itself.
+    const rowsApi = rows?.api;
+    const rowShown = useRef(false);
+    // A read ahead that the row has yet to take, which is given back where the row will not be shown.
+    const reserved = useRef<{ api: Api; did: string } | null>(null);
+    const release = () => {
+        reserved.current?.api.unlisted(reserved.current.did);
+        reserved.current = null;
+    };
+
+    rowShown.current = Boolean(found);
+    useEffect(() => {
+        if (rowsApi && !rowShown.current) {
+            rowsApi.listedResponses(did, true).catch(() => undefined);
+            reserved.current = { api: rowsApi, did };
+        }
+
+        return release;
+    }, [rowsApi, did]);
+    // The row takes what was read ahead, or, where none is shown, that is given back.
+    useEffect(() => {
+        if (found) {
+            reserved.current = null;
+        }
+        else if (found === null) {
+            release();
+        }
+    });
 
     useEffect(() => {
         let current = true;
@@ -10413,6 +10610,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const [open, setOpened] = useState<Publication | null>(null);
     // The reply the open thread was opened at. It applies only while that root is open.
     const [focus, setFocus] = useState<{ root: string; reply: string } | null>(null);
+    // The publication the reader asked to reply to from a list, each time they asked (`n`).
+    const [replyTo, setReplyTo] = useState<{ of: string; n: number } | null>(null);
     const marked = focus && open?.did === focus.root ? focus : null;
     // The publication whose boosts are listed in place of its thread, and the
     // version they are of where the count it was opened from was of one version.
@@ -11183,6 +11382,18 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // under another, by another client or under a grant since revoked, is the
     // reader's and is not this service's to withdraw.
     const grants = new Set([...(me.grant ? [me.grant] : []), ...me.others ?? []]);
+    const grantsKey = [...grants].join(' ');
+    // Reply in a list's row opens the publication with its reply box ready.
+    // Made anew only when what it holds changes, since the rows read again when it does.
+    const rows = useMemo(() => ({
+        api,
+        me,
+        grants: new Set(grantsKey ? grantsKey.split(' ') : []),
+        reply: (publication: Publication) => {
+            setOpen(publication);
+            setReplyTo(now => ({ of: publication.did!, n: (now?.n ?? 0) + 1 }));
+        },
+    }), [api, me, grantsKey, setOpen]);
 
     // One the reader has withdrawn is theirs to change no more, though the
     // indexer shows it until that is anchored.
@@ -11257,8 +11468,9 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // The reader's boosts that wait to be anchored, which are kept with their
     // other responses, and are among the reader's posts until the indexer lists them.
     const boosting = pendings.filter(each => each.boost && !each.withdrawn);
+    // Newest first, as the timeline is.
     const boosts = (!author || author === me.did) && listing === 'posts'
-        ? boosting.filter(each => !undoing.has(each.did) && !timeline?.some(shown => shown.did === each.did))
+        ? boosting.filter(each => !undoing.has(each.did) && !timeline?.some(shown => shown.did === each.did)).reverse()
         : [];
 
     // What each of the reader's own posts in the list says in an edit that waits.
@@ -11684,7 +11896,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying || settingsShown || savedShown) && !guide && !publishedPage && !finding;
 
     return (
-        <Ways drafts={drafts} visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} saving={saving} reading={reading}>
+        <Ways drafts={drafts} visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} saving={saving} reading={reading} rows={rows}>
             {askingDrafts && <SigningOutDrafts drafts={drafts} onDone={askingDrafts} />}
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
@@ -11799,6 +12011,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 onRelate={visitor ? undefined : relate}
                                 showing={atVersion && atVersion.of === open.did ? atVersion : undefined}
                                 reread={putAway}
+                                replying={replyTo && replyTo.of === open.did ? replyTo.n : undefined}
                             />
                         </div>
                     </>

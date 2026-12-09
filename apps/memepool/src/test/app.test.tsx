@@ -193,6 +193,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         published: [] as Record<string, unknown>[],
         edited: [] as { did: string; object: Record<string, unknown> }[],
         responses: { boosts: [], tags: [] } as Responses,
+        // What a list reads of each object it shows, where a test sets it; otherwise `responses`, with no replies.
+        listed: {} as Record<string, Responses>,
         // The publications that state a relation to each object, newest first, by the object's DID.
         relations: {} as Record<string, Publication[]>,
         // The bodies the node has, by CID.
@@ -334,6 +336,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         thread: vi.fn(async () => []),
         coauthors: vi.fn(async (did: string) => state.coauthors[did] ?? []),
         responses: vi.fn(async () => state.responses),
+        listedResponses: vi.fn(async (did: string) => state.listed[did] ?? { ...state.responses, replies: 0 }),
+        unlisted: vi.fn(),
         relations: vi.fn(async (did: string, offset = 0) => {
             const all = state.relations[did] ?? [];
 
@@ -2167,6 +2171,24 @@ describe('responding to a post', () => {
         expect(screen.queryByText(/cannot be shown/)).toBeNull();
     });
 
+    it('lists the reader\'s boosts and quote posts that wait at the top of the timeline, newest first', async () => {
+        const target = under(post('did:cid:t', BOB, 'The post.'), 'did:cid:bobs');
+        const { api, state } = services({ me: granted, timeline: [] });
+        state.known['did:cid:t'] = target;
+        state.revisions['did:cid:t op-did:cid:t'] = target;
+        localStorage.setItem(`memepool.responding.${ALICE}`, JSON.stringify([
+            { target: 'did:cid:t', version: 'op-did:cid:t', did: 'did:cid:older', boost: true, text: 'Said first.' },
+            { target: 'did:cid:t', version: 'op-did:cid:t', did: 'did:cid:newer', boost: true, text: 'Said since.' },
+        ]));
+        render(<App api={api} />);
+
+        await screen.findByText('Said since.');
+        const said = [...document.querySelectorAll('article.post')].map(each => each.textContent).filter(text => /Said/.test(text ?? ''));
+
+        expect(said.map(text => (text!.includes('Said since.') ? 'newer' : 'older'))).toStrictEqual(['newer', 'older']);
+        localStorage.clear();
+    });
+
     it('shows a quote post with what it quotes, under its text', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const quote = { ...post('did:cid:q', BOB, 'Worth reading.'), memeplex: { kind: 'post', author: BOB, text: 'Worth reading.', ...about } };
@@ -2700,6 +2722,155 @@ describe('responding to a post', () => {
         // Lower-casing takes this letter apart; what is published is composed.
         expect(tagWord('J\u030c')).toBe('\u01f0');
         expect(tagWord('J\u030c')).toBe(tagWord('\u01f0'));
+    });
+});
+
+describe('the row of actions under a listed post', () => {
+    const theirs = () => under(post('did:cid:2', BOB, 'From Bob.'), 'did:cid:bobs');
+    const rowOf = async (text: string) => within((await screen.findByText(text)).closest('article')!.querySelector<HTMLElement>('.actions')
+        ?? await waitFor(() => (screen.getByText(text).closest('article')!.querySelector<HTMLElement>('.actions'))!));
+
+    it('shows the counts, and likes, boosts and saves without opening the post', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [theirs()] });
+        state.listed['did:cid:2'] = { boosts: [], tags: [{ tag: '❤️', authors: [BOB], applied: [{ did: 'did:cid:bobslike', author: BOB, version: 'op-did:cid:2' }] }], replies: 3 };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const row = await rowOf('From Bob.');
+
+        expect(await row.findByRole('button', { name: 'Reply, 3' })).toBeTruthy();
+        await user.click(row.getByRole('button', { name: 'Like, 1' }));
+        await waitFor(() => expect(state.published).toStrictEqual([{ kind: 'tag', target: 'did:cid:2', targetVersion: 'op-did:cid:2', tag: '❤️' }]));
+        // Shown at once as the reader's, and taken back from there.
+        await user.click(await row.findByRole('button', { name: 'Unlike, 2' }));
+        await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:new1'));
+        expect(await row.findByRole('button', { name: 'Like, 1' })).toBeTruthy();
+
+        // Boost opens the composer in the row; a boost with no comment is a plain boost.
+        await user.click(row.getByRole('button', { name: 'Boost, 0' }));
+        await user.click(row.getByRole('button', { name: 'Boost' }));
+        await waitFor(() => expect(state.published[1]).toStrictEqual({ kind: 'post', target: 'did:cid:2', targetVersion: 'op-did:cid:2' }));
+        expect(await row.findByRole('button', { name: 'Undo boost, 1' })).toBeTruthy();
+
+        await user.click(row.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(state.saved.map(each => each.did)).toStrictEqual(['did:cid:2']));
+        await user.click(await row.findByRole('button', { name: 'Remove from saved' }));
+        await waitFor(() => expect(state.saved).toStrictEqual([]));
+
+        // Nothing in the row opened the post.
+        await user.click(row.getByText(/^Reply/).closest('.actions')!);
+        expect(api.thread).not.toHaveBeenCalled();
+        localStorage.clear();
+    });
+
+    it('asks before taking back a like another site holds, and a click in the question opens nothing', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [theirs()] });
+        state.listed['did:cid:2'] = { boosts: [], tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:mylike', author: ALICE, grant: 'did:cid:elsewhere', version: 'op-did:cid:2' }] }], replies: 0 };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await (await rowOf('From Bob.')).findByRole('button', { name: 'Unlike, 1' }));
+        const asking = await screen.findByRole('alertdialog');
+
+        await user.click(within(asking).getByText(/is held by another site/));
+        expect(screen.getByRole('alertdialog')).toBeTruthy();
+        expect(api.thread).not.toHaveBeenCalled();
+        await user.click(within(asking).getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:mylike'));
+        localStorage.clear();
+    });
+
+    it('saves once however quickly Save is pressed again', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [theirs()] });
+        let finish: (() => void) | undefined;
+        const save = vi.mocked(api.setSaved).getMockImplementation()!;
+
+        vi.mocked(api.setSaved).mockImplementation((did, on) => new Promise(resolve => { finish = () => resolve(save(did, on)); }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const button = await (await rowOf('From Bob.')).findByRole('button', { name: 'Save' });
+
+        await user.click(button);
+        await user.click(button);
+        expect(api.setSaved).toHaveBeenCalledTimes(1);
+        act(() => finish!());
+        localStorage.clear();
+    });
+
+    it('acts on the post a boost boosts', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const original = under(post('did:cid:orig', ALICE, 'What Alice wrote.'), 'did:cid:grant');
+        const boost = { ...post('did:cid:boost', BOB, ''), memeplex: { kind: 'post', author: BOB, target: 'did:cid:orig', targetVersion: 'op-did:cid:orig' } } as Publication;
+        const { api, state } = services({ me: granted, timeline: [boost] });
+        state.known['did:cid:orig'] = original;
+        state.revisions['did:cid:orig op-did:cid:orig'] = original;
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const row = await rowOf('What Alice wrote.');
+
+        await user.click(row.getByRole('button', { name: 'Like, 0' }));
+        await waitFor(() => expect(state.published).toMatchObject([{ kind: 'tag', target: 'did:cid:orig', tag: '❤️' }]));
+        // Read ahead, with the list, and then by the row.
+        expect(api.listedResponses).toHaveBeenCalledWith('did:cid:orig', true);
+        expect(api.listedResponses).toHaveBeenCalledWith('did:cid:orig');
+
+        // Once the row is shown it reads with the list, and nothing is read ahead that no row would take.
+        for (const refreshed of [1, 2]) {
+            await user.click(screen.getByRole('button', { name: 'Refresh' }));
+            await waitFor(() => expect(vi.mocked(api.listedResponses).mock.calls.filter(([did, ahead]) => did === 'did:cid:orig' && !ahead).length).toBeGreaterThan(refreshed));
+        }
+        expect(vi.mocked(api.listedResponses).mock.calls.filter(([, ahead]) => ahead)).toHaveLength(1);
+        expect(api.listedResponses).not.toHaveBeenCalledWith('did:cid:boost');
+        localStorage.clear();
+    });
+
+    it('gives back what a boost card read ahead where its post cannot be shown, and not where its row takes it', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const boostOf = (did: string, target: string) => ({ ...post(did, BOB, ''), memeplex: { kind: 'post', author: BOB, target, targetVersion: `op-${target}` } }) as Publication;
+        const original = under(post('did:cid:orig', ALICE, 'What Alice wrote.'), 'did:cid:grant');
+        const { api, state } = services({ me: granted, timeline: [boostOf('did:cid:b1', 'did:cid:orig'), boostOf('did:cid:b2', 'did:cid:gone')] });
+        state.known['did:cid:orig'] = original;
+        state.revisions['did:cid:orig op-did:cid:orig'] = original;
+        render(<App api={api} />);
+
+        await rowOf('What Alice wrote.');
+        await waitFor(() => expect(api.unlisted).toHaveBeenCalledWith('did:cid:gone'));
+        expect(api.unlisted).not.toHaveBeenCalledWith('did:cid:orig');
+        localStorage.clear();
+    });
+
+    it('opens the post with its reply box ready', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [theirs()] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await rowOf('From Bob.')).getByRole('button', { name: 'Reply, 0' }));
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Reply')));
+        expect(api.thread).toHaveBeenCalledWith('did:cid:2');
+        localStorage.clear();
+    });
+
+    it('offers only what the grant allows, and to a user with no grant only Save and the counts', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: { ...granted, actions: ['memeplex:reply'] }, timeline: [theirs()] });
+        const { unmount } = render(<App api={api} />);
+        let row = await rowOf('From Bob.');
+
+        expect(await row.findByRole('button', { name: 'Reply, 0' })).toBeTruthy();
+        expect(row.getByText('0 boosts')).toBeTruthy();
+        expect(row.getByText('0 likes')).toBeTruthy();
+        expect(row.queryByRole('button', { name: named('Like') })).toBeNull();
+        unmount();
+
+        const { api: ungranted } = services({ me: { did: ALICE }, timeline: [theirs()] });
+        render(<App api={ungranted} />);
+        row = await rowOf('From Bob.');
+        expect(await row.findByText('0 replies')).toBeTruthy();
+        expect(row.getAllByRole('button').map(each => each.textContent)).toStrictEqual(['Save', 'Copy link']);
+        localStorage.clear();
     });
 });
 
@@ -3406,7 +3577,7 @@ describe('a post that is listed, and what an open one offers', () => {
     const REPLY = 'did:cid:bagaaierareplyreplyreplyreplyreplyreplyreplyreplyreplyreplyre';
     const listed = () => [under(post('did:cid:1', ALICE, 'Mine, with [a link](https://example.org/).'), 'did:cid:grant'), post('did:cid:2', BOB, 'From Bob.')];
 
-    it('is opened by a click on it, and offers nothing else where it is listed', async () => {
+    it('is opened by a click on it, and offers nothing beyond its row of actions where it is listed', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api } = services({ me: granted, timeline: listed() });
         render(<App api={api} />);
@@ -3414,7 +3585,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         const theirs = (await screen.findByText('From Bob.')).closest('article')!;
 
-        for (const name of ['Open', 'Withdraw', 'Copy link', 'Copy embed', 'Copy DID', 'More']) {
+        for (const name of ['Open', 'Withdraw', 'Copy embed', 'Copy DID', 'More']) {
             expect([name, screen.queryByRole('button', { name })]).toStrictEqual([name, null]);
         }
 
@@ -4428,9 +4599,9 @@ describe('a boost', () => {
         const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
         render(<App api={api} />);
 
-        // A click on the boost opens the post, and the boost offers nothing to copy.
+        // A click on the boost opens the post, and the boost offers nothing to copy but the post's link.
         const boost = (await screen.findByText('What Bob wrote.')).closest('article.boost') as HTMLElement;
-        expect(within(boost).queryByRole('button', { name: /Copy/ })).toBeNull();
+        expect(within(boost).getAllByRole('button', { name: /Copy/ }).map(each => each.textContent)).toStrictEqual(['Copy link']);
 
         await user.click(await toOpen());
         // The thread is the post's own, as it is: that is what there is to answer.
@@ -9077,6 +9248,19 @@ describe('a visitor, who has not signed in', () => {
         expect(await offered(userEvent.setup())).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source']);
     });
 
+    it('sees the counts under a listed post, and nothing that publishes or saves', async () => {
+        const { api, state } = services({ timeline: both() });
+        state.listed['did:cid:2'] = { boosts: [], tags: [], replies: 1 };
+        at(`a/${BOB}`);
+        render(<App api={api} />);
+
+        const row = within(await waitFor(() => screen.getByText('From Bob.').closest('article')!.querySelector<HTMLElement>('.actions')!));
+
+        expect(await row.findByText('1 reply')).toBeTruthy();
+        expect(row.getByText('0 boosts')).toBeTruthy();
+        expect(row.getAllByRole('button').map(each => each.textContent)).toStrictEqual(['Copy link']);
+    });
+
     it('reads an author a link names, and the author\'s replies, and goes from one thing to another', async () => {
         const { api, state } = services({ timeline: both() });
         state.known['did:cid:2'] = post('did:cid:2', BOB, 'From Bob.');
@@ -9889,6 +10073,52 @@ describe('the services\' client', () => {
 
         expect(await api.responses('did:cid:1')).toStrictEqual({ boosts: [], tags: [{ tag: '👍', authors: [ALICE] }] });
         expect(asked.map(each => each.url).sort()).toStrictEqual(['/memeplex/api/v1/boosts/did%3Acid%3A1', '/memeplex/api/v1/tags/did%3Acid%3A1']);
+    });
+
+    it('reads the responses to what a list shows in one request, of at most a hundred objects', async () => {
+        const many = Array.from({ length: 101 }, (_, at) => `did:cid:${at}`);
+        const asked: string[] = [];
+        const fetcher = (async (url: string) => {
+            asked.push(url);
+            const dids = new URL(url, 'http://here').searchParams.getAll('did');
+
+            return new Response(JSON.stringify(Object.fromEntries(dids.filter(did => did !== 'did:cid:1').map(did => [did, { boosts: [], tags: [], replies: 2 }]))));
+        }) as unknown as typeof fetch;
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, fetcher);
+
+        // Asked for at once, the same DID twice among them.
+        const answers = await Promise.all([...many, 'did:cid:0'].map(did => api.listedResponses(did)));
+
+        expect(asked).toHaveLength(2);
+        expect(new URL(asked[0], 'http://here').searchParams.getAll('did')).toStrictEqual(many.slice(0, 100));
+        expect(asked[1]).toBe('/memeplex/api/v1/responses?did=did%3Acid%3A100');
+        expect(answers[0]).toStrictEqual({ boosts: [], tags: [], replies: 2 });
+        expect(answers[101]).toStrictEqual(answers[0]);
+        // One the indexer does not name has nothing made of it.
+        expect(answers[1]).toStrictEqual({ boosts: [], tags: [], replies: 0 });
+
+        await api.through('did:cid:feed').listedResponses('did:cid:5');
+        expect(asked[2]).toBe('/memepool/api/v1/responses?feed=did%3Acid%3Afeed&did=did%3Acid%3A5');
+
+        // Read ahead with a list, for a row that asks once what it is under has been read: its first ask is answered by that read.
+        await Promise.all([api.listedResponses('did:cid:7', true), api.listedResponses('did:cid:8')]);
+        expect(asked).toHaveLength(4);
+        expect(await api.listedResponses('did:cid:7')).toStrictEqual({ boosts: [], tags: [], replies: 2 });
+        expect(asked).toHaveLength(4);
+        await api.listedResponses('did:cid:7');
+        expect(asked).toHaveLength(5);
+
+        // Two rows of the same object read ahead, as two boosts of one post do: each takes the read ahead.
+        await Promise.all([api.listedResponses('did:cid:9', true), api.listedResponses('did:cid:9', true)]);
+        expect(asked).toHaveLength(6);
+        await Promise.all([api.listedResponses('did:cid:9'), api.listedResponses('did:cid:9')]);
+        expect(asked).toHaveLength(6);
+
+        // A read ahead given back, by a card whose row will not be shown, is not given to a row shown later.
+        await api.listedResponses('did:cid:10', true);
+        api.unlisted('did:cid:10');
+        await api.listedResponses('did:cid:10');
+        expect(asked).toHaveLength(8);
     });
 
     it('reads through a feed from the Memepool service, naming the feed and no lists of its own', async () => {

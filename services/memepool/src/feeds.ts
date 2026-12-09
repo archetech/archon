@@ -40,7 +40,7 @@ export interface FeedKeymaster {
 }
 
 // The indexer's reads that the service makes through a feed.
-export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'thread' | 'boosts' | 'tags' | 'relations'>
+export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'thread' | 'boosts' | 'tags' | 'responses' | 'relations'>
     & Pick<IndexerClient, 'search' | 'tagged' | 'recent' | 'authors'>;
 
 // Where the document of a published feed is read from: the node, which limits
@@ -1654,6 +1654,20 @@ export function feedRoutes(
     router.get('/boosts/:did', through((feed, req) => indexer!.boosts(String(req.params.did), { hides: feed.hides })));
 
     router.get('/tags/:did', through((feed, req) => indexer!.tags(String(req.params.did), { hides: feed.hides })));
+
+    // What was made of each object of a page of a list, in one read: `did`
+    // once for each, at most 100. The indexer checks them, and its refusal is
+    // passed on.
+    router.get('/responses', through(async (feed, req, res) => {
+        const dids = strings(req.query.did);
+
+        if (!dids || dids.length === 0) {
+            res.status(400).json({ error: 'expected did parameters' });
+            return undefined;
+        }
+
+        return indexer!.responses(dids, { hides: feed.hides });
+    }));
 
     // The publications, by any author, that state a relation to an object,
     // under the feed's moderation. The indexer checks `relation`, and its
