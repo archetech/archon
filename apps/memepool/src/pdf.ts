@@ -11,10 +11,11 @@
 // page is drawn, and reads nothing ahead.
 //
 // PDF.js's image decoders, character maps, standard fonts and colour profile
-// are served with the pages under `pdfjs/` (`vite.config.ts`), and PDF.js
-// reads one only for a PDF that needs it.
-import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
-import type { RenderTask } from 'pdfjs-dist';
+// are served with the pages under `pdfjs/<version>/` (`vite.config.ts`), and
+// PDF.js reads one only for a PDF that needs it. The version is in the path
+// because a browser keeps the pages' files for good.
+import { GlobalWorkerOptions, getDocument, version } from 'pdfjs-dist';
+import type { PDFPageProxy, RenderTask } from 'pdfjs-dist';
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = worker;
@@ -22,12 +23,13 @@ GlobalWorkerOptions.workerSrc = worker;
 // Where PDF.js's files of a kind are, relative to this module's own chunk.
 // The base is named apart, or Vite takes the address for one of its own assets.
 const chunk = import.meta.url;
-const served = (kind: string) => new URL(`../pdfjs/${kind}/`, chunk).href;
+const served = (kind: string) => new URL(`../pdfjs/${version}/${kind}/`, chunk).href;
 
 export interface Pdf {
     pages: number;
     // Draws a page, counted from 1, into a canvas at a width in CSS pixels.
-    // `cancel` stops the drawing, after which `done` fails.
+    // `cancel` stops the drawing, after which `done` fails, and lets go of
+    // what PDF.js holds for the page.
     draw(page: number, canvas: HTMLCanvasElement, width: number): { done: Promise<void>; cancel: () => void };
     // Stops every read and drawing, and lets the document go.
     close(): void;
@@ -53,8 +55,11 @@ export async function openPdf(address: string): Promise<Pdf> {
             draw(number, canvas, width) {
                 let cancelled = false;
                 let rendering: RenderTask | undefined;
+                let held: PDFPageProxy | undefined;
                 const done = document.getPage(number).then(page => {
+                    held = page;
                     if (cancelled) {
+                        page.cleanup();
                         throw new Error('Cancelled');
                     }
 
@@ -68,7 +73,12 @@ export async function openPdf(address: string): Promise<Pdf> {
                     return rendering.promise;
                 });
 
-                return { done, cancel: () => { cancelled = true; rendering?.cancel(); } };
+                return { done, cancel: () => {
+                    cancelled = true;
+                    rendering?.cancel();
+                    // A page whose drawing is cancelled is let go once the cancellation is done.
+                    void (rendering?.promise ?? Promise.resolve()).catch(() => undefined).then(() => held?.cleanup());
+                } };
             },
             close: () => { void task.destroy(); },
         };

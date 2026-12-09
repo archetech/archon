@@ -7,9 +7,11 @@ import react from '@vitejs/plugin-react';
 
 // PDF.js reads its image decoders, character maps, standard fonts and colour
 // profile by name from a directory of each (`src/pdf.ts`), so they are copied
-// under `pdfjs/` with their own names. Its script engine (`quickjs-*`) is left
-// out, since the pages run no script in a PDF.
+// under `pdfjs/<version>/` with their own names. The version is in the path
+// because the service tells a browser to keep the pages' files for good. Its
+// script engine (`quickjs-*`) is left out, since the pages run no script in a PDF.
 const PDFJS = fileURLToPath(new URL('./node_modules/pdfjs-dist/', import.meta.url));
+const PDFJS_VERSION = (JSON.parse(readFileSync(join(PDFJS, 'package.json'), 'utf8')) as { version: string }).version;
 const PDFJS_DATA = ['wasm', 'cmaps', 'standard_fonts', 'iccs'];
 
 function pdfjsData(): Plugin {
@@ -20,7 +22,7 @@ function pdfjsData(): Plugin {
             for (const kind of PDFJS_DATA) {
                 for (const name of readdirSync(join(PDFJS, kind))) {
                     if (!name.startsWith('quickjs')) {
-                        this.emitFile({ type: 'asset', fileName: `pdfjs/${kind}/${name}`, source: readFileSync(join(PDFJS, kind, name)) });
+                        this.emitFile({ type: 'asset', fileName: `pdfjs/${PDFJS_VERSION}/${kind}/${name}`, source: readFileSync(join(PDFJS, kind, name)) });
                     }
                 }
             }
