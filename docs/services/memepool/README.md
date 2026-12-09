@@ -623,7 +623,36 @@ listed at `p/<DID>/boosts`. A quote post is shown as a post with what it quotes
 as a card under its text. Undo boost takes back only the reader's plain
 boosts: a quote post is the reader's writing, and is edited and withdrawn like
 their other posts. The comment is kept as a draft under `boost:<DID>`. Boost
-is offered where the user's grant allows `memeplex:post`.
+is offered where the user's grant allows `memeplex:post`. The reader's boosts
+and quote posts that wait to be anchored are shown at the top of their timeline,
+newest first.
+
+## The row of actions under a listed publication
+
+Each post, article, paper and reply in a list (a timeline, an author's page, a
+published feed, search, a tag, saved publications and the related list) has a
+row of actions at its foot, with counts:
+
+- **Reply**, with the number of published replies in its thread, opens the
+  publication with its reply box ready.
+- **Boost**, with the number of boosts, opens the boost composer in the row, as
+  under an open publication. Where the reader has boosted it, the button is
+  **Boosted** and undoes the boost.
+- **Like**, with the number of likes, likes it, or takes the like back.
+- **Save** saves it, or removes it from saved.
+- **Copy link** copies its address.
+
+A boost in a list acts on the post it boosts, as the card shows it. A reply in
+its open thread has no row. Reply, Boost and Like are offered where the user's
+grant allows `memeplex:reply`, `memeplex:post` and `memeplex:tag`; otherwise
+the row shows their counts as text. Save is offered to anyone signed in. A
+response made from the row is shown at once as the reader's and waits to be
+anchored as one made under an open publication does. A click in the row does
+not open the publication.
+
+The counts of everything a list shows are read in one request,
+`GET /responses?did=…&feed=`, of at most 100 objects, and again each time the
+list is read. They may be behind the open publication's, which reads its own.
 
 ## Block lists
 

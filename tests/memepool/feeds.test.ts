@@ -1153,6 +1153,7 @@ describe('published feeds', () => {
         expect(dids(timeline.body)).toStrictEqual([bob.post]);
         expect((await visitor.get(`/api/v1/publications/${bob.post}?feed=${object}`)).body.did).toBe(bob.post);
         expect((await visitor.get(`/api/v1/relations/${bob.post}?feed=${object}`)).body).toStrictEqual({ total: 0, publications: [] });
+        expect((await visitor.get(`/api/v1/responses?did=${bob.post}&feed=${object}`)).body).toStrictEqual({ [bob.post]: { boosts: [], tags: [], replies: 0 } });
         expect((await visitor.get(`/api/v1/published/${object}`)).body).toStrictEqual({
             did: object, author: aliceDid, title: 'Home', version: await versionIdOf(object), ...listsOf(feedOf([bob.did])),
         });
