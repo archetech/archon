@@ -1834,7 +1834,7 @@ const blockItems = ({ me, hides, block }: Blocking, author: string) => (block &&
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread, quote }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread, quote, under = false }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
     // The words of its target that a response quotes, where its passage was
     // checked against the target's text, and how its place there is shown.
@@ -1860,6 +1860,8 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
     waiting?: boolean;
     // Whether the post is marked new on the timeline.
     unread?: boolean;
+    // Whether it is listed under the publication it quotes, which is not shown again.
+    under?: boolean;
 }) {
     const object = publication.memeplex;
     // Whether the post's text is shown as its author wrote it, where it has one.
@@ -1959,7 +1961,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
                 )}
                 <Body object={object} full={full} source={source && Boolean(more)} marking={source ? undefined : marking} />
                 {/* A quote post: what it quotes, under what its author says of it. */}
-                {object.kind === 'post' && typeof object.target === 'string' && written && (
+                {object.kind === 'post' && typeof object.target === 'string' && written && !under && (
                     <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} lead="" />
                 )}
                 {object.kind === 'collection' && opened && <Contents publication={publication} past={past} />}
@@ -6531,7 +6533,7 @@ function LabelledQuote({ api, me, publication, onOpen }: {
         return <p className="muted">The quote <span className="mono" title={publication.did}>{short(publication.did!)}</span> cannot be shown.</p>;
     }
 
-    return <Post publication={edit ? { ...labelled, memeplex: edit } : labelled} waiting={Boolean(edit)} onOpen={onOpen} />;
+    return <Post publication={edit ? { ...labelled, memeplex: edit } : labelled} waiting={Boolean(edit)} onOpen={onOpen} under />;
 }
 
 // The boosts of one publication, newest first, under a card of the publication.
@@ -6610,9 +6612,10 @@ function BoostList({ api, me, target, shown, version, onBack }: {
                             </p>
                         </article>
                     )
-                    : (
-                        <LabelledQuote key={each.did} api={api} me={me} publication={each} onOpen={open} />
-                    );
+                    // A quote post of the reader's that waits is not in the indexer yet, and is shown as it was written.
+                    : waits.has(each.did!)
+                        ? <Post key={each.did} publication={each} waiting under />
+                        : <LabelledQuote key={each.did} api={api} me={me} publication={each} onOpen={open} />;
             })}
         </section>
     );

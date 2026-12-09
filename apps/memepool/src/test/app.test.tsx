@@ -2132,6 +2132,24 @@ describe('responding to a post', () => {
         expect(screen.queryByText(/^1 boost$/)).toBeNull();
     });
 
+    it('lists a quote post of the reader\'s that waits among the boosts, as it was written', async () => {
+        const { state, user } = await opened();
+
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.type(screen.getByLabelText('Add a comment (optional)'), 'Worth reading.');
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await waitFor(() => expect(state.published).toHaveLength(1));
+        await user.click(await screen.findByRole('link', { name: '1 boost' }));
+
+        const listed = await waitFor(() => document.querySelector<HTMLElement>('.boost-list > article.post')!);
+
+        expect(within(listed).getByText('Worth reading.')).toBeTruthy();
+        expect(listed.querySelector('time')!.getAttribute('title')).toMatch(/^Waiting to be anchored/);
+        // The list is under the post it quotes, which is not shown again in it.
+        expect(listed.querySelector('.answered')).toBeNull();
+        expect(screen.queryByText(/cannot be shown/)).toBeNull();
+    });
+
     it('shows a quote post with what it quotes, under its text', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const quote = { ...post('did:cid:q', BOB, 'Worth reading.'), memeplex: { kind: 'post', author: BOB, text: 'Worth reading.', ...about } };
