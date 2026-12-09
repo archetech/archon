@@ -185,6 +185,8 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .post .answered > p { font-size: 0.85rem; margin: 0 0 0.25rem; }
 .post .answered .embed.card { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem; }
 .post .answered .embed.card header { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; color: var(--soft); font-size: 0.85rem; }
+/* What a reply answers is shown cut short, as a notification's excerpt is; the card opens it whole. */
+.post .answered .quoted .markdown { max-height: 7.5em; overflow: hidden; }
 .tabs { display: flex; gap: 0.25rem; margin-top: 0.5rem; }
 .tabs [role="tab"][aria-selected="true"] { font-weight: 600; text-decoration: underline; }
 .markdown .embed { margin: 0.5rem 0; }

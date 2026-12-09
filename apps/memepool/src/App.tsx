@@ -1416,10 +1416,12 @@ function Body({ object, full, embeds = true, source, marking }: {
 }
 
 // Who is asked for publications: the indexer. `at` gives one as it was at a
-// version, and `now` as it is.
+// version, and `now` as it is. `body` reads an article's or paper's body from
+// the node, as bytes.
 interface Reading {
     at: (did: string, versionId: string) => Promise<Publication | 'no-revision' | undefined>;
     now: (did: string) => Promise<Publication | undefined>;
+    body?: (cid: string) => Promise<Uint8Array | undefined>;
 }
 
 const Publications = createContext<Reading | undefined>(undefined);
@@ -1514,7 +1516,10 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
 // An object embedded in another's text, as a card: who wrote it, when, and what
 // it said at the version embedded. Its own embeds are shown by their words, so
 // that a card is never inside a card.
-function Quoted({ publication }: { publication: Publication }) {
+// `passage` is the words a reply is about, checked against the version shown:
+// they are shown in place of the text, which a reply about part of it does
+// not need.
+function Quoted({ publication, passage }: { publication: Publication; passage?: string }) {
     const read = useContext(Publications);
     const onOpen = useContext(Opens);
     const gone = useContext(Goings);
@@ -1574,7 +1579,7 @@ function Quoted({ publication }: { publication: Publication }) {
                 <Labels publication={publication} />
                 <Stated object={object} />
                 <Titled object={object} />
-                <Body object={object} embeds={false} />
+                {passage !== undefined ? <Quote exact={passage} /> : <Body object={object} embeds={false} />}
                 {withdrawn && <p className="muted note">Its author has since withdrawn this.</p>}
                 {unopened && <p role="alert" className="error">It cannot be opened as it is. Refresh, and try once more.</p>}
             </div>
@@ -1765,22 +1770,26 @@ function Tabs<T extends string>({ label, tabs, selected, onSelect, panel }: {
 
 // What a reply answers, shown above the reply where it is read apart from its
 // thread: the post or reply it is to, as that was at the version answered.
-function Answered({ did, version }: { did: string; version?: string }) {
+function Answered({ did, version, passage }: { did: string; version?: string; passage?: unknown }) {
     const read = useContext(Publications);
     const reads = useContext(Reads);
-    const [held, setHeld] = useState<{ of: string; found: Publication | 'no-revision' | null } | undefined>(undefined);
-    const of = `${did} ${version ?? ''}`;
+    const [held, setHeld] = useState<{ of: string; found: Publication | 'no-revision' | null; exact?: string } | undefined>(undefined);
+    const of = `${did} ${version ?? ''} ${JSON.stringify(passage ?? null)}`;
 
     useEffect(() => {
         let current = true;
 
         (read && version ? read.at(did, version) : Promise.resolve(undefined)).then(
-            found => { if (current) setHeld({ of, found: found ?? null }); },
+            async found => {
+                const exact = found && found !== 'no-revision' && passage !== undefined ? await quoted(read?.body, found, passage) : undefined;
+
+                if (current) setHeld({ of, found: found ?? null, ...(exact !== undefined ? { exact } : {}) });
+            },
             () => { if (current) setHeld({ of, found: null }); },
         );
 
         return () => { current = false; };
-    }, [read, reads, did, version, of]);
+    }, [read, reads, did, version, passage, of]);
 
     const found = held?.of === of ? held.found : undefined;
 
@@ -1790,9 +1799,22 @@ function Answered({ did, version }: { did: string; version?: string }) {
             {found === undefined && <p className="muted">Reading what it answers.</p>}
             {found === 'no-revision' && <p className="muted">A version that is no longer in the history of <span className="mono" title={did}>{short(did)}</span></p>}
             {found === null && <p className="muted"><span className="mono" title={did}>{short(did)}</span>, which cannot be shown</p>}
-            {found && found !== 'no-revision' && found.memeplex && <div className="embed card"><Quoted publication={found} /></div>}
+            {found && found !== 'no-revision' && found.memeplex && <div className="embed card"><Quoted publication={found} passage={held?.exact} /></div>}
         </div>
     );
+}
+
+// The words of a version that a passage is about, where the passage holds in
+// the version's source text: its body, read from the node, or its text. A
+// passage that does not hold is not shown.
+async function quoted(body: Reading['body'], publication: Publication, passage: unknown): Promise<string | undefined> {
+    const object = publication.memeplex;
+    const cid = (object?.content as { cid?: unknown } | undefined)?.cid;
+    const source = typeof object?.text === 'string'
+        ? object.text
+        : typeof cid === 'string' && object?.kind !== 'collection' && body ? await body(cid).catch(() => undefined) : undefined;
+
+    return source !== undefined && passageIn(source, passage) ? (passage as Passage).exact : undefined;
 }
 
 // `answers` says whether a reply is shown with what it answers: it is where a
@@ -1925,7 +1947,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
                 <Labels publication={publication} />
                 <Stated object={object} open={opened} />
                 {answers && object.kind === 'reply' && typeof object.target === 'string' && (
-                    <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} />
+                    <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} passage={object.passage} />
                 )}
                 {object.kind === 'reply' && typeof object.verdict === 'string' && object.verdict.trim() && <Verdict verdict={object.verdict.trim()} />}
                 <Titled object={object} />
@@ -10240,7 +10262,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                 : { ...now, labellers: without(now.labellers, did) }));
         }
     };
-    const reading = useMemo(() => ({ at: api.revision, now: api.publication }), [api]);
+    const reading = useMemo(() => ({ at: api.revision, now: api.publication, body: api.body }), [api]);
     const naming = useMemo(() => namesOf(api.publication), [api]);
     // Whether a visitor has asked to sign in, from something they are reading.
     const [signing, setSigning] = useState(false);
@@ -11974,7 +11996,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
 const Pages = (props: ReaderProps) => (props.me === VISITOR ? <Visiting {...props} /> : <Signed {...props} />);
 
 export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number }) {
-    const reading = useMemo(() => ({ at: api.revision, now: api.publication }), [api]);
+    const reading = useMemo(() => ({ at: api.revision, now: api.publication, body: api.body }), [api]);
     // Each identity is asked about once, however many of its posts are shown.
     const people = useMemo(() => {
         const asked = new Map<string, Promise<Person>>();
