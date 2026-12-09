@@ -117,7 +117,10 @@ interface Node {
 // embed in it is ended before the embed and taken up after. An embed anywhere
 // else, in a heading, a table or the words of a link, stays where it is and is
 // shown by its words.
-const liftEmbeds = (limit: number) => () => (tree: Node) => {
+//
+// Without `lift`, the embeds are marked where they are, for text shown inside
+// a card: there an image is shown as a thumbnail in its paragraph, and anything else by its words.
+const liftEmbeds = (limit: number, lift = true) => () => (tree: Node) => {
     let lifted = 0;
     // An image may give its address apart from itself, `![words][name]` with
     // `[name]: address` elsewhere in the text. It is the same image.
@@ -131,6 +134,12 @@ const liftEmbeds = (limit: number) => () => (tree: Node) => {
     const addressOf = (node: Node) =>
         (node.type === 'image' ? node.url : node.type === 'imageReference' ? defined.get(node.identifier ?? '') : undefined);
     const embeds = (node: Node) => embedOf(addressOf(node) ?? '') !== undefined;
+    // The renderer's `urlTransform` empties an image's `src` when its scheme
+    // is not one a link may use, which a `v:` address is not. The address is
+    // passed in `data-embed`, which is not a URL attribute and is not
+    // transformed; only an address that `embedOf` accepted is passed. The
+    // position is kept so that a passage can mark the embed.
+    const marked = (each: Node): Node => ({ type: 'image', url: addressOf(each), alt: each.alt, position: each.position, data: { ...each.data, hProperties: { ...each.data?.hProperties, 'data-embed': addressOf(each) } } });
     const walk = (parent: Node) => {
         // A node that holds nothing is given no list of what it holds: one
         // that is there and empty of meaning is read as a list by what follows.
@@ -141,6 +150,9 @@ const liftEmbeds = (limit: number) => () => (tree: Node) => {
             if (child.type !== 'paragraph' || !child.children?.some(embeds)) {
                 walk(child);
                 return [child];
+            }
+            if (!lift) {
+                return [{ ...child, children: child.children.map(each => (embeds(each) && lifted < limit ? (lifted += 1, marked(each)) : each)) }];
             }
 
             const parts: Node[] = [];
@@ -157,13 +169,7 @@ const liftEmbeds = (limit: number) => () => (tree: Node) => {
                 if (embeds(each) && lifted < limit) {
                     lifted += 1;
                     end();
-                    // The renderer's `urlTransform` empties an image's `src`
-                    // when its scheme is not one a link may use, which a `v:`
-                    // address is not. The address is passed in `data-embed`,
-                    // which is not a URL attribute and is not transformed;
-                    // only an address that `embedOf` accepted is passed.
-                    // The position is kept so that a passage can mark the embed.
-                    parts.push({ type: 'image', url: addressOf(each), alt: each.alt, position: each.position, data: { ...each.data, hProperties: { ...each.data?.hProperties, 'data-embed': addressOf(each) } } });
+                    parts.push(marked(each));
                 }
                 else {
                     run.push(each);
@@ -798,11 +804,18 @@ export function FileCard({ file, href, play }: { file: EmbeddedFile; href: strin
     );
 }
 
+// Whether what is rendered is inside a card, where an embed stays in its paragraph.
+const InCard = createContext(false);
+
 // One embed, as what its DID turns out to be. `named` is the DID the embed
 // gives, which the short form does not: the node is then asked which DID the
 // version belongs to.
+//
+// Inside a card, an image is shown as a thumbnail in its paragraph, and anything else, which would
+// be a card or a file's card, by its words.
 function Embed({ did: named, version, words }: { did?: string; version: string; words: string }) {
     const embeds = useContext(Embeds);
+    const inCard = useContext(InCard);
     // What was found for the embed named: the DID, where one is known, and an
     // object, a version that is not in an object's history, or no object,
     // which may be an image.
@@ -838,6 +851,11 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
     const address = named !== undefined ? `${named}?versionId=${version}` : `v:${version}`;
     const byWords = <span className="muted" title={address}>{words}</span>;
 
+    if (inCard) {
+        return embeds && held?.of === of && held.found === undefined && !held.file && held.did !== undefined && !imageless
+            ? <span className="embed"><img src={embeds.image(held.did, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={() => setImageless(true)} /></span>
+            : byWords;
+    }
     if (!embeds) {
         return <p className="embed">{byWords}</p>;
     }
@@ -932,8 +950,8 @@ const components: Components = {
 };
 
 // `embeds` says whether the text's embeds are shown as what they are. What is
-// shown inside a card has its own embeds shown by their words, so that an embed
-// is never inside another.
+// shown inside a card has its images shown as thumbnails in their paragraphs and its other embeds
+// shown by their words, so that a card is never inside another.
 //
 // `marks` are passages marked in the text, and `onMark` is told the IDs of
 // those under a mark that is clicked, or focused from the keyboard. With
@@ -948,7 +966,7 @@ export default function Markdown({ text, className = 'text', embeds = true, mark
     // or the `##` of a heading, has none.
     onMarked?: (ids: string[]) => void;
 }) {
-    const plugins = useMemo(() => [remarkGfm, remarkMath, markMath, liftEmbeds(embeds ? EMBED_LIMIT : 0)], [embeds]);
+    const plugins = useMemo(() => [remarkGfm, remarkMath, markMath, liftEmbeds(EMBED_LIMIT, embeds)], [embeds]);
     const read = useMemo(() => settled(text), [text]);
     const pieces = useRef<Piece[]>([]);
     const shown = useRef<string[]>([]);
@@ -1064,9 +1082,11 @@ export default function Markdown({ text, className = 'text', embeds = true, mark
             } : undefined}
         >
             <MarkLabels.Provider value={labels}>
-                <ReactMarkdown remarkPlugins={plugins as never} rehypePlugins={rehype as never} urlTransform={safeUrl} components={components}>
-                    {read.text}
-                </ReactMarkdown>
+                <InCard.Provider value={!embeds}>
+                    <ReactMarkdown remarkPlugins={plugins as never} rehypePlugins={rehype as never} urlTransform={safeUrl} components={components}>
+                        {read.text}
+                    </ReactMarkdown>
+                </InCard.Provider>
             </MarkLabels.Provider>
         </div>
     );
