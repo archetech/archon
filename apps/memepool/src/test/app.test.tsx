@@ -2862,6 +2862,46 @@ describe('an author\'s own posts', () => {
         expect(screen.getByRole('tab', { name: 'Replies' }).tabIndex).toBe(-1);
     });
 
+    it('show a reply about a passage with the passage in place of what it answers', async () => {
+        const POST = 'did:cid:bagaaierapostpostpostpostpostpostpostpostpostpostpostpostpos';
+        const ARTICLE = 'did:cid:bagaaieraarticlearticlearticlearticlearticlearticlearticl';
+        const at = (did: string, version: string, memeplex: NonNullable<Publication['memeplex']>): Publication =>
+            ({ ...post(did, ALICE, ''), memeplex, versions: [{ opid: version, type: 'create', outcome: 'attributed' }] });
+        const asked = at(POST, 'bafypost', { kind: 'post', author: ALICE, text: 'First line. The part in question. Last line.' });
+        const long = at(ARTICLE, 'bafyarticle', { kind: 'post', author: ALICE, title: 'A long one', content: { cid: 'bafkreibody', type: 'text/markdown', bytes: 40 } });
+        const reply = (did: string, text: string, target: string, version: string, passage: object): Publication =>
+            ({ ...post(did, BOB, text), memeplex: { kind: 'reply', author: BOB, text, target, targetVersion: version, passage } });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [
+            reply('did:cid:r1', 'About that part.', POST, 'bafypost', { start: 12, end: 33, exact: 'The part in question.' }),
+            reply('did:cid:r2', 'About the body.', ARTICLE, 'bafyarticle', { start: 7, end: 11, exact: 'body' }),
+            reply('did:cid:r3', 'About nothing there.', POST, 'bafypost', { start: 0, end: 5, exact: 'Other' }),
+        ] });
+        state.revisions[`${POST} bafypost`] = asked;
+        state.revisions[`${ARTICLE} bafyarticle`] = long;
+        state.bodies.bafkreibody = 'In the body of it.';
+        window.history.replaceState(null, '', `/a/${BOB}/replies`);
+        render(<App api={api} />);
+        const answered = async (text: string) => (await screen.findByText(text)).closest('article')!.querySelector('.answered') as HTMLElement;
+
+        // The passage is shown, and nothing else of the text.
+        const first = await answered('About that part.');
+
+        expect((await within(first).findByText('The part in question.')).closest('blockquote')).toBeTruthy();
+        expect(within(first).queryByText(/First line/)).toBeNull();
+        // In an article's body, read from the node, under its title.
+        const second = await answered('About the body.');
+
+        expect((await within(second).findByText('body')).closest('blockquote')).toBeTruthy();
+        expect(within(second).getByText('A long one')).toBeTruthy();
+        // A passage that does not hold is not shown, and the version is shown as it is.
+        const third = await answered('About nothing there.');
+
+        expect(await within(third).findByText('First line. The part in question. Last line.')).toBeTruthy();
+        expect(within(third).queryByText('Other')).toBeNull();
+        localStorage.clear();
+    });
+
     it('show an author\'s posts first whichever list was left, and say when a reply\'s post cannot be shown', async () => {
         const answer: Publication = { ...post('did:cid:answer', BOB, 'What Bob answered.'), memeplex: { kind: 'reply', author: BOB, text: 'What Bob answered.', target: 'did:cid:bagaaieranowhere', targetVersion: 'bafynowhere' } };
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
