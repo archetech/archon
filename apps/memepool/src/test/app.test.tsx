@@ -10091,6 +10091,12 @@ describe('the services\' client', () => {
         expect(asked).toHaveLength(4);
         await api.listedResponses('did:cid:7');
         expect(asked).toHaveLength(5);
+
+        // Two rows of the same object read ahead, as two boosts of one post do: each takes the read ahead.
+        await Promise.all([api.listedResponses('did:cid:9', true), api.listedResponses('did:cid:9', true)]);
+        expect(asked).toHaveLength(6);
+        await Promise.all([api.listedResponses('did:cid:9'), api.listedResponses('did:cid:9')]);
+        expect(asked).toHaveLength(6);
     });
 
     it('reads through a feed from the Memepool service, naming the feed and no lists of its own', async () => {

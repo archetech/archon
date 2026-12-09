@@ -742,7 +742,8 @@ export function createApi(
     // who asked. They are read together once what is being shown has asked.
     const listing = new Map<string, { resolve: (responses: Responses) => void; reject: (error: unknown) => void }[]>();
     // The reads made ahead for rows that have not asked yet, by DID.
-    const readAhead = new Map<string, Promise<Responses>>();
+    // Each is taken by as many asks as there were reads ahead (`left`).
+    const readAhead = new Map<string, { reading: Promise<Responses>; left: number }>();
     const readListed = () => {
         const asked = [...listing];
 
@@ -938,9 +939,16 @@ export function createApi(
         listedResponses: (did, ahead = false) => {
             const early = readAhead.get(did);
 
-            if (early && !ahead) {
-                readAhead.delete(did);
-                return early;
+            if (early && ahead) {
+                early.left += 1;
+                return early.reading;
+            }
+            if (early) {
+                early.left -= 1;
+                if (early.left === 0) {
+                    readAhead.delete(did);
+                }
+                return early.reading;
             }
 
             const reading = new Promise<Responses>((resolve, reject) => {
@@ -954,9 +962,11 @@ export function createApi(
             });
 
             if (ahead) {
-                // Kept only while it is read: an answer that failed is read again when asked.
-                readAhead.set(did, reading);
-                reading.catch(() => readAhead.get(did) === reading && readAhead.delete(did));
+                // Kept for as many rows as read ahead, and only while it is read: an answer that failed is read again when asked.
+                const entry = { reading, left: 1 };
+
+                readAhead.set(did, entry);
+                reading.catch(() => readAhead.get(did) === entry && readAhead.delete(did));
             }
 
             return reading;
