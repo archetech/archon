@@ -291,7 +291,10 @@ Nothing of the file is read before the reader presses View. The pages then load
 PDF.js, which they serve with their own files, and show the PDF below the card
 with Close. PDF.js reads the file from the node's `GET /api/v1/ipfs/stream/:cid`
 as `application/octet-stream`, the same bytes a download is, in byte ranges as
-each page is drawn, and draws each page to a canvas as it comes into view. No
+each page is drawn, and draws each page to a canvas as it comes into view. A
+page that leaves the view is let go and drawn again when it comes back. PDF.js's
+image decoders, character maps and standard fonts are served with the pages
+under `pdfjs/`, and read only for a PDF that needs one. No
 script in the PDF runs, and a link in it is drawn but cannot be followed. Only
 one PDF is shown at a time, and showing one pauses a recording that plays, as
 playing one closes the PDF. Where PDF.js cannot read the file, the card says so

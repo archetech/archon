@@ -19,7 +19,7 @@ const pdfs = vi.hoisted(() => ({ opened: [] as string[] }));
 vi.mock('../pdf', () => ({
     openPdf: async (address: string) => {
         pdfs.opened.push(address);
-        return { pages: 1, draw: async () => undefined, close: () => undefined };
+        return { pages: 1, draw: () => ({ done: Promise.resolve(), cancel: () => undefined }), close: () => undefined };
     },
 }));
 

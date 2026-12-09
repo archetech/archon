@@ -65,11 +65,15 @@ export default function PdfView({ address, name, onClose }: { address: string; n
     );
 }
 
-// One page, drawn once it is near the view.
+// One page, drawn while it is near the view. A page that moves away is let go,
+// its canvas emptied, so that only the pages near the view hold their pixels,
+// and it keeps its size so that nothing below it moves. It is drawn again when
+// it comes back.
 function PdfPage({ pdf, page, onFailed }: { pdf: Pdf; page: number; onFailed: () => void }) {
     const canvas = useRef<HTMLCanvasElement | null>(null);
     const [near, setNear] = useState(typeof IntersectionObserver === 'undefined');
-    const [drawn, setDrawn] = useState(false);
+    // The page's width to its height, once it was drawn.
+    const [shape, setShape] = useState<string | undefined>(undefined);
     const failed = useRef(onFailed);
 
     failed.current = onFailed;
@@ -77,20 +81,16 @@ function PdfPage({ pdf, page, onFailed }: { pdf: Pdf; page: number; onFailed: ()
     useEffect(() => {
         const element = canvas.current;
 
-        if (near || !element) {
+        if (typeof IntersectionObserver === 'undefined' || !element) {
             return;
         }
 
-        const watcher = new IntersectionObserver(entries => {
-            if (entries.some(entry => entry.isIntersecting)) {
-                setNear(true);
-            }
-        }, { rootMargin: '100% 0px' });
+        const watcher = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { rootMargin: '100% 0px' });
 
         watcher.observe(element);
 
         return () => watcher.disconnect();
-    }, [near]);
+    }, []);
 
     useEffect(() => {
         const element = canvas.current;
@@ -100,14 +100,28 @@ function PdfPage({ pdf, page, onFailed }: { pdf: Pdf; page: number; onFailed: ()
         }
 
         let current = true;
+        const drawing = pdf.draw(page, element, element.clientWidth || 800);
 
-        pdf.draw(page, element, element.clientWidth || 800).then(
-            () => { if (current) setDrawn(true); },
+        drawing.done.then(
+            () => { if (current) setShape(`${element.width} / ${element.height}`); },
             () => { if (current) failed.current(); },
         );
 
-        return () => { current = false; };
+        return () => {
+            current = false;
+            drawing.cancel();
+            element.width = 0;
+            element.height = 0;
+        };
     }, [near, pdf, page]);
 
-    return <canvas ref={canvas} className={drawn ? 'pdf-page' : 'pdf-page waiting'} role="img" aria-label={`Page ${page} of ${pdf.pages}`} />;
+    return (
+        <canvas
+            ref={canvas}
+            className={shape ? 'pdf-page' : 'pdf-page waiting'}
+            style={shape ? { aspectRatio: shape } : undefined}
+            role="img"
+            aria-label={`Page ${page} of ${pdf.pages}`}
+        />
+    );
 }

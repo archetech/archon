@@ -9,15 +9,26 @@
 //
 // The node answers byte ranges, so PDF.js reads what each page needs, as the
 // page is drawn, and reads nothing ahead.
+//
+// PDF.js's image decoders, character maps, standard fonts and colour profile
+// are served with the pages under `pdfjs/` (`vite.config.ts`), and PDF.js
+// reads one only for a PDF that needs it.
 import { GlobalWorkerOptions, getDocument } from 'pdfjs-dist';
+import type { RenderTask } from 'pdfjs-dist';
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 GlobalWorkerOptions.workerSrc = worker;
 
+// Where PDF.js's files of a kind are, relative to this module's own chunk.
+// The base is named apart, or Vite takes the address for one of its own assets.
+const chunk = import.meta.url;
+const served = (kind: string) => new URL(`../pdfjs/${kind}/`, chunk).href;
+
 export interface Pdf {
     pages: number;
     // Draws a page, counted from 1, into a canvas at a width in CSS pixels.
-    draw(page: number, canvas: HTMLCanvasElement, width: number): Promise<void>;
+    // `cancel` stops the drawing, after which `done` fails.
+    draw(page: number, canvas: HTMLCanvasElement, width: number): { done: Promise<void>; cancel: () => void };
     // Stops every read and drawing, and lets the document go.
     close(): void;
 }
@@ -28,10 +39,10 @@ export async function openPdf(address: string): Promise<Pdf> {
         disableAutoFetch: true,
         disableStream: true,
         enableXfa: false,
-        // The pages serve neither the WebAssembly decoders nor PDF.js's fonts and
-        // character maps: images are decoded in JavaScript, and a font that is
-        // not embedded is drawn with a system font.
-        useWasm: false,
+        wasmUrl: served('wasm'),
+        cMapUrl: served('cmaps'),
+        standardFontDataUrl: served('standard_fonts'),
+        iccUrl: served('iccs'),
     });
 
     try {
@@ -39,14 +50,25 @@ export async function openPdf(address: string): Promise<Pdf> {
 
         return {
             pages: document.numPages,
-            async draw(number, canvas, width) {
-                const page = await document.getPage(number);
-                const ratio = window.devicePixelRatio || 1;
-                const viewport = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * ratio });
+            draw(number, canvas, width) {
+                let cancelled = false;
+                let rendering: RenderTask | undefined;
+                const done = document.getPage(number).then(page => {
+                    if (cancelled) {
+                        throw new Error('Cancelled');
+                    }
 
-                canvas.width = Math.floor(viewport.width);
-                canvas.height = Math.floor(viewport.height);
-                await page.render({ canvas, viewport }).promise;
+                    const ratio = window.devicePixelRatio || 1;
+                    const viewport = page.getViewport({ scale: (width / page.getViewport({ scale: 1 }).width) * ratio });
+
+                    canvas.width = Math.floor(viewport.width);
+                    canvas.height = Math.floor(viewport.height);
+                    rendering = page.render({ canvas, viewport });
+
+                    return rendering.promise;
+                });
+
+                return { done, cancel: () => { cancelled = true; rendering?.cancel(); } };
             },
             close: () => { void task.destroy(); },
         };

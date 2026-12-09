@@ -681,7 +681,10 @@ describe('an embedded PDF', () => {
         pdfs.opened = [];
         pdfs.open = async () => ({
             pages: 2,
-            draw: async page => { drawn.push(page); },
+            draw: page => {
+                drawn.push(page);
+                return { done: Promise.resolve(), cancel: () => undefined };
+            },
             close: () => { closed += 1; },
         });
         vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
@@ -734,7 +737,7 @@ describe('an embedded PDF', () => {
     });
 
     it('says so too where a page cannot be drawn', async () => {
-        pdfs.open = async () => ({ pages: 1, draw: async () => { throw new Error('bad page'); }, close: () => undefined });
+        pdfs.open = async () => ({ pages: 1, draw: () => ({ done: Promise.reject(new Error('bad page')), cancel: () => undefined }), close: () => undefined });
         shownWith(`![the paper](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: PAPER }));
 
         fireEvent.click(await screen.findByRole('button', { name: 'View paper1.pdf' }));
@@ -762,6 +765,45 @@ describe('an embedded PDF', () => {
         // A recording that starts closes the PDF shown.
         fireEvent.play(audio);
         await waitFor(() => expect(screen.queryByRole('region', { name: 'notes.pdf' })).toBeNull());
+    });
+
+    it('lets a page go when it leaves the view, keeping its size, and draws it again when it comes back', async () => {
+        // What the page watches for when it nears the view, which jsdom does not have.
+        const watchers: { tell: (near: boolean) => void }[] = [];
+
+        vi.stubGlobal('IntersectionObserver', class {
+            constructor(private readonly callback: (entries: { isIntersecting: boolean }[]) => void) {}
+            observe() { watchers.push({ tell: near => this.callback([{ isIntersecting: near }]) }); }
+            disconnect() { /* nothing */ }
+        });
+        const cancelled: number[] = [];
+        pdfs.open = async () => ({
+            pages: 2,
+            draw: (page, canvas) => {
+                drawn.push(page);
+                canvas.width = 1000;
+                canvas.height = 1414;
+                return { done: Promise.resolve(), cancel: () => { cancelled.push(page); } };
+            },
+            close: () => undefined,
+        });
+        shownWith(`![the paper](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: PAPER }));
+        fireEvent.click(await screen.findByRole('button', { name: 'View paper1.pdf' }));
+        const first = await screen.findByRole('img', { name: 'Page 1 of 2' }) as HTMLCanvasElement;
+
+        expect(drawn).toStrictEqual([]);
+        act(() => watchers[0].tell(true));
+        expect(drawn).toStrictEqual([1]);
+        await waitFor(() => expect(first.style.aspectRatio).toBe('1000 / 1414'));
+
+        act(() => watchers[0].tell(false));
+        expect([first.width, first.height]).toStrictEqual([0, 0]);
+        expect(first.style.aspectRatio).toBe('1000 / 1414');
+        expect(cancelled).toStrictEqual([1]);
+
+        act(() => watchers[0].tell(true));
+        expect(drawn).toStrictEqual([1, 1]);
+        vi.unstubAllGlobals();
     });
 
     it('is closed when asked to, as a recording is paused', async () => {
