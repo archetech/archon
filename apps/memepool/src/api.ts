@@ -453,8 +453,10 @@ export interface Api {
     // What was made of an object, with how many replies its thread holds, for
     // a list that shows it. The objects asked about at once, as a list's
     // posts are when it is shown, are read together, in one request for up
-    // to `RESPONSES_LIMIT` of them.
-    listedResponses(did: string): Promise<Responses>;
+    // to `RESPONSES_LIMIT` of them. With `ahead`, the read is made now for a
+    // row that will ask for it later, once what it is under has been read, and
+    // the row's first ask takes that answer instead of reading again.
+    listedResponses(did: string, ahead?: boolean): Promise<Responses>;
     // One page of the publications, by any author, that state a relation to
     // an object, newest first, each with what it states (`stated`), and how
     // many there are in all.
@@ -739,6 +741,8 @@ export function createApi(
     // The objects whose responses were asked for and not yet read, each with
     // who asked. They are read together once what is being shown has asked.
     const listing = new Map<string, { resolve: (responses: Responses) => void; reject: (error: unknown) => void }[]>();
+    // The reads made ahead for rows that have not asked yet, by DID.
+    const readAhead = new Map<string, Promise<Responses>>();
     const readListed = () => {
         const asked = [...listing];
 
@@ -931,15 +935,32 @@ export function createApi(
 
             return { boosts, tags };
         },
-        listedResponses: did => new Promise<Responses>((resolve, reject) => {
-            const waiting = listing.get(did) ?? [];
+        listedResponses: (did, ahead = false) => {
+            const early = readAhead.get(did);
 
-            waiting.push({ resolve, reject });
-            listing.set(did, waiting);
-            if (listing.size === 1 && waiting.length === 1) {
-                setTimeout(readListed);
+            if (early && !ahead) {
+                readAhead.delete(did);
+                return early;
             }
-        }),
+
+            const reading = new Promise<Responses>((resolve, reject) => {
+                const waiting = listing.get(did) ?? [];
+
+                waiting.push({ resolve, reject });
+                listing.set(did, waiting);
+                if (listing.size === 1 && waiting.length === 1) {
+                    setTimeout(readListed);
+                }
+            });
+
+            if (ahead) {
+                // Kept only while it is read: an answer that failed is read again when asked.
+                readAhead.set(did, reading);
+                reading.catch(() => readAhead.get(did) === reading && readAhead.delete(did));
+            }
+
+            return reading;
+        },
         relations: async (did, offset = 0) => json(await call(reader, `/relations/${encodeURIComponent(did)}${querying(reading(paging([], offset)))}`)),
         async publication(did) {
             const response = await call(reader, `/publications/${encodeURIComponent(did)}${querying(reading(new URLSearchParams()))}`);

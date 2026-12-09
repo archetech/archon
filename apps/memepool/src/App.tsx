@@ -698,6 +698,8 @@ const plainClick = (event: MouseEvent<HTMLElement>) => event.button === 0 && !ev
 // does something of its own, and not the end of selecting some of its text.
 const onItself = (event: MouseEvent<HTMLElement>) =>
     event.button === 0
+    // A click in a dialog rendered elsewhere in the page reaches the publication through React, not through the page.
+    && event.currentTarget.contains(event.target as Node)
     && !(event.target as Element).closest('a, button, input, textarea, select, label, summary, [role="menu"], .actions')
     && !window.getSelection()?.toString();
 
@@ -1621,6 +1623,18 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
     const author = publication.memeplex!.author;
     const { did, version } = target;
     const of = `${did} ${version ?? ''}`;
+    const rows = useContext(Rows);
+
+    // The row's counts are read with the rest of the list's, before the post is.
+    const listed = Boolean(onOpen);
+
+    const rowsApi = rows?.api;
+
+    useEffect(() => {
+        if (rowsApi && listed) {
+            rowsApi.listedResponses(did, true).catch(() => undefined);
+        }
+    }, [rowsApi, listed, did, reads]);
 
     useEffect(() => {
         let current = true;
@@ -4862,6 +4876,8 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     const saving = useContext(Saves);
     // What Save and Copy link in the row have to say of how they went.
     const [rowSaid, setRowSaid] = useState('');
+    // Whether Save in the row waits for the service.
+    const [savingNow, setSavingNow] = useState(false);
     // The reader's responses whose move arrived after the responses were last
     // read: what was read names the holder before the move, so they are not
     // offered to take back until they are read again.
@@ -5258,7 +5274,16 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                         className={saved ? 'quiet mine' : 'quiet'}
                         aria-pressed={saved ? 'true' : 'false'}
                         aria-label={saved ? 'Remove from saved' : 'Save'}
-                        onClick={async () => setRowSaid((await saving.save(target.did!, !saved)) || '')}
+                        disabled={savingNow}
+                        onClick={async () => {
+                            setSavingNow(true);
+                            try {
+                                setRowSaid((await saving.save(target.did!, !saved)) || '');
+                            }
+                            finally {
+                                setSavingNow(false);
+                            }
+                        }}
                     >
                         {saved ? 'Saved' : 'Save'}
                     </button>
@@ -7747,6 +7772,14 @@ function SavedItem({ api, me, did, saving, onOpen }: { api: Api; me: Me; did: st
     const [found, setFound] = useState<Publication | null | undefined>(undefined);
     const [edit, setEdit] = useState<NonNullable<Publication['memeplex']> | undefined>(undefined);
     const [said, setSaid] = useState('');
+    const rows = useContext(Rows);
+
+    // The row's counts are read with those of the other saved publications, before the publication is.
+    const rowsApi = rows?.api;
+
+    useEffect(() => {
+        rowsApi?.listedResponses(did, true).catch(() => undefined);
+    }, [rowsApi, did]);
 
     useEffect(() => {
         let current = true;
@@ -11304,16 +11337,18 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // under another, by another client or under a grant since revoked, is the
     // reader's and is not this service's to withdraw.
     const grants = new Set([...(me.grant ? [me.grant] : []), ...me.others ?? []]);
+    const grantsKey = [...grants].join(' ');
     // Reply in a list's row opens the publication with its reply box ready.
-    const rows = {
+    // Made anew only when what it holds changes, since the rows read again when it does.
+    const rows = useMemo(() => ({
         api,
         me,
-        grants,
+        grants: new Set(grantsKey ? grantsKey.split(' ') : []),
         reply: (publication: Publication) => {
             setOpen(publication);
             setReplyTo(now => ({ of: publication.did!, n: (now?.n ?? 0) + 1 }));
         },
-    };
+    }), [api, me, grantsKey, setOpen]);
 
     // One the reader has withdrawn is theirs to change no more, though the
     // indexer shows it until that is anchored.

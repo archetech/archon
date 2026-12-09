@@ -2762,6 +2762,42 @@ describe('the row of actions under a listed post', () => {
         localStorage.clear();
     });
 
+    it('asks before taking back a like another site holds, and a click in the question opens nothing', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [theirs()] });
+        state.listed['did:cid:2'] = { boosts: [], tags: [{ tag: '❤️', authors: [ALICE], applied: [{ did: 'did:cid:mylike', author: ALICE, grant: 'did:cid:elsewhere', version: 'op-did:cid:2' }] }], replies: 0 };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await (await rowOf('From Bob.')).findByRole('button', { name: 'Unlike, 1' }));
+        const asking = await screen.findByRole('alertdialog');
+
+        await user.click(within(asking).getByText(/is held by another site/));
+        expect(screen.getByRole('alertdialog')).toBeTruthy();
+        expect(api.thread).not.toHaveBeenCalled();
+        await user.click(within(asking).getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:mylike'));
+        localStorage.clear();
+    });
+
+    it('saves once however quickly Save is pressed again', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [theirs()] });
+        let finish: (() => void) | undefined;
+        const save = vi.mocked(api.setSaved).getMockImplementation()!;
+
+        vi.mocked(api.setSaved).mockImplementation((did, on) => new Promise(resolve => { finish = () => resolve(save(did, on)); }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const button = await (await rowOf('From Bob.')).findByRole('button', { name: 'Save' });
+
+        await user.click(button);
+        await user.click(button);
+        expect(api.setSaved).toHaveBeenCalledTimes(1);
+        act(() => finish!());
+        localStorage.clear();
+    });
+
     it('acts on the post a boost boosts', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const original = under(post('did:cid:orig', ALICE, 'What Alice wrote.'), 'did:cid:grant');
@@ -2775,6 +2811,8 @@ describe('the row of actions under a listed post', () => {
 
         await user.click(row.getByRole('button', { name: 'Like, 0' }));
         await waitFor(() => expect(state.published).toMatchObject([{ kind: 'tag', target: 'did:cid:orig', tag: '❤️' }]));
+        // Read ahead, with the list, and then by the row.
+        expect(api.listedResponses).toHaveBeenCalledWith('did:cid:orig', true);
         expect(api.listedResponses).toHaveBeenCalledWith('did:cid:orig');
         expect(api.listedResponses).not.toHaveBeenCalledWith('did:cid:boost');
         localStorage.clear();
@@ -10038,6 +10076,14 @@ describe('the services\' client', () => {
 
         await api.through('did:cid:feed').listedResponses('did:cid:5');
         expect(asked[2]).toBe('/memepool/api/v1/responses?feed=did%3Acid%3Afeed&did=did%3Acid%3A5');
+
+        // Read ahead with a list, for a row that asks once what it is under has been read: its first ask is answered by that read.
+        await Promise.all([api.listedResponses('did:cid:7', true), api.listedResponses('did:cid:8')]);
+        expect(asked).toHaveLength(4);
+        expect(await api.listedResponses('did:cid:7')).toStrictEqual({ boosts: [], tags: [], replies: 2 });
+        expect(asked).toHaveLength(4);
+        await api.listedResponses('did:cid:7');
+        expect(asked).toHaveLength(5);
     });
 
     it('reads through a feed from the Memepool service, naming the feed and no lists of its own', async () => {
