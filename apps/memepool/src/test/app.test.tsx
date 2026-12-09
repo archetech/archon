@@ -2118,6 +2118,23 @@ describe('responding to a post', () => {
         expect(screen.queryByLabelText('Add a comment (optional)')).toBeNull();
     });
 
+    it('holds the boost while another response is being made', async () => {
+        const { api, state, user } = await opened();
+        let finish: (did: string) => void = () => undefined;
+
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.type(screen.getByLabelText('Add a comment (optional)'), 'Worth reading.');
+        vi.mocked(api.publish).mockImplementationOnce(object => new Promise(resolve => {
+            state.published.push(object);
+            finish = resolve;
+        }));
+        await user.click(screen.getByRole('button', { name: named('Like') }));
+
+        expect((screen.getByRole('button', { name: 'Boost' }) as HTMLButtonElement).disabled).toBe(true);
+        act(() => finish('did:cid:like'));
+        await waitFor(() => expect((screen.getByRole('button', { name: 'Boost' }) as HTMLButtonElement).disabled).toBe(false));
+    });
+
     it('keeps the comment when the boost is refused, and says why', async () => {
         const { api, state, user } = await opened();
 

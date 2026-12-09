@@ -4066,11 +4066,13 @@ function Verdict({ verdict }: { verdict: string }) {
     return <p className="verdict"><span className="badge">Review</span> {verdict}</p>;
 }
 
-function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey, context, onTaken, action = 'Publish', optional = false }: {
+function Composer({ label, onPublish, onCancel, reviewing = false, relating, quoting, draftKey, context, onTaken, action = 'Publish', optional = false, held = false }: {
     label: string; onPublish: (text: string, verdict?: string, relations?: RelationEntry[]) => Promise<void>;
     // What the button that publishes says, and whether it may publish no text.
     action?: string;
     optional?: boolean;
+    // Whether publishing waits for something else in progress, such as another response.
+    held?: boolean;
     // The key what is written is kept under as a draft (`drafts.ts`), and
     // what the draft keeps with it that the composer does not hold, such as
     // the passage a reply quotes.
@@ -4180,7 +4182,7 @@ function Composer({ label, onPublish, onCancel, reviewing = false, relating, quo
             />
             {relating && <RelationsField api={relating.api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />}
             {error && <p role="alert" className="error">{error}</p>}
-            <button disabled={busy || storing || lookingUp || (!optional && !text.trim())} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : action}</button>
+            <button disabled={busy || held || storing || lookingUp || (!optional && !text.trim())} onClick={publish}>{reviewing && verdict.trim() ? 'Publish review' : action}</button>
             {onCancel && <>{' '}<button className="quiet" disabled={busy} onClick={onCancel}>Cancel</button></>}
             {draftKey && !blank && <>{' '}<button className="quiet" disabled={busy || storing} onClick={discardDraft}>Discard draft</button></>}
             <DraftState status={draft.status} onResolve={resolveDraft} busy={busy} />
@@ -5339,6 +5341,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                     label="Add a comment (optional)"
                     action="Boost"
                     optional
+                    held={busy}
                     draftKey={`boost:${target.did}`}
                     onPublish={boost}
                     onCancel={() => setBoosting(false)}
