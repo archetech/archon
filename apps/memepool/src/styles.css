@@ -112,7 +112,7 @@ h1 a.home { color: inherit; text-decoration: none; }
 .verdict { margin: 0.25rem 0; font-weight: 600; }
 .verdict .badge { border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.8rem; font-weight: 400; margin-right: 0.4rem; }
 
-.downloads { font-size: 0.9rem; margin: 0.5rem 0; }
+.downloads { font-size: 0.9rem; margin: 0.5rem 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; }
 .file { margin: 0.5rem 0; }
 
 .authors ul { list-style: none; margin: 0.25rem 0 0.5rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.9rem; }
@@ -204,6 +204,12 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .file-card audio, .file-card video { flex-basis: 100%; max-width: 100%; }
 .file-card audio { max-width: 32rem; }
 .file-card video { max-height: 70vh; background: #000; }
+/* A PDF shown in the page goes below the card's line, and scrolls within itself. */
+.file-card .pdf-view, .downloads .pdf-view { order: 1; flex-basis: 100%; }
+.pdf-view { max-height: 80vh; overflow: auto; border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.5rem; }
+.pdf-view > button { position: sticky; top: 0; z-index: 1; }
+.pdf-page { display: block; width: 100%; margin: 0.5rem 0 0; background: #fff; }
+.pdf-page.waiting { aspect-ratio: 1 / 1.414; }
 .post .files { margin: 0.75rem 0; font-size: 0.9rem; }
 .post .files h4 { margin: 0 0 0.25rem; font-size: 0.9rem; }
 .post .files ul { list-style: none; margin: 0; padding: 0; }

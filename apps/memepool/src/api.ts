@@ -493,6 +493,10 @@ export interface Api {
     // name, so that the node serves it inline. Nothing for a file whose type
     // is not in the list.
     play(file: FileRef): string | undefined;
+    // The address a PDF is read from to be shown in the page: the node's
+    // stream of the file, as bytes of no stated kind and with no name. Nothing
+    // for a file whose type is not `application/pdf`.
+    view(file: FileRef): string | undefined;
     // What an identity says of itself: the name it gives itself, which is a
     // claim, and the address its domain confirms is its own.
     identity(did: string): Promise<Person>;
@@ -620,6 +624,9 @@ export function recordingType(type: string): RecordingType | undefined {
 
     return RECORDING_TYPES.find(each => each === named);
 }
+
+// Whether a file's type, in lower case and with no parameters, is a PDF.
+export const isPdf = (type: string) => type.split(';')[0].trim().toLowerCase() === 'application/pdf';
 
 // What the service answers when it has stored a file to embed: the asset's
 // DID and the version to embed, with the name and type it stored. It gives no
@@ -825,6 +832,8 @@ export function createApi(
 
             return type && `${bases.node ?? ''}/api/v1/ipfs/stream/${encodeURIComponent(file.cid)}?${new URLSearchParams({ type })}`;
         },
+        // PDF.js reads the bytes, so they are asked for as bytes, and never as a document.
+        view: file => (isPdf(file.type) ? `${bases.node ?? ''}/api/v1/ipfs/stream/${encodeURIComponent(file.cid)}?type=application%2Foctet-stream` : undefined),
         async state(did) {
             const response = await call(bases.memepool, `/objects/${encodeURIComponent(did)}/state`).catch(() => undefined);
 

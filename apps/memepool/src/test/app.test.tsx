@@ -12,6 +12,17 @@ import { linkTo, pathOf, routeOf, setRoot } from '../route';
 import { passageAgain } from '../passage';
 
 // What `passageAgain` scans is counted.
+// PDF.js does not run in jsdom: the module that reads a PDF with it is replaced
+// by one that records what was opened and gives a PDF of one page.
+const pdfs = vi.hoisted(() => ({ opened: [] as string[] }));
+
+vi.mock('../pdf', () => ({
+    openPdf: async (address: string) => {
+        pdfs.opened.push(address);
+        return { pages: 1, draw: async () => undefined, close: () => undefined };
+    },
+}));
+
 vi.mock('../passage', async original => {
     const actual = await original<typeof import('../passage')>();
 
@@ -337,6 +348,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         file: vi.fn(async (kind: 'pdf' | 'source', file: Blob) => ({ cid: `bafy${kind}`, type: kind === 'pdf' ? 'application/pdf' : 'application/x-tex', bytes: file.size })),
         download: (file: { cid: string }, name: string) => `/api/v1/ipfs/stream/${file.cid}?filename=${encodeURIComponent(name)}`,
         play: createApi({ memepool: '/memepool', memeplex: '/memeplex' }).play,
+        view: createApi({ memepool: '/memepool', memeplex: '/memeplex' }).view,
         revision: vi.fn(async (did: string, version: string) => state.revisions[`${did} ${version}`] ?? (state.known[did] ? 'no-revision' as const : undefined)),
         owner: vi.fn(async (version: string) => state.owners[version]
             ?? [...state.timeline, ...Object.values(state.known), ...Object.values(state.revisions)].find(each => each.versions.some(at => at.opid === version))?.did),
@@ -7042,6 +7054,30 @@ describe('a paper', () => {
         expect(document.querySelector('iframe, embed, object')).toBeNull();
     });
 
+    it('shows its PDF in the page when asked, and reads nothing of it before', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        pdfs.opened = [];
+        const filed = paper({ memeplex: { ...paper().memeplex!, pdf: { cid: 'bafypdf', type: 'application/pdf', bytes: 912_340 } } });
+        const { api } = services({ me: granted, timeline: [filed] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('Convergent Replay');
+        expect(screen.queryByRole('button', { name: /^View/ })).toBeNull();
+        await user.click((document.querySelector('article.post.opens') as HTMLElement));
+        await user.click(await screen.findByRole('button', { name: 'View convergent-replay.pdf' }));
+
+        expect(await screen.findByRole('img', { name: 'Page 1 of 1' })).toBeTruthy();
+        expect(pdfs.opened).toStrictEqual(['/api/v1/ipfs/stream/bafypdf?type=application%2Foctet-stream']);
+        expect(screen.getByRole('link', { name: 'PDF (912 kB)' })).toBeTruthy();
+        // A click in the PDF does not leave the paper.
+        await user.click(screen.getByRole('img', { name: 'Page 1 of 1' }));
+        await user.click(screen.getByRole('button', { name: 'Close convergent-replay.pdf' }));
+
+        expect(screen.queryByRole('region', { name: 'convergent-replay.pdf' })).toBeNull();
+        expect(screen.getByRole('link', { name: 'PDF (912 kB)' })).toBeTruthy();
+    });
+
     it('offers no download of what a paper says of a file that is none', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const odd = paper({ memeplex: { ...paper().memeplex!, pdf: { cid: '../../version', type: 'application/pdf', bytes: 1 }, source: 'bafysource' } });
@@ -9908,6 +9944,17 @@ describe('the services\' client', () => {
         expect(api.play(file('VIDEO/MP4'))).toBe('https://node.example/api/v1/ipfs/stream/bafyaudio?type=video%2Fmp4');
         for (const type of ['video/x-matroska', 'audio/x-foo', 'text/html', 'audio/mpeg; codecs=mp3', 'audio/mpeg&filename=x', 'image/svg+xml', '']) {
             expect(api.play(file(type))).toBeUndefined();
+        }
+    });
+
+    it('shows a PDF from the node\'s stream as bytes of no stated kind and with no name, and shows no other type', () => {
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex', node: 'https://node.example' });
+        const file = (type: string) => ({ cid: 'bafypdf', type, bytes: 3 });
+
+        expect(api.view(file('application/pdf'))).toBe('https://node.example/api/v1/ipfs/stream/bafypdf?type=application%2Foctet-stream');
+        expect(api.view(file('Application/PDF; version=1.7'))).toBe('https://node.example/api/v1/ipfs/stream/bafypdf?type=application%2Foctet-stream');
+        for (const type of ['application/x-pdf', 'text/html', 'image/svg+xml', 'application/octet-stream', '']) {
+            expect(api.view(file(type))).toBeUndefined();
         }
     });
 

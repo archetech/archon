@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState } from './api';
-import Markdown, { Embeds, FileCard, embedsShown, pausePlaying, sized } from './Markdown';
+import Markdown, { Embeds, FileCard, ViewPdf, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
 import type { Passage, PassageRange } from './passage';
@@ -1382,7 +1382,7 @@ function EmbeddedFiles({ text }: { text: string }) {
         <section className="files" aria-label="Files">
             <h4>Files</h4>
             <ul>
-                {shown.map((each, index) => <li key={`${index} ${each.cid}`}><FileCard file={each} href={embeds.download!(each)} play={embeds.play} /></li>)}
+                {shown.map((each, index) => <li key={`${index} ${each.cid}`}><FileCard file={each} href={embeds.download!(each)} play={embeds.play} view={embeds.view} /></li>)}
             </ul>
         </section>
     );
@@ -3370,11 +3370,12 @@ const fileOf = (value: unknown): FileRef | undefined => {
         : undefined;
 };
 
-// A paper's downloads: its PDF, and its source. They are offered and never
-// shown: a browser saves them, under the paper's name.
+// A paper's downloads: its PDF, and its source. A browser saves them, under
+// the paper's name. The PDF can also be shown in the page (`ViewPdf`).
 function Downloads({ object, api }: { object: NonNullable<Publication['memeplex']>; api: Api }) {
     const pdf = fileOf(object.pdf);
     const source = fileOf(object.source);
+    const viewable = pdf && api.view(pdf);
     const name = (object.title ?? 'paper').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'paper';
 
     if (!pdf && !source) {
@@ -3382,8 +3383,9 @@ function Downloads({ object, api }: { object: NonNullable<Publication['memeplex'
     }
 
     return (
-        <p className="downloads">
+        <div className="downloads">
             {pdf && <a href={api.download(pdf, `${name}.pdf`)} download={`${name}.pdf`}>PDF ({sized(pdf.bytes)})</a>}
+            {viewable && <> <ViewPdf address={viewable} name={`${name}.pdf`} /></>}
             {pdf && source && ' · '}
             {source && (
                 <a
@@ -3393,7 +3395,7 @@ function Downloads({ object, api }: { object: NonNullable<Publication['memeplex'
                     Source ({sized(source.bytes)})
                 </a>
             )}
-        </p>
+        </div>
     );
 }
 
@@ -11545,6 +11547,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         file: api.fileAsset,
         download: file => api.download(file, file.filename),
         play: api.play,
+        view: api.view,
         card: object => <Quoted publication={object as Publication} />,
         read: refreshes,
     }), [api, refreshes]);

@@ -1,0 +1,113 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Pdf } from './pdf';
+import { showOnly, shownNoLonger } from './showing';
+
+// A PDF shown in the page, below what offered it, with Close. It is read from
+// `address` when it is shown, and nothing before: what offers it mounts it
+// only when the reader asks. Opening it closes any other PDF shown and pauses
+// any recording that plays, as Play does. `onClose` is told whether the
+// reader closed it, or it was closed because something else was shown.
+//
+// Each page is drawn when it comes into view, so a long PDF is read a page
+// at a time as the reader scrolls.
+export default function PdfView({ address, name, onClose }: { address: string; name: string; onClose: (byReader: boolean) => void }) {
+    const [pdf, setPdf] = useState<Pdf | undefined>(undefined);
+    const [failed, setFailed] = useState(false);
+    const close = useRef(onClose);
+
+    close.current = onClose;
+
+    useEffect(() => {
+        const owner = {};
+
+        showOnly(owner, () => close.current(false));
+
+        return () => shownNoLonger(owner);
+    }, []);
+
+    useEffect(() => {
+        let current = true;
+        let opened: Pdf | undefined;
+
+        setPdf(undefined);
+        setFailed(false);
+        import('./pdf')
+            .then(({ openPdf }) => openPdf(address))
+            .then(
+                found => {
+                    if (current) {
+                        opened = found;
+                        setPdf(found);
+                    }
+                    else {
+                        found.close();
+                    }
+                },
+                () => { if (current) setFailed(true); },
+            );
+
+        return () => {
+            current = false;
+            opened?.close();
+        };
+    }, [address]);
+
+    return (
+        // A click in it is not a click on the publication it is in, which would open it.
+        <div className="pdf-view" role="region" aria-label={name} onClick={event => event.stopPropagation()}>
+            <button type="button" onClick={() => onClose(true)} aria-label={`Close ${name}`}>Close</button>
+            {failed
+                ? <p className="muted">This PDF cannot be shown here.</p>
+                : !pdf
+                    ? <p className="muted">Reading the PDF.</p>
+                    : Array.from({ length: pdf.pages }, (_, index) => <PdfPage key={index} pdf={pdf} page={index + 1} onFailed={() => setFailed(true)} />)}
+        </div>
+    );
+}
+
+// One page, drawn once it is near the view.
+function PdfPage({ pdf, page, onFailed }: { pdf: Pdf; page: number; onFailed: () => void }) {
+    const canvas = useRef<HTMLCanvasElement | null>(null);
+    const [near, setNear] = useState(typeof IntersectionObserver === 'undefined');
+    const [drawn, setDrawn] = useState(false);
+    const failed = useRef(onFailed);
+
+    failed.current = onFailed;
+
+    useEffect(() => {
+        const element = canvas.current;
+
+        if (near || !element) {
+            return;
+        }
+
+        const watcher = new IntersectionObserver(entries => {
+            if (entries.some(entry => entry.isIntersecting)) {
+                setNear(true);
+            }
+        }, { rootMargin: '100% 0px' });
+
+        watcher.observe(element);
+
+        return () => watcher.disconnect();
+    }, [near]);
+
+    useEffect(() => {
+        const element = canvas.current;
+
+        if (!near || !element) {
+            return;
+        }
+
+        let current = true;
+
+        pdf.draw(page, element, element.clientWidth || 800).then(
+            () => { if (current) setDrawn(true); },
+            () => { if (current) failed.current(); },
+        );
+
+        return () => { current = false; };
+    }, [near, pdf, page]);
+
+    return <canvas ref={canvas} className={drawn ? 'pdf-page' : 'pdf-page waiting'} role="img" aria-label={`Page ${page} of ${pdf.pages}`} />;
+}

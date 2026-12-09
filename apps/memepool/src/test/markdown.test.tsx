@@ -1,8 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Markdown, { EMBED_LIMIT, Embeds, embedOf, embedsShown, pausePlaying, safeUrl } from '../Markdown';
 import type { Embedding } from '../Markdown';
 import type { EmbeddedFile } from '../api';
+import type { Pdf } from '../pdf';
+
+// PDF.js does not run in jsdom: the module that reads a PDF with it is replaced
+// by one that records what was opened, and gives what a test sets.
+const pdfs = vi.hoisted(() => ({ opened: [] as string[], open: undefined as ((address: string) => Promise<Pdf>) | undefined }));
+
+vi.mock('../pdf', () => ({
+    openPdf: (address: string) => {
+        pdfs.opened.push(address);
+        return pdfs.open ? pdfs.open(address) : Promise.reject(new Error('no PDF'));
+    },
+}));
 
 // Text as Memeplex says a client shows it: docs/plans/memeplex-reference-1436.md,
 // "Text formatting". What is written here is by strangers.
@@ -639,5 +651,126 @@ describe('an embedded recording', () => {
         expect(screen.getByRole('link', { name: 'Download talk.mp3' })).toBeTruthy();
         expect(page.querySelector('audio')).toBeNull();
         expect(screen.queryByRole('button', { name: /^Play/ })).toBeNull();
+    });
+});
+
+// A file asset that is a PDF has a View button, which shows it in the page
+// with PDF.js, and nothing of it is read until that is pressed.
+describe('an embedded PDF', () => {
+    const DATA = 'did:cid:bagaaieradatadatadata';
+    const OTHER = 'did:cid:bagaaieraotherotherother';
+    const PAPER: EmbeddedFile = { filename: 'paper1.pdf', type: 'application/pdf', bytes: 1_200_000, cid: 'bafypdf' };
+    const NOTES: EmbeddedFile = { filename: 'notes.pdf', type: 'application/pdf', bytes: 30_000, cid: 'bafynotes' };
+    const TALK: EmbeddedFile = { filename: 'talk.mp3', type: 'audio/mpeg', bytes: 4_200_000, cid: 'bafyaudio' };
+    const embedding = (files: Record<string, EmbeddedFile>): Embedding => ({
+        object: async () => undefined,
+        image: (did, version) => `/images/${did}?versionId=${version}`,
+        card: () => null,
+        file: async (did, version) => files[`${did} ${version}`],
+        download: file => `/node/ipfs/stream/${file.cid}?filename=${encodeURIComponent(file.filename)}`,
+        play: file => (file.type.startsWith('audio/') ? `/node/ipfs/stream/${file.cid}?type=${encodeURIComponent(file.type)}` : undefined),
+        view: file => (file.type === 'application/pdf' ? `/node/ipfs/stream/${file.cid}?type=application%2Foctet-stream` : undefined),
+    });
+    const shownWith = (text: string, value: Embedding) => render(<Embeds.Provider value={value}><Markdown text={text} /></Embeds.Provider>).container;
+    let drawn: number[];
+    let closed: number;
+
+    beforeEach(() => {
+        drawn = [];
+        closed = 0;
+        pdfs.opened = [];
+        pdfs.open = async () => ({
+            pages: 2,
+            draw: async page => { drawn.push(page); },
+            close: () => { closed += 1; },
+        });
+        vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(() => Promise.resolve());
+        vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+        cleanup();
+        vi.restoreAllMocks();
+        pdfs.open = undefined;
+    });
+
+    it('is a card with View and Download, reads nothing until View, and then shows its pages in the page until Close', async () => {
+        const page = shownWith(`![the paper](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: PAPER }));
+        const view = await screen.findByRole('button', { name: 'View paper1.pdf' });
+
+        expect(screen.getByRole('link', { name: 'Download paper1.pdf' })).toBeTruthy();
+        expect(pdfs.opened).toStrictEqual([]);
+        expect(page.querySelector('canvas')).toBeNull();
+
+        fireEvent.click(view);
+
+        expect(await screen.findByRole('img', { name: 'Page 2 of 2' })).toBeTruthy();
+        expect(pdfs.opened).toStrictEqual(['/node/ipfs/stream/bafypdf?type=application%2Foctet-stream']);
+        expect(drawn).toStrictEqual([1, 2]);
+        expect(page.querySelector('iframe, embed, object')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Close paper1.pdf' }));
+
+        expect(page.querySelector('canvas')).toBeNull();
+        expect(closed).toBe(1);
+        await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'View paper1.pdf' })));
+    });
+
+    it('offers no View for a file that is no PDF', async () => {
+        shownWith(`![the talk](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: TALK }));
+
+        await screen.findByRole('button', { name: 'Play talk.mp3' });
+        expect(screen.queryByRole('button', { name: /^View/ })).toBeNull();
+    });
+
+    it('says a PDF that cannot be read cannot be shown here, and keeps Download', async () => {
+        pdfs.open = async () => { throw new Error('Invalid PDF structure.'); };
+        const page = shownWith(`![the paper](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: PAPER }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'View paper1.pdf' }));
+
+        expect(await screen.findByText('This PDF cannot be shown here.')).toBeTruthy();
+        expect(screen.getByRole('link', { name: 'Download paper1.pdf' })).toBeTruthy();
+        expect(page.querySelector('canvas')).toBeNull();
+    });
+
+    it('says so too where a page cannot be drawn', async () => {
+        pdfs.open = async () => ({ pages: 1, draw: async () => { throw new Error('bad page'); }, close: () => undefined });
+        shownWith(`![the paper](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: PAPER }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'View paper1.pdf' }));
+
+        expect(await screen.findByText('This PDF cannot be shown here.')).toBeTruthy();
+    });
+
+    it('shows one PDF at a time, and stops a recording that plays', async () => {
+        const page = shownWith(
+            `![the paper](${DATA}?versionId=bafyv1)\n\n![the notes](${OTHER}?versionId=bafyv2)\n\n![the talk](${DATA}?versionId=bafyv3)`,
+            embedding({ [`${DATA} bafyv1`]: PAPER, [`${OTHER} bafyv2`]: NOTES, [`${DATA} bafyv3`]: TALK }),
+        );
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Play talk.mp3' }));
+        const audio = page.querySelector('audio')!;
+
+        fireEvent.click(await screen.findByRole('button', { name: 'View paper1.pdf' }));
+        expect(await screen.findByRole('region', { name: 'paper1.pdf' })).toBeTruthy();
+        expect(vi.mocked(HTMLMediaElement.prototype.pause).mock.contexts).toContain(audio);
+
+        fireEvent.click(screen.getByRole('button', { name: 'View notes.pdf' }));
+        expect(await screen.findByRole('region', { name: 'notes.pdf' })).toBeTruthy();
+        expect(screen.queryByRole('region', { name: 'paper1.pdf' })).toBeNull();
+
+        // A recording that starts closes the PDF shown.
+        fireEvent.play(audio);
+        await waitFor(() => expect(screen.queryByRole('region', { name: 'notes.pdf' })).toBeNull());
+    });
+
+    it('is closed when asked to, as a recording is paused', async () => {
+        shownWith(`![the paper](${DATA}?versionId=bafyv1)`, embedding({ [`${DATA} bafyv1`]: PAPER }));
+
+        fireEvent.click(await screen.findByRole('button', { name: 'View paper1.pdf' }));
+        await screen.findByRole('region', { name: 'paper1.pdf' });
+        act(() => pausePlaying());
+
+        expect(screen.queryByRole('region', { name: 'paper1.pdf' })).toBeNull();
     });
 });

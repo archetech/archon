@@ -282,8 +282,20 @@ element is made only then, with its source, which is the node's
 on another recording pauses the one that plays. Where the browser cannot play the
 file, the card says so and keeps the Download link. A recording in a publication
 that a label collapses, or that a block list or a feed's `hides` leaves out, is
-not rendered, so nothing of it is read. A file of any other type is a download
-only. The publication's text is the recording's transcript.
+not rendered, so nothing of it is read. The publication's text is the
+recording's transcript.
+
+A file asset whose type is `application/pdf` has a View button, in the text and,
+for an article or paper, under "Files", and so does an open paper's own PDF.
+Nothing of the file is read before the reader presses View. The pages then load
+PDF.js, which they serve with their own files, and show the PDF below the card
+with Close. PDF.js reads the file from the node's `GET /api/v1/ipfs/stream/:cid`
+as `application/octet-stream`, the same bytes a download is, in byte ranges as
+each page is drawn, and draws each page to a canvas as it comes into view. No
+script in the PDF runs, and a link in it is drawn but cannot be followed. Only
+one PDF is shown at a time, and showing one pauses a recording that plays, as
+playing one closes the PDF. Where PDF.js cannot read the file, the card says so
+and keeps the Download link. A file of any other type is a download only.
 
 ### Embedded images
 
@@ -333,7 +345,8 @@ service stores the content of what it publishes and takes none on trust.
   entry's earlier versions still refer to the earlier body.
 
 A paper's PDF and source are files, which the service stores with `POST /files`
-and the pages offer as downloads.
+and the pages offer as downloads. The PDF can also be shown in the page, as an
+embedded PDF is.
 
 | Status | Meaning |
 |---|---|
