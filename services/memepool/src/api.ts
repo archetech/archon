@@ -194,7 +194,7 @@ export const AVATAR_LIMIT = 10_000_000;
 const AVATAR_KEPT = 300;
 // The kinds of image served as an avatar. SVG is not one: it is a document that
 // can hold a script, and this is served from the pages' own origin.
-export const AVATAR_TYPES = new Set(['image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp']);
+const AVATAR_TYPES = new Set(['image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp']);
 // An image embedded in text, as Text formatting bounds one: its kinds, its
 // bytes, and the pixels its asset says it has.
 const IMAGE_TYPES = new Set(['image/gif', 'image/jpeg', 'image/png', 'image/webp']);
@@ -2556,6 +2556,26 @@ export function imageFile(
     }
 
     return { cid: file.cid, type };
+}
+
+// Whether `/avatars/:did` serves an avatar for an identity: it names one by
+// DID, neither is on a block list, and the image is one the route serves.
+// Only DIDs are resolved, so that no alias or remote name is looked up.
+export async function servesAvatar(
+    resolve: (did: string) => Promise<{ didDocumentData?: unknown; didDocumentMetadata?: { deactivated?: boolean } }>,
+    blocked: (did: string) => boolean,
+    did: string,
+): Promise<boolean> {
+    if (!isDid(did) || blocked(did)) {
+        return false;
+    }
+
+    const identity = await resolve(did);
+    const named = (identity.didDocumentData as { avatar?: unknown } | undefined)?.avatar;
+    const image = typeof named === 'string' ? named.trim() : '';
+
+    return !identity.didDocumentMetadata?.deactivated && isDid(image) && !blocked(image)
+        && imageFile(await resolve(image), { types: AVATAR_TYPES, limit: AVATAR_LIMIT }) !== null;
 }
 
 // What the service serves as an image embedded in text, as Text formatting bounds it.

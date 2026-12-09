@@ -10,7 +10,7 @@ import MemoryClient from '@didcid/ipfs/memory';
 import type { Operation } from '@didcid/gatekeeper/types';
 import { MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
-import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_LIMIT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile } from '../../services/memepool/src/api.ts';
+import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_LIMIT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile, servesAvatar } from '../../services/memepool/src/api.ts';
 
 // The Memepool service: a Memeplex client whose key the service holds. Users
 // sign in with a wallet, grant the service, and publish through it. The
@@ -3233,4 +3233,34 @@ describe('collections', () => {
         await anchor();
         expect(await client.publication(did)).toMatchObject({ state: 'withdrawn' });
     }, 120_000);
+});
+
+describe('whether the avatar route serves an identity\'s avatar', () => {
+    const PERSON = 'did:cid:bagaaieraperson';
+    const PICTURE = 'did:cid:bagaaierapicture';
+    const picture = { didDocumentData: { file: { cid: 'bafkreipicture', type: 'image/png', bytes: 100 }, image: { width: 1, height: 1 } } };
+
+    it('is so only for an avatar named by DID, of a type and size the route serves, with neither on a block list', async () => {
+        const docs: Record<string, object> = { [PERSON]: { didDocumentData: { avatar: ` ${PICTURE} ` } }, [PICTURE]: picture };
+        const resolved: string[] = [];
+        const resolve = async (did: string) => { resolved.push(did); return docs[did] ?? {}; };
+
+        expect(await servesAvatar(resolve, () => false, PERSON)).toBe(true);
+        expect(await servesAvatar(resolve, did => did === PICTURE, PERSON)).toBe(false);
+        expect(await servesAvatar(resolve, did => did === PERSON, PERSON)).toBe(false);
+
+        docs[PICTURE] = { didDocumentData: { ...picture.didDocumentData, file: { ...picture.didDocumentData.file, type: 'image/svg+xml' } } };
+        expect(await servesAvatar(resolve, () => false, PERSON)).toBe(false);
+        docs[PICTURE] = { didDocumentData: { ...picture.didDocumentData, file: { ...picture.didDocumentData.file, bytes: AVATAR_LIMIT + 1 } } };
+        expect(await servesAvatar(resolve, () => false, PERSON)).toBe(false);
+
+        // An alias or an address is not looked up.
+        resolved.length = 0;
+        for (const named of ['portrait', 'alice@example.org']) {
+            docs[PERSON] = { didDocumentData: { avatar: named } };
+            expect(await servesAvatar(resolve, () => false, PERSON)).toBe(false);
+        }
+        expect(resolved).toStrictEqual([PERSON, PERSON]);
+        expect(await servesAvatar(resolve, () => false, 'alice')).toBe(false);
+    });
 });
