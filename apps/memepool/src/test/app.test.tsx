@@ -2120,7 +2120,7 @@ describe('responding to a post', () => {
 
     it('holds the boost while another response is being made', async () => {
         const { api, state, user } = await opened();
-        let finish: (did: string) => void = () => undefined;
+        let finish: ((did: string) => void) | undefined;
 
         await user.click(screen.getByRole('button', { name: 'Boost' }));
         await user.type(screen.getByLabelText('Add a comment (optional)'), 'Worth reading.');
@@ -2131,7 +2131,7 @@ describe('responding to a post', () => {
         await user.click(screen.getByRole('button', { name: named('Like') }));
 
         expect((screen.getByRole('button', { name: 'Boost' }) as HTMLButtonElement).disabled).toBe(true);
-        act(() => finish('did:cid:like'));
+        act(() => finish!('did:cid:like'));
         await waitFor(() => expect((screen.getByRole('button', { name: 'Boost' }) as HTMLButtonElement).disabled).toBe(false));
     });
 
