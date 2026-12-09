@@ -1082,11 +1082,11 @@ export default function Markdown({ text, className = 'text', embeds = true, mark
             } : undefined}
         >
             <MarkLabels.Provider value={labels}>
-<InCard.Provider value={!embeds}>
-                <ReactMarkdown remarkPlugins={plugins as never} rehypePlugins={rehype as never} urlTransform={safeUrl} components={components}>
-                    {read.text}
-                </ReactMarkdown>
-</InCard.Provider>
+                <InCard.Provider value={!embeds}>
+                    <ReactMarkdown remarkPlugins={plugins as never} rehypePlugins={rehype as never} urlTransform={safeUrl} components={components}>
+                        {read.text}
+                    </ReactMarkdown>
+                </InCard.Provider>
             </MarkLabels.Provider>
         </div>
     );
