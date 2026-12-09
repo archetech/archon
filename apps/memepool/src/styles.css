@@ -193,6 +193,8 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .markdown .embed.card .note { font-size: 0.85rem; margin: 0.5rem 0 0; }
 /* The embedded image itself, and not an avatar inside a card. */
 .markdown .embed > img { max-width: 100%; max-height: 32rem; height: auto; border-radius: 0.4rem; display: block; }
+/* An image in the text of a card is a thumbnail, which a card cut short still shows whole. */
+.markdown span.embed > img { max-height: 6rem; width: auto; }
 /* A file asset, embedded or listed after the text: its name, type and size, and a download link. */
 .file-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; overflow-wrap: anywhere; }
 .file-card .file-name { font-weight: 600; }

@@ -268,15 +268,25 @@ describe('an embed', () => {
         expect(screen.getByText(`image ${EMBED_LIMIT + 2}`)).toBeTruthy();
     });
 
-    it('is shown by its words where embeds are not shown, as inside a card, and where nothing shows them', () => {
-        const { value, asked, looked } = embedding({ [`${POST} bafyv1`]: { text: 'Quoted.' }, [`${POST} ${V1}`]: { text: 'Quoted.' } });
-        const inside = shownWith(`![a post](${POST}?versionId=bafyv1)\n\n![a short post](v:${V1})`, value, false);
+    it('is shown in a card by its words, or an image in its line, so that no card is inside another', async () => {
+        const { value } = embedding({ [`${POST} bafyv1`]: { text: 'Quoted.' }, [`${POST} ${V1}`]: { text: 'Quoted.' } });
+        const inside = shownWith(`See ![a post](${POST}?versionId=bafyv1) and ![a short post](v:${V1}) and ![a chart](${IMAGE}?versionId=bafyv2) here.`, value, false);
 
+        await waitFor(() => expect(inside.querySelector('img')).not.toBeNull());
         expect(inside.querySelector('.card')).toBeNull();
+        expect(screen.queryByText('Quoted.')).toBeNull();
         expect(screen.getByText('a post')).toBeTruthy();
         expect(screen.getByText('a short post')).toBeTruthy();
-        expect(asked).toStrictEqual([]);
-        expect(looked).toStrictEqual([]);
+        expect((inside.querySelector('img') as HTMLImageElement).getAttribute('src')).toBe(`/images/${IMAGE}?versionId=bafyv2`);
+        // Nothing is lifted out of its paragraph.
+        expect([...inside.querySelectorAll('.markdown > p')]).toHaveLength(1);
+    });
+
+    it('is shown by its words where nothing shows embeds', () => {
+        const page = render(<Markdown text={`![a post](${POST}?versionId=bafyv1)`} embeds={false} />).container;
+
+        expect(page.querySelector('img')).toBeNull();
+        expect(screen.getByText('a post')).toBeTruthy();
     });
 
     describe('written by its version ID alone', () => {
