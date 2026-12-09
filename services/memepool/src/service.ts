@@ -10,7 +10,7 @@ import { siteAddress } from '@didcid/keymaster/grant';
 import WalletJson from '@didcid/keymaster/wallet/json';
 import { Blocklists, PERMITTED_REGISTRIES } from '@didcid/memeplex';
 import { IndexerClient, MemeplexClient } from '@didcid/memeplex/client';
-import { createMemepoolApp, EMBEDDED, imageFile } from './api.js';
+import { createMemepoolApp, EMBEDDED, imageFile, servesAvatar } from './api.js';
 
 export interface MemepoolSettings {
     gatekeeperURL: string;
@@ -263,6 +263,9 @@ export async function startMemepool(
 
                 return typeof did === 'string' && found.didDocumentMetadata?.versionId === versionId ? did : undefined;
             },
+            // The avatar the service serves for an identity, at `/avatars/:did`,
+            // which answers 404 for one on a block list.
+            avatar: did => servesAvatar(did => keymaster.resolveDID(did), did => blocklists.has(did), did),
             name: async did => {
                 const name = ((await keymaster.resolveDID(did)).didDocumentData as { name?: unknown } | undefined)?.name;
 

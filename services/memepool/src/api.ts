@@ -2558,6 +2558,26 @@ export function imageFile(
     return { cid: file.cid, type };
 }
 
+// Whether `/avatars/:did` serves an avatar for an identity: it names one by
+// DID, neither is on a block list, and the image is one the route serves.
+// Only DIDs are resolved, so that no alias or remote name is looked up.
+export async function servesAvatar(
+    resolve: (did: string) => Promise<{ didDocumentData?: unknown; didDocumentMetadata?: { deactivated?: boolean } }>,
+    blocked: (did: string) => boolean,
+    did: string,
+): Promise<boolean> {
+    if (!isDid(did) || blocked(did)) {
+        return false;
+    }
+
+    const identity = await resolve(did);
+    const named = (identity.didDocumentData as { avatar?: unknown } | undefined)?.avatar;
+    const image = typeof named === 'string' ? named.trim() : '';
+
+    return !identity.didDocumentMetadata?.deactivated && isDid(image) && !blocked(image)
+        && imageFile(await resolve(image), { types: AVATAR_TYPES, limit: AVATAR_LIMIT }) !== null;
+}
+
 // What the service serves as an image embedded in text, as Text formatting bounds it.
 export const EMBEDDED = { types: IMAGE_TYPES, limit: IMAGE_LIMIT, pixels: IMAGE_PIXELS };
 
