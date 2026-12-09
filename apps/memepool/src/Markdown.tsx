@@ -9,7 +9,11 @@ import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { recordingType } from './api';
 import type { EmbeddedFile } from './api';
+import PdfView from './PdfView';
 import { pathOf } from './route';
+import { pausePlaying, showOnly, shownNoLonger } from './showing';
+
+export { pausePlaying };
 
 // Text as Memeplex says a client shows it: docs/plans/memeplex-reference-1436.md,
 // "Text formatting". It is GitHub Flavored Markdown, and it is written by
@@ -31,7 +35,8 @@ import { pathOf } from './route';
 // shown as a card with its name, type and size, and a link that downloads it;
 // nothing in the file is read or shown. A file asset of a type of audio or
 // video in `RECORDING_TYPES` is a recording, whose card also has a Play button:
-// nothing of it is read until the reader presses Play. Anything else, and a
+// nothing of it is read until the reader presses Play. A PDF's card has a View
+// button, which shows it in the page, read only then. Anything else, and a
 // DID with no version, is shown by its words.
 //
 // Math is written as it is in Pandoc, Jupyter and GitHub: between single
@@ -91,6 +96,9 @@ export interface Embedding {
     // one whose type the pages do not play. Without it, every file is a
     // download.
     play?: (file: EmbeddedFile) => string | undefined;
+    // Where a file asset that is a PDF is read from to be shown in the page,
+    // and nothing for any other file. Without it, a PDF is a download.
+    view?: (file: EmbeddedFile) => string | undefined;
     // The card for an object that `object` gave.
     card: (object: unknown) => ReactNode;
     // Counts the reads of what the text is shown in. An embed is read anew at
@@ -712,24 +720,7 @@ function PassageMark(props: Record<string, unknown> & { children?: ReactNode }) 
 // A size in bytes, as a reader reads one.
 export const sized = (bytes: number) => (bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} kB`);
 
-// The recording that plays on the page, so that pressing Play on another
-// pauses it: two recordings do not play over each other.
-let playing: HTMLMediaElement | undefined;
-
-const playOnly = (element: HTMLMediaElement) => {
-    if (playing && playing !== element) {
-        playing.pause();
-    }
-    playing = element;
-};
-
-// Pauses the recording that plays, if any. A view that hides what it was
-// shown in, without unmounting it, calls this, since the reader can no longer
-// reach its controls.
-export function pausePlaying() {
-    playing?.pause();
-    playing = undefined;
-}
+const playOnly = (element: HTMLMediaElement) => showOnly(element, () => element.pause());
 
 // A file asset, as a card: its name, its type and its size, which are what its
 // owner says of it and are shown as text, and a link that downloads it under
@@ -739,12 +730,18 @@ export function pausePlaying() {
 // A recording, a file whose type `play` gives an address for, also has a Play
 // button. The audio or video element is made only when it is pressed, with its
 // source then, so nothing of the file is read before.
-export function FileCard({ file, href, play }: { file: EmbeddedFile; href: string; play?: (file: EmbeddedFile) => string | undefined }) {
+//
+// A PDF, a file `view` gives an address for, has a View button, which shows it
+// below the card (`PdfView`), read only then.
+export function FileCard({ file, href, play, view }: {
+    file: EmbeddedFile; href: string; play?: (file: EmbeddedFile) => string | undefined; view?: (file: EmbeddedFile) => string | undefined;
+}) {
     const type = recordingType(file.type);
     const playable = type !== undefined && play !== undefined;
     const [source, setSource] = useState<string | undefined>(undefined);
     const [failed, setFailed] = useState(false);
     const media = useRef<HTMLMediaElement | null>(null);
+    const viewable = view?.(file);
 
     useEffect(() => {
         const element = media.current;
@@ -765,9 +762,7 @@ export function FileCard({ file, href, play }: { file: EmbeddedFile; href: strin
         // detached element, which then has no controls.
         return () => {
             element.pause();
-            if (playing === element) {
-                playing = undefined;
-            }
+            shownNoLonger(element);
         };
     }, [source]);
 
@@ -798,9 +793,36 @@ export function FileCard({ file, href, play }: { file: EmbeddedFile; href: strin
             {source && !failed && (type!.startsWith('video/')
                 ? <video {...shared} ref={element => { media.current = element; }} playsInline />
                 : <audio {...shared} ref={element => { media.current = element; }} />)}
+            {viewable && <ViewPdf address={viewable} name={file.filename} />}
             <a href={href} download={file.filename} aria-label={`Download ${file.filename}`}>Download</a>
             {failed && <span className="muted"> This recording cannot be played here.</span>}
         </div>
+    );
+}
+
+// A View button for a PDF and, once it is pressed, the PDF shown below what
+// the button is in, with Close, which gives the focus back to View.
+export function ViewPdf({ address, name }: { address: string; name: string }) {
+    const [open, setOpen] = useState(false);
+    const button = useRef<HTMLButtonElement | null>(null);
+
+    return (
+        <>
+            <button type="button" ref={button} onClick={() => setOpen(true)} disabled={open} aria-label={`View ${name}`}>View</button>
+            {open && (
+                <PdfView
+                    address={address}
+                    name={name}
+                    onClose={byReader => {
+                        setOpen(false);
+                        // The button is disabled while the PDF is shown, and takes the focus back when the reader closes it.
+                        if (byReader) {
+                            setTimeout(() => button.current?.focus());
+                        }
+                    }}
+                />
+            )}
+        </>
     );
 }
 
@@ -869,7 +891,7 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
         return <div className="embed card">{embeds.card(held.found)}</div>;
     }
     if (held.file && embeds.download) {
-        return <div className="embed card"><FileCard file={held.file} href={embeds.download(held.file)} play={embeds.play} /></div>;
+        return <div className="embed card"><FileCard file={held.file} href={embeds.download(held.file)} play={embeds.play} view={embeds.view} /></div>;
     }
     // Neither an object this reader can see nor an image: a post whose author
     // the feed blocks is one of these. A short-form embed whose version the
