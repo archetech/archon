@@ -2065,6 +2065,7 @@ describe('responding to a post', () => {
         const { state, user } = await opened();
 
         await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.click(await screen.findByRole('button', { name: 'Boost' }));
         await user.click(screen.getByRole('button', { name: named('Like') }));
         await user.type(screen.getByLabelText('Tag'), '  Zero  Knowledge ');
         await user.click(screen.getByRole('button', { name: 'Add tag' }));
@@ -2077,6 +2078,72 @@ describe('responding to a post', () => {
         expect((await screen.findByRole('button', { name: 'Undo boost' })).title).toBe('Waiting to be anchored');
         expect(screen.getByRole('button', { name: named('Remove tag zero-knowledge') }).title).toBe('Waiting to be anchored');
         expect((screen.getByLabelText('Tag') as HTMLInputElement).value).toBe('');
+    });
+
+    it('publishes nothing when Boost is pressed until the boost is confirmed, and nothing when it is cancelled', async () => {
+        const { state, user } = await opened();
+
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+
+        expect(screen.getByLabelText('Add a comment (optional)')).toBeTruthy();
+        expect(state.published).toStrictEqual([]);
+
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+        expect(screen.queryByLabelText('Add a comment (optional)')).toBeNull();
+        expect(state.published).toStrictEqual([]);
+
+        // A comment of spaces alone is no comment: the boost is a plain one.
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.type(screen.getByLabelText('Add a comment (optional)'), '   ');
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+
+        await waitFor(() => expect(state.published).toStrictEqual([{ kind: 'post', ...about }]));
+        expect((await screen.findByRole('button', { name: 'Undo boost' })).title).toBe('Waiting to be anchored');
+        expect(screen.queryByLabelText('Add a comment (optional)')).toBeNull();
+    });
+
+    it('boosts with a comment as a quote post, which is counted with the boosts and is no boost to undo', async () => {
+        const { state, user } = await opened();
+
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.type(screen.getByLabelText('Add a comment (optional)'), ' Worth reading. ');
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+
+        await waitFor(() => expect(state.published).toStrictEqual([{ kind: 'post', ...about, text: 'Worth reading.' }]));
+        expect(await screen.findByText(/^1 boost$/)).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull();
+        // The reader may still boost it.
+        expect(screen.getByRole('button', { name: 'Boost' })).toBeTruthy();
+        expect(screen.queryByLabelText('Add a comment (optional)')).toBeNull();
+    });
+
+    it('keeps the comment when the boost is refused, and says why', async () => {
+        const { api, state, user } = await opened();
+
+        vi.mocked(api.publish).mockRejectedValueOnce(new ApiError(403, 'no grant to publish under'));
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.type(screen.getByLabelText('Add a comment (optional)'), 'Worth reading.');
+        await user.click(screen.getByRole('button', { name: 'Boost' }));
+
+        expect((await screen.findByRole('alert')).textContent).toBe('no grant to publish under');
+        expect((screen.getByLabelText('Add a comment (optional)') as HTMLTextAreaElement).value).toBe('Worth reading.');
+        expect(state.published).toStrictEqual([]);
+        expect(screen.queryByText(/^1 boost$/)).toBeNull();
+    });
+
+    it('shows a quote post with what it quotes, under its text', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const quote = { ...post('did:cid:q', BOB, 'Worth reading.'), memeplex: { kind: 'post', author: BOB, text: 'Worth reading.', ...about } };
+        const made = services({ me: granted, timeline: [quote] });
+        made.state.revisions['did:cid:1 op-did:cid:1'] = root;
+        render(<App api={made.api} />);
+
+        const article = (await screen.findByText('Worth reading.')).closest('article')!;
+
+        expect(await within(article).findByText('A post.')).toBeTruthy();
+        expect(within(article).getByText('A post.').closest('.answered .embed.card')).toBeTruthy();
+        expect(within(article).queryByText('Replying to')).toBeNull();
     });
 
     it('puts a thumb up and a thumb down on the version shown as tags, and makes no rating', async () => {
@@ -2166,6 +2233,7 @@ describe('responding to a post', () => {
         const { state, user } = await opened();
 
         await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.click(await screen.findByRole('button', { name: 'Boost' }));
         await user.click(screen.getByRole('button', { name: named('Like') }));
         await waitFor(() => expect(screen.getByRole('button', { name: named('Unlike') }).title).toBe('Waiting to be anchored'));
 
@@ -2187,6 +2255,7 @@ describe('responding to a post', () => {
         vi.mocked(api.publish).mockRejectedValue(new ApiError(403, 'no grant to publish under'));
 
         await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.click(await screen.findByRole('button', { name: 'Boost' }));
 
         expect((await screen.findByRole('alert')).textContent).toBe('no grant to publish under');
         expect(screen.queryByText(/is waiting to be anchored/)).toBeNull();
@@ -2329,6 +2398,7 @@ describe('responding to a post', () => {
             expect(summary()).toContain('👍 1');
 
             await user.click(button('Boost'));
+            await user.click(await screen.findByRole('button', { name: 'Boost' }));
             expect((await screen.findByRole('button', { name: 'Undo boost' })).title).toBe('Waiting to be anchored');
             expect(summary()).toMatch(/^1 boost · /);
             quiet();
@@ -2399,6 +2469,7 @@ describe('responding to a post', () => {
             const { api, view, user } = await opened();
 
             await user.click(button('Boost'));
+            await user.click(await screen.findByRole('button', { name: 'Boost' }));
             await waitFor(() => expect(button('Undo boost').disabled).toBe(false));
             view.unmount();
 
@@ -2476,6 +2547,7 @@ describe('responding to a post', () => {
             expect(summary()).not.toContain('👍');
 
             await user.click(button('Boost'));
+            await user.click(await screen.findByRole('button', { name: 'Boost' }));
             await user.click(await screen.findByRole('button', { name: 'Undo boost' }));
             await waitFor(() => expect(api.withdraw).toHaveBeenLastCalledWith('did:cid:new4'));
             expect(summary()).toBe('0 boosts');
@@ -4483,6 +4555,7 @@ describe('a boost', () => {
         async function boosting(user: ReturnType<typeof userEvent.setup>) {
             await user.click((await screen.findByText('What Bob wrote.')).closest('article')!);
             await user.click(await screen.findByRole('button', { name: 'Boost' }));
+            await user.click(await screen.findByRole('button', { name: 'Boost' }));
             await waitFor(() => expect((screen.getByRole('button', { name: 'Undo boost' }) as HTMLButtonElement).disabled).toBe(false));
             await user.click(screen.getByRole('button', { name: 'Back' }));
             await screen.findByRole('heading', { name: /Timeline/ });
@@ -4517,6 +4590,29 @@ describe('a boost', () => {
             });
             expect(again.querySelector('.boosted')!.getAttribute('title')).toBe('Waiting to be anchored');
             expect(await within(again).findByText('What Bob wrote.')).toBeTruthy();
+        });
+
+        it('is in the reader\'s timeline at its top as their post, with what it quotes, when it has a comment', async () => {
+            const { api, state } = following();
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await user.click((await screen.findByText('What Bob wrote.')).closest('article')!);
+            await user.click(await screen.findByRole('button', { name: 'Boost' }));
+            await user.type(screen.getByLabelText('Add a comment (optional)'), 'Worth reading.');
+            await user.click(screen.getByRole('button', { name: 'Boost' }));
+            await waitFor(() => expect(state.published).toHaveLength(1));
+            await user.click(screen.getByRole('button', { name: 'Back' }));
+            await screen.findByRole('heading', { name: /Timeline/ });
+
+            const top = document.querySelectorAll('article.post')[0] as HTMLElement;
+
+            expect(within(top).getByText('Worth reading.')).toBeTruthy();
+            expect(await within(top).findByText('What Bob wrote.')).toBeTruthy();
+            expect(top.classList.contains('boost')).toBe(false);
+            expect(top.querySelector('time')!.getAttribute('title')).toMatch(/^Waiting to be anchored/);
+            expect(boostCards()).toHaveLength(0);
+            expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull();
         });
 
         it('is among the reader\'s own posts where they go to themselves, and in no other list', async () => {
@@ -4717,6 +4813,7 @@ describe('a boost', () => {
             await user.click(screen.getByText('What Bob wrote.', { selector: 'article.post:not(.boost) *' }).closest('article')!);
             await user.click(await screen.findByRole('button', { name: 'Undo boost' }));
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:boost'));
+            await user.click(await screen.findByRole('button', { name: 'Boost' }));
             await user.click(await screen.findByRole('button', { name: 'Boost' }));
             await user.click(await screen.findByRole('button', { name: 'Undo boost' }));
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:new1'));
@@ -8338,6 +8435,7 @@ describe('the list of boosts', () => {
         const { user } = await opened([boost('did:cid:b1', BOB, '2026-11-22T12:00:00Z')]);
 
         await user.click(screen.getByRole('button', { name: 'Boost' }));
+        await user.click(await screen.findByRole('button', { name: 'Boost' }));
         await user.click(await screen.findByRole('link', { name: '2 boosts' }));
 
         await waitFor(() => expect(listed()).toStrictEqual(['Alice A.', 'Bob B.']));
@@ -16335,6 +16433,22 @@ describe('drafts', () => {
         await user.click(screen.getByRole('button', { name: 'Discard draft' }));
         expect(screen.getByRole('button', { name: 'Write an article' })).toBeTruthy();
         await waitFor(async () => expect(await readDrafts(ALICE)).toStrictEqual({}));
+    });
+
+    it('keeps a boost\'s comment under the publication it boosts', async () => {
+        const { api, state } = services({ me: granted });
+        state.known['did:cid:1'] = post('did:cid:1', BOB, 'A post.');
+        await storeDrafts([record('boost:did:cid:1', draft({ text: 'Worth reading.' }, 'b1'))]);
+        window.history.replaceState(null, '', pathOf({ publication: 'did:cid:1' }));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Boost' }));
+
+        expect((screen.getByLabelText('Add a comment (optional)') as HTMLTextAreaElement).value).toBe('Worth reading.');
+        await user.type(screen.getByLabelText('Add a comment (optional)'), ' Twice.');
+        await user.click(screen.getByRole('button', { name: 'Cancel' }));
+        await waitFor(async () => expect((await stored('boost:did:cid:1'))?.current.fields.text).toBe('Worth reading. Twice.'));
     });
 
     it('keeps a reply under the publication it answers', async () => {
