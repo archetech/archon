@@ -119,7 +119,7 @@ interface Node {
 // shown by its words.
 //
 // Without `lift`, the embeds are marked where they are, for text shown inside
-// a card: there an image is shown in the line, and anything else by its words.
+// a card: there an image is shown as a thumbnail in its paragraph, and anything else by its words.
 const liftEmbeds = (limit: number, lift = true) => () => (tree: Node) => {
     let lifted = 0;
     // An image may give its address apart from itself, `![words][name]` with
@@ -804,14 +804,14 @@ export function FileCard({ file, href, play }: { file: EmbeddedFile; href: strin
     );
 }
 
-// Whether what is rendered is inside a card, where an embed stays in its line.
+// Whether what is rendered is inside a card, where an embed stays in its paragraph.
 const InCard = createContext(false);
 
 // One embed, as what its DID turns out to be. `named` is the DID the embed
 // gives, which the short form does not: the node is then asked which DID the
 // version belongs to.
 //
-// Inside a card, an image is shown in the line, and anything else, which would
+// Inside a card, an image is shown as a thumbnail in its paragraph, and anything else, which would
 // be a card or a file's card, by its words.
 function Embed({ did: named, version, words }: { did?: string; version: string; words: string }) {
     const embeds = useContext(Embeds);
@@ -950,7 +950,7 @@ const components: Components = {
 };
 
 // `embeds` says whether the text's embeds are shown as what they are. What is
-// shown inside a card has its images shown in the line and its other embeds
+// shown inside a card has its images shown as thumbnails in their paragraphs and its other embeds
 // shown by their words, so that a card is never inside another.
 //
 // `marks` are passages marked in the text, and `onMark` is told the IDs of
