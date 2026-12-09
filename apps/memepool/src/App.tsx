@@ -1625,16 +1625,17 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
     const of = `${did} ${version ?? ''}`;
     const rows = useContext(Rows);
 
-    // The row's counts are read with the rest of the list's, before the post is.
+    // The row's counts are read with the rest of the list's, before the post
+    // is. Once the row is shown, it reads them itself with the list.
     const listed = Boolean(onOpen);
-
     const rowsApi = rows?.api;
+    const rowShown = useRef(false);
 
     useEffect(() => {
-        if (rowsApi && listed) {
+        if (rowsApi && listed && !rowShown.current) {
             rowsApi.listedResponses(did, true).catch(() => undefined);
         }
-    }, [rowsApi, listed, did, reads]);
+    }, [rowsApi, listed, did]);
 
     useEffect(() => {
         let current = true;
@@ -1705,6 +1706,8 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
     };
 
     const opens = Boolean(onOpen && shown && !withdrawn);
+
+    rowShown.current = opens;
 
     return (
         <article
@@ -7774,11 +7777,16 @@ function SavedItem({ api, me, did, saving, onOpen }: { api: Api; me: Me; did: st
     const [said, setSaid] = useState('');
     const rows = useContext(Rows);
 
-    // The row's counts are read with those of the other saved publications, before the publication is.
+    // The row's counts are read with those of the other saved publications,
+    // before the publication is. Once the row is shown, it reads them itself.
     const rowsApi = rows?.api;
+    const rowShown = useRef(false);
 
+    rowShown.current = Boolean(found);
     useEffect(() => {
-        rowsApi?.listedResponses(did, true).catch(() => undefined);
+        if (!rowShown.current) {
+            rowsApi?.listedResponses(did, true).catch(() => undefined);
+        }
     }, [rowsApi, did]);
 
     useEffect(() => {

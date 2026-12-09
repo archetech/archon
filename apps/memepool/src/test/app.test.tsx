@@ -2814,6 +2814,13 @@ describe('the row of actions under a listed post', () => {
         // Read ahead, with the list, and then by the row.
         expect(api.listedResponses).toHaveBeenCalledWith('did:cid:orig', true);
         expect(api.listedResponses).toHaveBeenCalledWith('did:cid:orig');
+
+        // Once the row is shown it reads with the list, and nothing is read ahead that no row would take.
+        for (const refreshed of [1, 2]) {
+            await user.click(screen.getByRole('button', { name: 'Refresh' }));
+            await waitFor(() => expect(vi.mocked(api.listedResponses).mock.calls.filter(([did, ahead]) => did === 'did:cid:orig' && !ahead).length).toBeGreaterThan(refreshed));
+        }
+        expect(vi.mocked(api.listedResponses).mock.calls.filter(([, ahead]) => ahead)).toHaveLength(1);
         expect(api.listedResponses).not.toHaveBeenCalledWith('did:cid:boost');
         localStorage.clear();
     });
