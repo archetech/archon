@@ -194,7 +194,7 @@ export const AVATAR_LIMIT = 10_000_000;
 const AVATAR_KEPT = 300;
 // The kinds of image served as an avatar. SVG is not one: it is a document that
 // can hold a script, and this is served from the pages' own origin.
-const AVATAR_TYPES = new Set(['image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp']);
+export const AVATAR_TYPES = new Set(['image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/webp']);
 // An image embedded in text, as Text formatting bounds one: its kinds, its
 // bytes, and the pixels its asset says it has.
 const IMAGE_TYPES = new Set(['image/gif', 'image/jpeg', 'image/png', 'image/webp']);

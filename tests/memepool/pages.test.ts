@@ -239,6 +239,37 @@ describe('the page at the address of a publication', () => {
         expect(answer.text).not.toContain('"./assets');
     });
 
+    it('names the author\'s avatar, small, for a publication with no image of its own, where the author names one', async () => {
+        const avatars: string[] = [];
+        const withAvatars = (has: boolean) => app({ publicURL: 'https://node.example/memepool', previews: { ...previews, avatar: async did => { avatars.push(did); return has; } } });
+        const avatar = `https://node.example/memepool/api/v1/avatars/${encodeURIComponent(ALICE)}`;
+        const posted = (await request(withAvatars(true)).get(`/p/${POST}`)).text;
+
+        expect(tag(posted, 'og:image')).toBe(avatar);
+        expect(tag(posted, 'twitter:card')).toBe('summary');
+        expect(avatars).toStrictEqual([ALICE]);
+
+        // An article with a title and no image is named the same way.
+        known[ARTICLE].memeplex = { ...known[ARTICLE].memeplex, content: undefined, text: 'No image here.' };
+        const titled = (await request(withAvatars(true)).get(`/p/${ARTICLE}`)).text;
+
+        expect(tag(titled, 'og:image')).toBe(avatar);
+        expect(tag(titled, 'twitter:card')).toBe('summary');
+
+        // Where the author names none, or it cannot be read, there is no image.
+        expect(tag((await request(withAvatars(false)).get(`/p/${POST}`)).text, 'og:image')).toBeUndefined();
+        const failing = app({ publicURL: 'https://node.example/memepool', previews: { ...previews, avatar: async () => { throw new Error('no node'); } } });
+
+        expect(tag((await request(failing).get(`/p/${POST}`)).text, 'og:image')).toBeUndefined();
+    });
+
+    it('names a publication\'s own image rather than its author\'s avatar', async () => {
+        const answer = (await request(app({ publicURL: 'https://node.example/memepool', previews: { ...previews, avatar: async () => true } })).get(`/p/${ARTICLE}`)).text;
+
+        expect(tag(answer, 'og:image')).toContain('/api/v1/images/');
+        expect(tag(answer, 'twitter:card')).toBe('summary_large_image');
+    });
+
     it('takes an article\'s line from its body where it has no subtitle, and a post\'s from its words', async () => {
         known[ARTICLE].memeplex = { ...known[ARTICLE].memeplex, subtitle: undefined };
 

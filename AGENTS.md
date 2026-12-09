@@ -616,6 +616,7 @@ These rules apply to coding agents working in this repository.
 - Addresses are paths, not fragments, because anything that previews a link (a chat, a feed) requests the address and reads the page's head, and the part of an address after a `#` is never sent.
 - The service responds to such a path with the page (`services/memepool/src/pages.ts`), with the publication's details from the node's indexer written into its head, and with the page's files referenced relative to where it is served, since the build references them relative to the pages' directory. That is publishing, so it is the service's job.
 - A page's own address and its image must be absolute URLs, so they are included only when `ARCHON_MEMEPOOL_PUBLIC_URL` is set.
+- A publication's preview image is the first image asset its text embeds. Without one it is the author's avatar, where the author names one the service serves (`Previews.avatar`), shown as a small card (`face`), as an author's page is. A file asset is never read for a preview.
 - The pages work out where they are served from by the address of their own script (`setRoot` in `main.tsx`).
 
 ### Pages: visitors and the landing page

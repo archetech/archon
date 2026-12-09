@@ -37,6 +37,9 @@ export interface Previews {
     // alone. Nothing where the node has no such version. Without it, a page
     // names no image that a text embeds in that form.
     owner?(version: string): Promise<string | undefined>;
+    // Whether an identity names an avatar the service serves. Without it, a
+    // page about a publication with no image names none.
+    avatar?(did: string): Promise<boolean>;
 }
 
 export interface PageOptions {
@@ -161,6 +164,8 @@ interface Described {
     kind: 'article' | 'profile' | 'website';
     // The image's path under the service's API.
     image?: string;
+    // Whether the image is a face, which a card shows small.
+    face?: boolean;
 }
 
 // What the landing address says of the site.
@@ -211,24 +216,28 @@ async function publicationAt(did: string, site: string, previews: Previews): Pro
         }
     }
     const title = wordsOf(text(object.title));
+    const author = text(object.author);
+    // With no image of its own, its author's avatar, where they name one.
+    const face = !image && author && previews.avatar && await previews.avatar(author).catch(() => false)
+        ? { image: `/api/v1/avatars/${encodeURIComponent(author)}`, face: true }
+        : { image };
 
     if (title) {
         return {
             title: short(title, TITLE),
             line: short(wordsOf(text(object.subtitle)) || wordsOf(text(object.summary)) || words || (collection ? `A collection on ${site}.` : ''), LINE),
             kind: 'article',
-            image,
+            ...face,
         };
     }
 
-    const author = text(object.author);
     const name = wordsOf(await previews.name?.(author).catch(() => undefined) ?? '');
 
     return {
         title: `${name ? short(name, 60) : 'A post'} on ${site}`,
         line: short(words, LINE),
         kind: 'article',
-        image,
+        ...face,
     };
 }
 
@@ -276,7 +285,7 @@ export function headOf(described: Described, site: string, address?: string, roo
         ...(address ? [['property', 'og:url', address] as [string, string, string]] : []),
         ...(root && described.image ? [['property', 'og:image', `${root}${described.image}`] as [string, string, string]] : []),
         // A card with the image large is for an article's own image, and not for a face.
-        ['name', 'twitter:card', root && described.image && described.kind === 'article' ? 'summary_large_image' : 'summary'],
+        ['name', 'twitter:card', root && described.image && described.kind === 'article' && !described.face ? 'summary_large_image' : 'summary'],
         ['name', 'twitter:title', described.title],
         ['name', 'twitter:description', described.line],
     ];
