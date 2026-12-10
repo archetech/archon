@@ -79,7 +79,7 @@ After this change any visitor can, so `invoiceFor` is hardened first, and
 zapping gains the same protection:
 
 - A clearnet endpoint is fetched with `fetchPublicHttpsOnce` from
-  `@didcid/common/net`, which checks the address it connects to and follows no
+  `@didcid/common/net-node`, which checks the address it connects to and follows no
   redirect. An onion endpoint goes through Tor, where private addresses cannot
   be reached.
 - An endpoint on the node's own public host goes to the internal Drawbridge
