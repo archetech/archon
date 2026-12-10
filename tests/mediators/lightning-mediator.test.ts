@@ -21,6 +21,7 @@ import type {
 // no Redis, no LNBits, no gatekeeper, no network.
 
 const ADMIN_KEY = 'test-admin-key';
+const INVOICE_KEY = 'test-invoice-key';
 
 class FakeStore implements LightningStore {
     payments = new Map<string, LightningPaymentRecord>();
@@ -87,6 +88,7 @@ function baseConfig(overrides: Partial<LightningMediatorConfig> = {}): Lightning
         port: 4235,
         bindAddress: '127.0.0.1',
         adminApiKey: ADMIN_KEY,
+        invoiceApiKey: INVOICE_KEY,
         redisUrl: 'redis://localhost:6379',
         gatekeeperUrl: 'http://gatekeeper:4224',
         clnRestUrl: 'https://cln:3001',
@@ -1001,5 +1003,168 @@ describe('public invoice endpoint', () => {
         const response = await request(app).get(`/invoice/${encodeURIComponent('did:cid:alice')}?amount=100`);
 
         expect(response.status).toBe(503);
+    });
+});
+
+describe('invoice for a DID, without paying', () => {
+    const path = '/api/v1/lightning/recipient-invoice';
+    const body = { did: 'did:cid:bob', amount: 100, memo: 'thanks' };
+
+    function withService(serviceEndpoint: any) {
+        const resolveDID = jest.fn<any>().mockResolvedValue({
+            didDocument: { service: [{ type: 'Lightning', serviceEndpoint }] },
+        });
+        return { getResolver: async () => ({ resolveDID }) };
+    }
+
+    function ask(app: any, payload: any = body, key = INVOICE_KEY) {
+        return request(app).post(path).set('x-archon-invoice-key', key).send(payload);
+    }
+
+    it('returns the invoice and pays nothing', async () => {
+        const seen: string[] = [];
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
+            seen.push(String(input));
+            return jsonResponse({ paymentRequest: 'lnbc1bob' });
+        });
+        const { app, lnbits } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ paymentRequest: 'lnbc1bob' });
+        const url = new URL(seen[0]);
+        expect(url.searchParams.get('amount')).toBe('100');
+        expect(url.searchParams.get('memo')).toBe('thanks');
+        expect(lnbits.payInvoice).not.toHaveBeenCalled();
+    });
+
+    it('takes the invoice key, and not the admin key', async () => {
+        // Drawbridge adds the admin key to every public request it passes on
+        // under /api/v1/lightning, so the admin key would make this public.
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ paymentRequest: 'lnbc1bob' }));
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        expect((await request(app).post(path).send(body)).status).toBe(401);
+        expect((await ask(app, body, 'wrong-key')).status).toBe(401);
+        expect((await ask(app, body, ADMIN_KEY)).status).toBe(401);
+        expect((await post(app, path, body)).status).toBe(401);
+        expect((await ask(app)).status).toBe(200);
+    });
+
+    it('accepts no invoice key when none is configured', async () => {
+        const { app } = build({ ...withService('https://bob.example/invoice/bob'), config: baseConfig({ invoiceApiKey: '' }) });
+
+        expect((await ask(app, body, '')).status).toBe(401);
+    });
+
+    it('opens no other route with the invoice key', async () => {
+        const { app, lnbits } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await request(app)
+            .post('/api/v1/lightning/zap')
+            .set('x-archon-invoice-key', INVOICE_KEY)
+            .send({ adminKey: 'k', did: 'did:cid:bob', amount: 100 });
+
+        expect(response.status).toBe(401);
+        expect(lnbits.payInvoice).not.toHaveBeenCalled();
+    });
+
+    it('checks the request before fetching anything', async () => {
+        const fetchSpy = jest.spyOn(globalThis, 'fetch');
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        expect((await ask(app, { amount: 100 })).status).toBe(400);
+        expect((await ask(app, { did: 'bob@example.com', amount: 100 })).status).toBe(400);
+        expect((await ask(app, { did: 'did:cid:bob', amount: 1.5 })).status).toBe(400);
+        expect((await ask(app, { did: 'did:cid:bob', amount: 100, memo: 7 })).status).toBe(400);
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('fetches a clearnet endpoint through the public-address guard', async () => {
+        const inits: any[] = [];
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input: any, init: any) => {
+            inits.push(init);
+            return jsonResponse({ paymentRequest: 'lnbc1bob' });
+        });
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        await ask(app);
+
+        // fetchPublicHttpsOnce connects through an agent whose lookup refuses
+        // private addresses; a plain fetch has no dispatcher.
+        expect(inits[0].dispatcher).toBeDefined();
+        expect(inits[0].redirect).toBe('manual');
+    });
+
+    it('refuses a private address without fetching it', async () => {
+        const fetchSpy = jest.spyOn(globalThis, 'fetch');
+
+        for (const endpoint of ['https://127.0.0.1/invoice/bob', 'https://localhost/invoice/bob', 'https://[::1]/invoice/bob', 'https://10.0.0.5/invoice/bob']) {
+            const { app } = build(withService(endpoint));
+            const response = await ask(app);
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toBe('Invalid service endpoint: private address');
+        }
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('refuses a redirect', async () => {
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+            new Response(null, { status: 307, headers: { location: 'http://redis:6379/' } })
+        );
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body.error).toContain('redirects are not followed');
+    });
+
+    it('gives up on an endpoint that does not answer in time', async () => {
+        jest.spyOn(globalThis, 'fetch').mockImplementation((_input: any, init: any) => new Promise((_resolve, reject) => {
+            init.signal.addEventListener('abort', () => reject(init.signal.reason));
+        }));
+        const { app } = build({ ...withService('https://bob.example/invoice/bob'), invoiceTimeoutMs: 50 });
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(504);
+        expect(response.body.error).toBe('Invoice request failed: the endpoint did not answer in time');
+    });
+
+    it('stops reading an answer that is too large', async () => {
+        const huge = JSON.stringify({ paymentRequest: 'lnbc1bob', padding: 'x'.repeat(64 * 1024) });
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(huge, { status: 200 }));
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body.error).toContain('larger than');
+    });
+
+    it('reports an answer that is not JSON as no payment request', async () => {
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('<html>', { status: 200 }));
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body.error).toBe('No payment request returned from recipient');
+    });
+
+    it('refuses a same-host path that is not the recipient\'s invoice route', async () => {
+        const fetchSpy = jest.spyOn(globalThis, 'fetch');
+        const { app } = build({
+            ...withService('https://node.example//127.0.0.1:8080/private'),
+            config: baseConfig({ publicHost: 'https://node.example' }),
+        });
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(400);
+        expect(fetchSpy).not.toHaveBeenCalled();
     });
 });

@@ -2,6 +2,10 @@ export interface LightningMediatorConfig {
     port: number;
     bindAddress: string;
     adminApiKey: string;
+    // Lets an internal client, such as Memepool, ask for an invoice for a DID
+    // through POST /api/v1/lightning/recipient-invoice and nothing else. Empty,
+    // that route accepts only the admin key.
+    invoiceApiKey: string;
     redisUrl: string;
     gatekeeperUrl: string;
     clnRestUrl: string;

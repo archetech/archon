@@ -15,7 +15,7 @@ import { fetch as socksFetch } from 'undici';
 import { isPrivateHostname } from '@didcid/common/net';
 import { fetchPublicHttpsOnce } from '@didcid/common/net-node';
 import type { probeOnion } from '@didcid/common/tor-node';
-import { LightningPaymentError } from './errors.js';
+import { InvoiceRefusedError, LightningPaymentError } from './errors.js';
 import type * as clnModule from './lightning.js';
 import type * as lnbitsModule from './lnbits.js';
 import type {
@@ -42,6 +42,53 @@ export const lightningMediatorVersionInfo = new Gauge({
 });
 
 const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';
+const ARCHON_INVOICE_HEADER = 'x-archon-invoice-key';
+
+// How long an invoice request to a recipient's endpoint may take, and how much
+// of its answer is read. The endpoint is chosen by the recipient, so neither
+// is left to it. Tor round trips are slow, hence the generous deadline. An
+// invoice answer is a short JSON object.
+const INVOICE_TIMEOUT_MS = 30_000;
+const INVOICE_RESPONSE_LIMIT = 16 * 1024;
+
+// Reads at most `limit` bytes of a response's body as text, and throws past it.
+async function readCapped(response: { body: ReadableStream<Uint8Array> | null }, limit: number): Promise<string> {
+    if (!response.body) {
+        return '';
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+        size += value.byteLength;
+        if (size > limit) {
+            await reader.cancel();
+            throw new InvoiceRefusedError(502, `Invoice request failed: the answer is larger than ${limit} bytes`);
+        }
+        chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+}
+
+function headerValue(req: express.Request, name: string): string | null {
+    const value = req.headers[name];
+    return typeof value === 'string' ? value : Array.isArray(value) ? value[0] : null;
+}
+
+function keyMatches(given: string | null, expected: string): boolean {
+    if (!given || !expected) {
+        return false;
+    }
+    const givenBuf = Buffer.from(given);
+    const expectedBuf = Buffer.from(expected);
+    // Equal-length compare first: timingSafeEqual throws on a length
+    // mismatch, and the length of a rejected key is not a secret.
+    return givenBuf.length === expectedBuf.length && timingSafeEqual(givenBuf, expectedBuf);
+}
 
 
 function normalizePath(path: string): string {
@@ -136,6 +183,9 @@ export interface AppDeps {
     // hard dependency of building the app.
     readTorHostname: () => Promise<string>;
     probeOnion: typeof probeOnion;
+    // How long an invoice request to a recipient's endpoint may take. Tests
+    // shorten it.
+    invoiceTimeoutMs?: number;
 }
 
 // SOCKS-dispatched requests deliberately bypass globalThis.fetch, so a test
@@ -212,6 +262,136 @@ export function createApp(deps: AppDeps): Express {
         next();
     }
 
+    // Fetches a BOLT11 invoice for `amount` sats from the Lightning service
+    // that `did` publishes, and pays nothing. The endpoint is the recipient's
+    // own choice, so it is held to https (http on an onion host, through Tor),
+    // a public address, no redirects, a deadline and a size cap. An endpoint on
+    // this node's own public host goes to the internal Drawbridge, but only for
+    // the one route publishLightning writes.
+    async function invoiceFor(did: string, amount: number, memo: string): Promise<string> {
+        const gatekeeper = await deps.getResolver();
+        const doc = await gatekeeper.resolveDID(did);
+        const services = doc.didDocument?.service || [];
+        const lightningService = services.find((service: any) => service.type === 'Lightning');
+
+        if (!lightningService) {
+            throw new InvoiceRefusedError(404, 'Recipient DID has no Lightning service endpoint');
+        }
+
+        const lightningEndpoint = typeof lightningService.serviceEndpoint === 'string'
+            ? lightningService.serviceEndpoint
+            : lightningService.serviceEndpoint?.uri;
+        let url: URL;
+        try {
+            url = new URL(lightningEndpoint);
+        }
+        catch {
+            throw new InvoiceRefusedError(400, 'Invalid service endpoint: not an address');
+        }
+        const isOnion = url.hostname.endsWith('.onion');
+        if (isOnion && url.protocol !== 'http:') {
+            throw new InvoiceRefusedError(400, 'Invalid service endpoint: .onion must use http');
+        }
+        if (!isOnion && url.protocol !== 'https:') {
+            throw new InvoiceRefusedError(400, 'Invalid service endpoint: must use https');
+        }
+
+        let invoiceUrl = new URL(lightningEndpoint);
+        invoiceUrl.searchParams.set('amount', String(amount));
+        if (memo) {
+            invoiceUrl.searchParams.set('memo', memo);
+        }
+
+        // When the recipient is published on this same stack, avoid looping
+        // back through our own onion service and use the internal Drawbridge
+        // route instead.
+        let route: 'internal' | 'tor' | 'public' = isOnion ? 'tor' : 'public';
+        const publicHost = await getPublicHost();
+        if (publicHost && invoiceUrl.hostname === new URL(publicHost).hostname) {
+            // The endpoint's path is the recipient's to write. Take only the
+            // one route publishLightning writes, and build the internal
+            // address from the fixed origin: resolved against it, a path such
+            // as `//127.0.0.1:8080/x` names another host.
+            const suffix = did.split(':').pop()!;
+            if (invoiceUrl.pathname !== `/invoice/${suffix}`) {
+                throw new InvoiceRefusedError(400, 'Invalid service endpoint: not the recipient\'s invoice route on this node');
+            }
+            const internal = new URL(`http://drawbridge:${config.drawbridgePort}`);
+            internal.pathname = `/invoice/${encodeURIComponent(suffix)}`;
+            internal.search = invoiceUrl.search;
+            invoiceUrl = internal;
+            route = 'internal';
+        }
+        else if (route === 'public' && isPrivateHostname(invoiceUrl.hostname)) {
+            throw new InvoiceRefusedError(400, 'Invalid service endpoint: private address');
+        }
+
+        // Refuse redirects rather than re-check each hop: this endpoint may
+        // legitimately be onion-http or the internal loopback shortcut, so
+        // there is no single scheme rule to re-apply -- and an invoice endpoint
+        // is a machine API returning JSON, with no reason to redirect. Left
+        // as-is, a published https endpoint answering `307 -> http://redis:6379`
+        // would reach it with our request.
+        const signal = AbortSignal.timeout(deps.invoiceTimeoutMs ?? INVOICE_TIMEOUT_MS);
+        let invoiceResponse: { status: number; ok: boolean; statusText: string; body: ReadableStream<Uint8Array> | null };
+        try {
+            if (route === 'tor' && config.torProxy) {
+                const [host, port] = config.torProxy.split(':');
+                const dispatcher = socksDispatcher({
+                    type: 5,
+                    host: host || 'localhost',
+                    port: parseInt(port || '9050', 10),
+                });
+                // Only the SOCKS-dispatched path needs undici's fetch (#916).
+                // fetch-socks types its dispatcher against its own undici.
+                const options: any = { redirect: 'manual', signal, dispatcher };
+                invoiceResponse = await socksEgress.fetch(invoiceUrl.toString(), options) as any;
+            }
+            else if (route === 'public') {
+                // Checks the address it connects to, not only the name, so a
+                // name that resolves to this node's network is refused too.
+                invoiceResponse = await fetchPublicHttpsOnce(invoiceUrl.toString(), { redirect: 'manual', signal });
+            }
+            else {
+                invoiceResponse = await fetch(invoiceUrl.toString(), { redirect: 'manual', signal });
+            }
+
+            if (invoiceResponse.status >= 300 && invoiceResponse.status < 400) {
+                await invoiceResponse.body?.cancel();
+                throw new InvoiceRefusedError(502, `Invoice request failed: endpoint redirected (${invoiceResponse.status}); redirects are not followed`);
+            }
+
+            const text = await readCapped(invoiceResponse, INVOICE_RESPONSE_LIMIT);
+            let answer: any;
+            try {
+                answer = JSON.parse(text);
+            }
+            catch {
+                answer = undefined;
+            }
+
+            if (!invoiceResponse.ok) {
+                const detail = typeof answer?.error === 'string' ? answer.error : invoiceResponse.statusText;
+                throw new InvoiceRefusedError(502, `Invoice request failed: ${detail}`);
+            }
+
+            const paymentRequest = answer?.paymentRequest;
+            if (typeof paymentRequest !== 'string' || !paymentRequest) {
+                throw new InvoiceRefusedError(502, 'No payment request returned from recipient');
+            }
+            return paymentRequest;
+        }
+        catch (error: any) {
+            if (error instanceof InvoiceRefusedError) {
+                throw error;
+            }
+            if (signal.aborted) {
+                throw new InvoiceRefusedError(504, 'Invoice request failed: the endpoint did not answer in time');
+            }
+            throw new InvoiceRefusedError(502, `Invoice request failed: ${error.message || 'no answer'}`);
+        }
+    }
+
     app.use(express.json({ limit: '1mb' }));
     app.use(morgan('dev'));
 
@@ -247,6 +427,46 @@ export function createApp(deps: AppDeps): Express {
             clnConfigured: Boolean(config.clnRune && config.clnRestUrl),
             lnbitsConfigured: Boolean(config.lnbitsUrl),
         });
+    });
+
+    // An invoice for a DID, paying nothing, for internal clients such as
+    // Memepool. It takes the invoice key and never the admin key: Drawbridge
+    // passes every public request under /api/v1/lightning on to this router
+    // with the admin key added, and forwards no other key, so the admin key
+    // would make this route public.
+    v1router.post('/lightning/recipient-invoice', async (req, res) => {
+        if (!keyMatches(headerValue(req, ARCHON_INVOICE_HEADER), config.invoiceApiKey)) {
+            res.status(401).json({ error: 'Invoice API key required' });
+            return;
+        }
+
+        const did = req.body?.did;
+        const amount = parsePositiveInteger(req.body?.amount);
+        const memo = req.body?.memo === undefined ? '' : req.body.memo;
+        if (typeof did !== 'string' || !did.startsWith('did:')) {
+            res.status(400).json({ error: 'did must be a DID' });
+            return;
+        }
+        if (!amount) {
+            res.status(400).json({ error: 'amount must be a positive integer' });
+            return;
+        }
+        if (typeof memo !== 'string') {
+            res.status(400).json({ error: 'memo must be a string' });
+            return;
+        }
+
+        try {
+            res.json({ paymentRequest: await invoiceFor(did, amount, memo) });
+        }
+        catch (error: any) {
+            if (error instanceof InvoiceRefusedError) {
+                res.status(error.status).json({ error: error.message });
+                return;
+            }
+            logger.error({ err: error }, 'Recipient invoice error');
+            res.status(502).json({ error: error.message || 'Invoice request failed' });
+        }
     });
 
     v1router.use(requireAdminKey);
@@ -532,105 +752,16 @@ export function createApp(deps: AppDeps): Express {
                     return;
                 }
             } else {
-                const gatekeeper = await deps.getResolver();
-                const doc = await gatekeeper.resolveDID(did);
-                const services = doc.didDocument?.service || [];
-                const lightningService = services.find((service: any) => service.type === 'Lightning');
-
-                if (!lightningService) {
-                    res.status(404).json({ error: 'Recipient DID has no Lightning service endpoint' });
-                    return;
-                }
-
-                const lightningEndpoint = typeof lightningService.serviceEndpoint === 'string'
-                    ? lightningService.serviceEndpoint
-                    : lightningService.serviceEndpoint.uri;
-                const url = new URL(lightningEndpoint);
-                const isOnion = url.hostname.endsWith('.onion');
-                if (isOnion && url.protocol !== 'http:') {
-                    res.status(400).json({ error: 'Invalid service endpoint: .onion must use http' });
-                    return;
-                }
-                if (!isOnion && url.protocol !== 'https:') {
-                    res.status(400).json({ error: 'Invalid service endpoint: must use https' });
-                    return;
-                }
-
-                const publicHost = await getPublicHost();
-                let invoiceUrl = new URL(lightningEndpoint);
-                invoiceUrl.searchParams.set('amount', String(amount));
-                if (memo) {
-                    invoiceUrl.searchParams.set('memo', memo);
-                }
-
-                // When the recipient is published on this same stack, avoid
-                // looping back through our own onion service and use the
-                // internal Drawbridge route instead.
-                let useTorProxy = isOnion;
-                if (publicHost) {
-                    const publicUrl = new URL(publicHost);
-                    if (invoiceUrl.hostname === publicUrl.hostname) {
-                        // The endpoint's path is the recipient's to write. Take
-                        // only the one route publishLightning writes, and build the
-                        // internal address from the fixed origin: resolved against
-                        // it, a path such as `//127.0.0.1:8080/x` names another host.
-                        const suffix = did.split(':').pop();
-                        if (invoiceUrl.pathname !== `/invoice/${suffix}`) {
-                            res.status(400).json({ error: 'Invalid service endpoint: not the recipient\'s invoice route on this node' });
-                            return;
-                        }
-                        const internal = new URL(`http://drawbridge:${config.drawbridgePort}`);
-                        internal.pathname = `/invoice/${encodeURIComponent(suffix)}`;
-                        internal.search = invoiceUrl.search;
-                        invoiceUrl = internal;
-                        useTorProxy = false;
-                    }
-                }
-
-                // Refuse redirects rather than re-check each hop: this endpoint may
-                // legitimately be onion-http or the internal loopback shortcut, so
-                // there is no single scheme rule to re-apply -- and an invoice
-                // endpoint is a machine API returning JSON, with no reason to
-                // redirect. Left as-is, a published https endpoint answering
-                // `307 -> http://redis:6379` would reach it with our request.
-                const fetchOptions: any = { redirect: 'manual' };
-                if (useTorProxy && config.torProxy) {
-                    const [host, port] = config.torProxy.split(':');
-                    fetchOptions.dispatcher = socksDispatcher({
-                        type: 5,
-                        host: host || 'localhost',
-                        port: parseInt(port || '9050', 10),
-                    });
-                }
-
-                // Only the SOCKS-dispatched path needs undici's fetch; clearnet and
-                // the internal loopback shortcut stay on the built-in one (#916).
-                const doFetch = fetchOptions.dispatcher ? socksEgress.fetch : fetch;
-                const invoiceResponse = await doFetch(invoiceUrl.toString(), fetchOptions);
-                if (invoiceResponse.status >= 300 && invoiceResponse.status < 400) {
-                    res.status(502).json({
-                        error: `Invoice request failed: endpoint redirected (${invoiceResponse.status}); redirects are not followed`,
-                    });
-                    return;
-                }
-                if (!invoiceResponse.ok) {
-                    // undici's json() is typed unknown, unlike the DOM's any.
-                    const error = await invoiceResponse.json().catch(() => ({ error: invoiceResponse.statusText })) as { error?: string };
-                    res.status(502).json({ error: `Invoice request failed: ${error.error || invoiceResponse.statusText}` });
-                    return;
-                }
-
-                const invoiceJson = await invoiceResponse.json() as any;
-                paymentRequest = invoiceJson.paymentRequest;
-                if (!paymentRequest) {
-                    res.status(502).json({ error: 'No payment request returned from recipient' });
-                    return;
-                }
+                paymentRequest = await invoiceFor(did, amount, memo);
             }
 
             const result = await lnbits.payInvoice(config.lnbitsUrl, adminKey, paymentRequest);
             res.json(result);
         } catch (error: any) {
+            if (error instanceof InvoiceRefusedError) {
+                res.status(error.status).json({ error: error.message });
+                return;
+            }
             const status = error instanceof LightningPaymentError ? 400 : 502;
             logger.error({ err: error }, 'Lightning zap error');
             res.status(status).json({ error: error.message || 'Lightning zap failed' });

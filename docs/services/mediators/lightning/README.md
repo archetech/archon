@@ -66,6 +66,7 @@ public endpoint (`/invoice/:did`).
 | `POST` | `/api/v1/lightning/publish` | yes | `{ did, invoiceKey }` — stores the mapping via `store.savePublishedLightning(did, invoiceKey)`. Returns `{ ok: true, publicHost }`. Does NOT modify the DID document (the DID-document service entry is added client-side by Keymaster). Returns HTTP 503 if `publicHost` is unavailable, including when its persisted Tor hostname cannot be reached through the SOCKS proxy. |
 | `DELETE` | `/api/v1/lightning/publish/:did` | yes | Removes the mapping. |
 | `POST` | `/api/v1/lightning/zap` | yes | `{ adminKey, did, amount, memo? }`. Resolves recipient (DID or LUD-16 address), requests an invoice, and pays it via LNbits. See [§4](#4-zap-flow). |
+| `POST` | `/api/v1/lightning/recipient-invoice` | invoice key | `{ did, amount, memo? }` → `{ paymentRequest }`. Fetches an invoice from the DID's Lightning service as a zap does ([§4.2](#42-did-didcid)), and pays nothing. For internal clients such as Memepool; see below. |
 | `POST` | `/api/v1/l402/invoice` | yes | `{ amountSat, memo? }` — creates a CLN invoice for L402. Returns the full `LightningInvoice` shape `{ paymentRequest, paymentHash, amountSat, expiry, label }`. |
 | `POST` | `/api/v1/l402/check` | yes | `{ paymentHash }` → CLN `listinvoices` response (paid / pending / expired). |
 | `POST` | `/api/v1/l402/pending` | yes | Body: `PendingInvoiceData`. Persists the record for later redemption. Returns HTTP 201 `{ ok: true, paymentHash }`. |
@@ -79,8 +80,8 @@ its own onion and route internally; that routing check does not probe Tor.
 Drawbridge separately monitors the shared public ingress and checks it before
 returning a DIDComm endpoint. Neither service waits on the other to check Tor.
 
-All routes under `/api/v1/*` (except `/lightning/supported`) require the
-admin API key:
+All routes under `/api/v1/*` (except `/lightning/supported` and
+`/lightning/recipient-invoice`) require the admin API key:
 
 - Header: `X-Archon-Admin-Key`
 - Wrong key: HTTP 401 `{ "error": "Invalid admin API key" }`
@@ -95,6 +96,12 @@ from the Keymaster / Drawbridge on the same private network.
 Body limit: `1mb` global (enforced via Express `json({ limit: '1mb' })`).
 
 Constant-time admin-key comparison is used (`crypto.timingSafeEqual`).
+
+`/lightning/recipient-invoice` takes the invoice key, `ARCHON_LIGHTNING_INVOICE_API_KEY`,
+in the header `X-Archon-Invoice-Key`, and never the admin key. Drawbridge passes
+every public request under `/api/v1/lightning` on to the mediator with the admin
+key added, and forwards no other key, so a route that took the admin key would be
+public. With the invoice key empty, the route refuses every request with 401.
 
 ### 2.2 Error shape
 
@@ -186,20 +193,31 @@ Detected by `did.includes('@') && !did.startsWith('did:')`. Flow:
    endpoint" }`.
 3. Validate the endpoint URL:
    - `.onion` hosts MUST use `http:`.
-   - Non-`.onion` MUST use `https:`. The address is **not** checked; a
-     private https endpoint is allowed.
+   - Non-`.onion` MUST use `https:`.
 4. Build `<serviceEndpoint>?amount=<sats>&memo=<memo>`.
 5. If the mediator has a `publicHost` (see [§6.3](#63-public-host-resolution))
    and the endpoint's hostname matches, shortcut through the internal
    Drawbridge port (`http://drawbridge:<drawbridgePort>`) to avoid
-   looping back through our own onion.
-6. Fetch the invoice URL (through the Tor SOCKS proxy at
-   `ARCHON_LIGHTNING_MEDIATOR_TOR_PROXY` when the destination is
-   `.onion`). Redirects are **not followed**: this hop may legitimately be
-   onion-`http:` or the internal loopback shortcut, so there is no single
-   scheme rule to re-apply, and an invoice endpoint has no reason to
-   redirect. A 3xx answers `502`.
+   looping back through our own onion. Only the path
+   `/invoice/<recipient's DID suffix>` is accepted there, and the internal
+   address is built from that suffix; any other path answers `400`.
+6. Fetch the invoice URL:
+   - A `.onion` endpoint goes through the Tor SOCKS proxy at
+     `ARCHON_LIGHTNING_MEDIATOR_TOR_PROXY`.
+   - Any other endpoint must be at a public address: a private address
+     literal answers `400`, and the request goes through
+     `fetchPublicHttpsOnce`, which refuses a name that resolves to a private
+     address when it connects.
+   - Redirects are **not followed**: this hop may legitimately be
+     onion-`http:` or the internal loopback shortcut, so there is no single
+     scheme rule to re-apply, and an invoice endpoint has no reason to
+     redirect. A 3xx answers `502`.
+   - The request is aborted after 30 seconds (`504`), and at most 16 KB of
+     the answer is read (`502` past that).
 7. Extract `paymentRequest` from the response.
+
+`POST /api/v1/lightning/recipient-invoice` runs the same steps and returns the
+invoice instead of paying it.
 
 ### 4.3 Payment
 
@@ -288,6 +306,7 @@ Redis instance is shared with the reference TypeScript service.
 | `ARCHON_LIGHTNING_MEDIATOR_PORT` | `4235` | HTTP listen port. |
 | `ARCHON_BIND_ADDRESS` | `0.0.0.0` | |
 | `ARCHON_ADMIN_API_KEY` | empty | **Required**; empty → all admin routes 403. |
+| `ARCHON_LIGHTNING_INVOICE_API_KEY` | empty | The key internal clients such as Memepool send to `/api/v1/lightning/recipient-invoice`. Empty → that route refuses every request. |
 | `ARCHON_LIGHTNING_MEDIATOR_REDIS_URL` | `${ARCHON_REDIS_URL:-redis://localhost:6379}` | |
 | `ARCHON_GATEKEEPER_URL` | `http://localhost:4224` | Used to resolve recipient DIDs in zaps. |
 | `ARCHON_LIGHTNING_MEDIATOR_CLN_REST_URL` | `https://cln:3001` | |
