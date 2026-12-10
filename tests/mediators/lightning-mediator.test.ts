@@ -769,17 +769,39 @@ describe('zap to a DID', () => {
         const socksSpy = jest.spyOn(socksEgress, 'fetch');
 
         const { app } = build({
-            ...withService('http://ourhost.onion/invoice'),
+            ...withService('http://ourhost.onion/invoice/bob'),
             config: baseConfig({ publicHost: 'http://ourhost.onion:4222', torProxy: '127.0.0.1:9050' }),
         });
 
         const response = await zap(app, { adminKey: 'k', did: 'did:cid:bob', amount: 100 });
 
         expect(response.status).toBe(200);
-        expect(seen[0]).toBe('http://drawbridge:4222/invoice?amount=100');
+        expect(seen[0]).toBe('http://drawbridge:4222/invoice/bob?amount=100');
         // The loopback shortcut is a clearnet request, so it must not be
         // dispatched through Tor.
         expect(socksSpy).not.toHaveBeenCalled();
+    });
+
+    it('refuses any other path on this node instead of resolving it against the internal origin', async () => {
+        // Resolved against http://drawbridge:4222, `//127.0.0.1:8080/private`
+        // names another host on the node's network.
+        const fetchSpy = jest.spyOn(globalThis, 'fetch');
+        const config = baseConfig({ publicHost: 'https://node.example' });
+
+        for (const endpoint of [
+            'https://node.example//127.0.0.1:8080/private',
+            'https://node.example/invoice/alice',
+            'https://node.example/invoice',
+            'https://node.example/api/v1/lightning/zap',
+        ]) {
+            const { app, lnbits } = build({ ...withService(endpoint), config });
+            const response = await zap(app, { adminKey: 'k', did: 'did:cid:bob', amount: 100 });
+
+            expect(response.status).toBe(400);
+            expect(response.body.error).toBe('Invalid service endpoint: not the recipient\'s invoice route on this node');
+            expect(lnbits.payInvoice).not.toHaveBeenCalled();
+        }
+        expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it('uses the saved onion only for local invoice routing, without probing Tor', async () => {
@@ -787,7 +809,7 @@ describe('zap to a DID', () => {
         jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ paymentRequest: 'lnbc1did' }));
         const probe = jest.fn<any>().mockRejectedValue(new Error('Tor is down'));
         const { app } = build({
-            ...withService(`http://${onion}/invoice`),
+            ...withService(`http://${onion}/invoice/bob`),
             readTorHostname: async () => onion,
             probeOnion: probe,
         });
