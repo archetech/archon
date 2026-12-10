@@ -224,8 +224,6 @@ const IMAGE_TYPES = new Set(['image/gif', 'image/jpeg', 'image/png', 'image/webp
 export const ZAP_MAX = 1_000_000;
 export const ZAP_NOTE_LIMIT = 280;
 const DESCRIPTION_LIMIT = 639;
-// How many zap invoices one source may ask for in a minute.
-const ZAPS_PER_SOURCE = 10;
 
 // Whether a Lightning service a DID document publishes is one a zap can be
 // fetched from: https, or http on an onion host, as the mediator requires.
@@ -282,8 +280,10 @@ export function invoiceProblem(bolt11: string, sats: number, memo: string, now: 
         return { problem: 'does not carry the memo it was asked for' };
     }
 
+    // The expiry tag is seconds after the timestamp; without one, BOLT11 says an hour.
     const created = section('timestamp')?.value;
-    const expires = typeof created === 'number' ? (created + decoded.expiry) * 1000 : NaN;
+    const lifetime = section('expiry')?.value ?? 3600;
+    const expires = typeof created === 'number' && typeof lifetime === 'number' ? (created + lifetime) * 1000 : NaN;
 
     if (Number.isNaN(expires) || expires <= now) {
         return { problem: 'has expired' };
@@ -893,12 +893,12 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // the service checks that it is the invoice asked for. It keeps no record.
     //
     // Paying needs no identity, so a visitor can ask too. Each request makes
-    // the author's node create an invoice, so they are limited per source and
-    // in all.
+    // the author's node create an invoice, so they are limited for the
+    // whole site.
     //
     // A zap for a publication carries a link to it, which the service writes
     // after the reader's note, for a publication by the author being zapped.
-    let zapsAsked: { at: number; from: string }[] = [];
+    let zapsAsked: number[] = [];
     const zapsPerMinute = options.zapsPerMinute ?? 60;
 
     router.post('/zaps', async (req: Request, res: Response) => {
@@ -933,14 +933,14 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             return;
         }
 
-        const from = req.ip ?? '';
-
-        zapsAsked = zapsAsked.filter(each => each.at > now() - 60_000);
-        if (zapsAsked.length >= zapsPerMinute || zapsAsked.filter(each => each.from === from).length >= ZAPS_PER_SOURCE) {
+        // One limit for the whole site: behind Drawbridge every request
+        // comes from the same address, so there is no reader to count.
+        zapsAsked = zapsAsked.filter(at => at > now() - 60_000);
+        if (zapsAsked.length >= zapsPerMinute) {
             refuse(429, 'too many zaps; try again in a minute');
             return;
         }
-        zapsAsked.push({ at: now(), from });
+        zapsAsked.push(now());
 
         const doc = await keymaster.resolveDID(did).catch(() => undefined);
 

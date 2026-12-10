@@ -41,14 +41,14 @@ const tagged = (code: number, data: number[]) => [code, ...words(data.length, 2)
 // zeros: the service reads an invoice and does not verify who signed it, since
 // the wallet that pays it does.
 function invoice({ sats, description, hash, network = 'bc', created = NOW / 1000, expiry = 3600 }: {
-    sats?: number; description?: string; hash?: string; network?: string; created?: number; expiry?: number;
+    sats?: number; description?: string; hash?: string; network?: string; created?: number; expiry?: number | null;
 }): string {
     const data = [
         ...words(created, 7),
         ...tagged(1, bech32.toWords(new Uint8Array(32).fill(7))),
         ...(description === undefined ? [] : tagged(13, bech32.toWords(new TextEncoder().encode(description)))),
         ...(hash === undefined ? [] : tagged(23, bech32.toWords(Buffer.from(hash, 'hex')))),
-        ...tagged(6, words(expiry)),
+        ...(expiry === null ? [] : tagged(6, words(expiry))),
         ...new Array(104).fill(0),
     ];
 
@@ -275,24 +275,15 @@ describe('a zap', () => {
         }
     });
 
-    it('limits how many invoices one source asks for in a minute', async () => {
-        const app = appWith();
-
-        for (let count = 0; count < 10; count++) {
-            expect((await zap(app, { did: aliceDid, amount: 21 })).status).toBe(200);
-        }
-        expect((await zap(app, { did: aliceDid, amount: 21 })).status).toBe(429);
-
-        clock += 60_001;
-        expect((await zap(app, { did: aliceDid, amount: 21 })).status).toBe(200);
-    });
-
     it('limits how many invoices are asked for in a minute in all', async () => {
         const app = appWith({ zapsPerMinute: 2 });
 
         expect((await zap(app, { did: aliceDid, amount: 21 })).status).toBe(200);
         expect((await zap(app, { did: aliceDid, amount: 21 })).status).toBe(200);
         expect((await zap(app, { did: aliceDid, amount: 21 })).status).toBe(429);
+
+        clock += 60_001;
+        expect((await zap(app, { did: aliceDid, amount: 21 })).status).toBe(200);
     });
 });
 
@@ -303,6 +294,19 @@ describe('checking an invoice', () => {
 
         expect(invoiceProblem(invoice({ sats: 5, hash }), 5, memo, NOW)).toStrictEqual({ expires: new Date(NOW + 3600_000).toISOString() });
         expect(invoiceProblem(invoice({ sats: 5, hash }), 5, `${memo}!`, NOW)).toStrictEqual({ problem: 'does not carry the memo it was asked for' });
+    });
+
+    it('reads the expiry as seconds after the timestamp, an hour where the invoice has none', () => {
+        const made = NOW / 1000 - 600;
+
+        expect(invoiceProblem(invoice({ sats: 5, description: 'm', created: made, expiry: 900 }), 5, 'm', NOW))
+            .toStrictEqual({ expires: new Date((made + 900) * 1000).toISOString() });
+        expect(invoiceProblem(invoice({ sats: 5, description: 'm', created: made, expiry: 300 }), 5, 'm', NOW))
+            .toStrictEqual({ problem: 'has expired' });
+        expect(invoiceProblem(invoice({ sats: 5, description: 'm', created: made, expiry: null }), 5, 'm', NOW))
+            .toStrictEqual({ expires: new Date((made + 3600) * 1000).toISOString() });
+        expect(invoiceProblem(invoice({ sats: 5, description: 'm', created: NOW / 1000 - 3601, expiry: null }), 5, 'm', NOW))
+            .toStrictEqual({ problem: 'has expired' });
     });
 });
 

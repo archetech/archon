@@ -679,8 +679,8 @@ and never for the reader's own DID.
   description hash is the memo's SHA-256), and must not have expired. An author's
   endpoint that answers anything else gets `502`.
 - **Limits.** An amount is a whole number of sats from 1 to 1,000,000. The service
-  gives at most `ARCHON_MEMEPOOL_ZAPS_PER_MINUTE` invoices a minute, and 10 a
-  minute to one address (`429`). A DID that is not an agent, is on the site's
+  gives at most `ARCHON_MEMEPOOL_ZAPS_PER_MINUTE` invoices a minute across the
+  site (`429`), since behind Drawbridge every request comes from one address. A DID that is not an agent, is on the site's
   block lists, has no Lightning service or is the reader's own gets `400`.
 - **A site with no mediator offers no zaps.** Without both a mediator address and
   the invoice key, `/identities/:did` reports no `lightning` and `POST /zaps`
