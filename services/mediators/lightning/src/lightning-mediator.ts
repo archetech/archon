@@ -335,26 +335,25 @@ export function createApp(deps: AppDeps): Express {
         const signal = AbortSignal.timeout(deps.invoiceTimeoutMs ?? INVOICE_TIMEOUT_MS);
         let invoiceResponse: { status: number; ok: boolean; statusText: string; body: ReadableStream<Uint8Array> | null };
         try {
+            // fetch-socks types its dispatcher against its own undici.
+            const options: any = { redirect: 'manual', signal };
             if (route === 'tor' && config.torProxy) {
                 const [host, port] = config.torProxy.split(':');
-                const dispatcher = socksDispatcher({
+                options.dispatcher = socksDispatcher({
                     type: 5,
                     host: host || 'localhost',
                     port: parseInt(port || '9050', 10),
                 });
-                // Only the SOCKS-dispatched path needs undici's fetch (#916).
-                // fetch-socks types its dispatcher against its own undici.
-                const options: any = { redirect: 'manual', signal, dispatcher };
-                invoiceResponse = await socksEgress.fetch(invoiceUrl.toString(), options) as any;
             }
-            else if (route === 'public') {
-                // Checks the address it connects to, not only the name, so a
-                // name that resolves to this node's network is refused too.
-                invoiceResponse = await fetchPublicHttpsOnce(invoiceUrl.toString(), { redirect: 'manual', signal });
-            }
-            else {
-                invoiceResponse = await fetch(invoiceUrl.toString(), { redirect: 'manual', signal });
-            }
+
+            // Only the SOCKS-dispatched path needs undici's fetch (#916). A
+            // public endpoint goes through fetchPublicHttpsOnce, which checks
+            // the address it connects to, not only the name, so a name that
+            // resolves to this node's network is refused too.
+            const doFetch = options.dispatcher ? socksEgress.fetch : fetch;
+            invoiceResponse = route === 'public'
+                ? await fetchPublicHttpsOnce(invoiceUrl.toString(), options)
+                : await doFetch(invoiceUrl.toString(), options) as any;
 
             if (invoiceResponse.status >= 300 && invoiceResponse.status < 400) {
                 await invoiceResponse.body?.cancel();
