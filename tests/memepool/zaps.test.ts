@@ -144,6 +144,8 @@ describe('whether an identity can receive a zap', () => {
         expect(receivesZaps(service('not an address'))).toBe(false);
         expect(receivesZaps([{ type: 'DIDCommMessaging', serviceEndpoint: 'https://node.example' }])).toBe(false);
         expect(receivesZaps(undefined)).toBe(false);
+        // The mediator uses the first Lightning entry, so a usable second one does not count.
+        expect(receivesZaps([...service('http://node.example/invoice/x'), ...service('https://node.example/invoice/x')])).toBe(false);
     });
 });
 
@@ -242,6 +244,14 @@ describe('a zap', () => {
         await agent.post('/api/v1/login').send({ response: await alice.createResponse(challenge) });
 
         expect((await agent.post('/api/v1/zaps').send({ did: aliceDid, amount: 21 })).status).toBe(400);
+    });
+
+    it('refuses an agent with no Lightning service before asking the mediator', async () => {
+        const response = await zap(appWith(), { did: bobDid, amount: 21 });
+
+        expect(response.status).toBe(400);
+        expect(response.body.error).toBe('that author cannot receive zaps');
+        expect(asked).toStrictEqual([]);
     });
 
     it('passes on why the mediator has no invoice', async () => {

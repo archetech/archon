@@ -2760,6 +2760,8 @@ describe('zapping an author', () => {
 
         expect(state.zaps).toStrictEqual([{ did: BOB, amount: 1000, note: 'Thanks!', publication: 'did:cid:2' }]);
         expect(await dialog.findByRole('link', { name: 'Open in your wallet' })).toHaveProperty('href', 'lightning:lnbc10000n1zap');
+        // The focus stays in the dialog when the form gives way to the invoice.
+        expect(document.activeElement).toBe(dialog.getByRole('link', { name: 'Open in your wallet' }));
         expect(dialog.getByLabelText('Lightning invoice')).toBeTruthy();
         expect(dialog.getByText('Memo: Thanks! https://site.example/p/did:cid:2')).toBeTruthy();
         expect(dialog.getByText(/Memepool cannot tell whether the payment arrived/)).toBeTruthy();

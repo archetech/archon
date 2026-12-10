@@ -225,29 +225,26 @@ export const ZAP_MAX = 1_000_000;
 export const ZAP_NOTE_LIMIT = 280;
 const DESCRIPTION_LIMIT = 639;
 
-// Whether a Lightning service a DID document publishes is one a zap can be
-// fetched from: https, or http on an onion host, as the mediator requires.
+// Whether the Lightning service a DID document publishes is one a zap can be
+// fetched from: https, or http on an onion host, as the mediator requires. The
+// mediator uses the first Lightning entry, so that is the one checked.
 export function receivesZaps(service: unknown): boolean {
     if (!Array.isArray(service)) {
         return false;
     }
 
-    return service.some(entry => {
-        if (!entry || typeof entry !== 'object' || (entry as { type?: unknown }).type !== 'Lightning') {
-            return false;
-        }
-        const endpoint = (entry as { serviceEndpoint?: unknown }).serviceEndpoint;
-        const address = typeof endpoint === 'string' ? endpoint : (endpoint as { uri?: unknown } | undefined)?.uri;
+    const entry = service.find(each => each && typeof each === 'object' && (each as { type?: unknown }).type === 'Lightning');
+    const endpoint = (entry as { serviceEndpoint?: unknown } | undefined)?.serviceEndpoint;
+    const address = typeof endpoint === 'string' ? endpoint : (endpoint as { uri?: unknown } | undefined)?.uri;
 
-        try {
-            const url = new URL(String(address));
+    try {
+        const url = new URL(String(address));
 
-            return url.hostname.endsWith('.onion') ? url.protocol === 'http:' : url.protocol === 'https:';
-        }
-        catch {
-            return false;
-        }
-    });
+        return url.hostname.endsWith('.onion') ? url.protocol === 'http:' : url.protocol === 'https:';
+    }
+    catch {
+        return false;
+    }
 }
 
 // Why an invoice is not the one asked for: for `sats` sats on mainnet, not
@@ -946,6 +943,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
         if (!doc || doc.didDocumentMetadata?.deactivated || doc.didDocumentRegistration?.type !== 'agent') {
             refuse(400, 'did must be the DID of an author');
+            return;
+        }
+        if (!receivesZaps(doc.didDocument?.service)) {
+            refuse(400, 'that author cannot receive zaps');
             return;
         }
 

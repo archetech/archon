@@ -898,7 +898,16 @@ function ZapDialog({ api, author, publication, onClose }: { api: Api; author: st
     const [error, setError] = useState('');
     const [invoice, setInvoice] = useState<ZapInvoice | null>(null);
     const [copied, setCopied] = useState('');
+    // The form's button goes when the invoice comes, in the same dialog, so the
+    // focus is put on the invoice's link.
+    const paying = useRef<HTMLAnchorElement>(null);
     const who = name || short(author);
+
+    useEffect(() => {
+        if (invoice) {
+            paying.current?.focus();
+        }
+    }, [invoice]);
     const chosen = other.trim() ? Number(other) : amount;
     const noteBytes = new TextEncoder().encode(note.trim()).length;
     const usable = Number.isInteger(chosen) && chosen >= 1 && chosen <= ZAP_MAX && noteBytes <= ZAP_NOTE_LIMIT;
@@ -927,7 +936,7 @@ function ZapDialog({ api, author, publication, onClose }: { api: Api; author: st
                 <QRCodeSVG className="qr" value={link} size={176} aria-label="Lightning invoice" />
                 <p className="invoice"><code>{invoice.bolt11}</code></p>
                 <p>
-                    <a href={link}>Open in your wallet</a>{' '}
+                    <a ref={paying} href={link}>Open in your wallet</a>{' '}
                     <button className="quiet" onClick={async () => setCopied(await copying(invoice.bolt11, 'Could not copy. Copy the invoice above.')())}>Copy invoice</button>
                     {copied && <span className="muted" role="status"> {copied}</span>}
                 </p>
