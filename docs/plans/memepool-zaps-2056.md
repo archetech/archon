@@ -142,7 +142,9 @@ create an invoice.
 `Lightning` service whose endpoint is `https:`, or `http:` on an onion host. It
 says nothing about whether the endpoint answers; a failed invoice is reported
 when the reader asks for one. The pages already read identities for every
-author they show, so this costs no extra request.
+author they show, so this costs no extra request. On a site that offers no zaps
+(`ARCHON_MEMEPOOL_LIGHTNING_URL` empty), the service never reports `lightning`,
+so the pages show no Zap anywhere.
 
 ### 6. Where Zap is offered, and what the memo says
 
