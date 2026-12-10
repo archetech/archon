@@ -570,7 +570,19 @@ export function createApp(deps: AppDeps): Express {
                 if (publicHost) {
                     const publicUrl = new URL(publicHost);
                     if (invoiceUrl.hostname === publicUrl.hostname) {
-                        invoiceUrl = new URL(invoiceUrl.pathname + invoiceUrl.search, `http://drawbridge:${config.drawbridgePort}`);
+                        // The endpoint's path is the recipient's to write. Take
+                        // only the one route publishLightning writes, and build the
+                        // internal address from the fixed origin: resolved against
+                        // it, a path such as `//127.0.0.1:8080/x` names another host.
+                        const suffix = did.split(':').pop();
+                        if (invoiceUrl.pathname !== `/invoice/${suffix}`) {
+                            res.status(400).json({ error: 'Invalid service endpoint: not the recipient\'s invoice route on this node' });
+                            return;
+                        }
+                        const internal = new URL(`http://drawbridge:${config.drawbridgePort}`);
+                        internal.pathname = `/invoice/${encodeURIComponent(suffix)}`;
+                        internal.search = invoiceUrl.search;
+                        invoiceUrl = internal;
                         useTorProxy = false;
                     }
                 }
