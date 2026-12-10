@@ -112,7 +112,7 @@ it is empty, or the node has no Lightning profile, Memepool offers no zaps.
 
 ### 3. The service checks the invoice
 
-`POST /api/v1/zaps` takes `{ did, amount, memo? }`. The service checks the DID
+`POST /api/v1/zaps` takes `{ did, amount, memo?, publication? }`. The service checks the DID
 is an agent not on the site's block lists, the amount is a whole number of sats
 from 1 to `ZAP_MAX`, and the memo is at most `ZAP_MEMO_LIMIT` characters. It
 asks the mediator for an invoice, decodes it (`light-bolt11-decoder`, which
@@ -148,10 +148,18 @@ author they show, so this costs no extra request.
 - On an author's page, next to Follow.
 - Never for the reader's own DID.
 
-When the zap is for a publication, the memo starts as the publication's address
-(`p/<DID>` under `ARCHON_MEMEPOOL_PUBLIC_URL`) so the author can tell what it
-was for, and the reader can change or clear it. Without a public address it
-starts empty.
+When the zap is for a publication, its memo always links the publication, so
+the author can tell what it was for. The pages send the publication's DID as
+`publication` in `POST /zaps`, and the service writes the memo: the reader's
+note, if any, followed by the publication's address, `p/<DID>` under
+`ARCHON_MEMEPOOL_PUBLIC_URL`, or the DID itself on a site with no public
+address. The reader can add a note but cannot remove the link. The service
+checks with the indexer that the publication is published and that its author
+is the DID being zapped, and answers 400 otherwise, so a memo never names a
+publication that the zap was not for. A zap from an author's page has no
+publication, and its memo is the reader's note alone. `ZAP_MEMO_LIMIT` applies
+to the note, and leaves room for the link within what an invoice description
+can hold.
 
 The dialog offers a few amounts (21, 100, 1,000 sats) and a field for any other.
 After showing the invoice it says that the payment is made in the reader's
