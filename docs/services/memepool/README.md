@@ -66,7 +66,8 @@ through a published feed.
 | `PUT /collections/:did` | Replaces one of the user's collections with a new document and fields, through any DID of its publication, as `PUT /objects/:did` changes a publication: under the grant it is held under, or, for one another site holds, by continuing it here. Returns `{ did, continued?, version }` |
 | `DELETE /collections/:did` | Withdraws one of the user's collections, as `DELETE /objects/:did` withdraws a publication. `400` for anything that is not a collection |
 | `GET /collections/:did/entries` | The entries of one of the user's collections as stored, read from the node by the content CID of the object a change would be made to: `{ did, entries }`. Only for the collection's author; `404` for anyone else, `502` when the document cannot be read or breaks a rule |
-| `GET /identities/:did` | What an identity says of itself: `{ did, name?, address? }`, with the address only when its domain confirms it |
+| `GET /identities/:did` | What an identity says of itself: `{ did, name?, address?, lightning? }`, with the address only when its domain confirms it, and `lightning: true` for an agent whose document has a Lightning service, on a site that offers zaps |
+| `POST /zaps` | An invoice to zap an author: the body is `{ did, amount, memo?, publication? }`, and the answer `{ bolt11, amount, memo, expires }`. Open to visitors. See [Zaps](#zaps) |
 | `GET /addresses/:address` | The DID an address (`name@domain`) belongs to, as its domain says: `{ address, did }`, or 404 when the domain gives none, does not answer, or gives a DID on the site's block lists. A name with no domain is an address at the host name of `ARCHON_MEMEPOOL_PUBLIC_URL`. Lets a user follow or mention an author by address |
 | `POST /images` | Stores an image the user means to embed, sent as `application/octet-stream`, and makes an image asset of it; returns its `did`, `versionId`, `type`, `bytes`, `width` and `height` |
 | `POST /files?kind=pdf\|source` | Stores a paper's PDF or its source, sent as `application/octet-stream`, 10 MB at most, and returns the reference `{ cid, type, bytes }` that a paper of the user's may carry within the hour. What it is comes from its bytes: a PDF, a gzip archive, or LaTeX as text. Counted with the user's images in the hour |
@@ -654,6 +655,37 @@ The counts of everything a list shows are read in one request,
 `GET /responses?did=…&feed=`, of at most 100 objects, and again each time the
 list is read. They may be behind the open publication's, which reads its own.
 
+## Zaps
+
+A reader can send sats to an author who publishes a Lightning service on their
+DID document. Zap is offered in the row under a listed publication, in the menu
+of an open publication and on the author's page, to visitors as well as users,
+and never for the reader's own DID.
+
+- **The service gets the invoice, the reader pays it.** `POST /zaps` asks the
+  node's Lightning mediator for an invoice from the author's Lightning endpoint
+  (`POST /api/v1/lightning/recipient-invoice`, over the internal network, with
+  `ARCHON_LIGHTNING_INVOICE_API_KEY`). The mediator pays nothing. The pages show
+  the invoice as a QR code, a `lightning:` link and text to copy, and the reader
+  pays it from their own wallet. Memepool cannot tell whether a payment arrived,
+  and says so.
+- **The memo links the publication.** A zap from a publication carries its
+  address in the memo (`<public URL>/p/<DID>`, or the DID on a site with no public
+  address), after the reader's optional note of at most 280 bytes. The service
+  writes the memo, so the reader cannot remove the link, and it checks that the
+  publication is published and is the author's.
+- **The invoice is checked before it is shown.** It must be a mainnet BOLT11
+  invoice for exactly the amount asked, whose description is the memo (or whose
+  description hash is the memo's SHA-256), and must not have expired. An author's
+  endpoint that answers anything else gets `502`.
+- **Limits.** An amount is a whole number of sats from 1 to 1,000,000. The service
+  gives at most `ARCHON_MEMEPOOL_ZAPS_PER_MINUTE` invoices a minute across the
+  site (`429`), since behind Drawbridge every request comes from one address. A DID that is not an agent, is on the site's
+  block lists, has no Lightning service or is the reader's own gets `400`.
+- **A site with no mediator offers no zaps.** Without both a mediator address and
+  the invoice key, `/identities/:did` reports no `lightning` and `POST /zaps`
+  answers `404`.
+
 ## Block lists
 
 A site names the block lists it applies in `ARCHON_MEMEPLEX_BLOCKLISTS`, the
@@ -904,6 +936,9 @@ on the host's loopback address unless `ARCHON_MEMEPOOL_HOST_BIND` says otherwise
 | `ARCHON_MEMEPLEX_BLOCKLISTS` | none | Block lists the site applies, as group DIDs separated by commas. See [Block lists](#block-lists). The indexer reads the same setting |
 | `ARCHON_MEMEPOOL_ADMINS` | none | The site's admins, as DIDs separated by commas. See [The admin page](#the-admin-page). The service does not start with an entry that is not a DID, or with one DID twice |
 | `ARCHON_MEMEPLEX_INDEXER_URL` | *(from the profile)* | The node's Memeplex indexer. With it, the page at the address of a publication, a published feed (`f/<DID>`: its title and author) or an author says what is there, for whatever shows a link to it. The page names its own address and an image only where `ARCHON_MEMEPOOL_PUBLIC_URL` is set. The image is the first image asset the text embeds, in either form: for `v:<versionId>` the service asks the node for the DID with `resolveVersionId` |
+| `ARCHON_MEMEPOOL_LIGHTNING_URL` | *(from the profile)* | The node's Lightning mediator, `http://lightning-mediator:4235` when the `lightning` profile is on. With it and `ARCHON_LIGHTNING_INVOICE_API_KEY`, readers can zap authors. See [Zaps](#zaps) |
+| `ARCHON_LIGHTNING_INVOICE_API_KEY` | none | The key the mediator takes on its invoice route, shared with the mediator. Without it the site offers no zaps |
+| `ARCHON_MEMEPOOL_ZAPS_PER_MINUTE` | `60` | Zap invoices given in a minute |
 | `ARCHON_MEMEPOOL_PAGES_DIR` | `public` | The built [pages](../../../apps/memepool/README.md), which the service serves beside its API. The image carries them. Empty serves none |
 | `ARCHON_MEMEPOOL_NAME` | `memepool` | The name of the service's identity, and the name it gives in a grant request |
 | `ARCHON_MEMEPOOL_REGISTRY` | `hyperswarm` | The registry the service's own identity is created on. Not `local`: the service does not start with that setting, or with a wallet whose identity is on `local`, since such an identity can publish only on `local` |

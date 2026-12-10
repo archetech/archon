@@ -519,6 +519,10 @@ export interface Api {
     // belongs to, as the address's domain says, or nothing when it gives none.
     // For a signed-in user.
     addressOwner(address: string): Promise<string | undefined>;
+    // An invoice to zap the author `did` for `amount` sats, with the reader's
+    // note, and a link to `publication` where the zap is for one. Open to a
+    // visitor.
+    zap(did: string, amount: number, note: string, publication?: string): Promise<ZapInvoice>;
     // The same services, with every read of publications from the indexer
     // (timeline, activity, thread, publication, revision and relations) asking for the
     // labels these DIDs applied, with those in `hideLabels` marked. With no
@@ -667,6 +671,18 @@ export interface FoundAuthor {
 export interface Person {
     name?: string;
     address?: string;
+    // Whether a reader can zap them on this site: an agent that publishes a
+    // Lightning service, on a site that offers zaps.
+    lightning?: true;
+}
+
+// An invoice a reader pays from their own Lightning wallet to zap an author:
+// for `amount` sats, with `memo` as its description, payable until `expires`.
+export interface ZapInvoice {
+    bolt11: string;
+    amount: number;
+    memo: string;
+    expires: string;
 }
 
 // The most bytes of a body the pages read, which the node is asked to hold to.
@@ -1101,11 +1117,16 @@ export function createApi(
                 return {};
             }
 
-            const { name, address } = await response.json() as Person;
+            const { name, address, lightning } = await response.json() as Person;
 
-            return { name: typeof name === 'string' ? name : undefined, address: typeof address === 'string' ? address : undefined };
+            return {
+                name: typeof name === 'string' ? name : undefined,
+                address: typeof address === 'string' ? address : undefined,
+                ...(lightning === true ? { lightning } : {}),
+            };
         },
         addressOwner,
+        zap: async (did, amount, note, publication) => json(await post('/zaps', { did, amount, memo: note, ...(publication ? { publication } : {}) })),
         labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding, undefined, owners),
         through: did => createApi(bases, fetcher, [], [], did, owners),
         feeds: async () => json(await call(bases.memepool, '/feeds')),

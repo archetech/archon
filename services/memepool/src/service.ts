@@ -11,6 +11,7 @@ import WalletJson from '@didcid/keymaster/wallet/json';
 import { Blocklists, PERMITTED_REGISTRIES } from '@didcid/memeplex';
 import { IndexerClient, MemeplexClient } from '@didcid/memeplex/client';
 import { createMemepoolApp, EMBEDDED, imageFile, servesAvatar } from './api.js';
+import type { InvoiceSource } from './api.js';
 
 export interface MemepoolSettings {
     gatekeeperURL: string;
@@ -27,6 +28,11 @@ export interface MemepoolSettings {
     // The DIDs of the site's admins, who are shown the admin page.
     admins?: string[];
     indexerURL?: string;
+    // The node's Lightning mediator and the key that lets the service ask it
+    // for an invoice. Without both the site offers no zaps.
+    lightningURL?: string;
+    lightningKey?: string;
+    zapsPerMinute?: number;
     pagesDir: string;
     dataDir: string;
     passphrase: string;
@@ -103,6 +109,33 @@ export async function addressOwner(address: string, signal: AbortSignal, fetcher
     catch {
         return null;
     }
+}
+
+// Milliseconds the Lightning mediator is given to answer for an invoice. It
+// gives up on the author's endpoint after 30 seconds.
+const INVOICE_WAIT = 40_000;
+
+// Asks the node's Lightning mediator for an invoice from the Lightning service
+// a DID publishes, which the mediator fetches and does not pay.
+export function mediatorInvoices(url: string, key: string, fetcher: typeof fetch = fetch): InvoiceSource {
+    const endpoint = `${url.replace(/\/+$/, '')}/api/v1/lightning/recipient-invoice`;
+
+    return {
+        invoice: async (did, amount, memo) => {
+            const response = await fetcher(endpoint, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-archon-invoice-key': key },
+                body: JSON.stringify({ did, amount, memo }),
+                signal: AbortSignal.timeout(INVOICE_WAIT),
+            });
+            const answer = await response.json().catch(() => undefined) as { paymentRequest?: unknown; error?: unknown } | undefined;
+
+            if (!response.ok || typeof answer?.paymentRequest !== 'string') {
+                throw new Error(typeof answer?.error === 'string' ? answer.error : `the Lightning mediator answered ${response.status}`);
+            }
+            return answer.paymentRequest;
+        },
+    };
 }
 
 // Milliseconds the indexer is given to say what a publication is.
@@ -279,6 +312,8 @@ export async function startMemepool(
         // The head of a publication a user changes, which may be held
         // elsewhere.
         indexer,
+        lightning: settings.lightningURL && settings.lightningKey ? mediatorInvoices(settings.lightningURL, settings.lightningKey) : undefined,
+        zapsPerMinute: settings.zapsPerMinute,
         // A user's feeds and settings are vaults on hyperswarm, as embedded
         // images are assets there, whatever registry the service's identity is
         // on. A read through a feed is a POST, so that the lists are not bound

@@ -132,7 +132,7 @@ others, with no DID.
 
 Paying needs no identity, and a visitor can read everything, so a visitor is
 offered Zap too. `POST /zaps` is the one write route open to visitors. It is
-rate limited per source and globally, as challenges are
+rate limited for the whole site, as challenges are
 (`ARCHON_MEMEPOOL_ZAPS_PER_MINUTE`), because each call makes the author's node
 create an invoice.
 
