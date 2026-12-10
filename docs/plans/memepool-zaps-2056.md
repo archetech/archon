@@ -80,13 +80,21 @@ zapping gains the same protection:
 
 - A clearnet endpoint is fetched with `fetchPublicHttpsOnce` from
   `@didcid/common/net`, which checks the address it connects to and follows no
-  redirect. An endpoint on the node's own public host still goes to the internal
-  Drawbridge route, as it does now. An onion endpoint goes through Tor, where
-  private addresses cannot be reached.
+  redirect. An onion endpoint goes through Tor, where private addresses cannot
+  be reached.
+- An endpoint on the node's own public host goes to the internal Drawbridge
+  route, but only when its path is exactly `/invoice/<DID suffix>` for the
+  recipient, and the internal address is built from the fixed Drawbridge origin
+  and that suffix, never from the endpoint's path. The shortcut today resolves
+  the endpoint's path against the internal origin, so a path such as
+  `//127.0.0.1:8080/private` on the node's own host reaches
+  `http://127.0.0.1:8080/private`. Any other path on the node's own host is
+  refused.
 - Every fetch has a deadline that aborts it, and reads at most a few kilobytes
   of the answer.
-- Tests cover a private address, a redirect, a slow answer and an oversized
-  answer, each refused without an invoice.
+- Tests cover a private address, a redirect, a slow answer, an oversized
+  answer and a same-host path that is not the recipient's invoice route, each
+  refused without an invoice.
 
 How Memepool reaches it is the one choice that needs a decision:
 
