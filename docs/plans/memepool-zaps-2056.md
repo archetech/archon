@@ -96,7 +96,7 @@ zapping gains the same protection:
   answer and a same-host path that is not the recipient's invoice route, each
   refused without an invoice.
 
-How Memepool reaches it is the one choice that needs a decision:
+Memepool could reach it in two ways:
 
 - **(a) A public Drawbridge route**, `GET /lightning/invoice?did=&amount=&memo=`,
   rate limited like `/invoice/:did`. Memepool calls it like any client. This
@@ -105,7 +105,7 @@ How Memepool reaches it is the one choice that needs a decision:
 - **(b) A mediator route Memepool calls internally**, with a credential that
   allows that one route rather than the node's admin key.
 
-Recommended: (b). It adds no public surface, and Memepool is already an
+Decided: (b). It adds no public surface, and Memepool is already an
 internal client of the node (it calls the Gatekeeper and indexer directly). The
 service is given the mediator's address in `ARCHON_MEMEPOOL_LIGHTNING_URL`; when
 it is empty, or the node has no Lightning profile, Memepool offers no zaps.
@@ -179,8 +179,3 @@ confirmation.
 3. Pages: the Zap dialog, offered in the row, the open publication's menu and
    the author page; QR code, `lightning:` link and Copy.
 4. Docs: the Memepool README section on zaps, and the AGENTS.md entry.
-
-## Open question
-
-- Decision 2: an internal mediator route (recommended) or a public Drawbridge
-  route.
