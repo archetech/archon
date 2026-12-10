@@ -42,9 +42,9 @@ and in what order to build it.
   there is nothing to confirm: an invoice from that endpoint is an invoice the
   author asked for.
 - The endpoint is chosen by the author, so fetching it is a request to an
-  address an untrusted party chose. It needs the same care as the mediator's
-  zap path: `https:` only on the clearnet, no redirects, a deadline and a size
-  cap, and no private addresses.
+  address an untrusted party chose. It needs `https:` only on the clearnet, no
+  redirects, a deadline that ends the request, a cap on how much of the answer
+  is read, and no private addresses, checked on the connection itself.
 - A reader cannot be shown that a payment arrived. The invoice was created on
   the author's node with the author's key, and only that node can say whether
   it was paid.
@@ -69,7 +69,24 @@ Archon wallet that can pay an invoice it is given. Teaching the wallets to open
 Fetching an invoice for a DID, with its Tor and SSRF rules, is the mediator's
 zap path with the payment left out. Memepool must not repeat it. The plan
 splits that path in the mediator into `invoiceFor(did, amount, memo)` and the
-payment, so zapping is unchanged, and exposes `invoiceFor` to Memepool.
+payment, and exposes `invoiceFor` to Memepool.
+
+The zap path today has only some of those rules. It requires `https:` (or
+`http:` on an onion host) and refuses redirects, but it fetches a clearnet
+endpoint with a plain `fetch`, which has no private-address check, no deadline
+and no size cap. The sender is the only one who can trigger that fetch today.
+After this change any visitor can, so `invoiceFor` is hardened first, and
+zapping gains the same protection:
+
+- A clearnet endpoint is fetched with `fetchPublicHttpsOnce` from
+  `@didcid/common/net`, which checks the address it connects to and follows no
+  redirect. An endpoint on the node's own public host still goes to the internal
+  Drawbridge route, as it does now. An onion endpoint goes through Tor, where
+  private addresses cannot be reached.
+- Every fetch has a deadline that aborts it, and reads at most a few kilobytes
+  of the answer.
+- Tests cover a private address, a redirect, a slow answer and an oversized
+  answer, each refused without an invoice.
 
 How Memepool reaches it is the one choice that needs a decision:
 
@@ -144,9 +161,10 @@ confirmation.
 
 ## Steps
 
-1. Mediator: split `invoiceFor` out of the zap route, add the internal invoice
-   route and its credential, with tests that zapping is unchanged and that the
-   new route pays nothing.
+1. Mediator: split `invoiceFor` out of the zap route, harden its fetch as
+   decision 2 describes, and add the internal invoice route and its credential.
+   Tests show that zapping still pays, that the new route pays nothing, and
+   that each unsafe endpoint is refused.
 2. Service: `lightning` in `/identities/:did`; `POST /zaps` with its checks and
    rate limit; `ARCHON_MEMEPOOL_LIGHTNING_URL` in the compose file and
    `sample.env`; the route in Drawbridge's `MEMEPOOL_ROUTES`.
