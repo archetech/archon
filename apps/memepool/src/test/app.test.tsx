@@ -204,7 +204,10 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         // The last version of each object as the node has it, anchored or not, by DID.
         unanchored: {} as Record<string, { versionId: string; memeplex: NonNullable<Publication['memeplex']> }>,
         // What the service says of each identity, by its DID.
-        people: {} as Record<string, { name?: string; address?: string }>,
+        people: {} as Record<string, { name?: string; address?: string; lightning?: true }>,
+        // Each zap invoice asked for, in order, and why the service gives none where a test says so.
+        zaps: [] as { did: string; amount: number; note: string; publication?: string }[],
+        zapRefused: '',
         // The publications the indexer has, by DID, beside those of a timeline.
         known: {} as Record<string, Publication>,
         // Where the service says each of the reader's objects stands, by DID.
@@ -368,6 +371,16 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         avatar: (did: string) => `/memepool/api/v1/avatars/${encodeURIComponent(did)}`,
         identity: vi.fn(async (did: string) => state.people[did] ?? {}),
         addressOwner: vi.fn(async (_address: string): Promise<string | undefined> => undefined),
+        zap: vi.fn(async (did: string, amount: number, note: string, publication?: string) => {
+            state.zaps.push({ did, amount, note, ...(publication ? { publication } : {}) });
+            if (state.zapRefused) {
+                throw new Error(state.zapRefused);
+            }
+
+            const link = publication ? `https://site.example/p/${publication}` : '';
+
+            return { bolt11: `lnbc${amount}0n1zap`, amount, memo: [note, link].filter(Boolean).join(' '), expires: '2026-12-10T13:00:00.000Z' };
+        }),
         image: (did: string, version: string) => `/memepool/api/v1/images/${encodeURIComponent(did)}?versionId=${version}`,
         // The indexer gives each publication the labels the named labellers
         // applied, and marks those whose tag is in `hideLabels`.
@@ -2722,6 +2735,106 @@ describe('responding to a post', () => {
         // Lower-casing takes this letter apart; what is published is composed.
         expect(tagWord('J\u030c')).toBe('\u01f0');
         expect(tagWord('J\u030c')).toBe(tagWord('\u01f0'));
+    });
+});
+
+describe('zapping an author', () => {
+    const at = (path: string) => window.history.replaceState(null, '', `/${path}`);
+    const rowOf = async (text: string) => within(await waitFor(() => screen.getByText(text).closest('article')!.querySelector<HTMLElement>('.actions')!));
+
+    it('lets a visitor zap from the row, with the publication linked, and shows the invoice to pay', async () => {
+        const { api, state } = services({ timeline: [post('did:cid:2', BOB, 'From Bob.')] });
+        state.listed['did:cid:2'] = { boosts: [], tags: [], replies: 0 };
+        state.people[BOB] = { name: 'Bob B.', lightning: true };
+        at(`a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await (await rowOf('From Bob.')).findByRole('button', { name: 'Zap' }));
+        const dialog = within(await screen.findByRole('dialog', { name: 'Zap Bob B.' }));
+
+        expect(dialog.getByText(/The memo links to this publication/)).toBeTruthy();
+        await user.click(dialog.getByRole('button', { name: '1,000 sats' }));
+        await user.type(dialog.getByLabelText('Note (optional)'), 'Thanks!');
+        await user.click(dialog.getByRole('button', { name: 'Get an invoice for 1,000 sats' }));
+
+        expect(state.zaps).toStrictEqual([{ did: BOB, amount: 1000, note: 'Thanks!', publication: 'did:cid:2' }]);
+        expect(await dialog.findByRole('link', { name: 'Open in your wallet' })).toHaveProperty('href', 'lightning:lnbc10000n1zap');
+        expect(dialog.getByLabelText('Lightning invoice')).toBeTruthy();
+        expect(dialog.getByText('Memo: Thanks! https://site.example/p/did:cid:2')).toBeTruthy();
+        expect(dialog.getByText(/Memepool cannot tell whether the payment arrived/)).toBeTruthy();
+        // Nothing in the dialog opened the post.
+        expect(api.thread).not.toHaveBeenCalled();
+
+        await user.click(dialog.getByRole('button', { name: 'Done' }));
+        expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('takes any whole amount, and says why there is no invoice', async () => {
+        const { api, state } = services({ timeline: [post('did:cid:2', BOB, 'From Bob.')] });
+        state.listed['did:cid:2'] = { boosts: [], tags: [], replies: 0 };
+        state.people[BOB] = { lightning: true };
+        state.zapRefused = 'Recipient DID has no Lightning service endpoint';
+        at(`a/${BOB}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await (await rowOf('From Bob.')).findByRole('button', { name: 'Zap' }));
+        const dialog = within(await screen.findByRole('dialog'));
+        const other = dialog.getByLabelText('Other amount');
+
+        await user.type(other, '2.5');
+        expect(dialog.getByRole<HTMLButtonElement>('button', { name: /^Get an invoice/ }).disabled).toBe(true);
+        await user.clear(other);
+        await user.type(other, '42');
+        await user.click(dialog.getByRole('button', { name: 'Get an invoice for 42 sats' }));
+
+        expect((await dialog.findByRole('alert')).textContent).toBe('No invoice: Recipient DID has no Lightning service endpoint');
+        expect(state.zaps).toStrictEqual([{ did: BOB, amount: 42, note: '', publication: 'did:cid:2' }]);
+        await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    it('is not offered for an author who cannot receive one, or for the reader', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, 'From Alice.'), post('did:cid:2', BOB, 'From Bob.')] });
+        state.people[ALICE] = { lightning: true };
+        render(<App api={api} />);
+
+        const bobs = await rowOf('From Bob.');
+        const alices = await rowOf('From Alice.');
+
+        await bobs.findByRole('button', { name: 'Copy link' });
+        await waitFor(() => expect(api.identity).toHaveBeenCalledWith(ALICE));
+        expect(bobs.queryByRole('button', { name: 'Zap' })).toBeNull();
+        expect(alices.queryByRole('button', { name: 'Zap' })).toBeNull();
+        localStorage.clear();
+    });
+
+    it('is offered in the menu of an open post and on the author\'s page', async () => {
+        const { api, state } = services({ timeline: [post('did:cid:2', BOB, 'From Bob.')] });
+        state.known['did:cid:2'] = state.timeline[0];
+        state.people[BOB] = { lightning: true };
+        at('p/did:cid:2');
+        const view = render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await screen.findByText('From Bob.');
+        await waitFor(async () => expect(await offered(user)).toContain('Zap the author'));
+        await choose(user, 'Zap the author');
+        await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Get an invoice for 100 sats' }));
+        await waitFor(() => expect(state.zaps).toStrictEqual([{ did: BOB, amount: 100, note: '', publication: 'did:cid:2' }]));
+        view.unmount();
+
+        at(`a/${BOB}`);
+        render(<App api={api} />);
+        const page = within(await waitFor(() => screen.getByText((_text, element) => element?.matches('section.card.author') ?? false)));
+
+        await user.click(await page.findByRole('button', { name: 'Zap' }));
+        expect(await screen.findByText(/^Send sats to/)).toBeTruthy();
+        expect(screen.queryByText(/The memo links to this publication/)).toBeNull();
+        await user.click(screen.getByRole('button', { name: 'Get an invoice for 100 sats' }));
+        await waitFor(() => expect(state.zaps[1]).toStrictEqual({ did: BOB, amount: 100, note: '' }));
     });
 });
 

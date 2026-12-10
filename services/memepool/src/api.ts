@@ -1,5 +1,6 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import express from 'express';
+import { decode as decodeBolt11 } from 'light-bolt11-decoder';
 import { FailureLog, adminRouter } from './admin.js';
 import type { AdminOptions } from './admin.js';
 import { FeedRefusal, feedRoutes } from './feeds.js';
@@ -30,7 +31,7 @@ export interface LoginKeymaster {
     resolveDID(did: string, options?: { versionSequence?: number; versionId?: string }): Promise<{
         didDocument?: { id?: string; controller?: string; service?: unknown };
         didDocumentData?: unknown;
-        didDocumentRegistration?: { registry?: string };
+        didDocumentRegistration?: { registry?: string; type?: string };
         didDocumentMetadata?: { versionSequence?: string | number; deactivated?: boolean; versionId?: string };
     }>;
     // Makes an image asset of the bytes, which the node's IPFS pins. Needed
@@ -66,6 +67,8 @@ export interface IndexedPublication {
     did?: string;
     head?: string;
     state: string;
+    // The object as published, which names its author.
+    memeplex?: { author?: unknown };
     // In a chain, each version names the object it is of (`did`).
     versions: { opid?: string; type: string; outcome?: string; did?: string }[];
     current?: number;
@@ -83,6 +86,15 @@ export interface ImageStore {
 // asking ends when `signal` says to: the service waits only so long.
 export interface AddressBook {
     owner(address: string, signal: AbortSignal): Promise<string | null>;
+}
+
+// How the service gets an invoice to pay an author: from the node's Lightning
+// mediator, which fetches it from the Lightning service the author's DID
+// publishes and pays nothing. `invoice` gives a BOLT11 invoice for `amount`
+// sats with `memo` as its description, and throws with the reason when there
+// is none.
+export interface InvoiceSource {
+    invoice(did: string, amount: number, memo: string): Promise<string>;
 }
 
 export interface MemepoolOptions {
@@ -161,6 +173,13 @@ export interface MemepoolOptions {
     // object a change to the publication is made to. Without it, or when it
     // does not answer, the head is found from the node (`MemeplexClient.head`).
     indexer?: { publication(did: string): Promise<IndexedPublication | undefined> };
+    // Where a reader's zap gets its invoice. Without it the site offers no
+    // zaps, and reports no identity as one that can receive them.
+    lightning?: InvoiceSource;
+    // How many zap invoices the service asks for in a minute, in all and from
+    // one source. Each makes the author's node create an invoice, and anyone
+    // can ask.
+    zapsPerMinute?: number;
     // The site's admins and what their page reads and changes. Without it the
     // site has no admins.
     admin?: AdminOptions;
@@ -198,6 +217,80 @@ const AVATAR_TYPES = new Set(['image/avif', 'image/gif', 'image/jpeg', 'image/pn
 // An image embedded in text, as Text formatting bounds one: its kinds, its
 // bytes, and the pixels its asset says it has.
 const IMAGE_TYPES = new Set(['image/gif', 'image/jpeg', 'image/png', 'image/webp']);
+
+// The most sats one zap invoice is asked for, and the most bytes of UTF-8 a
+// reader's note to it may have. The note is followed by the publication's
+// address, and an invoice's description holds at most 639 bytes (BOLT 11).
+export const ZAP_MAX = 1_000_000;
+export const ZAP_NOTE_LIMIT = 280;
+const DESCRIPTION_LIMIT = 639;
+// How many zap invoices one source may ask for in a minute.
+const ZAPS_PER_SOURCE = 10;
+
+// Whether a Lightning service a DID document publishes is one a zap can be
+// fetched from: https, or http on an onion host, as the mediator requires.
+export function receivesZaps(service: unknown): boolean {
+    if (!Array.isArray(service)) {
+        return false;
+    }
+
+    return service.some(entry => {
+        if (!entry || typeof entry !== 'object' || (entry as { type?: unknown }).type !== 'Lightning') {
+            return false;
+        }
+        const endpoint = (entry as { serviceEndpoint?: unknown }).serviceEndpoint;
+        const address = typeof endpoint === 'string' ? endpoint : (endpoint as { uri?: unknown } | undefined)?.uri;
+
+        try {
+            const url = new URL(String(address));
+
+            return url.hostname.endsWith('.onion') ? url.protocol === 'http:' : url.protocol === 'https:';
+        }
+        catch {
+            return false;
+        }
+    });
+}
+
+// Why an invoice is not the one asked for: for `sats` sats on mainnet, not
+// expired at `now` (milliseconds), with `memo` as its description, written out
+// or as its SHA-256. When it is, the answer is when it expires.
+export function invoiceProblem(bolt11: string, sats: number, memo: string, now: number): { problem: string } | { expires: string } {
+    let decoded: ReturnType<typeof decodeBolt11>;
+
+    try {
+        decoded = decodeBolt11(bolt11);
+    }
+    catch {
+        return { problem: 'cannot be read' };
+    }
+
+    const section = (name: string) => decoded.sections.find(each => each.name === name) as { value?: unknown } | undefined;
+    const network = section('coin_network')?.value as { bech32?: string } | undefined;
+
+    if (network?.bech32 !== 'bc') {
+        return { problem: 'is not for Bitcoin mainnet' };
+    }
+    if (section('amount')?.value !== String(sats * 1000)) {
+        return { problem: `is not for ${sats} sats` };
+    }
+
+    const description = section('description')?.value;
+    const hash = section('description_hash')?.value;
+
+    if (description !== memo && hash !== createHash('sha256').update(memo, 'utf8').digest('hex')) {
+        return { problem: 'does not carry the memo it was asked for' };
+    }
+
+    const created = section('timestamp')?.value;
+    const expires = typeof created === 'number' ? (created + decoded.expiry) * 1000 : NaN;
+
+    if (Number.isNaN(expires) || expires <= now) {
+        return { problem: 'has expired' };
+    }
+
+    return { expires: new Date(expires).toISOString() };
+}
 export const IMAGE_LIMIT = 10_000_000;
 // The largest file of a paper the service stores, in bytes: its PDF, or its source.
 export const FILE_LIMIT = 10_000_000;
@@ -398,6 +491,14 @@ type MoveResult = { did: string; moved: true } | { did: string; moved: false; re
 
 // A signed-in session: who, its ID as the admin page names it (the cookie's
 // token is never shown), and when it began and was last used.
+// What the service says of an identity: the name it gives itself, its address
+// where the address's domain confirms it, and whether a reader can zap it.
+interface Identity {
+    name?: string;
+    address?: string;
+    lightning?: true;
+}
+
 interface Session {
     user: string;
     id: string;
@@ -785,6 +886,122 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     });
 
     router.use('/admin', adminRoutes || ((_req: Request, res: Response) => { res.status(403).json({ error: 'for the site\'s admins only' }); }));
+
+    // An invoice a reader pays from their own Lightning wallet to zap an
+    // author. The service holds no funds: the node's Lightning mediator
+    // fetches the invoice from the Lightning service the author publishes, and
+    // the service checks that it is the invoice asked for. It keeps no record.
+    //
+    // Paying needs no identity, so a visitor can ask too. Each request makes
+    // the author's node create an invoice, so they are limited per source and
+    // in all.
+    //
+    // A zap for a publication carries a link to it, which the service writes
+    // after the reader's note, for a publication by the author being zapped.
+    let zapsAsked: { at: number; from: string }[] = [];
+    const zapsPerMinute = options.zapsPerMinute ?? 60;
+
+    router.post('/zaps', async (req: Request, res: Response) => {
+        const lightning = options.lightning;
+        const refuse = (status: number, error: string) => { res.status(status).json({ error }); };
+
+        if (!lightning) {
+            refuse(404, 'this site offers no zaps');
+            return;
+        }
+
+        const { did, amount, memo = '', publication } = (req.body ?? {}) as Record<string, unknown>;
+
+        if (typeof did !== 'string' || !isDid(did) || blocked(did)) {
+            refuse(400, 'did must be the DID of an author');
+            return;
+        }
+        if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > ZAP_MAX) {
+            refuse(400, `amount must be a whole number of sats from 1 to ${ZAP_MAX}`);
+            return;
+        }
+        if (typeof memo !== 'string' || Buffer.byteLength(memo, 'utf8') > ZAP_NOTE_LIMIT) {
+            refuse(400, `memo must be text of at most ${ZAP_NOTE_LIMIT} bytes`);
+            return;
+        }
+        if (publication !== undefined && (typeof publication !== 'string' || !isDid(publication) || blocked(publication))) {
+            refuse(400, 'publication must be the DID of a publication');
+            return;
+        }
+        if (did === userOf(req)) {
+            refuse(400, 'you cannot zap yourself');
+            return;
+        }
+
+        const from = req.ip ?? '';
+
+        zapsAsked = zapsAsked.filter(each => each.at > now() - 60_000);
+        if (zapsAsked.length >= zapsPerMinute || zapsAsked.filter(each => each.from === from).length >= ZAPS_PER_SOURCE) {
+            refuse(429, 'too many zaps; try again in a minute');
+            return;
+        }
+        zapsAsked.push({ at: now(), from });
+
+        const doc = await keymaster.resolveDID(did).catch(() => undefined);
+
+        if (!doc || doc.didDocumentMetadata?.deactivated || doc.didDocumentRegistration?.type !== 'agent') {
+            refuse(400, 'did must be the DID of an author');
+            return;
+        }
+
+        let link = '';
+
+        if (publication !== undefined) {
+            if (!options.indexer) {
+                refuse(503, 'this site cannot read publications to link them');
+                return;
+            }
+
+            let found: IndexedPublication | undefined;
+
+            try {
+                found = await options.indexer.publication(publication);
+            }
+            catch {
+                refuse(503, 'the indexer did not answer; try again');
+                return;
+            }
+            if (!found || found.state !== 'published' || found.memeplex?.author !== did) {
+                refuse(400, 'publication must be a published publication of that author');
+                return;
+            }
+
+            const first = found.did ?? publication;
+
+            link = options.publicURL ? `${options.publicURL.replace(/\/+$/, '')}/p/${first}` : first;
+        }
+
+        const description = [memo.trim(), link].filter(Boolean).join(' ');
+
+        if (Buffer.byteLength(description, 'utf8') > DESCRIPTION_LIMIT) {
+            refuse(400, 'memo is too long to go with the link');
+            return;
+        }
+
+        let bolt11: string;
+
+        try {
+            bolt11 = await lightning.invoice(did, amount, description);
+        }
+        catch (error) {
+            refuse(502, `no invoice: ${error instanceof Error ? error.message : String(error)}`);
+            return;
+        }
+
+        const checked = invoiceProblem(bolt11, amount, description, now());
+
+        if ('problem' in checked) {
+            refuse(502, `the author's node gave an invoice that ${checked.problem}`);
+            return;
+        }
+
+        res.json({ bolt11, amount, memo: description, expires: checked.expires });
+    });
 
     router.use((req: Request, res: Response, next: NextFunction) => {
         const user = userOf(req);
@@ -1765,7 +1982,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     //
     // Asking a domain is a request to somewhere a stranger chose, so what is
     // found out is kept a while.
-    const identities = new Expiring<Promise<{ name?: string; address?: string }>>(IDENTITY_KEPT, now);
+    const identities = new Expiring<Promise<Identity>>(IDENTITY_KEPT, now);
 
     // The DID an address's domain gives for it, or null when the domain gives
     // none, cannot be reached, or does not answer in time. The request is
@@ -1788,15 +2005,27 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         return owner;
     };
 
-    const identityOf = async (did: string): Promise<{ name?: string; address?: string }> => {
+    const identityOf = async (did: string): Promise<Identity> => {
         const doc = await keymaster.resolveDID(did);
         const data = doc.didDocumentData as { name?: unknown; address?: unknown } | undefined;
 
-        if (doc.didDocumentMetadata?.deactivated || !data || typeof data !== 'object') {
+        if (doc.didDocumentMetadata?.deactivated) {
             return {};
         }
 
-        const found: { name?: string; address?: string } = {};
+        const found: Identity = {};
+
+        // An agent that publishes a Lightning service, where this site offers
+        // zaps. Whether the service answers is found out when a reader asks
+        // it for an invoice.
+        if (options.lightning && doc.didDocumentRegistration?.type === 'agent' && receivesZaps(doc.didDocument?.service)) {
+            found.lightning = true;
+        }
+
+        if (!data || typeof data !== 'object') {
+            return found;
+        }
+
         const named = typeof data.name === 'string'
             ? data.name.replace(/[\p{C}\p{Z}]+/gu, ' ').trim().slice(0, NAME_LIMIT).trim()
             : '';

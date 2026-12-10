@@ -432,3 +432,8 @@ mark.passage:focus-visible, mark.passage:focus { outline: 2px solid var(--accent
 .passage-quoting .passage-quote { flex: 1; }
 .selection-menu, .passage-tag { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.25rem 0 0.5rem; }
 .passage-tag .passage-quote { flex-basis: 100%; }
+
+/* A zap invoice is one long word. */
+.ask .invoice code {
+    word-break: break-all;
+}

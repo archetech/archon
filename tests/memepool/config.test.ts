@@ -48,6 +48,9 @@ describe('the Memepool service\'s settings', () => {
             admins: [],
             blocklists: [],
             indexerURL: '',
+            lightningURL: '',
+            lightningKey: '',
+            zapsPerMinute: 60,
             pagesDir: 'public',
             dataDir: 'data',
             passphrase: '',
@@ -73,6 +76,9 @@ describe('the Memepool service\'s settings', () => {
             ARCHON_MEMEPOOL_ADMINS: 'did:cid:admin',
             ARCHON_MEMEPLEX_BLOCKLISTS: 'did:cid:list',
             ARCHON_MEMEPLEX_INDEXER_URL: 'http://indexer:4233',
+            ARCHON_MEMEPOOL_LIGHTNING_URL: 'http://mediator:4235',
+            ARCHON_LIGHTNING_INVOICE_API_KEY: 'invoice-key',
+            ARCHON_MEMEPOOL_ZAPS_PER_MINUTE: '6',
             ARCHON_MEMEPOOL_PAGES_DIR: '',
             ARCHON_MEMEPOOL_DATA_DIR: '/var/memepool',
             ARCHON_MEMEPOOL_WALLET_PASSPHRASE: 'a passphrase',
@@ -94,6 +100,9 @@ describe('the Memepool service\'s settings', () => {
             admins: ['did:cid:admin'],
             blocklists: ['did:cid:list'],
             indexerURL: 'http://indexer:4233',
+            lightningURL: 'http://mediator:4235',
+            lightningKey: 'invoice-key',
+            zapsPerMinute: 6,
             // Set and empty: the service serves no pages.
             pagesDir: '',
             dataDir: '/var/memepool',
@@ -113,6 +122,12 @@ describe('the Memepool service\'s settings', () => {
         expect((await memepool({ ARCHON_COMPOSE_PROFILES: 'memeplex-test' })).indexerURL).toBe('');
         // An address that is given is the one used.
         expect((await memepool({ ARCHON_COMPOSE_PROFILES: 'memeplex', ARCHON_MEMEPLEX_INDEXER_URL: 'http://elsewhere:9' })).indexerURL).toBe('http://elsewhere:9');
+    });
+
+    it('finds the node\'s Lightning mediator from its profiles, as it finds the indexer', async () => {
+        expect((await memepool({ ARCHON_COMPOSE_PROFILES: 'memepool,lightning' })).lightningURL).toBe('http://lightning-mediator:4235');
+        expect((await memepool({ ARCHON_COMPOSE_PROFILES: 'memepool' })).lightningURL).toBe('');
+        expect((await memepool({ ARCHON_COMPOSE_PROFILES: 'lightning', ARCHON_MEMEPOOL_LIGHTNING_URL: 'http://elsewhere:9' })).lightningURL).toBe('http://elsewhere:9');
     });
 
     it('takes an http or an https address for the web wallet, and none where it is unset or empty', async () => {

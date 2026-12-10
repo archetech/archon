@@ -5,7 +5,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
-import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState, ZapInvoice } from './api';
 import Markdown, { Embeds, FileCard, ViewPdf, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
@@ -173,7 +173,9 @@ function usePerson(did: string): Person {
     useEffect(() => {
         let current = true;
 
-        ask?.(did).then(found => { if (current) setPerson({ did, found }); }, () => undefined);
+        if (did) {
+            ask?.(did).then(found => { if (current) setPerson({ did, found }); }, () => undefined);
+        }
 
         return () => { current = false; };
     }, [ask, did]);
@@ -799,10 +801,11 @@ function Ask({ label, children, busy = false, onContinue, onCancel }: {
 }
 
 // A dialog over the page, which is inert until the dialog closes: Tab moves
-// among its buttons, Escape cancels it unless it is busy, and the focus goes
-// back to what opened it.
-function Modal({ label, children, busy = false, onCancel }: {
-    label: string; children: ReactNode; busy?: boolean; onCancel: () => void;
+// among its controls, Escape cancels it unless it is busy, and the focus goes
+// back to what opened it. It asks before something is done unless it is given
+// another `role`.
+function Modal({ label, children, busy = false, onCancel, role = 'alertdialog' }: {
+    label: string; children: ReactNode; busy?: boolean; onCancel: () => void; role?: 'alertdialog' | 'dialog';
 }) {
     const box = useRef<HTMLDivElement>(null);
     const [host] = useState(() => document.createElement('div'));
@@ -830,7 +833,7 @@ function Modal({ label, children, busy = false, onCancel }: {
         <div className="asking">
             <div
                 ref={box}
-                role="alertdialog"
+                role={role}
                 aria-modal="true"
                 aria-label={label}
                 className="card ask"
@@ -840,11 +843,12 @@ function Modal({ label, children, busy = false, onCancel }: {
                         onCancel();
                     }
                     if (event.key === 'Tab') {
-                        const buttons = [...box.current!.querySelectorAll('button')].filter(each => !each.disabled);
-                        const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+                        const controls = [...box.current!.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href]')]
+                            .filter(each => !(each as HTMLButtonElement).disabled);
+                        const at = controls.indexOf(document.activeElement as HTMLElement);
 
                         event.preventDefault();
-                        buttons[(at + (event.shiftKey ? -1 : 1) + buttons.length) % buttons.length]?.focus();
+                        controls[(at + (event.shiftKey ? -1 : 1) + controls.length) % controls.length]?.focus();
                     }
                 }}
             >
@@ -852,6 +856,124 @@ function Modal({ label, children, busy = false, onCancel }: {
             </div>
         </div>,
         host,
+    );
+}
+
+// The amounts a zap offers at once, in sats, the most it may be, and the most
+// bytes of UTF-8 a reader's note to it may have, as the service holds them.
+const ZAP_AMOUNTS = [21, 100, 1000];
+const ZAP_MAX = 1_000_000;
+const ZAP_NOTE_LIMIT = 280;
+
+// Zap: sends sats to an author from the reader's own Lightning wallet. Shown
+// only where the author can receive a zap on this site, and never for the
+// reader's own DID. A zap for a publication carries a link to it.
+function Zap({ author, publication }: { author: string; publication?: string }) {
+    const rows = useContext(Rows);
+    const { lightning } = usePerson(author);
+    const [open, setOpen] = useState(false);
+
+    if (!rows || !lightning || rows.me.did === author) {
+        return null;
+    }
+
+    return (
+        <>
+            <button className="quiet" onClick={() => setOpen(true)}>Zap</button>
+            {open && <ZapDialog api={rows.api} author={author} publication={publication} onClose={() => setOpen(false)} />}
+        </>
+    );
+}
+
+// Asks how much to send and a note, gets an invoice from the service, and
+// shows it to pay in any Lightning wallet. The payment is made in the
+// reader's wallet: the pages cannot tell whether it arrived, so they say so
+// and offer Done, not a confirmation.
+function ZapDialog({ api, author, publication, onClose }: { api: Api; author: string; publication?: string; onClose: () => void }) {
+    const { name } = usePerson(author);
+    const [amount, setAmount] = useState(ZAP_AMOUNTS[1]);
+    const [other, setOther] = useState('');
+    const [note, setNote] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [invoice, setInvoice] = useState<ZapInvoice | null>(null);
+    const [copied, setCopied] = useState('');
+    const who = name || short(author);
+    const chosen = other.trim() ? Number(other) : amount;
+    const noteBytes = new TextEncoder().encode(note.trim()).length;
+    const usable = Number.isInteger(chosen) && chosen >= 1 && chosen <= ZAP_MAX && noteBytes <= ZAP_NOTE_LIMIT;
+
+    const ask = async () => {
+        setBusy(true);
+        setError('');
+        try {
+            setInvoice(await api.zap(author, chosen, note.trim(), publication));
+        }
+        catch (failed) {
+            setError(`No invoice: ${failed instanceof Error ? failed.message : String(failed)}`);
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+
+    if (invoice) {
+        const link = `lightning:${invoice.bolt11}`;
+
+        return (
+            <Modal label={`Zap ${who}`} role="dialog" onCancel={onClose}>
+                <h3>Zap {who} {invoice.amount} sats</h3>
+                <p>Pay this invoice from your Lightning wallet.</p>
+                <QRCodeSVG className="qr" value={link} size={176} aria-label="Lightning invoice" />
+                <p className="invoice"><code>{invoice.bolt11}</code></p>
+                <p>
+                    <a href={link}>Open in your wallet</a>{' '}
+                    <button className="quiet" onClick={async () => setCopied(await copying(invoice.bolt11, 'Could not copy. Copy the invoice above.')())}>Copy invoice</button>
+                    {copied && <span className="muted" role="status"> {copied}</span>}
+                </p>
+                {invoice.memo && <p className="muted">Memo: {invoice.memo}</p>}
+                <p className="muted">
+                    You pay in your own wallet, and Memepool cannot tell whether the payment arrived.
+                    The invoice can be paid until {new Date(invoice.expires).toLocaleString()}.
+                </p>
+                <button onClick={onClose}>Done</button>
+            </Modal>
+        );
+    }
+
+    return (
+        <Modal label={`Zap ${who}`} role="dialog" busy={busy} onCancel={onClose}>
+            <h3>Zap {who}</h3>
+            <p>
+                Send sats to {who} from your own Lightning wallet.
+                {publication && ' The memo links to this publication.'}
+            </p>
+            <div role="group" aria-label="Amount">
+                {ZAP_AMOUNTS.map(each => (
+                    <button
+                        key={each}
+                        className={!other.trim() && amount === each ? 'quiet mine' : 'quiet'}
+                        aria-pressed={!other.trim() && amount === each ? 'true' : 'false'}
+                        disabled={busy}
+                        onClick={() => { setAmount(each); setOther(''); }}
+                    >
+                        {each.toLocaleString()} sats
+                    </button>
+                ))}
+                <label>
+                    {' '}Other amount{' '}
+                    <input type="number" min={1} max={ZAP_MAX} step={1} inputMode="numeric" value={other} disabled={busy} onChange={event => setOther(event.target.value)} />
+                </label>
+            </div>
+            <label>
+                Note (optional)
+                <textarea rows={2} value={note} disabled={busy} onChange={event => setNote(event.target.value)} />
+            </label>
+            {noteBytes > ZAP_NOTE_LIMIT && <p className="error">The note is too long.</p>}
+            {error && <p role="alert" className="error">{error}</p>}
+            <button disabled={!usable || busy} onClick={ask}>{busy ? 'Getting an invoice…' : `Get an invoice for ${Number.isInteger(chosen) ? chosen.toLocaleString() : '…'} sats`}</button>{' '}
+            <button className="quiet" disabled={busy} onClick={onClose}>Cancel</button>
+        </Modal>
     );
 }
 
@@ -1915,6 +2037,10 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
     // The open post's text is marked for the version that the view is of, and
     // not while an edit of the reader's that it is not of is shown.
     const marking = opened && !waiting && view && view.did === publication.did && view.version === shownVersion(publication) ? view : undefined;
+    // Zapping the author, from the menu of the open post.
+    const rows = useContext(Rows);
+    const { lightning } = usePerson(opened && typeof object?.author === 'string' ? object.author : '');
+    const [zapping, setZapping] = useState(false);
 
     if (publication.state === 'withdrawn' || !object) {
         return <article className="post muted">Withdrawn</article>;
@@ -1956,6 +2082,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
             { label: 'Write something that uses this', act: () => onRelate('uses') },
             ...(object.author === blocking.me ? [{ label: 'Retract', act: () => onRelate('retracts') }] : []),
         ] : []),
+        ...(rows && lightning && rows.me.did !== object.author ? [{ label: 'Zap the author', act: () => setZapping(true) }] : []),
         ...blockItems(blocking, object.author),
         ...siteBlockItems(siteBlocking, object.author, blocking.me),
     ] : null;
@@ -1988,6 +2115,9 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
                         )
                         : <time title={at}>{when(publication)}</time>}
                     {more && <Menu items={more} />}
+                    {zapping && rows && publication.did && (
+                        <ZapDialog api={rows.api} author={object.author} publication={publication.did} onClose={() => setZapping(false)} />
+                    )}
                 </header>
                 <Labels publication={publication} />
                 <Stated object={object} open={opened} />
@@ -5310,6 +5440,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                         {saved ? 'Saved' : 'Save'}
                     </button>
                 )}
+                {typeof target.memeplex?.author === 'string' && <Zap author={target.memeplex.author} publication={target.did} />}
                 <button className="quiet" onClick={async () => setRowSaid(await copying(link, `Could not copy. The link is ${link}`)())}>Copy link</button>
                 {rowSaid && <span className="muted" role="status">{rowSaid}</span>}
                 {askingUndo && (
@@ -12075,6 +12206,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     {doc && author !== me.did && (follows.includes(author)
                                         ? <button className="quiet" onClick={() => unfollow(author)}>Unfollow</button>
                                         : <button className="quiet" onClick={() => follow(author)}>Follow</button>)}
+                                    <Zap author={author} />
                                     {!visitor && author !== me.did && blocking.hides && !blocking.hides.has(author) && (
                                         <button className="quiet" onClick={() => block(author, true)}>Block</button>
                                     )}

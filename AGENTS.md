@@ -490,6 +490,12 @@ These rules apply to coding agents working in this repository.
 - An author's published feeds are their Feeds tab, `a/<DID>/feeds`, read from the indexer's `GET /feeds?author=` (`Api.feedsBy`), each linking to `f/<DID>`.
 - Seen state for notifications and the timeline is held in the page (`useSeen`) and the unread and "N new" counts come from it at once. Additions are sent to `POST /settings/seen` in one request `SEEN_WRITE_MS` (5 seconds) after the last change, and right away when the page is hidden, closed or unmounted (with `keepalive`). The page reads `/settings/seen` again when the tab becomes visible and on the two-minute activity poll, so another browser's reads are counted.
 
+### Zaps
+
+- A reader zaps an author with `POST /zaps` (`services/memepool/src/api.ts`), open to visitors. The service asks the node's Lightning mediator for an invoice from the author's endpoint through `POST /api/v1/lightning/recipient-invoice`, which takes only `X-Archon-Invoice-Key` (`ARCHON_LIGHTNING_INVOICE_API_KEY`) and never the admin key: Drawbridge's public `/api/v1/lightning/*` proxy adds the admin key, so a route that took it would be public. The mediator pays nothing; the reader pays the invoice from their own wallet, and the pages say Memepool cannot tell whether it arrived.
+- The service writes the memo: the reader's note (at most `ZAP_NOTE_LIMIT` bytes) followed by a link to the publication zapped from, which must be published and the author's. It checks the invoice before returning it (`invoiceProblem`): mainnet, exactly the amount, a description equal to the memo or a description hash of it, not expired.
+- `/identities/:did` reports `lightning: true` only for an agent with a Lightning service (`receivesZaps`) and only on a site with a mediator and the key; the pages offer Zap (row, open post menu, author page) only then and never for the reader's own DID.
+
 ### Moderation: block lists
 
 - A block list is an Archon group whose members are author DIDs and object DIDs. A site applies lists by their group DIDs in `ARCHON_MEMEPLEX_BLOCKLISTS`, which both the indexer and the Memepool service read. There is no new object kind or schema for it.

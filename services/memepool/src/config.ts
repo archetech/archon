@@ -104,6 +104,14 @@ const config = {
     // which ARCHON_COMPOSE_PROFILES says, as Drawbridge finds it.
     indexerURL: env.ARCHON_MEMEPLEX_INDEXER_URL
         || ((env.ARCHON_COMPOSE_PROFILES ?? '').split(',').map(profile => profile.trim()).includes('memeplex') ? 'http://memeplex-indexer:4233' : ''),
+    // The node's Lightning mediator, which fetches the invoice a reader pays to
+    // zap an author, and the key that lets the service ask it for one. The
+    // mediator is found as the indexer is; without the key the site offers no
+    // zaps.
+    lightningURL: env.ARCHON_MEMEPOOL_LIGHTNING_URL
+        || ((env.ARCHON_COMPOSE_PROFILES ?? '').split(',').map(profile => profile.trim()).includes('lightning') ? 'http://lightning-mediator:4235' : ''),
+    lightningKey: env.ARCHON_LIGHTNING_INVOICE_API_KEY || '',
+    zapsPerMinute: positiveInt('ARCHON_MEMEPOOL_ZAPS_PER_MINUTE', env.ARCHON_MEMEPOOL_ZAPS_PER_MINUTE, 60),
     // The built pages, served beside the API. Empty serves none.
     pagesDir: env.ARCHON_MEMEPOOL_PAGES_DIR ?? 'public',
     // Where the wallet that holds the service's key is kept.

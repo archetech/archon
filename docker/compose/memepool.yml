@@ -47,6 +47,12 @@ services:
       # page then says nothing of itself.
       - ARCHON_MEMEPLEX_INDEXER_URL=${ARCHON_MEMEPLEX_INDEXER_URL-}
       - ARCHON_COMPOSE_PROFILES=${COMPOSE_PROFILES-}
+      # The node's Lightning mediator, which fetches the invoice a reader pays
+      # to zap an author. Empty, the service finds it from COMPOSE_PROFILES, as
+      # it finds the indexer. Zaps need the mediator's invoice key as well.
+      - ARCHON_MEMEPOOL_LIGHTNING_URL=${ARCHON_MEMEPOOL_LIGHTNING_URL-}
+      - ARCHON_LIGHTNING_INVOICE_API_KEY=${ARCHON_LIGHTNING_INVOICE_API_KEY:-}
+      - ARCHON_MEMEPOOL_ZAPS_PER_MINUTE=${ARCHON_MEMEPOOL_ZAPS_PER_MINUTE:-60}
       # Encrypts the wallet that holds the service's key. The service does not
       # start without it.
       - ARCHON_MEMEPOOL_WALLET_PASSPHRASE=${ARCHON_MEMEPOOL_WALLET_PASSPHRASE:-}
