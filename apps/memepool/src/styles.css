@@ -88,8 +88,13 @@ h1 a.home { color: inherit; text-decoration: none; }
     background: rgb(0 0 0 / 0.4);
 }
 
+/* A dialog taller than the window scrolls inside itself, since the page behind it is inert. */
 .asking .ask {
     max-width: 32rem;
+    max-height: 100%;
+    box-sizing: border-box;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
     margin: 0;
 }
 
@@ -436,4 +441,5 @@ mark.passage:focus-visible, mark.passage:focus { outline: 2px solid var(--accent
 /* A zap invoice is one long word. */
 .ask .invoice code {
     word-break: break-all;
+    font-size: 0.75rem;
 }
