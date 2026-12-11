@@ -5,7 +5,7 @@ Status: proposed.
 A Memepool site publishes everything a user writes on one registry, the one
 their grant happens to be on, though the registries differ a great deal in how
 fast an anchor is recognised and how hard it is to rewrite. This plan lets a
-site choose a registry for each kind of object, and lets a user give the site
+site's admin choose a registry for each kind of object, and lets a user give the site
 grants on every registry it uses with a single approval.
 
 ## What is there now
@@ -39,16 +39,28 @@ grants on every registry it uses with a single approval.
 
 ## Decisions
 
-### 1. A site sets a registry for each kind
+### 1. The site's admin sets a registry for each kind
 
-`ARCHON_MEMEPOOL_REGISTRIES` maps kinds to registries, for example
-`paper=BTC:mainnet,post=ZEC:mainnet,reply=SOL:mainnet-beta,rating=SOL:mainnet-beta,tag=SOL:mainnet-beta`.
-The kinds are those of `ACTIONS` (`post`, `paper`, `reply`, `rating`, `tag`,
-`feed`, `collection`), and a kind left out has no preference. The service
-refuses to start with a kind it does not know or a registry that is not in
-`PERMITTED_REGISTRIES`, and logs a warning, once, for a registry its node does
-not support. Empty, the default, means no preference, which is how sites work
-today.
+The admin page has a table with a row for each kind of `ACTIONS` (`post`,
+`paper`, `reply`, `rating`, `tag`, `feed`, `collection`). Each row has a choice
+of "No preference" or one of the permitted registries the node supports. The
+service serves it at `GET /api/v1/admin/registries` and saves it with
+`PUT /api/v1/admin/registries`, behind the admin check every admin route has. A
+`PUT` with a kind the rules do not know, or a registry that is not permitted or
+not supported by the node, is refused with 400.
+
+The service keeps the choice in `registries.json` in its data directory, beside
+`wallet.json`, and in memory. It is the service's own setting: the indexer and
+readers never see it, so a change applies to the next request and needs no
+restart, unlike a block list, which the indexer applies too. With no file,
+nothing is preferred, which is how sites work today. A saved registry the node
+stops supporting is kept, and treated as no preference until the node supports
+it again, so that a node that is briefly unsure of its registries does not lose
+the admin's choice.
+
+The admin page so far only shows the site's settings, which come from the
+environment; this is the first setting edited there. It is not an environment
+variable as well, so that there is one place to change it.
 
 ### 2. A new object goes on the kind's registry where the user has a grant there
 
@@ -102,9 +114,9 @@ waiting to be anchored, and a `link` to a request that lists only those. A
 preferred registry the node does not support is left out, since `grantFor`
 could not use a grant on it. A grant waiting for its first anchor is reported
 in `pending`, as now, and the settings page shows its registry as waiting
-rather than offering another request for it. The
-settings page shows them under the user's grant ("Papers are published on
-Bitcoin here; you have no grant there") with the link. Nothing elsewhere
+rather than offering another request for it. The settings page shows the
+missing registries under the user's grant ("Papers are published on Bitcoin
+here; you have no grant there") with the link. Nothing elsewhere
 prompts for them, since the user can already publish everything their grants
 allow.
 
@@ -114,7 +126,8 @@ session and keyed by its registries (`asking`).
 ### 6. The pages say where a kind is published
 
 The settings page lists the site's registry for each kind beside the user's
-grants. The composer says nothing new: the "Waiting to be anchored" tooltip and
+grants, as `/me` reports it (`registries`), so it follows the admin's latest
+choice. The composer says nothing new: the "Waiting to be anchored" tooltip and
 the anchored time already say what happened.
 
 ## Order of work
@@ -122,8 +135,8 @@ the anchored time already say what happened.
 1. Wallet: multi-registry review and grouped grants (3, 4), with tests in
    `packages/wallet-ui`. This is useful alone: a site with no preference still
    publishes under whichever grant comes first.
-2. Service: `ARCHON_MEMEPOOL_REGISTRIES`, `grantFor`'s preference, `missing` on
-   `/me` (1, 2, 5), with `sample.env`, the compose file and the service tests.
-3. Pages: the settings page (5, 6).
+2. Service: the stored choice and its admin routes, `grantFor`'s preference,
+   and `registries` and `missing` on `/me` (1, 2, 5), with the service tests.
+3. Pages: the admin page's table, and the settings page (1, 5, 6).
 4. Docs: `docs/services/memepool/README.md` and the Grants section of the wallet
    docs; AGENTS.md where the grant review and `grantFor` are described.
