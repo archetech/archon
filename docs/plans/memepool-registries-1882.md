@@ -96,8 +96,13 @@ Both wallets and the standalone clients get this through the one `GrantsView`.
 
 The request the service makes lists every permitted registry its node
 supports, as now. For a user who already has a grant in force, `/me` also
-reports `missing`: the registries the site prefers for some kind on which the
-user has no live grant, and a `link` to a request that lists only those. The
+reports `missing`: the registries the site prefers for some kind that the
+service's node supports and on which the user has neither a live grant nor one
+waiting to be anchored, and a `link` to a request that lists only those. A
+preferred registry the node does not support is left out, since `grantFor`
+could not use a grant on it. A grant waiting for its first anchor is reported
+in `pending`, as now, and the settings page shows its registry as waiting
+rather than offering another request for it. The
 settings page shows them under the user's grant ("Papers are published on
 Bitcoin here; you have no grant there") with the link. Nothing elsewhere
 prompts for them, since the user can already publish everything their grants
