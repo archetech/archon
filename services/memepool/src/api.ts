@@ -6,6 +6,8 @@ import type { AdminOptions } from './admin.js';
 import { FeedRefusal, feedRoutes } from './feeds.js';
 import type { FeedOptions, FeedPublisher } from './feeds.js';
 import { pageRoutes } from './pages.js';
+import { MemoryPreferences, inEffect } from './registries.js';
+import type { PreferenceStore } from './registries.js';
 import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
@@ -127,6 +129,9 @@ export interface MemepoolOptions {
     // back afterwards, so the service asks each time it needs to know and
     // counts a registry it has seen as one it can publish on.
     registries: string[] | (() => Promise<string[]>);
+    // The registry the site's admin prefers for each kind of object. Without
+    // it nothing is preferred.
+    preferences?: PreferenceStore;
     // Where the body of an article is stored. The client that publishes an
     // object pins the content the object references, so the service stores a
     // body itself and takes no reference to bytes it has not stored. Without a
@@ -522,6 +527,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // Whether a grant is on a registry the service's node supports. One that
     // is not is in force and of no use here.
     const reachable = (registries: string[]) => (grant: { registry: string }) => registries.includes(grant.registry);
+    const preferences = options.preferences ?? new MemoryPreferences();
     const callback = options.publicURL ? `${options.publicURL.replace(/\/+$/, '')}/api/v1/callback` : undefined;
     const now = options.now ?? Date.now;
     // A challenge's browser mark, and the challenge a mark was set with.
@@ -874,6 +880,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         },
         did: () => client.did(),
         registries: registriesNow,
+        preferences,
         version,
         failures: options.failures ?? new FailureLog(),
         settings: {
@@ -1068,9 +1075,23 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         const found = await client.grantsFrom(user);
         const registries = await registriesNow();
         const [grant, ...others] = liveGrants(found, new Date(now())).filter(reachable(registries));
+        // The registry the admin prefers for each kind, where the node supports it.
+        const preferred = inEffect(preferences.get(), registries);
+        // A grant waiting to be anchored is worth waiting for only when it is
+        // on a registry the service can publish on.
+        const waiting = found.flatMap(each => (each.grant.status === 'pending' && reachable(registries)(each.grant)
+            ? [{ did: each.did, registry: each.grant.registry }]
+            : []));
 
         if (grant) {
             const live = [grant, ...others];
+            // The preferred registries the user has no grant on, in force or
+            // waiting to be anchored, and a request for grants on them.
+            const missing = [...new Set(Object.values(preferred))]
+                .filter(registry => !live.some(each => each.registry === registry))
+                .filter(registry => !waiting.some(each => each.registry === registry));
+            const awaited = [...new Set(waiting.map(each => each.registry))]
+                .filter(registry => Object.values(preferred).includes(registry));
             // What the reader's grants let the service publish between them:
             // listed only when every one of them is narrowed.
             const actions = live.every(each => each.actions) ? [...new Set(live.flatMap(each => each.actions ?? []))] : undefined;
@@ -1095,20 +1116,19 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                         ...(narrowed.length ? { narrowed } : {}),
                     };
                 }),
+                ...(Object.keys(preferred).length ? { preferred } : {}),
+                ...(missing.length ? { missing: { registries: missing, link: await asking(cookieOf(req) ?? user, missing) } } : {}),
+                ...(awaited.length ? { awaiting: awaited } : {}),
             });
             return;
         }
 
-        // A grant waiting to be anchored is worth waiting for only when it is
-        // on a registry the service can publish on.
-        const pending = found
-            .filter(each => each.grant.status === 'pending' && reachable(registries)(each.grant))
-            .map(each => each.did);
+        const pending = waiting.map(each => each.did);
         // Of the reader's grants that ended, the one that ended last.
         const ended = found
             .map(each => endOf(each, now()))
             .reduce<ReturnType<typeof endOf>>((last, each) => (each && (!last || Date.parse(each.at) > Date.parse(last.at)) ? each : last), undefined);
-        const said = { did: user, ...admin(user), pending, ...(ended ? { ended } : {}) };
+        const said = { did: user, ...admin(user), pending, ...(Object.keys(preferred).length ? { preferred } : {}), ...(ended ? { ended } : {}) };
 
         // A request names where the service can publish. On a node with no
         // registry a grant may be on, there is nothing to ask for.
@@ -1123,13 +1143,15 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // The grant a user publishes under, or why there is none. A change to an
     // object (`of`) goes under the grant the object is held under now, which
     // is the only one it counts under. A new object goes under the earliest
-    // grant whose scope allows its kind: under another it would be created
-    // and never attributed. A continuation is a new object on the registry of
+    // grant on the registry the admin prefers for its kind whose scope allows
+    // the kind, and otherwise the earliest grant whose scope allows it: under
+    // another it would be created and never attributed. A continuation is a new object on the registry of
     // the object it continues, so it goes under the earliest such grant on
     // that registry (`registry`).
     const grantFor = async (user: string, kind: unknown, of?: string, registry?: string): Promise<UsableGrant | FeedRefusal> => {
+        const supported = await registriesNow();
         const live = liveGrants(await client.grantsFrom(user), new Date(now()))
-            .filter(reachable(await registriesNow()))
+            .filter(reachable(supported))
             .filter(each => registry === undefined || each.registry === registry);
 
         if (live.length === 0) {
@@ -1146,7 +1168,15 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         // refused as not valid when the object is checked.
         const known = typeof kind === 'string' && actionFor(kind) !== undefined;
 
-        return (known ? live.find(each => allows(each, kind)) : live[0]) ?? new FeedRefusal(403, `your grant does not allow a ${kind}`);
+        if (!known) {
+            return live[0];
+        }
+
+        const preferred = (inEffect(preferences.get(), supported) as Record<string, string | undefined>)[kind];
+
+        return live.find(each => each.registry === preferred && allows(each, kind))
+            ?? live.find(each => allows(each, kind))
+            ?? new FeedRefusal(403, `your grant does not allow a ${kind}`);
     };
 
     // The status and message to answer a failure to publish with, or

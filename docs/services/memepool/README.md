@@ -54,7 +54,7 @@ through a published feed.
 | `POST /callback` | Where a wallet sends `{ "response": "did:cid:…" }`, its answer, when the challenge names this as its callback. Signs nobody in: the answer is kept for the browser that asked |
 | `POST /login` | Signs in the browser that asked for the challenge. With `{ "response": "did:cid:…" }` it takes the answer directly. With no body it asks whether a wallet has sent an answer to the callback: `202` with `{ "waiting": true }` until one has, then `{ "answered": "did:cid:…" }`, which is who answered and not yet a session. With `{ "confirm": "did:cid:…" }` naming that identity it signs the browser in. Sets the session cookie and returns the DID signed in |
 | `POST /logout` | Ends the session |
-| `GET /me` | The DID signed in, with `admin: true` for one of the site's admins, with its `grant` and `registry`, any `others` in force, the `actions` those grants allow between them when every one of them is narrowed, and each grant in force as `held` (its `did`, its `registry`, its own `actions` and `expiresAt` where it has them, and as `narrowed` the actions an earlier anchored scope of it allowed and it no longer does, where there are any); or with the grant `link` to show and any grants still `pending`; or, on a node with no registry a grant may be on, with `unavailable` saying so in place of a link. With no grant in force, `ended` names the reader's grant that ended last, as `{ did, registry, how, at }`, where `how` is `expired` (at its expiry) or `ended` (at the block of the anchored version, not a scope update, that ended it); a grant deleted in the wallet is not found, and is not named |
+| `GET /me` | The DID signed in, with `admin: true` for one of the site's admins, with its `grant` and `registry`, any `others` in force, the `actions` those grants allow between them when every one of them is narrowed, and each grant in force as `held` (its `did`, its `registry`, its own `actions` and `expiresAt` where it has them, and as `narrowed` the actions an earlier anchored scope of it allowed and it no longer does, where there are any); or with the grant `link` to show and any grants still `pending`; or, on a node with no registry a grant may be on, with `unavailable` saying so in place of a link. Where the admin prefers a registry for some kinds, `preferred` gives the choice as `{ <kind>: <registry> }`, and for a user with a grant in force `missing` is `{ registries, link }`, the preferred registries they have no grant on, in force or waiting, with a request for those, and `awaiting` lists the preferred registries whose grant waits to be anchored (see [The registry for each kind](#the-registry-for-each-kind)). With no grant in force, `ended` names the reader's grant that ended last, as `{ did, registry, how, at }`, where `how` is `expired` (at its expiry) or `ended` (at the block of the anchored version, not a scope update, that ended it); a grant deleted in the wallet is not found, and is not named |
 | `POST /objects` | Publishes an object. Takes its fields, with `kind`, and for an article its `body`; returns its `did` |
 | `PUT /objects/:did` | Replaces one of the user's publications, named by any DID of its chain, with another version. Returns `{ did }`, the object changed, with `continued: true` where it is not the publication's head: a continuation the service made now or before. See [Changing a publication another client holds](#changing-a-publication-another-client-holds) |
 | `DELETE /objects/:did` | Withdraws one of the user's publications, as `PUT` changes it. Returns `{ did }`, as `PUT` does |
@@ -737,6 +737,8 @@ signed in or not.
 |---|---|
 | `GET /admin/status` | `{ did, registries, version, indexer, failures }`: the service's DID, the registries it can publish on now, its version, the indexer's state (`ready` once it reports ready, `reading` before that, `unreachable`, or `none` where the site has no indexer), and the last 50 requests the service answered with a 5xx since it started, newest first, each as `{ time, method, route, status }`. `route` is the route's pattern, such as `/api/v1/objects/:did`: no DID, body or cookie is kept |
 | `GET /admin/settings` | The values the site runs with: `{ feed, featured, labellers, blocklists, publicURL, walletURL }`. Each comes from an environment variable read at start |
+| `GET /admin/registries` | `{ kinds, registries, chosen }`: the kinds of object a registry can be chosen for, the permitted registries the node supports, and the admin's choice as `{ <kind>: <registry> }`. See [The registry for each kind](#the-registry-for-each-kind) |
+| `PUT /admin/registries` | Replaces the choice with `{ "chosen": { <kind>: <registry> } }`; a kind left out has no preference. `400` for a kind that is not one of `kinds` or a registry that is not permitted or the node does not support; `500` when the choice could not be saved. Returns `{ chosen }` |
 | `GET /admin/use` | `{ vaults, uploads, wallet }`: how many users have a settings vault, counted from the aliases in the service's wallet; the uploads of the last hour as `{ stored, users, atLimit, perUser }`: the images and files the node stored and how many users stored them, how many users have reached their hourly limit `perUser` (a failed upload counts against the limit and is not counted as stored; there is no limit for the site as a whole), all kept in memory since the service started; and the size of the service's wallet as `{ bytes, aliases }`, where `bytes` is the size of the encrypted wallet as its Keymaster exports it |
 | `GET /admin/sessions` | The sessions the service holds, most recently used first, each as `{ id, did, started, used, current }`. `id` names the session and is not its cookie; `current` marks the admin's own |
 | `DELETE /admin/sessions/:id` | Ends a session. Returns `{ self }`, which is `true` when it was the admin's own, whose cookie is then cleared. `404` for no such session |
@@ -757,6 +759,28 @@ never applies a list that the indexer does not.
 A change to the list takes effect as any change to a block list does: the
 service reads its lists every minute, and the indexer reads a list again when
 the group's DID is in the changes it polls.
+
+### The registry for each kind
+
+The admin chooses a registry for each kind of object (`post`, `paper`, `reply`,
+`rating`, `tag`, `feed`, `collection`) from the permitted registries the node
+supports, or none. The service keeps the choice in `registries.json` in its data
+directory, beside its wallet, and a change applies to the next request: no other
+service reads it. Without the file nothing is preferred. A file that cannot be
+read as a choice stops the service at start.
+
+A new object goes under the user's earliest grant in force on its kind's
+registry whose scope allows the kind, and otherwise under their earliest grant
+that allows the kind. A user with one grant still publishes everything it
+allows. Edits, withdrawals, handovers and continuations are not affected: an
+object is changed under the grant it is held under, and continued on its own
+registry.
+
+`GET /me` reports the choice as `preferred`, leaving out a registry the node
+does not support. For a user with a grant in force it also reports, as
+`missing`, the preferred registries on which they have no grant in force or
+waiting to be anchored, with a `link` to a request for grants on those alone, and
+as `awaiting` the preferred registries whose grant is waiting to be anchored.
 
 ## Finding publications
 

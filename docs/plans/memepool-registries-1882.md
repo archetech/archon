@@ -111,13 +111,14 @@ Both wallets and the standalone clients get this through the one `GrantsView`.
 
 The request the service makes lists every permitted registry its node
 supports, as now. For a user who already has a grant in force, `/me` also
-reports `missing`: the registries the site prefers for some kind that the
-service's node supports and on which the user has neither a live grant nor one
-waiting to be anchored, and a `link` to a request that lists only those. A
+reports `missing` as `{ registries, link }`: the registries the site prefers
+for some kind that the service's node supports and on which the user has
+neither a live grant nor one waiting to be anchored, and a `link` to a request
+that lists only those. A
 preferred registry the node does not support is left out, since `grantFor`
-could not use a grant on it. A grant waiting for its first anchor is reported
-in `pending`, as now, and the settings page shows its registry as waiting
-rather than offering another request for it. The settings page shows the
+could not use a grant on it. A preferred registry whose grant is waiting for its
+first anchor is reported in `awaiting`, and the settings page shows it as
+waiting rather than offering another request for it. The settings page shows the
 missing registries under the user's grant ("Papers are published on Bitcoin
 here; you have no grant there") with the link. Nothing elsewhere
 prompts for them, since the user can already publish everything their grants
@@ -129,7 +130,7 @@ session and keyed by its registries (`asking`).
 ### 6. The pages say where a kind is published
 
 The settings page lists the site's registry for each kind beside the user's
-grants, as `/me` reports it (`registries`), so it follows the admin's latest
+grants, as `/me` reports it (`preferred`), so it follows the admin's latest
 choice. The composer says nothing new: the "Waiting to be anchored" tooltip and
 the anchored time already say what happened.
 

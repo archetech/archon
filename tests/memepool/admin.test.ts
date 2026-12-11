@@ -109,6 +109,8 @@ const ROUTES = [
     ['get', '/api/v1/admin/use'],
     ['get', '/api/v1/admin/sessions'],
     ['delete', '/api/v1/admin/sessions/any'],
+    ['get', '/api/v1/admin/registries'],
+    ['put', '/api/v1/admin/registries'],
     ['get', '/api/v1/admin/blocklists'],
     ['post', '/api/v1/admin/blocklist'],
     ['post', '/api/v1/admin/blocklist/members'],

@@ -11,6 +11,7 @@ import WalletJson from '@didcid/keymaster/wallet/json';
 import { Blocklists, PERMITTED_REGISTRIES } from '@didcid/memeplex';
 import { IndexerClient, MemeplexClient } from '@didcid/memeplex/client';
 import { createMemepoolApp, EMBEDDED, imageFile, servesAvatar } from './api.js';
+import { FilePreferences } from './registries.js';
 import type { InvoiceSource } from './api.js';
 
 export interface MemepoolSettings {
@@ -246,6 +247,12 @@ export async function startMemepool(
 
     await stateSite(keymaster, settings.publicURL, log);
 
+    // The registry the site's admin prefers for each kind of object, which the
+    // admin page changes.
+    const preferences = new FilePreferences(settings.dataDir);
+
+    await preferences.load();
+
     // The block lists are read before the service listens, and again every
     // minute. A list that cannot be read blocks nothing until it can.
     const blocklists = new Blocklists({
@@ -336,6 +343,7 @@ export async function startMemepool(
             blocklists: blocklists.lists as string[],
             indexer,
         },
+        preferences,
         version,
         challengesPerMinute: settings.challengesPerMinute,
         sessionLifetime: settings.sessionHours * 60 * 60_000,
