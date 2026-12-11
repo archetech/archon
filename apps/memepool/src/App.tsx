@@ -1897,8 +1897,8 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
             {/* What is done from the row is done to the post boosted, as it is shown here. */}
             {onOpen && shown && !withdrawn && <Row publication={shown} unboost={onWithdraw} />}
             {unopened && <p role="alert" className="error">The post cannot be opened as it is. Refresh, and try once more.</p>}
-            {/* Where the row is shown, its Boost undoes the boost. Without it, as when the post was withdrawn, this does. */}
-            {onWithdraw && !(onOpen && shown && !withdrawn) && <footer><button className="quiet" onClick={onWithdraw}>Undo boost</button></footer>}
+            {/* Where the row is shown, its Boost undoes the boost. Without it, as when the post was withdrawn, this does: in a list, only once the post is read, since until then whether there is a row is not known. */}
+            {onWithdraw && (!onOpen || (answer !== undefined && !(shown && !withdrawn))) && <footer><button className="quiet" onClick={onWithdraw}>Undo boost</button></footer>}
         </article>
     );
 }
@@ -5465,7 +5465,7 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                         ? <Action icon="reply" label={`Reply, ${replies}`} tip="Reply" count={replies} onClick={onReply} />
                         : <Counted icon="reply" count={replies} words={count(replies, 'reply', 'replies')} />}
                     {onUnboost
-                        ? <Action icon="boost" label={`Undo boost, ${counted}`} tip="Undo boost" count={counted} pressed filled={false} onClick={onUnboost} />
+                        ? <Action icon="boost" label={`Undo boost, ${counted}`} tip={tip('Undo boost', boosts.length > 0 ? said(boosts.map(each => each.did!), boosts[0]) : undefined)} count={counted} pressed filled={false} onClick={onUnboost} />
                         : acting && boosts.length > 0
                             ? (
                                 <Action

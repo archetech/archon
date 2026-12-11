@@ -5053,6 +5053,8 @@ describe('a boost', () => {
 
                 return boostCards()[0];
             });
+            // The tooltip says the boost waits, as it does wherever the reader's own response is shown.
+            await waitFor(() => expect(within(card).getByRole('button', { name: named('Undo boost') }).title).toBe('Undo boost. Waiting to be anchored'));
             await user.click(within(card).getByRole('button', { name: named('Undo boost') }));
 
             expect(boostCards()).toStrictEqual([]);
@@ -5075,7 +5077,7 @@ describe('a boost', () => {
             const user = userEvent.setup();
 
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: named('Undo boost') }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
 
             expect(boostCards()).toStrictEqual([]);
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:boost'));
@@ -5099,7 +5101,7 @@ describe('a boost', () => {
             await waitFor(() => expect(boostCards()).toHaveLength(1));
             await toMyself();
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: named('Undo boost') }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
             expect(boostCards()).toStrictEqual([]);
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:boost'));
             view.unmount();
@@ -5120,7 +5122,7 @@ describe('a boost', () => {
             const user = userEvent.setup();
 
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: named('Undo boost') }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
             await user.click(within(screen.getByText('What Bob wrote.').closest('article')!).getByRole('button', { name: /did:cid/ }));
             await screen.findByRole('tab', { name: 'Posts', selected: true });
             await waitFor(() => expect(screen.queryByText('From Alice.')).toBeNull());
@@ -5140,7 +5142,7 @@ describe('a boost', () => {
             const user = userEvent.setup();
 
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: named('Undo boost') }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
             await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1));
 
             state.known['did:cid:boost'] = { ...anchored, state: 'withdrawn' };
@@ -5170,7 +5172,7 @@ describe('a boost', () => {
             const user = userEvent.setup();
 
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: named('Undo boost') }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
             await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1));
 
             state.known['did:cid:boost'] = { ...anchored, versions: [...anchored.versions, { opid: 'op-delete', type: 'delete', outcome: 'unattributed' }] };
