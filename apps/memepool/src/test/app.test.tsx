@@ -13826,6 +13826,13 @@ describe('the settings page', () => {
         expect(within(where).getByText(/grant Memepool on BTC:mainnet too/)).toBeTruthy();
         expect(within(where).getByRole('img', { name: 'Grant request for more registries' })).toBeTruthy();
         expect(within(where).getByRole('button', { name: 'Copy grant link' })).toBeTruthy();
+
+        // Approving in the wallet elsewhere is seen when the user checks again.
+        vi.mocked(api.me).mockResolvedValue({ ...granted, preferred: { paper: 'BTC:mainnet' } });
+        await userEvent.setup().click(within(where).getByRole('button', { name: 'Check again' }));
+        await waitFor(() => expect(within(grant).getByText('BTC:mainnet')).toBeTruthy());
+        expect(within(grant).queryByText(/you have no grant there/)).toBeNull();
+        expect(within(grant).queryByRole('button', { name: 'Check again' })).toBeNull();
     });
 
     it('says nothing of where kinds are published on a site that prefers no registry', async () => {

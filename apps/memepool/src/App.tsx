@@ -1202,7 +1202,17 @@ function useGrantClock(me: Me, onChange: () => void): number {
 // chain what is published under it is anchored on, and when it ends. They are
 // shown and not changed here: a grant is the user's, made and changed in
 // their wallet, which holds their key.
-function Granted({ me, now }: { me: Me; now: number }) {
+function Granted({ me, now, onCheck }: { me: Me; now: number; onCheck: () => Promise<boolean> }) {
+    const [checking, setChecking] = useState(false);
+    const check = async () => {
+        setChecking(true);
+        try {
+            await onCheck();
+        }
+        finally {
+            setChecking(false);
+        }
+    };
     const held = heldOf(me);
     const ends = endsOf(me);
     const states = ends.map(end => endOf(end, now));
@@ -1250,6 +1260,9 @@ function Granted({ me, now }: { me: Me; now: number }) {
                             <OpenIn link={me.missing.link} kind="grant" />
                             <p><Copy text={me.missing.link} label="Copy grant link" /></p>
                         </>
+                    )}
+                    {(me.missing || me.awaiting) && (
+                        <button disabled={checking} onClick={check}>{checking ? 'Checking…' : 'Check again'}</button>
                     )}
                 </section>
             )}
@@ -10496,8 +10509,10 @@ function pendingWhat(each: Pending): string {
 // The signed-in user's settings: who they are here, their grant, their feeds,
 // how they read, what counts as unread, what this browser keeps for them, and
 // the removal of what this site keeps about them.
-function Settings({ api, me, now, feeds, site, unstored, preferences, onPreference, kept, onStopAll, onSignOut, onRemove, onMade, onMoved }: {
+function Settings({ api, me, now, feeds, site, unstored, preferences, onPreference, kept, onStopAll, onSignOut, onRemove, onMade, onMoved, onCheck }: {
     api: Api; me: Me; now: number; feeds: FeedControl; site: SiteDefaults;
+    // Reads the user's grants from the service again.
+    onCheck: () => Promise<boolean>;
     // Why the user's feeds could not be read.
     unstored?: string;
     preferences: Preferences;
@@ -10565,7 +10580,7 @@ function Settings({ api, me, now, feeds, site, unstored, preferences, onPreferen
             </section>
 
             {me.grant
-                ? <Granted me={me} now={now} />
+                ? <Granted me={me} now={now} onCheck={onCheck} />
                 : (
                     <section className="card" aria-labelledby="settings-grant">
                         <h3 id="settings-grant">Your grant</h3>
@@ -12412,6 +12427,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onRemove={removeAll}
                         onMade={did => { feeds.choose(did); setSettingsShown(false); setFeedPage(did); }}
                         onMoved={moving.add}
+                        onCheck={onCheck}
                     />
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} />
