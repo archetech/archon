@@ -154,6 +154,11 @@ describe('the choice of registries', () => {
             await again.load();
             expect(again.get()).toStrictEqual({ paper: BTC });
 
+            // Saves made at once are made in turn, and the last is what is kept.
+            await Promise.all([again.set({ tag: SOL }), again.set({ reply: BTC }), again.set({ post: SOL })]);
+            expect(again.get()).toStrictEqual({ post: SOL });
+            expect(JSON.parse(await readFile(join(dir, 'registries.json'), 'utf8'))).toStrictEqual({ post: SOL });
+
             await writeFile(join(dir, 'registries.json'), JSON.stringify({ paper: 'nowhere' }));
             await expect(new FilePreferences(dir).load()).rejects.toThrow(/is not a choice of registries: nowhere is not a registry/);
             await writeFile(join(dir, 'registries.json'), '{');

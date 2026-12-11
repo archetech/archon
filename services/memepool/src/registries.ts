@@ -64,6 +64,9 @@ export class MemoryPreferences implements PreferenceStore {
 export class FilePreferences implements PreferenceStore {
     private held: Preferences = {};
     private readonly path: string;
+    // Saves one at a time: two at once would write the same new file, and the
+    // choice in memory could differ from the one on disk.
+    private saving: Promise<unknown> = Promise.resolve();
 
     constructor(dataDir: string) {
         this.path = join(dataDir, 'registries.json');
@@ -98,11 +101,17 @@ export class FilePreferences implements PreferenceStore {
         return { ...this.held };
     }
 
-    async set(preferences: Preferences): Promise<void> {
-        const next = `${this.path}.new`;
+    set(preferences: Preferences): Promise<void> {
+        const saved = this.saving.then(async () => {
+            const next = `${this.path}.new`;
 
-        await writeFile(next, `${JSON.stringify(preferences, null, 2)}\n`);
-        await rename(next, this.path);
-        this.held = { ...preferences };
+            await writeFile(next, `${JSON.stringify(preferences, null, 2)}\n`);
+            await rename(next, this.path);
+            this.held = { ...preferences };
+        });
+
+        this.saving = saved.catch(() => undefined);
+
+        return saved;
     }
 }
