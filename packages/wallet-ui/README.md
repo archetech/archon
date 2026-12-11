@@ -88,6 +88,14 @@ Auth tab, used by `GrantsTab` in the wallets and by `GrantsPanel` in
 Keymaster methods it calls and its host's notifications. The host keys it by
 identity.
 
+The review of a request offers each registry the request lists and the node
+supports, all ticked, and approving creates one grant on each registry still
+ticked, with the same actions and expiry. If a creation fails, the grants
+already made are kept and marked as created, and approving again creates only
+the rest. Grants for one app that answer the same request with the same scope
+are listed as one entry, with each registry's state and a Revoke button for each.
+Change applies to every grant in the entry, and Revoke All revokes each one.
+
 ## Shared DID repair dialog
 
 `@didcid/wallet-ui/did-repair` exports the standalone `DIDRepairDialog` used by
