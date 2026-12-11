@@ -1,4 +1,5 @@
-import { bumpFeeRate, toFeeRate as satoshi } from '../../services/mediators/satoshi/src/fee.ts';
+import { bumpFeeRate } from '../../services/mediators/satoshi/src/bump.ts';
+import { toFeeRate as satoshi } from '../../services/mediators/satoshi/src/fee.ts';
 import { toFeeRate as satoshiWallet } from '../../services/mediators/satoshi-wallet/src/fee.ts';
 
 // The mediator computes the rate and the wallet clamps it again before it
