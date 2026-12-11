@@ -133,6 +133,7 @@ describe('metrics route labels', () => {
         ['/memepool/api/v1/admin/sessions/AbCdEf0123456789', '/memepool/api/v1/admin/sessions/:id'],
         ['/memepool/api/v1/admin/sessions/AbCdEf0123456789/more', '/memepool/:other'],
         ['/memepool/api/v1/admin/blocklists', '/memepool/api/v1/admin/blocklists'],
+        ['/memepool/api/v1/admin/registries', '/memepool/api/v1/admin/registries'],
         ['/memepool/api/v1/admin/blocklist', '/memepool/api/v1/admin/blocklist'],
         ['/memepool/api/v1/admin/blocklist/members', '/memepool/api/v1/admin/blocklist/members'],
         ['/memepool/api/v1/admin/blocklist/members/did:cid:bagaaiera', '/memepool/api/v1/admin/blocklist/members/:did'],

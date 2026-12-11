@@ -1,6 +1,8 @@
 import express from 'express';
 import type { Request, Response, NextFunction, Router } from 'express';
 import { groupMembers } from '@didcid/memeplex';
+import { KINDS, preferenceProblem } from './registries.js';
+import type { PreferenceStore, Preferences } from './registries.js';
 
 // The routes of the page for the site's admins, all under `/admin/`. An admin
 // is a DID listed in `ARCHON_MEMEPOOL_ADMINS` who has signed in like any user.
@@ -95,6 +97,8 @@ export interface AdminContext extends AdminOptions {
     uploads(): { stored: number; users: number; atLimit: number; perUser: number };
     did(): Promise<string>;
     registries(): Promise<string[]>;
+    // The registry the admin prefers for each kind of object.
+    preferences: PreferenceStore;
     version: { version: string; commit: string };
     failures: FailureLog;
     settings: {
@@ -185,6 +189,32 @@ export function adminRouter(context: AdminContext): Router {
             walletURL: settings.walletURL ?? '',
         });
     });
+
+    // The registry for each kind of object: the kinds, the registries the node
+    // supports that a grant may be on, and the admin's choice, which may name a
+    // registry the node has since stopped supporting.
+    router.get('/registries', guarded(async (_req, res) => {
+        res.json({ kinds: KINDS, registries: await context.registries(), chosen: context.preferences.get() });
+    }));
+
+    // Replaces the whole choice. A kind left out has no preference.
+    router.put('/registries', guarded(async (req, res) => {
+        const chosen = (req.body as { chosen?: unknown } | undefined)?.chosen;
+        const problem = preferenceProblem(chosen, await context.registries());
+
+        if (problem) {
+            res.status(400).json({ error: problem });
+            return;
+        }
+        try {
+            await context.preferences.set(chosen as Preferences);
+        }
+        catch {
+            res.status(500).json({ error: 'the choice could not be saved' });
+            return;
+        }
+        res.json({ chosen: context.preferences.get() });
+    }));
 
     router.get('/use', guarded(async (_req, res) => {
         const aliases = await keymaster.listAliases();
