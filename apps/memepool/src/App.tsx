@@ -9730,7 +9730,9 @@ function AdminRegistryChoice({ api }: { api: Api }) {
     const found = read.found;
     const stored = saved ?? found?.chosen ?? {};
     const chosen = draft ?? stored;
-    const changed = found !== undefined && JSON.stringify(chosen) !== JSON.stringify(stored);
+    const changed = found !== undefined && (
+        Object.keys(chosen).length !== Object.keys(stored).length || Object.entries(chosen).some(([kind, registry]) => stored[kind] !== registry)
+    );
 
     useEffect(() => { setSaved(undefined); }, [found]);
 

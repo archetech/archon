@@ -14112,6 +14112,11 @@ describe('the admin page', () => {
             expect(await within(region).findByRole('status')).toBeTruthy();
             expect(state.adminRegistries.chosen).toStrictEqual({ paper: 'BTC:mainnet', tag: 'SOL:mainnet-beta' });
 
+            // Undoing a change in another order is no change.
+            await user.selectOptions(papers, '');
+            await user.selectOptions(papers, 'BTC:mainnet');
+            expect((within(region).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+
             // Back to no preference leaves the kind out.
             await user.selectOptions(papers, '');
             await user.click(within(region).getByRole('button', { name: 'Save' }));
