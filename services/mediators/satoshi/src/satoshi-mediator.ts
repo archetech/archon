@@ -10,6 +10,7 @@ import JsonMongo from './db/mongo.js';
 import JsonSQLite from './db/sqlite.js';
 import config from './config.js';
 import { planAnchor } from './batch.js';
+import { bumpFeeRate } from './bump.js';
 import { toFeeRate } from './fee.js';
 import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem, BlockVerbosity } from './types.js';
@@ -979,8 +980,26 @@ async function replaceByFee(): Promise<boolean> {
         return true;
     }
 
-    console.log(`RBF: Bumping fee from ${currentSatPerVb.toFixed(1)} sat/vB (estimate: ${targetSatPerVb.toFixed(1)} sat/vB)`);
-    const newTxid = await walletBumpFee(txid, targetSatPerVb);
+    const { incrementalrelayfee } = await btcClient.getMempoolInfo();
+    const bumpSatPerVb = bumpFeeRate({
+        replacedFeeSat: Math.round(entry.fees.descendant * 1e8),
+        vsize: entry.vsize,
+        estimateSatPerVb: targetSatPerVb,
+        // BTC/kvB to sat/kvB.
+        incrementalSatPerKvb: Math.round(incrementalrelayfee * 1e8),
+    });
+
+    // The replacement's fee at the transaction's size must stay within the cap.
+    const bumpFeeSat = Math.ceil(bumpSatPerVb * entry.vsize);
+    const feeMaxSat = Math.round(config.feeMax * 1e8);
+
+    if (bumpFeeSat > feeMaxSat) {
+        console.log(`RBF: A replacement at ${bumpSatPerVb} sat/vB would pay ${bumpFeeSat} sats, above the maximum of ${feeMaxSat}, skipping bump`);
+        return true;
+    }
+
+    console.log(`RBF: Bumping fee from ${currentSatPerVb.toFixed(1)} sat/vB to ${bumpSatPerVb} sat/vB (estimate: ${targetSatPerVb.toFixed(1)} sat/vB)`);
+    const newTxid = await walletBumpFee(txid, bumpSatPerVb);
 
     if (newTxid) {
         satoshiRbfBumps.inc();

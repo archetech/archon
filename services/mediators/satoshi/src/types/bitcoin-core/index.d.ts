@@ -197,6 +197,13 @@ export interface MempoolEntry {
     spentby: string[];
 }
 
+export interface MempoolInfo {
+    // BTC/kvB.
+    incrementalrelayfee: number;
+    minrelaytxfee: number;
+    mempoolminfee: number;
+}
+
 export type MempoolDescendantsResult = string[] | Record<string, MempoolEntry>;
 
 export interface RawTransactionVerbose extends TransactionByHash {
@@ -404,6 +411,7 @@ export default class BtcClient {
     sendRawTransaction(rawtx: string): Promise<string>;
     getRawTransaction(txid: string, verbose?: number, blockhash?: string): Promise<RawTransactionResult>;
     getMempoolEntry(txid: string): Promise<MempoolEntry>;
+    getMempoolInfo(): Promise<MempoolInfo>;
     getBlockchainInfo(): Promise<unknown>;
     getAddressInfo(address: string): Promise<AddressInfo>;
     estimateSmartFee(
