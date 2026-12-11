@@ -2927,7 +2927,13 @@ describe('the row of actions under a listed post', () => {
             await user.tab();
         }
         expect(row.getAllByRole('button')).toContain(document.activeElement);
-        expect((document.activeElement as HTMLElement).querySelector('.tip')!.textContent).toBe((document.activeElement as HTMLElement).title);
+        const focused = document.activeElement as HTMLElement;
+        expect(focused.querySelector('.tip')!.textContent).toBe(focused.title);
+        // Escape dismisses it until the focus leaves.
+        await user.keyboard('{Escape}');
+        expect(focused.className).toContain('dismissed');
+        await user.tab();
+        expect(focused.className).not.toContain('dismissed');
         expect(like.getAttribute('aria-pressed')).toBe('false');
         expect(row.getByRole('button', { name: 'Save' }).title).toBe('Save');
         expect(row.getByRole('button', { name: 'Copy link' }).title).toBe('Copy link');

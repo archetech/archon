@@ -4694,14 +4694,19 @@ function Icon({ name, filled = false }: { name: keyof typeof ICONS; filled?: boo
 function Action({ icon, label, tip, count, pressed, filled, disabled, onClick }: {
     icon: keyof typeof ICONS; label: string; tip: string; count?: number; pressed?: boolean; filled?: boolean; disabled?: boolean; onClick: () => void;
 }) {
+    // Escape dismisses the tooltip shown on focus, until the focus leaves.
+    const [dismissed, setDismissed] = useState(false);
+
     return (
         <button
-            className={pressed ? 'quiet action mine' : 'quiet action'}
+            className={['quiet', 'action', ...(pressed ? ['mine'] : []), ...(dismissed ? ['dismissed'] : [])].join(' ')}
             aria-label={label}
             aria-pressed={pressed === undefined ? undefined : pressed ? 'true' : 'false'}
             title={tip}
             disabled={disabled}
             onClick={onClick}
+            onKeyDown={event => { if (event.key === 'Escape') { setDismissed(true); } }}
+            onBlur={() => setDismissed(false)}
         >
             <Icon name={icon} filled={filled ?? pressed} />
             {count ? <span className="count">{count}</span> : null}
