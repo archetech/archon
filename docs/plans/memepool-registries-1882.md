@@ -79,8 +79,11 @@ The wallet's review offers every registry the request lists and the node
 supports, each with a checkbox, all checked by default, and makes one grant on
 each that stays checked when the user approves. They share the actions and
 expiry the user chose. The review says how many grants it will create and that
-each is an operation anchored on its own chain. A local identity still gets one
-grant, on `local`.
+each is an operation anchored on its own chain. A local identity's grant can
+only be on `local` (`createGrant` refuses anything else), so for such an
+identity the review stays as it is now: one grant, offered only when the
+request lists `local`. Memepool's requests list only the permitted mainnets, so
+a local identity cannot grant Memepool, as today.
 
 `createGrant` stays one grant per call, with `options.registry`; the wallet
 calls it once for each registry. Keymaster gets no new operation, so the CLI,
