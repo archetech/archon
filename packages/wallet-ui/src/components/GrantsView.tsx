@@ -15,7 +15,6 @@ import {
     IconButton,
     InputAdornment,
     Link,
-    MenuItem,
     Paper,
     TextField,
     Tooltip,
@@ -290,6 +289,18 @@ function isExpired(grant: GrantData): boolean {
     return isDateTime(grant.expiresAt) && new Date(grant.expiresAt).getTime() <= Date.now();
 }
 
+// Whether a grant has effect: waiting for its creation or a change to be
+// anchored, expired, or active.
+function GrantState({ held }: { held: HeldGrant }) {
+    if (!held.anchored) {
+        return <Chip size="small" color="warning" label={held.created ? "Awaiting anchoring" : "Change awaiting anchoring"} />;
+    }
+
+    return isExpired(held.grant)
+        ? <Chip size="small" color="default" label="Expired" />
+        : <Chip size="small" color="success" label="Active" />;
+}
+
 const NOT_A_LINK = "This is not a link to a grant request. One is archon://auth?grant= followed by the DID of the request.";
 const NOT_FOUND = "This node cannot find the request this link names. A request may last only an hour: ask the client for a new link.";
 
@@ -326,18 +337,22 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
     const [request, setRequest] = useState<Record<string, any> | null>(null);
     const [linkError, setLinkError] = useState("");
     const [scope, setScope] = useState<Scope>(scopeOf(undefined, undefined));
-    const [chosen, setRegistry] = useState("");
+    // The registries the user unticked, and those this request already has a
+    // grant on from an approval that did not complete.
+    const [unticked, setUnticked] = useState<string[]>([]);
+    const [made, setMade] = useState<string[]>([]);
     const [busy, setBusy] = useState(false);
-    const [editing, setEditing] = useState<{ grant: HeldGrant; scope: Scope } | null>(null);
-    const [revoking, setRevoking] = useState<HeldGrant | null>(null);
+    const [editing, setEditing] = useState<{ grants: HeldGrant[]; scope: Scope } | null>(null);
+    const [revoking, setRevoking] = useState<HeldGrant[] | null>(null);
 
     // Where the client that is asking says a grant can be, and of those, where
     // this node can create one. A grant on a registry the client did not list
-    // is one it cannot use.
+    // is one it cannot use. Each is offered, and ticked unless the user
+    // unticked it; approving makes a grant on each that is ticked and has none
+    // yet.
     const asked: string[] = request?.registries ?? [];
     const permitted = asked.filter(name => registries.includes(name));
-    // The choice holds only while it is one of the registries on offer.
-    const registry = permitted.find(name => name === chosen) ?? permitted[0] ?? "";
+    const chosen = permitted.filter(name => !unticked.includes(name) && !made.includes(name));
 
     const showRevocations = useCallback(() => setRevocations(tracked(sessionKey)), [sessionKey]);
 
@@ -575,11 +590,8 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
         setLinkError("");
         setRequest(asking);
         setScope(scopeOf(asking.actions, asking.expiresAt));
-
-        const listed: string[] = asking.registries;
-        const choices = listed.filter(name => registries.includes(name));
-
-        setRegistry(current => (choices.includes(current) ? current : choices[0] ?? ""));
+        setUnticked([]);
+        setMade([]);
     }
 
     // A request that arrives is reviewed as one pasted would be. Reviewing
@@ -621,25 +633,45 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
             // Keymaster creates a local identity's assets on `local` whatever
             // registry is asked for, so that is where its grant would be.
             const grantor = await keymaster.resolveDID(identity, { confirm: true });
+            const away = chosen.filter(name => name !== "local");
 
-            if (grantor.didDocumentRegistration?.registry === "local" && registry !== "local") {
-                throw new Error(`A local identity's grant is created on local, and this one is to be on ${registry}`);
+            if (grantor.didDocumentRegistration?.registry === "local" && away.length > 0) {
+                throw new Error(`A local identity's grant is created on local, and this one is to be on ${away.join(", ")}`);
             }
             if (grantor.didDocument?.id === request.client) {
                 throw new Error("This request is this identity's own. An identity cannot grant itself.");
             }
-
-            await keymaster.createAsset({ [grantMember(request.app)]: grant }, { registry, controller: identity });
-            discard();
-            notifyRef.current.success("Grant created");
-            await load();
         }
         catch (error) {
             notifyRef.current.error(error);
-        }
-        finally {
             setBusy(false);
+            return;
         }
+
+        // One grant on each registry, each its own asset. Those that were made
+        // are kept when another fails, so that approving again makes only the
+        // rest.
+        const done: string[] = [];
+
+        for (const registry of chosen) {
+            try {
+                await keymaster.createAsset({ [grantMember(request.app)]: grant }, { registry, controller: identity });
+                done.push(registry);
+            }
+            catch (error) {
+                notifyRef.current.error(error);
+            }
+        }
+
+        if (done.length === chosen.length) {
+            discard();
+            notifyRef.current.success(done.length === 1 ? "Grant created" : `${done.length} grants created`);
+        }
+        else {
+            setMade(current => [...current, ...done]);
+        }
+        await load().catch(() => undefined);
+        setBusy(false);
     }
 
     async function saveScope() {
@@ -647,31 +679,52 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
             return;
         }
 
-        const { grant: held, scope: edited } = editing;
+        const { grants: group, scope: edited } = editing;
         const actions = actionsOf(edited);
         const expiresAt = expiryOf(edited);
 
         setBusy(true);
         try {
-            // The change is to the grant as the user saw it. If the grant has
+            // The change is to the grants as the user saw them. If one has
             // changed since, saving would put back what that change took away.
-            const latest = (await keymaster.resolveDID(held.did)).didDocumentData as Record<string, unknown> | undefined;
+            for (const held of group) {
+                const latest = (await keymaster.resolveDID(held.did)).didDocumentData as Record<string, unknown> | undefined;
 
-            if (JSON.stringify(latest?.[held.member]) !== JSON.stringify(held.grant)) {
-                setEditing(null);
-                await load();
-                throw new Error("This grant has changed since it was shown. Review it and make the change again.");
+                if (JSON.stringify(latest?.[held.member]) !== JSON.stringify(held.grant)) {
+                    setEditing(null);
+                    await load();
+                    throw new Error("This grant has changed since it was shown. Review it and make the change again.");
+                }
             }
 
             // Keymaster changes these two members and keeps everything else the
             // asset holds. Actions are named only when there were some to
             // choose among, so a grant that lists none is left listing none.
-            if (!await keymaster.updateGrant(held.did, { ...(actions ? { actions } : {}), expiresAt: expiresAt ?? null })) {
-                throw new Error("The node did not accept the change");
+            // Each grant of a group is changed alike; one the node refuses is
+            // named, and the others stay changed.
+            const refused: string[] = [];
+            let failure: unknown;
+
+            for (const held of group) {
+                try {
+                    if (!await keymaster.updateGrant(held.did, { ...(actions ? { actions } : {}), expiresAt: expiresAt ?? null })) {
+                        refused.push(held.registry);
+                    }
+                }
+                catch (error) {
+                    refused.push(held.registry);
+                    failure = error;
+                }
+            }
+            if (refused.length === group.length) {
+                throw failure ?? new Error("The node did not accept the change");
             }
             setEditing(null);
-            notifyRef.current.success("Grant changed");
             await load();
+            if (refused.length > 0) {
+                throw new Error(`The node did not accept the change on ${refused.join(", ")}`);
+            }
+            notifyRef.current.success(group.length === 1 ? "Grant changed" : "Grants changed");
         }
         catch (error) {
             notifyRef.current.error(error);
@@ -742,6 +795,32 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
 
     // A scope that lists actions and has none of them chosen allows nothing.
     const scopeEmpty = (edited: Scope) => edited.actions.length > 0 && edited.chosen.length === 0;
+
+    // Grants that answer one request, for one app, with the same scope, are
+    // shown as one: one approval made them, a grant on each registry. Changing
+    // or revoking them acts on each, and each can be revoked on its own.
+    const groups: HeldGrant[][] = [];
+    const byRequest = new Map<string, HeldGrant[]>();
+
+    for (const held of grants ?? []) {
+        const key = typeof held.grant.request === "string"
+            // Named members, so that a member left out and one set to null differ.
+            ? JSON.stringify({ app: held.app, client: held.grant.client, request: held.grant.request, actions: held.grant.actions, expiresAt: held.grant.expiresAt })
+            : undefined;
+        const group = key === undefined ? undefined : byRequest.get(key);
+
+        if (group) {
+            group.push(held);
+        }
+        else {
+            const started = [held];
+
+            groups.push(started);
+            if (key !== undefined) {
+                byRequest.set(key, started);
+            }
+        }
+    }
 
     return (
         <Box>
@@ -815,28 +894,44 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
                         <Typography variant="body2" color="text.secondary">
                             {request.actions ? "It asks for" : `It lists no actions: the grant allows whatever ${request.app} allows a client`}
                         </Typography>
-                        <ScopeEditor scope={scope} onChange={setScope} disabled={busy} />
+                        {/* Once a grant is made, the rest are made with the same scope. */}
+                        <ScopeEditor scope={scope} onChange={setScope} disabled={busy || made.length > 0} />
 
-                        <TextField
-                            select
-                            label="Registry"
-                            size="small"
-                            margin="dense"
-                            value={registry}
-                            disabled={busy}
-                            onChange={event => setRegistry(event.target.value)}
-                            sx={{ minWidth: 200, display: "block" }}
-                        >
-                            {permitted.map(name => <MenuItem key={name} value={name}>{name}</MenuItem>)}
-                        </TextField>
+                        <Box role="group" aria-labelledby="grant-registries" sx={{ mt: 1 }}>
+                            <Typography id="grant-registries" variant="body2" color="text.secondary">Registries</Typography>
+                            <Box sx={{ display: "flex", flexWrap: "wrap", columnGap: 1 }}>
+                                {permitted.map(name => (
+                                    <FormControlLabel
+                                        key={name}
+                                        label={<Typography variant="body2">{made.includes(name) ? `${name} (created)` : name}</Typography>}
+                                        control={
+                                            <Checkbox
+                                                size="small"
+                                                disabled={busy || made.includes(name)}
+                                                checked={made.includes(name) || !unticked.includes(name)}
+                                                onChange={event => setUnticked(current => (event.target.checked
+                                                    ? current.filter(each => each !== name)
+                                                    : [...current, name]))}
+                                            />
+                                        }
+                                    />
+                                ))}
+                            </Box>
+                            {chosen.length > 1 && (
+                                <Typography variant="body2" color="text.secondary">
+                                    This creates {chosen.length} grants, one on each registry ticked.
+                                    Each is anchored on its own registry, and the client can use each once it is.
+                                </Typography>
+                            )}
+                        </Box>
 
                         <Box sx={{ display: "flex", gap: 1, mt: 2 }}>
                             <Button
                                 variant="contained"
                                 onClick={create}
-                                disabled={busy || !registry || scopeEmpty(scope)}
+                                disabled={busy || chosen.length === 0 || scopeEmpty(scope)}
                             >
-                                Create Grant
+                                {chosen.length > 1 ? `Create ${chosen.length} Grants` : "Create Grant"}
                             </Button>
                             <Button onClick={discard} disabled={busy}>Cancel</Button>
                         </Box>
@@ -904,64 +999,76 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
                 />
             )}
 
-            {grants?.map(held => (
-                <Paper key={held.did} variant="outlined" sx={{ p: 2, mb: 1 }} data-testid="grant">
-                    <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", mb: 1 }}>
-                        <Chip size="small" variant="outlined" label={held.app} />
-                        <Chip size="small" label={held.registry} />
-                        {!held.anchored
-                            ? <Chip size="small" color="warning" label={held.created ? "Awaiting anchoring" : "Change awaiting anchoring"} />
-                            : isExpired(held.grant)
-                                ? <Chip size="small" color="default" label="Expired" />
-                                : <Chip size="small" color="success" label="Active" />}
-                    </Box>
-                    {!held.anchored && (
-                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                            {held.created
-                                ? `The client cannot act under this grant until it is anchored on ${held.registry}.`
-                                : `What is shown takes effect once it is anchored on ${held.registry}. Until then the grant is as it was.`}
+            {groups.map(group => {
+                const [held] = group;
+                const several = group.length > 1;
+
+                return (
+                    <Paper key={held.did} variant="outlined" sx={{ p: 2, mb: 1 }} data-testid="grant">
+                        <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", mb: 1 }}>
+                            <Chip size="small" variant="outlined" label={held.app} />
+                            {!several && <Chip size="small" label={held.registry} />}
+                            {!several && <GrantState held={held} />}
+                        </Box>
+                        {several && group.map(each => (
+                            <Box key={each.did} sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center", mb: 1 }} data-testid="grant-registry">
+                                <Chip size="small" label={each.registry} />
+                                <GrantState held={each} />
+                                <Button size="small" color="error" aria-label={`Revoke the grant on ${each.registry}`} onClick={() => setRevoking([each])}>
+                                    Revoke
+                                </Button>
+                            </Box>
+                        ))}
+                        {group.filter(each => !each.anchored).map(each => (
+                            <Typography key={each.did} variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                                {each.created
+                                    ? `The client cannot act under ${several ? "the grant on " + each.registry : "this grant"} until it is anchored on ${each.registry}.`
+                                    : `What is shown takes effect ${several ? "on " + each.registry + " " : ""}once it is anchored on ${each.registry}. Until then the grant is as it was.`}
+                            </Typography>
+                        ))}
+                        <Typography variant="body2" color="text.secondary">Client</Typography>
+                        <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all", mb: 1 }}>
+                            {held.grant.client}
                         </Typography>
-                    )}
-                    <Typography variant="body2" color="text.secondary">Client</Typography>
-                    <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all", mb: 1 }}>
-                        {held.grant.client}
-                    </Typography>
-                    <ClientSite keymaster={keymaster} did={held.grant.client} />
-                    <Typography variant="body2" color="text.secondary">May</Typography>
-                    <Typography variant="body2" sx={{ wordBreak: "break-all", mb: 1 }}>{describeScope(held)}</Typography>
-                    <Typography variant="body2" color="text.secondary">Expires</Typography>
-                    <Typography variant="body2" sx={{ mb: 1 }}>
-                        {expiryText(held.grant)}
-                    </Typography>
-                    <Box sx={{ display: "flex", gap: 1 }}>
-                        <Button
-                            size="small"
-                            disabled={!readable(held.grant)}
-                            onClick={() => setEditing({
-                                grant: held,
-                                scope: scopeOf(held.grant.actions, held.grant.expiresAt),
-                            })}
-                        >
-                            Change
-                        </Button>
-                        <Button size="small" color="error" onClick={() => setRevoking(held)}>Revoke</Button>
-                    </Box>
-                </Paper>
-            ))}
+                        <ClientSite keymaster={keymaster} did={held.grant.client} />
+                        <Typography variant="body2" color="text.secondary">May</Typography>
+                        <Typography variant="body2" sx={{ wordBreak: "break-all", mb: 1 }}>{describeScope(held)}</Typography>
+                        <Typography variant="body2" color="text.secondary">Expires</Typography>
+                        <Typography variant="body2" sx={{ mb: 1 }}>
+                            {expiryText(held.grant)}
+                        </Typography>
+                        <Box sx={{ display: "flex", gap: 1 }}>
+                            <Button
+                                size="small"
+                                disabled={!readable(held.grant)}
+                                onClick={() => setEditing({
+                                    grants: group,
+                                    scope: scopeOf(held.grant.actions, held.grant.expiresAt),
+                                })}
+                            >
+                                Change
+                            </Button>
+                            <Button size="small" color="error" onClick={() => setRevoking(group)}>{several ? "Revoke All" : "Revoke"}</Button>
+                        </Box>
+                    </Paper>
+                );
+            })}
 
             <Dialog open={editing !== null} onClose={() => !busy && setEditing(null)}>
                 <DialogTitle>Change grant</DialogTitle>
                 <DialogContent>
-                    {editing && hasChain(editing.grant.registry) && (
+                    {editing && editing.grants.some(each => hasChain(each.registry)) && (
                         <DialogContentText sx={{ mb: 1 }}>
-                            A change takes effect once it is anchored on {editing.grant.registry}.
+                            {editing.grants.length > 1
+                                ? `The change is made to each grant, on ${editing.grants.map(each => each.registry).join(", ")}, and takes effect on each once it is anchored there.`
+                                : `A change takes effect once it is anchored on ${editing.grants[0].registry}.`}
                         </DialogContentText>
                     )}
                     {editing && (
                         <ScopeEditor
                             scope={editing.scope}
                             disabled={busy}
-                            onChange={edited => setEditing({ grant: editing.grant, scope: edited })}
+                            onChange={edited => setEditing({ grants: editing.grants, scope: edited })}
                         />
                     )}
                 </DialogContent>
@@ -978,17 +1085,29 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
             </Dialog>
 
             <Dialog open={revoking !== null} onClose={() => setRevoking(null)}>
-                <DialogTitle>Revoke grant?</DialogTitle>
+                <DialogTitle>{revoking && revoking.length > 1 ? `Revoke ${revoking.length} grants?` : "Revoke grant?"}</DialogTitle>
                 <DialogContent>
                     <DialogContentText>
-                        The client will no longer be able to act for this identity once the
-                        revocation is {revoking && hasChain(revoking.registry) ? `anchored on ${revoking.registry}` : "accepted"}.
-                        What it did under the grant stands. A revocation cannot be undone.
+                        {revoking && revoking.length > 1
+                            ? `The client will no longer be able to act for this identity on each of ${revoking.map(each => each.registry).join(", ")} once its revocation is anchored there.`
+                            : <>The client will no longer be able to act for this identity {revoking && revoking.length === 1 && hasChain(revoking[0].registry) ? `on ${revoking[0].registry} once the revocation is anchored there` : "once the revocation is accepted"}.</>}
+                        {" "}What it did under the grant stands. A revocation cannot be undone.
                     </DialogContentText>
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => setRevoking(null)}>Cancel</Button>
-                    <Button variant="contained" color="error" onClick={() => revoking && revoke(revoking)}>Revoke</Button>
+                    <Button
+                        variant="contained"
+                        color="error"
+                        onClick={() => {
+                            const all = revoking ?? [];
+
+                            setRevoking(null);
+                            all.forEach(each => { void revoke(each); });
+                        }}
+                    >
+                        Revoke
+                    </Button>
                 </DialogActions>
             </Dialog>
         </Box>

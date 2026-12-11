@@ -59,7 +59,7 @@ function linkFor(request: Record<string, unknown> = {}, as: Record<string, unkno
 
     requests[did] = {
         didDocument: { id: did, controller: CLIENT },
-        didDocumentData: { memeplexGrantRequest: { v: 1, name: 'Memepool', registries: ['BTC:mainnet', 'ZEC:mainnet'], ...request } },
+        didDocumentData: { memeplexGrantRequest: { v: 1, name: 'Memepool', registries: ['BTC:mainnet'], ...request } },
         didDocumentRegistration: { type: 'asset', registry: 'hyperswarm' },
         didDocumentMetadata: { versionSequence: '1' },
         ...as,
@@ -68,13 +68,19 @@ function linkFor(request: Record<string, unknown> = {}, as: Record<string, unkno
     return `archon://auth?grant=${did}`;
 }
 
+// The registries the review offers, each with whether it is ticked, and the
+// checkboxes of the actions, which are the others.
+const registryBoxes = () => within(screen.getByRole('group', { name: 'Registries' })).getAllByRole('checkbox') as HTMLInputElement[];
+const offered = () => registryBoxes().map(box => [box.closest('label')!.textContent, box.checked]);
+const actionBoxes = () => (screen.queryAllByRole('checkbox') as HTMLInputElement[]).filter(box => !box.closest('[role="group"]'));
+
 // Reviewing resolves the request, so the view is read once it has an answer.
 async function review(link: string) {
     const user = userEvent.setup();
     await user.click(await screen.findByLabelText('Grant link'));
     await user.paste(link);
     await user.click(screen.getByRole('button', { name: 'Review' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Create Grant' }) ?? document.querySelector('.Mui-error')).toBeTruthy());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Create( \d+)? Grants?$/ }) ?? document.querySelector('.Mui-error')).toBeTruthy());
     return user;
 }
 
@@ -97,7 +103,7 @@ describe('Grants view: a grant link', () => {
         expect(screen.getByText('memeplex')).toBeTruthy();
         expect(screen.getByText('Memepool')).toBeTruthy();
         expect(screen.getByText(/the client's own claim/)).toBeTruthy();
-        expect(screen.getAllByRole('checkbox').map(box => (box as HTMLInputElement).checked)).toStrictEqual([true, true]);
+        expect(actionBoxes().map(box => box.checked)).toStrictEqual([true, true]);
         expect(screen.getByLabelText('memeplex:post')).toBeTruthy();
         expect(screen.getByLabelText('memeplex:tag')).toBeTruthy();
         expect(screen.queryByLabelText('memeplex:rate')).toBeNull();
@@ -123,10 +129,9 @@ describe('Grants view: a grant link', () => {
 
     it('offers a registry that is no chain when the request lists it', async () => {
         view();
-        const user = await review(linkFor({ registries: ['hyperswarm', 'BTC:mainnet'] }));
+        await review(linkFor({ registries: ['hyperswarm', 'BTC:mainnet'] }));
 
-        await user.click(screen.getByRole('combobox', { name: 'Registry' }));
-        expect(screen.getAllByRole('option').map(option => option.textContent)).toStrictEqual(['hyperswarm', 'BTC:mainnet']);
+        expect(offered()).toStrictEqual([['hyperswarm', true], ['BTC:mainnet', true]]);
     });
 
     it('creates the grant asked for, for this identity, on the chosen registry', async () => {
@@ -145,7 +150,7 @@ describe('Grants view: a grant link', () => {
         view();
         const user = await review(linkFor());
 
-        expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+        expect(actionBoxes()).toHaveLength(0);
         expect(screen.getByText(/It lists no actions: the grant allows whatever memeplex allows a client/)).toBeTruthy();
         await user.click(screen.getByRole('button', { name: 'Create Grant' }));
 
@@ -237,26 +242,62 @@ describe('Grants view: a grant link', () => {
         expect(keymaster.createAsset).not.toHaveBeenCalled();
     });
 
-    it('offers only the permitted registries this node supports', async () => {
+    it('offers each registry the request lists and the node supports, all ticked, and makes a grant on each', async () => {
         view();
-        const user = await review(linkFor());
-        await user.click(screen.getByRole('combobox', { name: 'Registry' }));
+        const user = await review(linkFor({ registries: ['BTC:mainnet', 'ZEC:mainnet', 'SOL:mainnet-beta'], actions: ['memeplex:post'] }));
 
-        expect(screen.getAllByRole('option').map(option => option.textContent)).toStrictEqual(['BTC:mainnet', 'ZEC:mainnet']);
-        await user.click(screen.getByRole('option', { name: 'ZEC:mainnet' }));
+        expect(offered()).toStrictEqual([['BTC:mainnet', true], ['ZEC:mainnet', true]]);
+        expect(screen.getByText(/This creates 2 grants, one on each registry ticked/)).toBeTruthy();
+        await user.click(screen.getByRole('button', { name: 'Create 2 Grants' }));
+
+        await waitFor(() => expect(keymaster.createAsset).toHaveBeenCalledTimes(2));
+        const grant = { memeplexGrant: { v: 1, client: CLIENT, request: REQUEST, actions: ['memeplex:post'] } };
+        expect(keymaster.createAsset.mock.calls).toStrictEqual([
+            [grant, { registry: 'BTC:mainnet', controller: 'Alice' }],
+            [grant, { registry: 'ZEC:mainnet', controller: 'Alice' }],
+        ]);
+        expect(notify.success).toHaveBeenCalledWith('2 grants created');
+        expect(screen.queryByRole('group', { name: 'Registries' })).toBeNull();
+    });
+
+    it('makes no grant on a registry the user unticks, and none at all with every one unticked', async () => {
+        view();
+        const user = await review(linkFor({ registries: ['BTC:mainnet', 'ZEC:mainnet'] }));
+
+        await user.click(screen.getByLabelText('BTC:mainnet'));
+        expect(screen.queryByText(/This creates/)).toBeNull();
+        await user.click(screen.getByLabelText('ZEC:mainnet'));
+        expect((screen.getByRole('button', { name: 'Create Grant' }) as HTMLButtonElement).disabled).toBe(true);
+        await user.click(screen.getByLabelText('ZEC:mainnet'));
         await user.click(screen.getByRole('button', { name: 'Create Grant' }));
 
         await waitFor(() => expect(keymaster.createAsset).toHaveBeenCalledTimes(1));
         expect(keymaster.createAsset.mock.calls[0][1].registry).toBe('ZEC:mainnet');
     });
 
+    it('keeps the grants made when one fails, and makes only the rest when approved again', async () => {
+        view();
+        const user = await review(linkFor({ registries: ['BTC:mainnet', 'ZEC:mainnet'] }));
+        keymaster.createAsset.mockResolvedValueOnce(GRANT).mockRejectedValueOnce(new Error('ZEC:mainnet unavailable'));
+
+        await user.click(screen.getByRole('button', { name: 'Create 2 Grants' }));
+        await waitFor(() => expect(notify.error).toHaveBeenCalledWith(new Error('ZEC:mainnet unavailable')));
+        expect(offered()).toStrictEqual([['BTC:mainnet (created)', true], ['ZEC:mainnet', true]]);
+        expect((screen.getByLabelText('BTC:mainnet (created)') as HTMLInputElement).disabled).toBe(true);
+        // The rest are made with the scope the first was.
+        expect((screen.getByLabelText('Expires') as HTMLInputElement).disabled).toBe(true);
+
+        await user.click(screen.getByRole('button', { name: 'Create Grant' }));
+        await waitFor(() => expect(keymaster.createAsset).toHaveBeenCalledTimes(3));
+        expect(keymaster.createAsset.mock.calls.map(call => call[1].registry)).toStrictEqual(['BTC:mainnet', 'ZEC:mainnet', 'ZEC:mainnet']);
+        expect(notify.success).toHaveBeenCalledWith('Grant created');
+    });
+
     it('offers, of the registries this node supports, only those the client lists', async () => {
         view();
         const user = await review(linkFor({ registries: ['ZEC:mainnet', 'SOL:mainnet-beta'] }));
 
-        await user.click(screen.getByRole('combobox', { name: 'Registry' }));
-        expect(screen.getAllByRole('option').map(option => option.textContent)).toStrictEqual(['ZEC:mainnet']);
-        await user.keyboard('{Escape}');
+        expect(offered()).toStrictEqual([['ZEC:mainnet', true]]);
         await user.click(screen.getByRole('button', { name: 'Create Grant' }));
 
         await waitFor(() => expect(keymaster.createAsset).toHaveBeenCalledTimes(1));
@@ -307,7 +348,7 @@ describe('Grants view: a grant link', () => {
 
     it('says so, and creates nothing, on a node with none of the registries the request lists', async () => {
         view({ registries: ['hyperswarm', 'local'] });
-        await review(linkFor());
+        await review(linkFor({ registries: ['BTC:mainnet', 'ZEC:mainnet'] }));
 
         expect(screen.getByText(/only on BTC:mainnet, ZEC:mainnet, and this node supports\s+none of them/)).toBeTruthy();
         expect((screen.getByRole('button', { name: 'Create Grant' }) as HTMLButtonElement).disabled).toBe(true);
@@ -597,6 +638,128 @@ describe('Grants view: the grants an identity holds', () => {
 
         await waitFor(() => expect(keymaster.updateGrant).toHaveBeenCalledTimes(1));
         expect(keymaster.updateGrant.mock.calls[0]).toStrictEqual([GRANT, { actions: ['read'], expiresAt: null }]);
+    });
+});
+
+describe('Grants view: grants that answer one request', () => {
+    const grant = (more: Record<string, unknown> = {}) => ({ memeplexGrant: { v: 1, client: CLIENT, request: REQUEST, actions: ['memeplex:post'], ...more } });
+    const group = () => ({
+        'did:cid:onbtc': doc(grant()),
+        'did:cid:onzec': doc(grant(), pending(), 'ZEC:mainnet'),
+    });
+
+    it('are one entry, with each registry and its state', async () => {
+        holding(group());
+        view();
+
+        const cards = await screen.findAllByTestId('grant');
+        expect(cards).toHaveLength(1);
+        const lines = within(cards[0]).getAllByTestId('grant-registry');
+        expect(lines.map(line => line.textContent)).toStrictEqual(['BTC:mainnetActiveRevoke', 'ZEC:mainnetAwaiting anchoringRevoke']);
+        expect(within(cards[0]).getByText(/cannot act under the grant on ZEC:mainnet until it is anchored on ZEC:mainnet/)).toBeTruthy();
+        expect(within(cards[0]).getByText('memeplex:post')).toBeTruthy();
+        expect(within(cards[0]).getByRole('button', { name: 'Revoke All' })).toBeTruthy();
+    });
+
+    it('are shown apart when their scopes differ, or they answer different requests, or none', async () => {
+        holding({
+            'did:cid:onbtc': doc(grant()),
+            'did:cid:onzec': doc(grant({ actions: ['memeplex:tag'] }), anchoredOn('ZEC:mainnet'), 'ZEC:mainnet'),
+            'did:cid:other': doc(grant({ request: `${REQUEST}2` }), anchoredOn('ZEC:mainnet'), 'ZEC:mainnet'),
+            'did:cid:none': doc({ memeplexGrant: { v: 1, client: CLIENT, actions: ['memeplex:post'] } }),
+            'did:cid:none2': doc({ memeplexGrant: { v: 1, client: CLIENT, actions: ['memeplex:post'] } }, anchoredOn('ZEC:mainnet'), 'ZEC:mainnet'),
+        });
+        view();
+
+        expect(await screen.findAllByTestId('grant')).toHaveLength(5);
+        expect(screen.queryAllByTestId('grant-registry')).toHaveLength(0);
+    });
+
+    it('are changed together', async () => {
+        holding(group());
+        view();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Change' }));
+        const dialog = screen.getByRole('dialog');
+        expect(within(dialog).getByText(/made to each grant, on BTC:mainnet, ZEC:mainnet/)).toBeTruthy();
+        await user.clear(within(dialog).getByLabelText('Expires'));
+        await user.type(within(dialog).getByLabelText('Expires'), '2031-01-01T00:00');
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(keymaster.updateGrant).toHaveBeenCalledTimes(2));
+        expect(keymaster.updateGrant.mock.calls.map(call => call[0])).toStrictEqual(['did:cid:onbtc', 'did:cid:onzec']);
+        expect(keymaster.updateGrant.mock.calls[0][1]).toStrictEqual(keymaster.updateGrant.mock.calls[1][1]);
+        expect(notify.success).toHaveBeenCalledWith('Grants changed');
+    });
+
+    it('names the registry whose grant the node did not change, and keeps the others changed', async () => {
+        holding(group());
+        keymaster.updateGrant.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        view();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Change' }));
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(notify.error).toHaveBeenCalledWith(new Error('The node did not accept the change on ZEC:mainnet')));
+        expect(keymaster.updateGrant).toHaveBeenCalledTimes(2);
+    });
+
+    it('goes on to the other grants when the change of one fails, and names it', async () => {
+        holding({ ...group(), 'did:cid:onsol': doc(grant(), anchoredOn('SOL:mainnet-beta'), 'SOL:mainnet-beta') });
+        keymaster.updateGrant.mockImplementation(async (did: string) => {
+            if (did === 'did:cid:onzec') {
+                throw new Error('502');
+            }
+            return true;
+        });
+        view();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Change' }));
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(notify.error).toHaveBeenCalledWith(new Error('The node did not accept the change on ZEC:mainnet')));
+        expect(keymaster.updateGrant.mock.calls.map(call => call[0])).toStrictEqual(['did:cid:onbtc', 'did:cid:onzec', 'did:cid:onsol']);
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('are shown apart when one leaves out a member the other sets to null', async () => {
+        holding({
+            'did:cid:onbtc': doc(grant()),
+            'did:cid:onzec': doc(grant({ expiresAt: null }), anchoredOn('ZEC:mainnet'), 'ZEC:mainnet'),
+        });
+        view();
+
+        expect(await screen.findAllByTestId('grant')).toHaveLength(2);
+    });
+
+    it('are revoked together, or one registry at a time', async () => {
+        holding(group());
+        view({ identity: 'Grouped', sessionKey: 'Grouped' });
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Revoke the grant on ZEC:mainnet' }));
+        expect(within(screen.getByRole('dialog')).getByText(/on ZEC:mainnet once the revocation is anchored there/)).toBeTruthy();
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+        await waitFor(() => expect(keymaster.revokeDID).toHaveBeenCalledWith('did:cid:onzec'));
+        expect(keymaster.revokeDID).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(screen.queryByTestId('grant-registry')).toBeNull());
+        expect(screen.getAllByTestId('grant')).toHaveLength(1);
+    });
+
+    it('are all revoked from Revoke All', async () => {
+        holding(group());
+        view({ identity: 'Grouped2', sessionKey: 'Grouped2' });
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Revoke All' }));
+        expect(within(screen.getByRole('dialog')).getByText('Revoke 2 grants?')).toBeTruthy();
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke' }));
+        await waitFor(() => expect(keymaster.revokeDID).toHaveBeenCalledTimes(2));
+        expect(keymaster.revokeDID.mock.calls.map(call => call[0]).sort()).toStrictEqual(['did:cid:onbtc', 'did:cid:onzec']);
+        await waitFor(() => expect(screen.queryAllByTestId('grant')).toHaveLength(0));
     });
 });
 
