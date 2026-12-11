@@ -53,6 +53,14 @@ const toOpen = () => waitFor(() => {
     return found;
 });
 
+// The page's words, without tooltips: a title, and an action's tooltip shown on keyboard focus.
+const pageText = () => {
+    const copy = document.body.cloneNode(true) as HTMLElement;
+
+    copy.querySelectorAll('.tip').forEach(each => each.remove());
+
+    return copy.textContent;
+};
 // Chooses one of the things the post that is open offers under its More button.
 const choose = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
     await user.click(await screen.findByRole('button', { name: 'More' }));
@@ -1890,10 +1898,11 @@ describe('responding to a post', () => {
             render(<App api={both.api} />);
             const user = userEvent.setup();
 
-            // Undone in the timeline, on the boost's own card.
-            await user.click(await screen.findByRole('button', { name: 'Undo boost' }));
+            // Undone in the timeline, from the row of the boost's own card.
+            const card = await waitFor(() => screen.getByText('A post.', { selector: 'article.boost *' }).closest('article.boost') as HTMLElement);
+            await user.click(within(card).getByRole('button', { name: named('Undo boost') }));
             await waitFor(() => expect(both.api.withdraw).toHaveBeenCalledWith('did:cid:b1'));
-            await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull());
+            await waitFor(() => expect(screen.queryAllByRole('button', { name: named('Undo boost') })).toStrictEqual([]));
 
             // And not offered under the post, which the indexer still shows boosted.
             await user.click((await screen.findByText('A post.', { selector: 'article.post:not(.boost) *' })).closest('article')!);
@@ -2348,7 +2357,7 @@ describe('responding to a post', () => {
         const KEY = `memepool.responding.${ALICE}`;
         const summary = () => counted();
         const button = (name: string) => screen.getByRole('button', { name: named(name) }) as HTMLButtonElement;
-        const quiet = () => expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        const quiet = () => expect(pageText()).not.toMatch(/waiting to be anchored/i);
         // Holds the next request to publish until the test answers it.
         const holding = (api: Api, state: ReturnType<typeof services>['state']) => {
             let answer!: () => void;
@@ -2884,7 +2893,7 @@ describe('the row of actions under a listed post', () => {
         await waitFor(() => expect(state.saved).toStrictEqual([]));
 
         // Nothing in the row opened the post.
-        await user.click(row.getByText(/^Reply/).closest('.actions')!);
+        await user.click(row.getByRole('button', { name: named('Reply') }).closest('.actions')!);
         expect(api.thread).not.toHaveBeenCalled();
         localStorage.clear();
     });
@@ -2904,6 +2913,60 @@ describe('the row of actions under a listed post', () => {
         expect(api.thread).not.toHaveBeenCalled();
         await user.click(within(asking).getByRole('button', { name: 'Continue' }));
         await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:mylike'));
+        localStorage.clear();
+    });
+
+    it('is a row of icons, each with its count above 0, a tooltip, and the reader\'s own shown pressed', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [theirs()] });
+        state.listed['did:cid:2'] = { boosts: [], tags: [{ tag: '❤️', authors: [BOB], applied: [{ did: 'did:cid:bobslike', author: BOB, version: 'op-did:cid:2' }] }], replies: 0 };
+        state.people[BOB] = { name: 'Bob B.', lightning: true };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const row = await rowOf('From Bob.');
+        const reply = await row.findByRole('button', { name: 'Reply, 0' });
+        const like = row.getByRole('button', { name: 'Like, 1' });
+
+        // Each is drawn, not written: the words are its name and its tooltip.
+        expect(reply.querySelector('.tip')!.textContent).toBe('Reply');
+        expect(reply.title).toBe('Reply');
+        expect(reply.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
+        expect(like.querySelector('.count')!.textContent).toBe('1');
+        expect(like.title).toBe('Like');
+        // The keyboard reaches each action, and its tooltip's words are there to show on focus.
+        for (let presses = 0; presses < 50 && !row.getAllByRole('button').includes(document.activeElement as HTMLButtonElement); presses++) {
+            await user.tab();
+        }
+        expect(row.getAllByRole('button')).toContain(document.activeElement);
+        const focused = document.activeElement as HTMLElement;
+        expect(focused.querySelector('.tip')!.textContent).toBe(focused.title);
+        // Escape dismisses it until the focus leaves.
+        await user.keyboard('{Escape}');
+        expect(focused.className).toContain('dismissed');
+        await user.tab();
+        expect(focused.className).not.toContain('dismissed');
+        expect(like.getAttribute('aria-pressed')).toBe('false');
+        expect(row.getByRole('button', { name: 'Save' }).title).toBe('Save');
+        expect(row.getByRole('button', { name: 'Copy link' }).title).toBe('Copy link');
+        expect((await row.findByRole('button', { name: 'Zap' })).title).toBe('Zap Bob B.');
+
+        await user.click(like);
+        const unlike = await row.findByRole('button', { name: 'Unlike, 2' });
+        expect(unlike.getAttribute('aria-pressed')).toBe('true');
+        expect(unlike.title).toBe('Unlike. Waiting to be anchored');
+        expect(unlike.querySelector('svg')!.getAttribute('fill')).toBe('currentColor');
+
+        // The reader's own boost is the Boost icon pressed, which undoes it.
+        await user.click(row.getByRole('button', { name: 'Boost, 0' }));
+        await user.click(row.getByRole('button', { name: 'Boost' }));
+        const undo = await row.findByRole('button', { name: 'Undo boost, 1' });
+        expect(undo.getAttribute('aria-pressed')).toBe('true');
+        expect(undo.title).toBe('Undo boost. Waiting to be anchored');
+        await user.click(undo);
+        expect(await row.findByRole('button', { name: 'Boost, 0' })).toBeTruthy();
+
+        await user.click(row.getByRole('button', { name: 'Save' }));
+        expect((await row.findByRole('button', { name: 'Remove from saved' })).getAttribute('aria-pressed')).toBe('true');
         localStorage.clear();
     });
 
@@ -2995,7 +3058,7 @@ describe('the row of actions under a listed post', () => {
         render(<App api={ungranted} />);
         row = await rowOf('From Bob.');
         expect(await row.findByText('0 replies')).toBeTruthy();
-        expect(row.getAllByRole('button').map(each => each.textContent)).toStrictEqual(['Save', 'Copy link']);
+        expect(row.getAllByRole('button').map(each => each.getAttribute('aria-label'))).toStrictEqual(['Save', 'Copy link']);
         localStorage.clear();
     });
 });
@@ -4473,7 +4536,7 @@ describe('what the reader published that waits to be anchored', () => {
         expect(card.querySelector('.badge')).toBeNull();
         expect(within(card).queryByRole('status')).toBeNull();
         expect(card.className).toBe('post');
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
 
         state.states['did:cid:new'] = { state: 'none' };
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -4511,7 +4574,7 @@ describe('what the reader published that waits to be anchored', () => {
         const card = await waitingCard('Not anchored yet.');
         await waitFor(() => expect(waits(card)).toBe('Waiting to be anchored on BTC:mainnet'));
         expect(card.querySelector('.badge')).toBeNull();
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
     });
 
     it('is put away once the indexer shows it, or the service says it is published', async () => {
@@ -4652,7 +4715,7 @@ describe('what the reader published that waits to be anchored', () => {
         const card = await waitingCard('A reply that waits.');
         await waitFor(() => expect(waits(card)).toBe('Waiting to be anchored on BTC:mainnet'));
         expect(card.querySelector('.badge')).toBeNull();
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
         view.unmount();
 
         render(<App api={api} />);
@@ -4727,7 +4790,7 @@ describe('a boost', () => {
 
         // A click on the boost opens the post, and the boost offers nothing to copy but the post's link.
         const boost = (await screen.findByText('What Bob wrote.')).closest('article.boost') as HTMLElement;
-        expect(within(boost).getAllByRole('button', { name: /Copy/ }).map(each => each.textContent)).toStrictEqual(['Copy link']);
+        expect(within(boost).getAllByRole('button', { name: /Copy/ }).map(each => each.getAttribute('aria-label'))).toStrictEqual(['Copy link']);
 
         await user.click(await toOpen());
         // The thread is the post's own, as it is: that is what there is to answer.
@@ -4774,7 +4837,7 @@ describe('a boost', () => {
 
         await screen.findByText('What Bob wrote.');
         expect(screen.queryByRole('button', { name: 'Withdraw' })).toBeNull();
-        await user.click(screen.getByRole('button', { name: 'Undo boost' }));
+        await user.click(screen.getByRole('button', { name: named('Undo boost') }));
 
         await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:boost'));
     });
@@ -4888,7 +4951,7 @@ describe('a boost', () => {
             await user.click((await screen.findByText('What Bob wrote.')).closest('article')!);
             await user.click(await screen.findByRole('button', { name: 'Boost' }));
             await user.click(await screen.findByRole('button', { name: 'Boost' }));
-            await waitFor(() => expect((screen.getByRole('button', { name: 'Undo boost' }) as HTMLButtonElement).disabled).toBe(false));
+            await waitFor(() => expect((screen.getByRole('button', { name: named('Undo boost') }) as HTMLButtonElement).disabled).toBe(false));
             await user.click(screen.getByRole('button', { name: 'Back' }));
             await screen.findByRole('heading', { name: /Timeline/ });
         }
@@ -4911,7 +4974,7 @@ describe('a boost', () => {
             // Above what the indexer lists.
             expect(document.querySelectorAll('article.post')[0]).toBe(card);
             expect(card.querySelector('.badge')).toBeNull();
-            expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+            expect(pageText()).not.toMatch(/waiting to be anchored/i);
             view.unmount();
 
             render(<App api={api} />);
@@ -4944,7 +5007,7 @@ describe('a boost', () => {
             expect(top.classList.contains('boost')).toBe(false);
             expect(top.querySelector('time')!.getAttribute('title')).toMatch(/^Waiting to be anchored/);
             expect(boostCards()).toHaveLength(0);
-            expect(screen.queryByRole('button', { name: 'Undo boost' })).toBeNull();
+            expect(screen.queryByRole('button', { name: named('Undo boost') })).toBeNull();
         });
 
         it('is among the reader\'s own posts where they go to themselves, and in no other list', async () => {
@@ -5007,7 +5070,9 @@ describe('a boost', () => {
 
                 return boostCards()[0];
             });
-            await user.click(within(card).getByRole('button', { name: 'Undo boost' }));
+            // The tooltip says the boost waits, as it does wherever the reader's own response is shown.
+            await waitFor(() => expect(within(card).getByRole('button', { name: named('Undo boost') }).title).toBe('Undo boost. Waiting to be anchored'));
+            await user.click(within(card).getByRole('button', { name: named('Undo boost') }));
 
             expect(boostCards()).toStrictEqual([]);
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:new1'));
@@ -5029,7 +5094,7 @@ describe('a boost', () => {
             const user = userEvent.setup();
 
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: 'Undo boost' }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
 
             expect(boostCards()).toStrictEqual([]);
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:boost'));
@@ -5053,7 +5118,7 @@ describe('a boost', () => {
             await waitFor(() => expect(boostCards()).toHaveLength(1));
             await toMyself();
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: 'Undo boost' }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
             expect(boostCards()).toStrictEqual([]);
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:boost'));
             view.unmount();
@@ -5074,7 +5139,7 @@ describe('a boost', () => {
             const user = userEvent.setup();
 
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: 'Undo boost' }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
             await user.click(within(screen.getByText('What Bob wrote.').closest('article')!).getByRole('button', { name: /did:cid/ }));
             await screen.findByRole('tab', { name: 'Posts', selected: true });
             await waitFor(() => expect(screen.queryByText('From Alice.')).toBeNull());
@@ -5094,7 +5159,7 @@ describe('a boost', () => {
             const user = userEvent.setup();
 
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: 'Undo boost' }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
             await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1));
 
             state.known['did:cid:boost'] = { ...anchored, state: 'withdrawn' };
@@ -5124,7 +5189,7 @@ describe('a boost', () => {
             const user = userEvent.setup();
 
             await waitFor(() => expect(boostCards()).toHaveLength(1));
-            await user.click(within(boostCards()[0]).getByRole('button', { name: 'Undo boost' }));
+            await user.click(await waitFor(() => within(boostCards()[0]).getByRole('button', { name: named('Undo boost') })));
             await waitFor(() => expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1));
 
             state.known['did:cid:boost'] = { ...anchored, versions: [...anchored.versions, { opid: 'op-delete', type: 'delete', outcome: 'unattributed' }] };
@@ -5143,11 +5208,11 @@ describe('a boost', () => {
 
             await waitFor(() => expect(boostCards()).toHaveLength(1));
             await user.click(screen.getByText('What Bob wrote.', { selector: 'article.post:not(.boost) *' }).closest('article')!);
-            await user.click(await screen.findByRole('button', { name: 'Undo boost' }));
+            await user.click(await screen.findByRole('button', { name: named('Undo boost') }));
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:boost'));
             await user.click(await screen.findByRole('button', { name: 'Boost' }));
             await user.click(await screen.findByRole('button', { name: 'Boost' }));
-            await user.click(await screen.findByRole('button', { name: 'Undo boost' }));
+            await user.click(await screen.findByRole('button', { name: named('Undo boost') }));
             await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:new1'));
             await user.click(screen.getByRole('button', { name: 'Back' }));
 
@@ -7284,7 +7349,7 @@ describe('a paper', () => {
         await user.click(await screen.findByRole('button', { name: 'Confirm this revision' }));
         expect(mine().getByText('confirmed').title).toBe('Waiting to be anchored');
         expect(screen.queryByRole('button', { name: 'Confirm this revision' })).toBeNull();
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
 
         // As it is after a reload.
         await waitFor(() => expect(state.published).toHaveLength(1));
@@ -8319,7 +8384,7 @@ describe('editing', () => {
         await waitFor(() => expect(editWaits(open)).not.toBeNull());
         expect(open.querySelector('.badge')).toBeNull();
         expect(open.className).not.toContain('waiting');
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
     });
 
     it('says when a post of the reader\'s, or another\'s, was anchored, on its time', async () => {
@@ -9384,7 +9449,7 @@ describe('a visitor, who has not signed in', () => {
 
         expect(await row.findByText('1 reply')).toBeTruthy();
         expect(row.getByText('0 boosts')).toBeTruthy();
-        expect(row.getAllByRole('button').map(each => each.textContent)).toStrictEqual(['Copy link']);
+        expect(row.getAllByRole('button').map(each => each.getAttribute('aria-label'))).toStrictEqual(['Copy link']);
     });
 
     it('reads an author a link names, and the author\'s replies, and goes from one thing to another', async () => {

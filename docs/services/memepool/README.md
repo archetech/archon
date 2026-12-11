@@ -632,24 +632,32 @@ newest first.
 
 Each post, article, paper and reply in a list (a timeline, an author's page, a
 published feed, search, a tag, saved publications and the related list) has a
-row of actions at its foot, with counts:
+row of actions at its foot. Each action is an icon with a tooltip, and Reply,
+Boost and Like show their count next to the icon when it is above 0:
 
-- **Reply**, with the number of published replies in its thread, opens the
-  publication with its reply box ready.
-- **Boost**, with the number of boosts, opens the boost composer in the row, as
-  under an open publication. Where the reader has boosted it, the button is
-  **Boosted** and undoes the boost.
-- **Like**, with the number of likes, likes it, or takes the like back.
-- **Save** saves it, or removes it from saved.
+- **Reply** (speech bubble) opens the publication with its reply box ready.
+- **Boost** (two arrows) opens the boost composer in the row, as under an open
+  publication. Where the reader has boosted it, the icon is shown pressed and
+  undoes the boost. On a card of the reader's own boost, it undoes that boost,
+  so the card has no separate Undo boost line unless the boosted post was
+  withdrawn and the card has no row.
+- **Like** (heart) likes it, or takes the like back; a filled heart is the
+  reader's like.
+- **Save** (bookmark) saves it, or removes it from saved; a filled bookmark
+  means it is saved.
+- **Zap** (lightning bolt), where the author can receive one. See [Zaps](#zaps).
 - **Copy link** copies its address.
 
-A boost in a list acts on the post it boosts, as the card shows it. A reply in
-its open thread has no row. Reply, Boost and Like are offered where the user's
-grant allows `memeplex:reply`, `memeplex:post` and `memeplex:tag`; otherwise
-the row shows their counts as text. Save is offered to anyone signed in. A
-response made from the row is shown at once as the reader's and waits to be
-anchored as one made under an open publication does. A click in the row does
-not open the publication.
+Each icon's accessible name is the action and its count, such as `Reply, 0`,
+and its tooltip is the action, followed for the reader's own response by
+whether it waits to be anchored or when it was. Boost, Like and Save carry
+`aria-pressed`. A boost in a list acts on the post it boosts, as the card
+shows it. A reply in its open thread has no row. Reply, Boost and Like are
+offered where the user's grant allows `memeplex:reply`, `memeplex:post` and
+`memeplex:tag`; otherwise the row shows their icons and counts without a
+button. Save is offered to anyone signed in. A response made from the row is
+shown at once as the reader's and waits to be anchored as one made under an
+open publication does. A click in the row does not open the publication.
 
 The counts of everything a list shows are read in one request,
 `GET /responses?did=…&feed=`, of at most 100 objects, and again each time the
