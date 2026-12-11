@@ -9724,14 +9724,22 @@ function AdminRegistryChoice({ api }: { api: Api }) {
     const [draft, setDraft] = useState<Record<string, string> | undefined>(undefined);
     const [busy, setBusy] = useState(false);
     const [said, setSaid] = useState<{ error?: string; saved?: true }>({});
+    // The choice as the last save returned it, until the service is read again,
+    // so that a slow or failed read does not show the choice from before it.
+    const [saved, setSaved] = useState<Record<string, string> | undefined>(undefined);
     const found = read.found;
-    const chosen = draft ?? found?.chosen ?? {};
-    const changed = found !== undefined && JSON.stringify(chosen) !== JSON.stringify(found.chosen);
+    const stored = saved ?? found?.chosen ?? {};
+    const chosen = draft ?? stored;
+    const changed = found !== undefined && JSON.stringify(chosen) !== JSON.stringify(stored);
+
+    useEffect(() => { setSaved(undefined); }, [found]);
 
     const save = async () => {
         setBusy(true);
         try {
-            await api.admin.setRegistries(chosen);
+            const answer = await api.admin.setRegistries(chosen);
+
+            setSaved(answer.chosen);
             setDraft(undefined);
             setSaid({ saved: true });
             read.again();

@@ -14118,6 +14118,28 @@ describe('the admin page', () => {
             await waitFor(() => expect(api.admin.setRegistries).toHaveBeenLastCalledWith({ tag: 'SOL:mainnet-beta' }));
         });
 
+        it('keeps showing what was saved when the service cannot be read again', async () => {
+            const { api } = services({ me: admin });
+
+            window.history.replaceState(null, '', '/admin');
+            render(<App api={api} />);
+            const user = userEvent.setup();
+            const region = await choice();
+            const papers = await within(region).findByLabelText('Papers') as HTMLSelectElement;
+
+            vi.mocked(api.admin.registries).mockRejectedValue(new Error('the service did not answer'));
+            await user.selectOptions(papers, 'BTC:mainnet');
+            await user.click(within(region).getByRole('button', { name: 'Save' }));
+            await within(region).findByRole('status');
+            expect(await within(region).findByText('the service did not answer')).toBeTruthy();
+            expect(papers.value).toBe('BTC:mainnet');
+
+            // A later save keeps it.
+            await user.selectOptions(within(region).getByLabelText('Replies'), 'SOL:mainnet-beta');
+            await user.click(within(region).getByRole('button', { name: 'Save' }));
+            await waitFor(() => expect(api.admin.setRegistries).toHaveBeenLastCalledWith({ paper: 'BTC:mainnet', reply: 'SOL:mainnet-beta' }));
+        });
+
         it('shows a chosen registry the node no longer supports, and says why a save was refused', async () => {
             const { api, state } = services({ me: admin });
 
