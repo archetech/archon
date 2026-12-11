@@ -10,22 +10,23 @@ export function toFeeRate(satPerVb: number): number {
 // least the fees of what it replaces plus the node's incremental relay fee for
 // its own size (BIP125), so a bump to an estimate only a little above the
 // current rate is refused. The rate is raised to that minimum where the
-// estimate falls short of it, and rounded up so that it stays above it.
+// estimate falls short of it. The minimum is worked out in whole sats, as
+// Bitcoin Core works it out, and the rate is the smallest one with three
+// decimals whose fee at this size reaches it.
 export function bumpFeeRate(options: {
     // What the transaction and its descendants pay now, in sats.
     replacedFeeSat: number;
     vsize: number;
     estimateSatPerVb: number;
-    incrementalSatPerVb: number;
+    // The node's incremental relay fee, in sats per 1000 vB.
+    incrementalSatPerKvb: number;
 }): number {
-    const { replacedFeeSat, vsize, estimateSatPerVb, incrementalSatPerVb } = options;
-    const minimum = replacedFeeSat / vsize + incrementalSatPerVb;
+    const { replacedFeeSat, vsize, estimateSatPerVb, incrementalSatPerKvb } = options;
+    const minimumSat = replacedFeeSat + Math.ceil(incrementalSatPerKvb * vsize / 1000);
+    // Thousandths of a sat per vB. Every operand is an integer, so the
+    // division is exact wherever its result is a whole number.
+    const minimum = Math.ceil(minimumSat * 1000 / vsize) / 1000;
+    const estimate = toFeeRate(estimateSatPerVb);
 
-    if (estimateSatPerVb >= minimum) {
-        return toFeeRate(estimateSatPerVb);
-    }
-
-    // The tolerance keeps a minimum that floating point puts a hair above a
-    // whole thousandth from being rounded up a further thousandth.
-    return Math.ceil(minimum * 1000 - 1e-6) / 1000;
+    return estimate >= minimum ? estimate : minimum;
 }

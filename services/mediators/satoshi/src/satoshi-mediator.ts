@@ -979,13 +979,13 @@ async function replaceByFee(): Promise<boolean> {
         return true;
     }
 
-    // BTC/kvB to sat/vB.
     const { incrementalrelayfee } = await btcClient.getMempoolInfo();
     const bumpSatPerVb = bumpFeeRate({
         replacedFeeSat: Math.round(entry.fees.descendant * 1e8),
         vsize: entry.vsize,
         estimateSatPerVb: targetSatPerVb,
-        incrementalSatPerVb: incrementalrelayfee * 1e5,
+        // BTC/kvB to sat/kvB.
+        incrementalSatPerKvb: Math.round(incrementalrelayfee * 1e8),
     });
 
     // The replacement's fee at the transaction's size must stay within the cap.
