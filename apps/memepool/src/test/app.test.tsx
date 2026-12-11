@@ -53,6 +53,14 @@ const toOpen = () => waitFor(() => {
     return found;
 });
 
+// The page's words, without tooltips: a title, and an action's tooltip shown on keyboard focus.
+const pageText = () => {
+    const copy = document.body.cloneNode(true) as HTMLElement;
+
+    copy.querySelectorAll('.tip').forEach(each => each.remove());
+
+    return copy.textContent;
+};
 // Chooses one of the things the post that is open offers under its More button.
 const choose = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
     await user.click(await screen.findByRole('button', { name: 'More' }));
@@ -2349,7 +2357,7 @@ describe('responding to a post', () => {
         const KEY = `memepool.responding.${ALICE}`;
         const summary = () => counted();
         const button = (name: string) => screen.getByRole('button', { name: named(name) }) as HTMLButtonElement;
-        const quiet = () => expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        const quiet = () => expect(pageText()).not.toMatch(/waiting to be anchored/i);
         // Holds the next request to publish until the test answers it.
         const holding = (api: Api, state: ReturnType<typeof services>['state']) => {
             let answer!: () => void;
@@ -2909,11 +2917,17 @@ describe('the row of actions under a listed post', () => {
         const like = row.getByRole('button', { name: 'Like, 1' });
 
         // Each is drawn, not written: the words are its name and its tooltip.
-        expect(reply.textContent).toBe('');
+        expect(reply.querySelector('.tip')!.textContent).toBe('Reply');
         expect(reply.title).toBe('Reply');
         expect(reply.querySelector('svg')!.getAttribute('aria-hidden')).toBe('true');
-        expect(like.textContent).toBe('1');
+        expect(like.querySelector('.count')!.textContent).toBe('1');
         expect(like.title).toBe('Like');
+        // The keyboard reaches each action, and its tooltip's words are there to show on focus.
+        for (let presses = 0; presses < 50 && !row.getAllByRole('button').includes(document.activeElement as HTMLButtonElement); presses++) {
+            await user.tab();
+        }
+        expect(row.getAllByRole('button')).toContain(document.activeElement);
+        expect((document.activeElement as HTMLElement).querySelector('.tip')!.textContent).toBe((document.activeElement as HTMLElement).title);
         expect(like.getAttribute('aria-pressed')).toBe('false');
         expect(row.getByRole('button', { name: 'Save' }).title).toBe('Save');
         expect(row.getByRole('button', { name: 'Copy link' }).title).toBe('Copy link');
@@ -4505,7 +4519,7 @@ describe('what the reader published that waits to be anchored', () => {
         expect(card.querySelector('.badge')).toBeNull();
         expect(within(card).queryByRole('status')).toBeNull();
         expect(card.className).toBe('post');
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
 
         state.states['did:cid:new'] = { state: 'none' };
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -4543,7 +4557,7 @@ describe('what the reader published that waits to be anchored', () => {
         const card = await waitingCard('Not anchored yet.');
         await waitFor(() => expect(waits(card)).toBe('Waiting to be anchored on BTC:mainnet'));
         expect(card.querySelector('.badge')).toBeNull();
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
     });
 
     it('is put away once the indexer shows it, or the service says it is published', async () => {
@@ -4684,7 +4698,7 @@ describe('what the reader published that waits to be anchored', () => {
         const card = await waitingCard('A reply that waits.');
         await waitFor(() => expect(waits(card)).toBe('Waiting to be anchored on BTC:mainnet'));
         expect(card.querySelector('.badge')).toBeNull();
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
         view.unmount();
 
         render(<App api={api} />);
@@ -4943,7 +4957,7 @@ describe('a boost', () => {
             // Above what the indexer lists.
             expect(document.querySelectorAll('article.post')[0]).toBe(card);
             expect(card.querySelector('.badge')).toBeNull();
-            expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+            expect(pageText()).not.toMatch(/waiting to be anchored/i);
             view.unmount();
 
             render(<App api={api} />);
@@ -7316,7 +7330,7 @@ describe('a paper', () => {
         await user.click(await screen.findByRole('button', { name: 'Confirm this revision' }));
         expect(mine().getByText('confirmed').title).toBe('Waiting to be anchored');
         expect(screen.queryByRole('button', { name: 'Confirm this revision' })).toBeNull();
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
 
         // As it is after a reload.
         await waitFor(() => expect(state.published).toHaveLength(1));
@@ -8351,7 +8365,7 @@ describe('editing', () => {
         await waitFor(() => expect(editWaits(open)).not.toBeNull());
         expect(open.querySelector('.badge')).toBeNull();
         expect(open.className).not.toContain('waiting');
-        expect(document.body.textContent).not.toMatch(/waiting to be anchored/i);
+        expect(pageText()).not.toMatch(/waiting to be anchored/i);
     });
 
     it('says when a post of the reader\'s, or another\'s, was anchored, on its time', async () => {

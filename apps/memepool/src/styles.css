@@ -236,7 +236,12 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 /* The icons under a listed publication: one line, spread evenly, each at least 44 px square to touch. */
 .actions > .icons { display: flex; flex: 1 1 100%; justify-content: space-between; align-items: center; max-width: 28rem; margin-left: -0.6rem; }
 .action { display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem; min-width: 44px; min-height: 44px; padding: 0 0.4rem; color: var(--soft); }
-button.quiet.action { padding: 0 0.4rem; color: var(--soft); border: none; }
+button.quiet.action { position: relative; padding: 0 0.4rem; color: var(--soft); border: none; }
+/* An action's tooltip on keyboard focus; a pointer gets the title. */
+.action .tip { display: none; position: absolute; bottom: calc(100% + 0.25rem); left: 50%; transform: translateX(-50%); z-index: 5; padding: 0.2rem 0.5rem; border-radius: 0.25rem; background: var(--ink); color: var(--paper); font-size: 0.8rem; white-space: nowrap; pointer-events: none; }
+.icons > :first-child .tip, .icons > .action:first-child .tip { left: 0; transform: none; }
+.icons > :last-child .tip { left: auto; right: 0; transform: none; }
+button.action:focus-visible .tip { display: block; }
 button.quiet.action.mine, button.quiet.action:hover:not(:disabled) { color: var(--accent); }
 .action .count { font-size: 0.85rem; }
 /* Only the class: a rule for every svg would reach other drawings, such as KaTeX's. */

@@ -4688,7 +4688,9 @@ function Icon({ name, filled = false }: { name: keyof typeof ICONS; filled?: boo
 
 // One action under a publication: its icon, its count where it is above 0,
 // and a tooltip that says what it does. Its accessible name is `label`, with
-// the count, which the icon does not say.
+// the count, which the icon does not say. The tooltip is the `title` for a
+// pointer, and the same words shown on keyboard focus, which a browser does
+// not do for a `title`.
 function Action({ icon, label, tip, count, pressed, filled, disabled, onClick }: {
     icon: keyof typeof ICONS; label: string; tip: string; count?: number; pressed?: boolean; filled?: boolean; disabled?: boolean; onClick: () => void;
 }) {
@@ -4703,6 +4705,7 @@ function Action({ icon, label, tip, count, pressed, filled, disabled, onClick }:
         >
             <Icon name={icon} filled={filled ?? pressed} />
             {count ? <span className="count">{count}</span> : null}
+            <span className="tip" aria-hidden="true">{tip}</span>
         </button>
     );
 }
