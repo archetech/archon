@@ -2772,6 +2772,17 @@ describe('zapping an author', () => {
         expect(screen.queryByRole('dialog')).toBeNull();
     });
 
+    it('is a dialog that scrolls inside itself and wraps long words, as every dialog does', () => {
+        // The page behind a dialog is inert, so a dialog taller than the window must scroll itself.
+        const styles = readFileSync(join(process.cwd(), 'src', 'styles.css'), 'utf8');
+        const rule = styles.match(/\.asking \.ask \{([^}]*)\}/)?.[1] ?? '';
+
+        expect(rule).toMatch(/max-height:\s*100%/);
+        expect(rule).toMatch(/box-sizing:\s*border-box/);
+        expect(rule).toMatch(/overflow-y:\s*auto/);
+        expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
+    });
+
     it('takes any whole amount, and says why there is no invoice', async () => {
         const { api, state } = services({ timeline: [post('did:cid:2', BOB, 'From Bob.')] });
         state.listed['did:cid:2'] = { boosts: [], tags: [], replies: 0 };
