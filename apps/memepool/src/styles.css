@@ -231,8 +231,17 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 
 .respond { margin: 0.25rem 0 0.75rem; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0.5rem 0 0; font-size: 0.9em; cursor: default; }
-.actions > button.mine { color: var(--accent); }
+.actions > button.mine, .action.mine { color: var(--accent); }
 .actions > .composer, .actions > [role="alert"] { flex-basis: 100%; }
+/* The icons under a listed publication: one line, spread evenly, each at least 44 px square to touch. */
+.actions > .icons { display: flex; flex: 1 1 100%; justify-content: space-between; align-items: center; max-width: 28rem; margin-left: -0.6rem; }
+.action { display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem; min-width: 44px; min-height: 44px; padding: 0 0.4rem; color: var(--soft); }
+button.quiet.action { padding: 0 0.4rem; color: var(--soft); border: none; }
+button.quiet.action.mine, button.quiet.action:hover:not(:disabled) { color: var(--accent); }
+.action .count { font-size: 0.85rem; }
+/* Only the class: a rule for every svg would reach other drawings, such as KaTeX's. */
+.icon { width: 1.15rem; height: 1.15rem; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .respond .reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.25rem 0 0.5rem; }
 .respond .tag {
     display: inline-flex; align-items: center; gap: 0.25rem; max-width: 100%;

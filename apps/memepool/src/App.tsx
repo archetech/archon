@@ -868,9 +868,9 @@ const ZAP_NOTE_LIMIT = 280;
 // Zap: sends sats to an author from the reader's own Lightning wallet. Shown
 // only where the author can receive a zap on this site, and never for the
 // reader's own DID. A zap for a publication carries a link to it.
-function Zap({ author, publication }: { author: string; publication?: string }) {
+function Zap({ author, publication, icon = false }: { author: string; publication?: string; icon?: boolean }) {
     const rows = useContext(Rows);
-    const { lightning } = usePerson(author);
+    const { lightning, name } = usePerson(author);
     const [open, setOpen] = useState(false);
 
     if (!rows || !lightning || rows.me.did === author) {
@@ -879,7 +879,9 @@ function Zap({ author, publication }: { author: string; publication?: string }) 
 
     return (
         <>
-            <button className="quiet" onClick={() => setOpen(true)}>Zap</button>
+            {icon
+                ? <Action icon="zap" label="Zap" tip={`Zap ${name || short(author)}`} onClick={() => setOpen(true)} />
+                : <button className="quiet" onClick={() => setOpen(true)}>Zap</button>}
             {open && <ZapDialog api={rows.api} author={author} publication={publication} onClose={() => setOpen(false)} />}
         </>
     );
@@ -1893,9 +1895,10 @@ function Boost({ publication, target, onOpen, onWithdraw, waiting, unread }: {
                 </Collapsed>
             )}
             {/* What is done from the row is done to the post boosted, as it is shown here. */}
-            {onOpen && shown && !withdrawn && <Row publication={shown} />}
+            {onOpen && shown && !withdrawn && <Row publication={shown} unboost={onWithdraw} />}
             {unopened && <p role="alert" className="error">The post cannot be opened as it is. Refresh, and try once more.</p>}
-            {onWithdraw && <footer><button className="quiet" onClick={onWithdraw}>Undo boost</button></footer>}
+            {/* Where the row is shown, its Boost undoes the boost. Without it, as when the post was withdrawn, this does. */}
+            {onWithdraw && !(onOpen && shown && !withdrawn) && <footer><button className="quiet" onClick={onWithdraw}>Undo boost</button></footer>}
         </article>
     );
 }
@@ -4664,6 +4667,58 @@ export function tagWord(written: string): string {
 
 const LIKE = '❤️';
 
+// The icons of the actions under a publication, drawn in the text's colour.
+// A filled icon shows the reader's own response.
+const ICONS = {
+    reply: ['M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z'],
+    boost: ['M17 2l4 4-4 4', 'M3 11V9a3 3 0 0 1 3-3h15', 'M7 22l-4-4 4-4', 'M21 13v2a3 3 0 0 1-3 3H3'],
+    like: ['M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z'],
+    save: ['M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z'],
+    zap: ['M13 2L3 14h9l-1 8 10-12h-9l1-8z'],
+    link: ['M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7', 'M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7'],
+};
+
+function Icon({ name, filled = false }: { name: keyof typeof ICONS; filled?: boolean }) {
+    return (
+        <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill={filled ? 'currentColor' : 'none'}>
+            {ICONS[name].map(path => <path key={path} d={path} />)}
+        </svg>
+    );
+}
+
+// One action under a publication: its icon, its count where it is above 0,
+// and a tooltip that says what it does. Its accessible name is `label`, with
+// the count, which the icon does not say.
+function Action({ icon, label, tip, count, pressed, filled, disabled, onClick }: {
+    icon: keyof typeof ICONS; label: string; tip: string; count?: number; pressed?: boolean; filled?: boolean; disabled?: boolean; onClick: () => void;
+}) {
+    return (
+        <button
+            className={pressed ? 'quiet action mine' : 'quiet action'}
+            aria-label={label}
+            aria-pressed={pressed === undefined ? undefined : pressed ? 'true' : 'false'}
+            title={tip}
+            disabled={disabled}
+            onClick={onClick}
+        >
+            <Icon name={icon} filled={filled ?? pressed} />
+            {count ? <span className="count">{count}</span> : null}
+        </button>
+    );
+}
+
+// A count with its icon, for a reader who cannot take the action: the words
+// are there for a screen reader, and as the tooltip.
+function Counted({ icon, count, words }: { icon: keyof typeof ICONS; count: number; words: string }) {
+    return (
+        <span className="action" title={words}>
+            <Icon name={icon} />
+            {count ? <span className="count" aria-hidden="true">{count}</span> : null}
+            <span className="visually-hidden">{words}</span>
+        </span>
+    );
+}
+
 // The reactions a reader puts on an object, each a tag of its own: how it is
 // offered, what the reader is told of it, and how it is taken back.
 const REACTIONS = [
@@ -4678,14 +4733,16 @@ const REACTIONS = [
 const Rows = createContext<{ api: Api; me: Me; grants: Set<string>; reply: (publication: Publication) => void } | undefined>(undefined);
 
 // The row of actions under a listed publication.
-function Row({ publication }: { publication: Publication }) {
+// `unboost` is how a boost card of the reader's own undoes itself: its row's
+// Boost is pressed, and undoes that boost.
+function Row({ publication, unboost }: { publication: Publication; unboost?: () => void }) {
     const rows = useContext(Rows);
 
     if (!rows || !publication.did || publication.state === 'withdrawn' || !publication.memeplex) {
         return null;
     }
 
-    return <Respond listed api={rows.api} me={rows.me} grants={rows.grants} target={publication} onReply={() => rows.reply(publication)} />;
+    return <Respond listed api={rows.api} me={rows.me} grants={rows.grants} target={publication} onReply={() => rows.reply(publication)} onUnboost={unboost} />;
 }
 
 // Whether the reader's grant lets the service publish with an action. What it
@@ -4967,8 +5024,10 @@ interface Untag {
     remove: (dids: string[], what: string, tag: string) => Promise<boolean>;
 }
 
-function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated, onTags, tagging, onTagged, onUntag, listed = false, onReply }: {
+function Respond({ api, me, grants, target, version, past = false, onBoosts, onRelated, onTags, tagging, onTagged, onUntag, listed = false, onReply, onUnboost }: {
     api: Api; me: Me; grants: Set<string>; target: Publication;
+    // Undoes the reader's boost that a listed boost card shows, in place of the row's own undoing.
+    onUnboost?: () => void;
     // Whether it is the row of actions under a listed publication: Reply,
     // Boost, Like, Save and Copy link, with their counts, read together with
     // those of the rest of the list.
@@ -5393,64 +5452,69 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
         const link = linkTo({ publication: target.did! });
         const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+        // A tooltip says what an action does and, for the reader's own, whether it waits or when it was anchored.
+        const tip = (action: string, more?: string) => (more ? `${action}. ${more}` : action);
+
         return (
             <div className="actions" role="group" aria-label="Actions">
-                {acting && may(me, 'memeplex:reply') && onReply
-                    ? <button className="quiet" aria-label={`Reply, ${replies}`} onClick={onReply}>Reply {replies}</button>
-                    : <span className="muted">{count(replies, 'reply', 'replies')}</span>}
-                {acting && boosts.length > 0
-                    ? (
-                        <button
-                            className="quiet mine"
-                            disabled={busy}
-                            aria-pressed="true"
-                            aria-label={`Undo boost, ${counted}`}
-                            title={said(boosts.map(each => each.did!), boosts[0])}
-                            onClick={() => undo(boosts.map(each => each.did!), 'Your boost')}
-                        >
-                            Boosted {counted}
-                        </button>
-                    )
-                    : acting && may(me, 'memeplex:post')
-                        ? <button className="quiet" disabled={busy || boosting} aria-label={`Boost, ${counted}`} onClick={() => setBoosting(true)}>Boost {counted}</button>
-                        : <span className="muted">{count(counted, 'boost', 'boosts')}</span>}
-                {acting && liked.length > 0
-                    ? (
-                        <button
-                            className="quiet mine"
-                            disabled={busy}
-                            aria-pressed="true"
-                            aria-label={`Unlike, ${likes}`}
-                            title={said(liked)}
-                            onClick={() => undo(liked, 'Your like', LIKE)}
-                        >
-                            {LIKE} {likes}
-                        </button>
-                    )
-                    : acting && may(me, 'memeplex:tag')
-                        ? <button className="quiet" disabled={busy} aria-label={`Like, ${likes}`} onClick={() => tag(LIKE, 'Your like')}>♡ {likes}</button>
-                        : <span className="muted">{count(likes, 'like', 'likes')}</span>}
-                {saving?.saved && (
-                    <button
-                        className={saved ? 'quiet mine' : 'quiet'}
-                        aria-pressed={saved ? 'true' : 'false'}
-                        aria-label={saved ? 'Remove from saved' : 'Save'}
-                        disabled={savingNow}
-                        onClick={async () => {
-                            setSavingNow(true);
-                            try {
-                                setRowSaid((await saving.save(target.did!, !saved)) || '');
-                            }
-                            finally {
-                                setSavingNow(false);
-                            }
-                        }}
-                    >
-                        {saved ? 'Saved' : 'Save'}
-                    </button>
-                )}
-                {typeof target.memeplex?.author === 'string' && <Zap author={target.memeplex.author} publication={target.did} />}
-                <button className="quiet" onClick={async () => setRowSaid(await copying(link, `Could not copy. The link is ${link}`)())}>Copy link</button>
+                <div className="icons">
+                    {acting && may(me, 'memeplex:reply') && onReply
+                        ? <Action icon="reply" label={`Reply, ${replies}`} tip="Reply" count={replies} onClick={onReply} />
+                        : <Counted icon="reply" count={replies} words={count(replies, 'reply', 'replies')} />}
+                    {onUnboost
+                        ? <Action icon="boost" label={`Undo boost, ${counted}`} tip="Undo boost" count={counted} pressed filled={false} onClick={onUnboost} />
+                        : acting && boosts.length > 0
+                            ? (
+                                <Action
+                                    icon="boost"
+                                    label={`Undo boost, ${counted}`}
+                                    tip={tip('Undo boost', said(boosts.map(each => each.did!), boosts[0]))}
+                                    count={counted}
+                                    pressed
+                                    filled={false}
+                                    disabled={busy}
+                                    onClick={() => undo(boosts.map(each => each.did!), 'Your boost')}
+                                />
+                            )
+                            : acting && may(me, 'memeplex:post')
+                                ? <Action icon="boost" label={`Boost, ${counted}`} tip="Boost" count={counted} pressed={false} disabled={busy || boosting} onClick={() => setBoosting(true)} />
+                                : <Counted icon="boost" count={counted} words={count(counted, 'boost', 'boosts')} />}
+                    {acting && liked.length > 0
+                        ? (
+                            <Action
+                                icon="like"
+                                label={`Unlike, ${likes}`}
+                                tip={tip('Unlike', said(liked))}
+                                count={likes}
+                                pressed
+                                disabled={busy}
+                                onClick={() => undo(liked, 'Your like', LIKE)}
+                            />
+                        )
+                        : acting && may(me, 'memeplex:tag')
+                            ? <Action icon="like" label={`Like, ${likes}`} tip="Like" count={likes} pressed={false} disabled={busy} onClick={() => tag(LIKE, 'Your like')} />
+                            : <Counted icon="like" count={likes} words={count(likes, 'like', 'likes')} />}
+                    {saving?.saved && (
+                        <Action
+                            icon="save"
+                            label={saved ? 'Remove from saved' : 'Save'}
+                            tip={saved ? 'Remove from saved' : 'Save'}
+                            pressed={Boolean(saved)}
+                            disabled={savingNow}
+                            onClick={async () => {
+                                setSavingNow(true);
+                                try {
+                                    setRowSaid((await saving.save(target.did!, !saved)) || '');
+                                }
+                                finally {
+                                    setSavingNow(false);
+                                }
+                            }}
+                        />
+                    )}
+                    {typeof target.memeplex?.author === 'string' && <Zap author={target.memeplex.author} publication={target.did} icon />}
+                    <Action icon="link" label="Copy link" tip="Copy link" onClick={async () => setRowSaid(await copying(link, `Could not copy. The link is ${link}`)())} />
+                </div>
                 {rowSaid && <span className="muted" role="status">{rowSaid}</span>}
                 {askingUndo && (
                     <Ask label="Take this back" busy={busy} onContinue={() => undo(askingUndo.dids, askingUndo.what, askingUndo.tag, true)} onCancel={() => setAskingUndo(null)}>
@@ -5579,16 +5643,17 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                 <>
                     {boosts.length > 0
                         ? (
-                            <button
-                                className="quiet"
+                            <Action
+                                icon="boost"
+                                label="Undo boost"
+                                tip={said(boosts.map(each => each.did!), boosts[0]) ?? 'Undo boost'}
+                                pressed
+                                filled={false}
                                 disabled={busy}
-                                title={said(boosts.map(each => each.did!), boosts[0])}
                                 onClick={() => undo(boosts.map(each => each.did!), 'Your boost')}
-                            >
-                                Undo boost
-                            </button>
+                            />
                         )
-                        : may(me, 'memeplex:post') && !boosting && <button className="quiet" disabled={busy} onClick={() => setBoosting(true)}>Boost</button>}
+                        : may(me, 'memeplex:post') && !boosting && <Action icon="boost" label="Boost" tip="Boost" pressed={false} disabled={busy} onClick={() => setBoosting(true)} />}
                     {may(me, 'memeplex:tag') && (
                         <>
                             {REACTIONS.filter(reaction => tagged(reaction.tag).length === 0 && !shown.has(reaction.tag)).map(reaction => (
