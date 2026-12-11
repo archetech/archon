@@ -5,3 +5,27 @@
 export function toFeeRate(satPerVb: number): number {
     return Math.round(satPerVb * 1000) / 1000;
 }
+
+// The rate to replace a pending transaction at. A replacement must pay at
+// least the fees of what it replaces plus the node's incremental relay fee for
+// its own size (BIP125), so a bump to an estimate only a little above the
+// current rate is refused. The rate is raised to that minimum where the
+// estimate falls short of it, and rounded up so that it stays above it.
+export function bumpFeeRate(options: {
+    // What the transaction and its descendants pay now, in sats.
+    replacedFeeSat: number;
+    vsize: number;
+    estimateSatPerVb: number;
+    incrementalSatPerVb: number;
+}): number {
+    const { replacedFeeSat, vsize, estimateSatPerVb, incrementalSatPerVb } = options;
+    const minimum = replacedFeeSat / vsize + incrementalSatPerVb;
+
+    if (estimateSatPerVb >= minimum) {
+        return toFeeRate(estimateSatPerVb);
+    }
+
+    // The tolerance keeps a minimum that floating point puts a hair above a
+    // whole thousandth from being rounded up a further thousandth.
+    return Math.ceil(minimum * 1000 - 1e-6) / 1000;
+}

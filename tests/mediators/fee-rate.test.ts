@@ -1,4 +1,4 @@
-import { toFeeRate as satoshi } from '../../services/mediators/satoshi/src/fee.ts';
+import { bumpFeeRate, toFeeRate as satoshi } from '../../services/mediators/satoshi/src/fee.ts';
 import { toFeeRate as satoshiWallet } from '../../services/mediators/satoshi-wallet/src/fee.ts';
 
 // The mediator computes the rate and the wallet clamps it again before it
@@ -33,6 +33,50 @@ describe.each(IMPLEMENTATIONS)('%s toFeeRate', (_name, toFeeRate) => {
         for (const rate of rates) {
             const decimals = (String(toFeeRate(rate)).split('.')[1] ?? '').length;
             expect(decimals).toBeLessThanOrEqual(3);
+        }
+    });
+});
+
+describe('bumpFeeRate', () => {
+    // A replacement must pay what it replaces plus the incremental relay fee for
+    // its own size, or Bitcoin Core refuses it (#2102).
+    const paysEnough = (rate: number, replacedFeeSat: number, vsize: number, incremental: number) =>
+        Math.ceil(rate * vsize) >= replacedFeeSat + incremental * vsize;
+
+    it('raises an estimate below the minimum a replacement pays to that minimum', () => {
+        // The anchor seen on mainnet: 630 sats at 3.3 sat/vB, an estimate of 4.2,
+        // and Core's default incremental relay fee of 1 sat/vB.
+        const rate = bumpFeeRate({ replacedFeeSat: 630, vsize: 190, estimateSatPerVb: 4.2, incrementalSatPerVb: 1 });
+
+        expect(rate).toBe(4.316);
+        expect(paysEnough(4.2, 630, 190, 1)).toBe(false);
+        expect(paysEnough(rate, 630, 190, 1)).toBe(true);
+    });
+
+    it('keeps an estimate that already pays the minimum', () => {
+        expect(bumpFeeRate({ replacedFeeSat: 630, vsize: 190, estimateSatPerVb: 6.5, incrementalSatPerVb: 1 })).toBe(6.5);
+        expect(bumpFeeRate({ replacedFeeSat: 630, vsize: 190, estimateSatPerVb: 3.614000000000001, incrementalSatPerVb: 0.1 })).toBe(3.614);
+    });
+
+    it('follows the node\'s incremental relay fee', () => {
+        // Bitcoin Core 30 lowered the default to 0.1 sat/vB.
+        expect(bumpFeeRate({ replacedFeeSat: 627, vsize: 190, estimateSatPerVb: 3.35, incrementalSatPerVb: 0.1 })).toBe(3.4);
+    });
+
+    it('does not round a minimum that is a whole thousandth up a further thousandth', () => {
+        expect(bumpFeeRate({ replacedFeeSat: 600, vsize: 200, estimateSatPerVb: 3.5, incrementalSatPerVb: 1 })).toBe(4);
+    });
+
+    it('always pays the minimum, whatever the sizes', () => {
+        for (let vsize = 110; vsize < 400; vsize += 7) {
+            for (const replacedFeeSat of [vsize, vsize * 2 + 13, vsize * 3 + 1, vsize * 11 + 5]) {
+                for (const incremental of [0.1, 1]) {
+                    const rate = bumpFeeRate({ replacedFeeSat, vsize, estimateSatPerVb: replacedFeeSat / vsize + incremental / 2, incrementalSatPerVb: incremental });
+
+                    expect(paysEnough(rate, replacedFeeSat, vsize, incremental)).toBe(true);
+                    expect(rate).toBe(Math.round(rate * 1000) / 1000);
+                }
+            }
         }
     });
 });

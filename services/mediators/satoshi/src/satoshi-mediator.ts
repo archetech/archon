@@ -10,7 +10,7 @@ import JsonMongo from './db/mongo.js';
 import JsonSQLite from './db/sqlite.js';
 import config from './config.js';
 import { planAnchor } from './batch.js';
-import { toFeeRate } from './fee.js';
+import { bumpFeeRate, toFeeRate } from './fee.js';
 import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem, BlockVerbosity } from './types.js';
 import express from 'express';
@@ -979,8 +979,17 @@ async function replaceByFee(): Promise<boolean> {
         return true;
     }
 
-    console.log(`RBF: Bumping fee from ${currentSatPerVb.toFixed(1)} sat/vB (estimate: ${targetSatPerVb.toFixed(1)} sat/vB)`);
-    const newTxid = await walletBumpFee(txid, targetSatPerVb);
+    // BTC/kvB to sat/vB.
+    const { incrementalrelayfee } = await btcClient.getMempoolInfo();
+    const bumpSatPerVb = bumpFeeRate({
+        replacedFeeSat: Math.round(entry.fees.descendant * 1e8),
+        vsize: entry.vsize,
+        estimateSatPerVb: targetSatPerVb,
+        incrementalSatPerVb: incrementalrelayfee * 1e5,
+    });
+
+    console.log(`RBF: Bumping fee from ${currentSatPerVb.toFixed(1)} sat/vB to ${bumpSatPerVb} sat/vB (estimate: ${targetSatPerVb.toFixed(1)} sat/vB)`);
+    const newTxid = await walletBumpFee(txid, bumpSatPerVb);
 
     if (newTxid) {
         satoshiRbfBumps.inc();
