@@ -988,6 +988,15 @@ async function replaceByFee(): Promise<boolean> {
         incrementalSatPerVb: incrementalrelayfee * 1e5,
     });
 
+    // The replacement's fee at the transaction's size must stay within the cap.
+    const bumpFeeSat = Math.ceil(bumpSatPerVb * entry.vsize);
+    const feeMaxSat = Math.round(config.feeMax * 1e8);
+
+    if (bumpFeeSat > feeMaxSat) {
+        console.log(`RBF: A replacement at ${bumpSatPerVb} sat/vB would pay ${bumpFeeSat} sats, above the maximum of ${feeMaxSat}, skipping bump`);
+        return true;
+    }
+
     console.log(`RBF: Bumping fee from ${currentSatPerVb.toFixed(1)} sat/vB to ${bumpSatPerVb} sat/vB (estimate: ${targetSatPerVb.toFixed(1)} sat/vB)`);
     const newTxid = await walletBumpFee(txid, bumpSatPerVb);
 
