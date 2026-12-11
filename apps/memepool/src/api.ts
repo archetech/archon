@@ -167,6 +167,21 @@ export interface Me {
     unavailable?: string;
     // Whether the user is one of the site's admins.
     admin?: true;
+    // The registry the site prefers for each kind of object, where it prefers one.
+    preferred?: Record<string, string>;
+    // For a user with a grant: the preferred registries they have no grant on,
+    // with a request for grants on those, and those whose grant waits to be anchored.
+    missing?: { registries: string[]; link: string };
+    awaiting?: string[];
+}
+
+// The registry the admin prefers for each kind of object: the kinds, the
+// registries the node supports, and the choice, which may name a registry the
+// node no longer supports.
+export interface AdminRegistries {
+    kinds: string[];
+    registries: string[];
+    chosen: Record<string, string>;
 }
 
 // What the admin page shows of the service: its DID, the registries it can
@@ -224,6 +239,9 @@ export interface AdminApi {
     // Ends a session. `self` says it was the admin's own, who is then signed out.
     endSession(id: string): Promise<{ self: boolean }>;
     blocklists(): Promise<AdminBlocklists>;
+    registries(): Promise<AdminRegistries>;
+    // Replaces the choice; a kind left out has no preference.
+    setRegistries(chosen: Record<string, string>): Promise<{ chosen: Record<string, string> }>;
     createBlocklist(): Promise<{ did: string; applied: boolean }>;
     block(did: string): Promise<void>;
     unblock(did: string): Promise<void>;
@@ -809,6 +827,8 @@ export function createApi(
         sessions: async () => json(await call(bases.memepool, '/admin/sessions')),
         endSession: async id => json(await post(`/admin/sessions/${encodeURIComponent(id)}`, undefined, 'DELETE')),
         blocklists: async () => json(await call(bases.memepool, '/admin/blocklists')),
+        registries: async () => json(await call(bases.memepool, '/admin/registries')),
+        setRegistries: async chosen => json(await post('/admin/registries', { chosen }, 'PUT')),
         createBlocklist: async () => json(await post('/admin/blocklist')),
         async block(did) {
             await json(await post('/admin/blocklist/members', { did }));

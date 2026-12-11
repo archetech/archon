@@ -1202,7 +1202,17 @@ function useGrantClock(me: Me, onChange: () => void): number {
 // chain what is published under it is anchored on, and when it ends. They are
 // shown and not changed here: a grant is the user's, made and changed in
 // their wallet, which holds their key.
-function Granted({ me, now }: { me: Me; now: number }) {
+function Granted({ me, now, onCheck }: { me: Me; now: number; onCheck: () => Promise<boolean> }) {
+    const [checking, setChecking] = useState(false);
+    const check = async () => {
+        setChecking(true);
+        try {
+            await onCheck();
+        }
+        finally {
+            setChecking(false);
+        }
+    };
     const held = heldOf(me);
     const ends = endsOf(me);
     const states = ends.map(end => endOf(end, now));
@@ -1211,6 +1221,7 @@ function Granted({ me, now }: { me: Me; now: number }) {
     const all = [...new Set(held.flatMap(each => each.actions ?? Object.keys(ACTIONS)))];
     const missing = Object.keys(ACTIONS).some(action => !all.includes(action));
     const several = held.length > 1;
+    const preferred = Object.entries(me.preferred ?? {});
 
     return (
         <section className="card granted" aria-labelledby="settings-grant">
@@ -1220,8 +1231,41 @@ function Granted({ me, now }: { me: Me; now: number }) {
                 {said && <span className="badge" role="status">{said}</span>}
             </p>
             <p className="muted">
-                You have let Memepool publish in your name{several ? `, by ${held.length} grants. New posts go under the first that allows them.` : '.'}
+                You have let Memepool publish in your name{several
+                    ? `, by ${held.length} grants. ${preferred.length > 0 ? 'Each new post goes under your grant on the registry this site uses for its kind, or else the first that allows it.' : 'New posts go under the first that allows them.'}`
+                    : '.'}
             </p>
+            {preferred.length > 0 && (
+                <section aria-labelledby="settings-registries">
+                    <h4 id="settings-registries">Where this site publishes each kind</h4>
+                    <dl>
+                        {preferred.map(([kind, registry]) => (
+                            <div key={kind}>
+                                <dt>{KIND_NAMES[kind] ?? kind}</dt>
+                                <dd>
+                                    {registry}
+                                    {me.missing?.registries.includes(registry) && <span className="muted">: you have no grant there, so these go under another of your grants</span>}
+                                    {me.awaiting?.includes(registry) && <span className="muted">: your grant there is waiting to be anchored</span>}
+                                </dd>
+                            </div>
+                        ))}
+                    </dl>
+                    {me.missing && (
+                        <>
+                            <p>
+                                To have them published where this site chooses, grant Memepool on {me.missing.registries.join(' and ')} too.
+                                Open this in your wallet and approve it.
+                            </p>
+                            <QRCodeSVG className="qr" value={me.missing.link} size={176} aria-label="Grant request for more registries" />
+                            <OpenIn link={me.missing.link} kind="grant" />
+                            <p><Copy text={me.missing.link} label="Copy grant link" /></p>
+                        </>
+                    )}
+                    {(me.missing || me.awaiting) && (
+                        <button disabled={checking} onClick={check}>{checking ? 'Checking…' : 'Check again'}</button>
+                    )}
+                </section>
+            )}
             {held.map((each, index) => (
                 <section key={each.did} aria-label={several ? `Grant ${index + 1}` : 'Grant'}>
                     <ul>
@@ -9674,6 +9718,111 @@ const INDEXER: Record<AdminStatus['indexer'], string> = {
 const sizeOf = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 // One of the admin page's sections, read when the page opens and again on Refresh.
+// The kinds of object a site can prefer a registry for, as the pages name them.
+const KIND_NAMES: Record<string, string> = {
+    post: 'Posts and articles',
+    paper: 'Papers',
+    reply: 'Replies',
+    rating: 'Ratings',
+    tag: 'Tags and reactions',
+    feed: 'Published feeds',
+    collection: 'Collections',
+};
+
+// The registry the admin prefers for each kind of object. A new object goes
+// under the user's grant on its kind's registry where they have one, and
+// under any grant that allows it otherwise.
+function AdminRegistryChoice({ api }: { api: Api }) {
+    const read = useAdminRead(useCallback(() => api.admin.registries(), [api]));
+    const [draft, setDraft] = useState<Record<string, string> | undefined>(undefined);
+    const [busy, setBusy] = useState(false);
+    const [said, setSaid] = useState<{ error?: string; saved?: true }>({});
+    // The choice as the last save returned it, until the service is read again,
+    // so that a slow or failed read does not show the choice from before it.
+    const [saved, setSaved] = useState<Record<string, string> | undefined>(undefined);
+    const found = read.found;
+    const stored = saved ?? found?.chosen ?? {};
+    const chosen = draft ?? stored;
+    const changed = found !== undefined && (
+        Object.keys(chosen).length !== Object.keys(stored).length || Object.entries(chosen).some(([kind, registry]) => stored[kind] !== registry)
+    );
+
+    useEffect(() => { setSaved(undefined); }, [found]);
+
+    const save = async () => {
+        setBusy(true);
+        try {
+            const answer = await api.admin.setRegistries(chosen);
+
+            setSaved(answer.chosen);
+            setDraft(undefined);
+            setSaid({ saved: true });
+            read.again();
+        }
+        catch (failure) {
+            setSaid({ error: message(failure) });
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <section className="card" aria-labelledby="admin-registries">
+            <h3 id="admin-registries">Where each kind is published</h3>
+            <p className="muted">
+                A new post, reply or other object goes under the user&apos;s grant on the registry chosen for its kind, where they have one,
+                and under any grant of theirs that allows it otherwise. Users are asked for grants on the registries chosen here.
+                A change applies at once to what is published from then on.
+            </p>
+            {read.error && <p role="alert" className="error">{read.error}</p>}
+            {!found && !read.error && <p className="muted">Loading…</p>}
+            {found && (
+                <form className="registries" onSubmit={event => { event.preventDefault(); save(); }}>
+                    <table>
+                        <tbody>
+                            {found.kinds.map(kind => {
+                                const value = chosen[kind] ?? '';
+                                const unsupported = value && !found.registries.includes(value);
+
+                                return (
+                                    <tr key={kind}>
+                                        <th scope="row"><label htmlFor={`registry-${kind}`}>{KIND_NAMES[kind] ?? kind}</label></th>
+                                        <td>
+                                            <select
+                                                id={`registry-${kind}`}
+                                                value={value}
+                                                disabled={busy}
+                                                onChange={event => {
+                                                    const { [kind]: _left, ...rest } = chosen;
+
+                                                    setSaid({});
+                                                    setDraft(event.target.value ? { ...rest, [kind]: event.target.value } : rest);
+                                                }}
+                                            >
+                                                <option value="">No preference</option>
+                                                {found.registries.map(registry => <option key={registry} value={registry}>{registry}</option>)}
+                                                {unsupported && <option value={value}>{value} (not supported now)</option>}
+                                            </select>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                    {found.registries.length === 0 && <p className="muted">The node supports no registry a grant may be on.</p>}
+                    <p>
+                        <button disabled={busy || !changed}>{busy ? 'Saving…' : 'Save'}</button>{' '}
+                        {changed && <button type="button" className="quiet" disabled={busy} onClick={() => { setDraft(undefined); setSaid({}); }}>Discard changes</button>}
+                    </p>
+                    {said.saved && !changed && <p className="muted" role="status">Saved.</p>}
+                    {said.error && <p role="alert" className="error">{said.error}</p>}
+                </form>
+            )}
+        </section>
+    );
+}
+
 function useAdminRead<T>(read: () => Promise<T>): { found: T | undefined; error: string; again: () => void } {
     const [found, setFound] = useState<T | undefined>(undefined);
     const [error, setError] = useState('');
@@ -9866,6 +10015,8 @@ function AdminSections({ api, blocklists, onLeaving, onSignedOut }: {
                     </>
                 )}
             </section>
+
+            <AdminRegistryChoice api={api} />
 
             <section className="card" aria-labelledby="admin-settings">
                 <h3 id="admin-settings">Site settings</h3>
@@ -10358,8 +10509,10 @@ function pendingWhat(each: Pending): string {
 // The signed-in user's settings: who they are here, their grant, their feeds,
 // how they read, what counts as unread, what this browser keeps for them, and
 // the removal of what this site keeps about them.
-function Settings({ api, me, now, feeds, site, unstored, preferences, onPreference, kept, onStopAll, onSignOut, onRemove, onMade, onMoved }: {
+function Settings({ api, me, now, feeds, site, unstored, preferences, onPreference, kept, onStopAll, onSignOut, onRemove, onMade, onMoved, onCheck }: {
     api: Api; me: Me; now: number; feeds: FeedControl; site: SiteDefaults;
+    // Reads the user's grants from the service again.
+    onCheck: () => Promise<boolean>;
     // Why the user's feeds could not be read.
     unstored?: string;
     preferences: Preferences;
@@ -10427,7 +10580,7 @@ function Settings({ api, me, now, feeds, site, unstored, preferences, onPreferen
             </section>
 
             {me.grant
-                ? <Granted me={me} now={now} />
+                ? <Granted me={me} now={now} onCheck={onCheck} />
                 : (
                     <section className="card" aria-labelledby="settings-grant">
                         <h3 id="settings-grant">Your grant</h3>
@@ -12274,6 +12427,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         onRemove={removeAll}
                         onMade={did => { feeds.choose(did); setSettingsShown(false); setFeedPage(did); }}
                         onMoved={moving.add}
+                        onCheck={onCheck}
                     />
                 ) : notifying ? (
                     <Notifications key={notified} api={api} me={me} seen={seen} onShown={shownNotifications} />
