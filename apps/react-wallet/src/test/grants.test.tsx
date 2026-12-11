@@ -284,6 +284,8 @@ describe('Grants view: a grant link', () => {
         await waitFor(() => expect(notify.error).toHaveBeenCalledWith(new Error('ZEC:mainnet unavailable')));
         expect(offered()).toStrictEqual([['BTC:mainnet (created)', true], ['ZEC:mainnet', true]]);
         expect((screen.getByLabelText('BTC:mainnet (created)') as HTMLInputElement).disabled).toBe(true);
+        // The rest are made with the scope the first was.
+        expect((screen.getByLabelText('Expires') as HTMLInputElement).disabled).toBe(true);
 
         await user.click(screen.getByRole('button', { name: 'Create Grant' }));
         await waitFor(() => expect(keymaster.createAsset).toHaveBeenCalledTimes(3));
@@ -702,6 +704,35 @@ describe('Grants view: grants that answer one request', () => {
 
         await waitFor(() => expect(notify.error).toHaveBeenCalledWith(new Error('The node did not accept the change on ZEC:mainnet')));
         expect(keymaster.updateGrant).toHaveBeenCalledTimes(2);
+    });
+
+    it('goes on to the other grants when the change of one fails, and names it', async () => {
+        holding({ ...group(), 'did:cid:onsol': doc(grant(), anchoredOn('SOL:mainnet-beta'), 'SOL:mainnet-beta') });
+        keymaster.updateGrant.mockImplementation(async (did: string) => {
+            if (did === 'did:cid:onzec') {
+                throw new Error('502');
+            }
+            return true;
+        });
+        view();
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Change' }));
+        await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(notify.error).toHaveBeenCalledWith(new Error('The node did not accept the change on ZEC:mainnet')));
+        expect(keymaster.updateGrant.mock.calls.map(call => call[0])).toStrictEqual(['did:cid:onbtc', 'did:cid:onzec', 'did:cid:onsol']);
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('are shown apart when one leaves out a member the other sets to null', async () => {
+        holding({
+            'did:cid:onbtc': doc(grant()),
+            'did:cid:onzec': doc(grant({ expiresAt: null }), anchoredOn('ZEC:mainnet'), 'ZEC:mainnet'),
+        });
+        view();
+
+        expect(await screen.findAllByTestId('grant')).toHaveLength(2);
     });
 
     it('are revoked together, or one registry at a time', async () => {

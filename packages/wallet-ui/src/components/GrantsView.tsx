@@ -703,14 +703,21 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
             // Each grant of a group is changed alike; one the node refuses is
             // named, and the others stay changed.
             const refused: string[] = [];
+            let failure: unknown;
 
             for (const held of group) {
-                if (!await keymaster.updateGrant(held.did, { ...(actions ? { actions } : {}), expiresAt: expiresAt ?? null })) {
+                try {
+                    if (!await keymaster.updateGrant(held.did, { ...(actions ? { actions } : {}), expiresAt: expiresAt ?? null })) {
+                        refused.push(held.registry);
+                    }
+                }
+                catch (error) {
                     refused.push(held.registry);
+                    failure = error;
                 }
             }
             if (refused.length === group.length) {
-                throw new Error("The node did not accept the change");
+                throw failure ?? new Error("The node did not accept the change");
             }
             setEditing(null);
             await load();
@@ -797,7 +804,8 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
 
     for (const held of grants ?? []) {
         const key = typeof held.grant.request === "string"
-            ? JSON.stringify([held.app, held.grant.client, held.grant.request, held.grant.actions, held.grant.expiresAt])
+            // Named members, so that a member left out and one set to null differ.
+            ? JSON.stringify({ app: held.app, client: held.grant.client, request: held.grant.request, actions: held.grant.actions, expiresAt: held.grant.expiresAt })
             : undefined;
         const group = key === undefined ? undefined : byRequest.get(key);
 
@@ -886,7 +894,8 @@ export default function GrantsView({ keymaster, identity, sessionKey = identity,
                         <Typography variant="body2" color="text.secondary">
                             {request.actions ? "It asks for" : `It lists no actions: the grant allows whatever ${request.app} allows a client`}
                         </Typography>
-                        <ScopeEditor scope={scope} onChange={setScope} disabled={busy} />
+                        {/* Once a grant is made, the rest are made with the same scope. */}
+                        <ScopeEditor scope={scope} onChange={setScope} disabled={busy || made.length > 0} />
 
                         <Box role="group" aria-labelledby="grant-registries" sx={{ mt: 1 }}>
                             <Typography id="grant-registries" variant="body2" color="text.secondary">Registries</Typography>
