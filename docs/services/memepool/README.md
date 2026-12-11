@@ -782,6 +782,13 @@ does not support. For a user with a grant in force it also reports, as
 waiting to be anchored, with a `link` to a request for grants on those alone, and
 as `awaiting` the preferred registries whose grant is waiting to be anchored.
 
+The admin page shows the choice as a table, one row per kind, each with "No
+preference" and the registries the node supports, and a registry chosen earlier
+that the node no longer supports marked as such. The settings page lists, under
+the user's grant, where the site publishes each kind, says which of those
+registries the user has no grant on or one waiting on, and shows the request for
+the missing ones as a QR code and a link to open in the wallet.
+
 ## Finding publications
 
 The pages find publications and authors through the

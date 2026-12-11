@@ -655,6 +655,7 @@ These rules apply to coding agents working in this repository.
 - The stylesheet follows `prefers-color-scheme` unless the root element has `data-theme`. The pages keep a copy of the theme in `localStorage` under `memepool.theme`, which a script in `index.html` applies before the first paint; it is cleared at sign-out and when the user's data is removed.
 - The notification kinds are those `noticesOf` tells apart, with a coauthor tag as its own kind (`NOTICE_KINDS`). Ratings are not among them because the pages show none.
 - "Hide" in the "Pending actions" section only removes the item from `localStorage`; it withdraws nothing.
+- The settings page's grant section (`Granted`) lists where the site publishes each kind (`me.preferred`), marks the registries in `me.missing` and `me.awaiting`, and shows `me.missing.link` as the request for the missing ones. The admin page's "Where each kind is published" table (`AdminRegistryChoice`) saves the whole choice with `PUT /admin/registries` (#1882).
 - Removing the user's data first waits for every pending write of seen state, feeds and preferences, so that none of them creates a new settings vault afterwards. The service ends the session; the pages then remove every `localStorage` key kept under the user's DID and the theme copy.
 
 ### Pages: blocking

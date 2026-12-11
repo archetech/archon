@@ -254,6 +254,10 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             did: 'did:cid:bagaaieraservice', registries: ['BTC:mainnet'], version: { version: '0.16.0', commit: 'abcdef0' }, indexer: 'ready', failures: [],
         } as AdminStatus,
         adminSettings: { feed: '', featured: [], labellers: [], blocklists: [], publicURL: '', walletURL: '' } as AdminSettings,
+        // The registry the admin prefers for each kind, and what saving one does.
+        adminRegistries: {
+            kinds: ['post', 'paper', 'reply', 'rating', 'tag', 'feed', 'collection'], registries: ['BTC:mainnet', 'SOL:mainnet-beta'], chosen: {} as Record<string, string>,
+        },
         adminUse: { vaults: 0, uploads: { stored: 0, users: 0, atLimit: 0, perUser: 30 }, wallet: { bytes: 2048, aliases: 0 } } as AdminUse,
         sessions: [] as AdminSession[],
         blocklists: { site: null, others: [] } as AdminBlocklists,
@@ -286,6 +290,12 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
                 return { self: Boolean(ended?.current) };
             }),
             blocklists: vi.fn(async () => state.blocklists),
+            registries: vi.fn(async () => structuredClone(state.adminRegistries)),
+            setRegistries: vi.fn(async (chosen: Record<string, string>) => {
+                state.adminRegistries = { ...state.adminRegistries, chosen };
+
+                return { chosen };
+            }),
             createBlocklist: vi.fn(async () => {
                 state.blocklists = { ...state.blocklists, site: { did: 'did:cid:bagaaierasitelist', applied: false, members: [] } };
 
@@ -13789,6 +13799,44 @@ describe('the settings page', () => {
         expect(api.preferences).not.toHaveBeenCalled();
     });
 
+    it('says where the site publishes each kind, and asks for grants on the registries the user has none on', async () => {
+        const link = 'archon://auth?grant=did:cid:bagaaieramore';
+        const { api } = services({
+            me: {
+                ...granted,
+                held: [{ did: 'did:cid:grant', registry: 'SOL:mainnet-beta' }, { did: 'did:cid:grant2', registry: 'ZEC:mainnet' }],
+                preferred: { paper: 'BTC:mainnet', tag: 'SOL:mainnet-beta', reply: 'ZEC:mainnet', post: 'ETH:mainnet' },
+                missing: { registries: ['BTC:mainnet'], link },
+                awaiting: ['ETH:mainnet'],
+            },
+        });
+
+        atSettings();
+        render(<App api={api} />);
+        const grant = await section('Your grant');
+        const where = within(grant).getByRole('region', { name: 'Where this site publishes each kind' });
+
+        expect(within(grant).getByText(/Each new post goes under your grant on the registry this site uses for its kind/)).toBeTruthy();
+        expect([...where.querySelectorAll('dl > div')].map(each => each.textContent)).toStrictEqual([
+            'PapersBTC:mainnet: you have no grant there, so these go under another of your grants',
+            'Tags and reactionsSOL:mainnet-beta',
+            'RepliesZEC:mainnet',
+            'Posts and articlesETH:mainnet: your grant there is waiting to be anchored',
+        ]);
+        expect(within(where).getByText(/grant Memepool on BTC:mainnet too/)).toBeTruthy();
+        expect(within(where).getByRole('img', { name: 'Grant request for more registries' })).toBeTruthy();
+        expect(within(where).getByRole('button', { name: 'Copy grant link' })).toBeTruthy();
+    });
+
+    it('says nothing of where kinds are published on a site that prefers no registry', async () => {
+        const { api } = services({ me: granted });
+
+        atSettings();
+        render(<App api={api} />);
+
+        expect(within(await section('Your grant')).queryByRole('region', { name: 'Where this site publishes each kind' })).toBeNull();
+    });
+
     it('keeps asking a user with no grant for one, there as everywhere, and says in the grant section that there is none', async () => {
         const { api } = services({ me: { did: ALICE, link: 'archon://auth?grant=did:cid:request' } });
 
@@ -14037,6 +14085,61 @@ describe('the settings page', () => {
 
 describe('the admin page', () => {
     const admin: Me = { ...granted, admin: true };
+
+    describe('where each kind is published', () => {
+        const choice = () => screen.findByRole('region', { name: 'Where each kind is published' });
+
+        it('offers no preference or a registry the node supports for each kind, and saves the choice', async () => {
+            const { api, state } = services({ me: admin });
+
+            window.history.replaceState(null, '', '/admin');
+            render(<App api={api} />);
+            const user = userEvent.setup();
+            const region = await choice();
+            const papers = await within(region).findByLabelText('Papers') as HTMLSelectElement;
+
+            expect(within(region).getAllByRole('combobox').map(each => each.id)).toStrictEqual(
+                ['registry-post', 'registry-paper', 'registry-reply', 'registry-rating', 'registry-tag', 'registry-feed', 'registry-collection'],
+            );
+            expect([...papers.options].map(each => each.textContent)).toStrictEqual(['No preference', 'BTC:mainnet', 'SOL:mainnet-beta']);
+            expect((within(region).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+
+            await user.selectOptions(papers, 'BTC:mainnet');
+            await user.selectOptions(within(region).getByLabelText('Tags and reactions'), 'SOL:mainnet-beta');
+            await user.click(within(region).getByRole('button', { name: 'Save' }));
+
+            await waitFor(() => expect(api.admin.setRegistries).toHaveBeenCalledWith({ paper: 'BTC:mainnet', tag: 'SOL:mainnet-beta' }));
+            expect(await within(region).findByRole('status')).toBeTruthy();
+            expect(state.adminRegistries.chosen).toStrictEqual({ paper: 'BTC:mainnet', tag: 'SOL:mainnet-beta' });
+
+            // Back to no preference leaves the kind out.
+            await user.selectOptions(papers, '');
+            await user.click(within(region).getByRole('button', { name: 'Save' }));
+            await waitFor(() => expect(api.admin.setRegistries).toHaveBeenLastCalledWith({ tag: 'SOL:mainnet-beta' }));
+        });
+
+        it('shows a chosen registry the node no longer supports, and says why a save was refused', async () => {
+            const { api, state } = services({ me: admin });
+
+            state.adminRegistries.chosen = { paper: 'ZEC:mainnet' };
+            vi.mocked(api.admin.setRegistries).mockRejectedValueOnce(new Error('this node does not support ZEC:mainnet'));
+            window.history.replaceState(null, '', '/admin');
+            render(<App api={api} />);
+            const user = userEvent.setup();
+            const region = await choice();
+            const papers = await within(region).findByLabelText('Papers') as HTMLSelectElement;
+
+            expect(papers.value).toBe('ZEC:mainnet');
+            expect(papers.selectedOptions[0].textContent).toBe('ZEC:mainnet (not supported now)');
+
+            await user.selectOptions(within(region).getByLabelText('Replies'), 'SOL:mainnet-beta');
+            await user.click(within(region).getByRole('button', { name: 'Save' }));
+            expect((await within(region).findByRole('alert')).textContent).toBe('this node does not support ZEC:mainnet');
+            await user.click(within(region).getByRole('button', { name: 'Discard changes' }));
+            expect((within(region).getByLabelText('Replies') as HTMLSelectElement).value).toBe('');
+        });
+    });
+
     const SITE_LIST = 'did:cid:bagaaierasitelist';
     const OTHER_LIST = 'did:cid:bagaaieraotherlist';
     const POST = 'did:cid:bagaaierapostpost';
