@@ -66,7 +66,7 @@ export function createRequireAdminKey(config: GatekeeperApiConfig): express.Requ
                 : null;
 
         if (!key) {
-            res.status(401).json({ error: 'Unauthorized — valid admin API key required' });
+            res.status(401).json({ error: 'Unauthorized — send a valid admin API key in the X-Archon-Admin-Key header' });
             return;
         }
 
@@ -74,7 +74,7 @@ export function createRequireAdminKey(config: GatekeeperApiConfig): express.Requ
         const expectedBuf = Buffer.from(config.adminApiKey);
 
         if (keyBuf.length !== expectedBuf.length || !timingSafeEqual(keyBuf, expectedBuf)) {
-            res.status(401).json({ error: 'Unauthorized — valid admin API key required' });
+            res.status(401).json({ error: 'Unauthorized — send a valid admin API key in the X-Archon-Admin-Key header' });
             return;
         }
 

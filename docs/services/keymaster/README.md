@@ -1454,7 +1454,7 @@ requests, close the wallet backend, exit. The TS reference uses
 | Status | Error string | Meaning |
 | --- | --- | --- |
 | 401 | `Incorrect passphrase` | `/login` body's passphrase didn't match. |
-| 401 | `Unauthorized — valid admin API key required` | Missing/wrong `X-Archon-Admin-Key`. |
+| 401 | `Unauthorized — send a valid admin API key in the X-Archon-Admin-Key header` | Missing/wrong `X-Archon-Admin-Key`. |
 | 404 | `DID not found` | Resolution miss. |
 | 500 | `Incorrect passphrase.` | `decryptWalletFromStorage` couldn't decrypt with the configured passphrase. (Note: trailing period; Keymaster wraps the cipher error.) |
 | 500 | `<thrown error toString>` | Unhandled exception. |
