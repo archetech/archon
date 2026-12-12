@@ -72,6 +72,14 @@ describe.each(anchoringMediators())('$name mediator', ({ source }) => {
         expect(returned).toBeLessThan(broadcast);
     });
 
+    it('publishes a new batch with the operations of the plan, not the whole queue', () => {
+        // The plan takes as many operations as fit in one batch asset; listing
+        // the whole queue would make an operation too large to create once the
+        // queue is long, and nothing would anchor.
+        expect(source).toMatch(/const batch = \{ version: 1, ops: plan\.opids \}/);
+        expect(source).toMatch(/pendingBatch = \{ did: created, opids: plan\.opids \}/);
+    });
+
     it('stamps the batch with its own operations, not the queue', () => {
         // Stamping the current queue lets the retry clear operations this anchor
         // never certified, dropping them without writing them to a chain.

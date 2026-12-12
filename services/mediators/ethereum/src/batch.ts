@@ -1,3 +1,26 @@
+// A batch asset is one operation, and an operation may take at most 65,536
+// UTF-16 code units in compact JSON (did:cid protocol rules, version 1). The
+// list of CIDs a batch holds gets this many, which leaves room for the rest of
+// the operation: its registration, controller and proof take about 600.
+export const BATCH_OPS_BUDGET = 60_000;
+
+// How many of the CIDs, from the start, fit in one batch's list.
+export function batchSize(cids: string[], budget = BATCH_OPS_BUDGET): number {
+    // The list's brackets, then each CID as a JSON string and its comma.
+    let used = 2;
+    let count = 0;
+
+    for (const cid of cids) {
+        used += JSON.stringify(cid).length + (count > 0 ? 1 : 0);
+        if (used > budget) {
+            break;
+        }
+        count++;
+    }
+
+    return count;
+}
+
 export interface PendingBatch {
     did: string;
     opids: string[];
@@ -26,9 +49,10 @@ export type AnchorPlan<T> =
     | { action: 'clear'; did: string; covered: T[] }
     // Published but never anchored, and its operations are still queued.
     | { action: 'reuse'; did: string; covered: T[]; opids: string[]; discarded?: undefined }
-    // Nothing usable is pending, so a new batch covers the whole queue. A batch
-    // whose operations have all left the queue is discarded here rather than
-    // anchored, and names itself so the caller can say so.
+    // Nothing usable is pending, so a new batch covers the queue from its start,
+    // as many operations as fit in one batch; the rest wait for the next. A
+    // batch whose operations have all left the queue is discarded here rather
+    // than anchored, and names itself so the caller can say so.
     | { action: 'mint'; covered: T[]; opids: string[]; discarded?: string };
 
 // The whole anchor decision, kept apart from the effects that carry it out so
@@ -49,10 +73,12 @@ export function planAnchor<T>(
         return { action: 'reuse', did: pending.did, covered, opids: pending.opids };
     }
 
+    const size = batchSize(cids);
+
     return {
         action: 'mint',
-        covered: operations,
-        opids: cids,
+        covered: operations.slice(0, size),
+        opids: cids.slice(0, size),
         ...(pending ? { discarded: pending.did } : {}),
     };
 }

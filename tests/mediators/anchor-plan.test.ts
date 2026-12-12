@@ -1,17 +1,20 @@
-import { planAnchor as satoshi, coveredOperations as satoshiCovered } from '../../services/mediators/satoshi/src/batch.ts';
-import { planAnchor as ethereum, coveredOperations as ethereumCovered } from '../../services/mediators/ethereum/src/batch.ts';
-import { planAnchor as solana, coveredOperations as solanaCovered } from '../../services/mediators/solana/src/batch.ts';
-import { planAnchor as zcash, coveredOperations as zcashCovered } from '../../services/mediators/zcash/src/batch.ts';
+import { planAnchor as satoshi, coveredOperations as satoshiCovered, batchSize as satoshiSize } from '../../services/mediators/satoshi/src/batch.ts';
+import { planAnchor as ethereum, coveredOperations as ethereumCovered, batchSize as ethereumSize } from '../../services/mediators/ethereum/src/batch.ts';
+import { planAnchor as solana, coveredOperations as solanaCovered, batchSize as solanaSize } from '../../services/mediators/solana/src/batch.ts';
+import { planAnchor as zcash, coveredOperations as zcashCovered, batchSize as zcashSize, BATCH_OPS_BUDGET } from '../../services/mediators/zcash/src/batch.ts';
 
 // Each mediator is a standalone package with its own copy, so a suite that
 // imports one leaves the other three unexercised: breaking ethereum's copy to
 // re-broadcast an anchored batch passed every test in this directory.
 const IMPLEMENTATIONS = [
-    ['satoshi', satoshi, satoshiCovered],
-    ['ethereum', ethereum, ethereumCovered],
-    ['solana', solana, solanaCovered],
-    ['zcash', zcash, zcashCovered],
+    ['satoshi', satoshi, satoshiCovered, satoshiSize],
+    ['ethereum', ethereum, ethereumCovered, ethereumSize],
+    ['solana', solana, solanaCovered, solanaSize],
+    ['zcash', zcash, zcashCovered, zcashSize],
 ] as const;
+
+// A CID of an operation as the mediators store it: canonical JSON, CIDv1 in base32.
+const CID = 'bagaaierauxgv5hddklc6mb5xrabtepcszpzljfytb3bhytaf3cvvqsrv5aya';
 
 // A batch asset is published before the transaction that anchors it can be
 // attempted, so every failure path has to be decided rather than improvised:
@@ -76,6 +79,46 @@ describe.each(IMPLEMENTATIONS)('%s planAnchor', (_name, planAnchor) => {
         const plan = planAnchor({ did: 'did:a', opids: CIDS, txid: '0xabc' }, OPS, CIDS);
 
         expect(plan.action).toBe('clear');
+    });
+});
+
+describe.each(IMPLEMENTATIONS)('%s batch size', (_name, planAnchor, _covered, batchSize) => {
+    it('mints a batch of the queue\'s first operations that fit, and leaves the rest queued', () => {
+        const cids = Array.from({ length: 1500 }, (_, i) => `${CID.slice(0, -4)}${String(i).padStart(4, '0')}`);
+        const operations = cids.map((_, i) => `op${i}`);
+        const plan = planAnchor(undefined, operations, cids);
+        const size = batchSize(cids);
+
+        expect(size).toBeGreaterThan(900);
+        expect(size).toBeLessThan(1500);
+        expect(plan).toEqual({ action: 'mint', covered: operations.slice(0, size), opids: cids.slice(0, size) });
+        expect(JSON.stringify(cids.slice(0, size)).length).toBeLessThanOrEqual(BATCH_OPS_BUDGET);
+        expect(JSON.stringify(cids.slice(0, size + 1)).length).toBeGreaterThan(BATCH_OPS_BUDGET);
+    });
+
+    it('leaves room in the operation for everything but the list', () => {
+        const opids = Array.from({ length: batchSize(Array(2000).fill(CID)) }, () => CID);
+        const asset = {
+            type: 'create',
+            created: '2026-12-12T00:00:00.000Z',
+            registration: { version: 1, type: 'asset', registry: 'hyperswarm' },
+            controller: `did:cid:${'b'.repeat(59)}`,
+            data: { batch: { version: 1, ops: opids } },
+            proof: {
+                type: 'EcdsaSecp256k1Signature2019',
+                created: '2026-12-12T00:00:00.000Z',
+                verificationMethod: `did:cid:${'b'.repeat(59)}#key-1`,
+                proofPurpose: 'assertionMethod',
+                proofValue: 'x'.repeat(86),
+            },
+        };
+
+        expect(JSON.stringify(asset).length).toBeLessThanOrEqual(65_536);
+    });
+
+    it('mints the whole queue when it fits', () => {
+        expect(batchSize(CIDS)).toBe(CIDS.length);
+        expect(batchSize([])).toBe(0);
     });
 });
 
