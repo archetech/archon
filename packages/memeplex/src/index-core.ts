@@ -11,6 +11,8 @@ import type { Passage } from './passage.js';
 import { entryDids, readCollection } from './collection.js';
 import type { CollectionDocument, CollectionEntry } from './collection.js';
 import { FIND_KINDS, bodyOf, bodyText, claimedName, isBoost, matcher, nameText, searchTextOf } from './find.js';
+import { leadOf, previewOf } from './excerpt.js';
+import type { Lead, Preview } from './excerpt.js';
 
 // An index of publications, derived from the versions of the DIDs it is handed:
 // docs/plans/memeplex-1436.md, "A graph anyone can reconstruct".
@@ -325,7 +327,8 @@ interface Filed {
     // The users the version shown mentions, each with when its mention of
     // them began (`mentionedSince`).
     mentioned?: Map<string, number>;
-    // The CID of the body a search reads, for a published article or paper.
+    // The CID of the body a search reads and a list's preview is made from,
+    // for a published article or paper.
     body?: string;
     // The objects the version shown states a relation to.
     related?: string[];
@@ -1292,7 +1295,7 @@ export class MemeplexIndex {
     search(words: readonly string[], kinds: readonly string[] = FIND_KINDS, titled?: boolean, hides: Hidden = NONE): Publication[] {
         const matches = matcher(words);
 
-        return this.finding(each => matches(each.text, (each.body !== undefined ? this.bodyStore.get(each.body) : undefined) ?? ''), kinds, titled, hides);
+        return this.finding(each => matches(each.text, (each.body !== undefined ? this.bodyStore.get(each.body)?.words : undefined) ?? ''), kinds, titled, hides);
     }
 
     // The posts and papers whose version shown lists `tag` among its own
@@ -1382,9 +1385,10 @@ export class MemeplexIndex {
     }
 
     // The bodies a search reads, by CID, each kept as its distinct words
-    // (`bodyText`), and the documents of collections, each as its rules read
-    // it (`readCollection`).
-    private bodyStore = new Fetched<string>(bodyText);
+    // (`bodyText`) and its start (`leadOf`), which a list's preview is made
+    // from, and the documents of collections, each as its rules read it
+    // (`readCollection`).
+    private bodyStore = new Fetched<{ words: string; lead: Lead }>(text => ({ words: bodyText(text), lead: leadOf(text) }));
     private documentStore = new Fetched<CollectionDocument>(readCollection);
 
     // The CIDs of the bodies a search would read and has not been handed,
@@ -1398,6 +1402,18 @@ export class MemeplexIndex {
     // refers to any more is not kept.
     setBody(cid: string, text: string | undefined): void {
         this.bodyStore.set(cid, text);
+    }
+
+    // What a list shows of an article or paper in place of a summary: an
+    // excerpt from the top of the body of the version shown and the first
+    // image it embeds (`previewOf`). Nothing until the body has been read, for
+    // a body that could not be, and for any other object.
+    previewOf(publication: Publication): Preview | undefined {
+        const object = publication.memeplex;
+        const body = publication.state === 'published' && object ? bodyOf(object) : undefined;
+        const read = body !== undefined ? this.bodyStore.get(body) : undefined;
+
+        return read ? previewOf(read.lead, typeof object!.title === 'string' ? object!.title : undefined) : undefined;
     }
 
     // How many bodies publications refer to, how many have been read, and how

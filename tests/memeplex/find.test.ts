@@ -237,6 +237,27 @@ describe('the bodies of articles and papers', () => {
         expect(didsOf(index.search(queryWords('merkle')!, undefined, undefined, new Set([carol.did])))).toStrictEqual([dids.article]);
     });
 
+    it('give an article or paper its preview once read: an excerpt and the first image, and nothing before', () => {
+        const index = filled();
+        const article = () => index.publication(dids.article)!;
+        const paper = () => index.publication(dids.paper)!;
+
+        expect(index.previewOf(article())).toBeUndefined();
+        index.setBody(bodies.shared, `# A paper\n\nTrees of **hashes**, [linked](https://example.org).\n\n![A tree](v:b${'a'.repeat(40)})`);
+        // The paper's own title, repeated as the body's first heading, is skipped; the article's is not.
+        expect(index.previewOf(paper())).toStrictEqual({ excerpt: 'Trees of hashes, linked.', image: { version: `b${'a'.repeat(40)}`, words: 'A tree' } });
+        expect(index.previewOf(article())?.excerpt).toBe('A paper Trees of hashes, linked.');
+        // A publication that refers to no body has none.
+        expect(index.previewOf(index.publication(dids.feed)!)).toBeUndefined();
+    });
+
+    it('give no preview when they could not be read', () => {
+        const index = filled();
+
+        index.setBody(bodies.shared, undefined);
+        expect(index.previewOf(index.publication(dids.article)!)).toBeUndefined();
+    });
+
     it('are not searched when they could not be read, and are asked for again when a publication that refers to one changes', () => {
         const index = filled();
 

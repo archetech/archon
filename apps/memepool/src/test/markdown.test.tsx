@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import Markdown, { EMBED_LIMIT, Embeds, embedOf, embedsShown, pausePlaying, safeUrl } from '../Markdown';
+import Markdown, { EMBED_LIMIT, Embeds, Thumbnail, embedOf, embedsShown, pausePlaying, safeUrl } from '../Markdown';
 import type { Embedding } from '../Markdown';
 import type { EmbeddedFile } from '../api';
 import type { Pdf } from '../pdf';
@@ -404,6 +404,61 @@ describe('an embed', () => {
 
 // A file asset embedded in text, such as the data behind a publication, is
 // offered as a download and never read or shown.
+// The image a list shows for an article or paper, which the indexer names as
+// the first embed of its body. The indexer reads it from text a stranger
+// wrote, so only an image asset is shown, through the pages' way to images.
+describe('a thumbnail', () => {
+    const IMAGE = 'did:cid:bagaaieraimageimageimage';
+    const FILE = 'did:cid:bagaaierafilefilefile';
+    const value: Embedding = {
+        object: async did => (did === 'did:cid:post' ? { text: 'A post.' } : undefined),
+        image: (did, version) => `/images/${did}?versionId=${version}`,
+        card: () => null,
+        owner: async version => (version === 'bagaaierashortversion' ? IMAGE : undefined),
+        file: async did => (did === FILE ? { cid: 'bafyfile', filename: 'a.csv', type: 'text/csv', bytes: 1 } : undefined),
+    };
+    const thumb = (image: { did?: string; version: string; words: string }) =>
+        render(<Embeds.Provider value={value}><Thumbnail image={image} otherwise={<span>nothing</span>} /></Embeds.Provider>).container;
+    const imageIn = (container: HTMLElement) => waitFor(() => {
+        const img = container.querySelector('img');
+
+        expect(img).not.toBeNull();
+        return img!;
+    });
+
+    it('is the image asset, loaded lazily, named by the embed\'s words', async () => {
+        const shownThumb = thumb({ did: IMAGE, version: 'bafyv', words: 'A figure' });
+        const img = await imageIn(shownThumb);
+
+        expect(img.getAttribute('src')).toBe(`/images/${IMAGE}?versionId=bafyv`);
+        expect(img.getAttribute('alt')).toBe('A figure');
+        expect(img.getAttribute('loading')).toBe('lazy');
+    });
+
+    it('finds the DID of a short-form embed through the node', async () => {
+        const shownThumb = thumb({ version: 'bagaaierashortversion', words: 'image' });
+
+        expect((await imageIn(shownThumb)).getAttribute('src')).toBe(`/images/${IMAGE}?versionId=bagaaierashortversion`);
+    });
+
+    it('is not shown for an object, a file asset, an unknown version, or an image that fails to load', async () => {
+        for (const image of [{ did: 'did:cid:post', version: 'v', words: 'a' }, { did: FILE, version: 'v', words: 'a' }, { version: 'bagaaieraunknown', words: 'a' }]) {
+            const shownThumb = thumb(image);
+
+            await screen.findByText('nothing');
+            expect(shownThumb.querySelector('img')).toBeNull();
+            cleanup();
+        }
+
+        const failing = thumb({ did: IMAGE, version: 'bafyv', words: 'a' });
+        const img = await imageIn(failing);
+
+        fireEvent.error(img);
+        expect(failing.querySelector('img')).toBeNull();
+        expect(screen.getByText('nothing')).toBeTruthy();
+    });
+});
+
 describe('an embedded file', () => {
     const POST = 'did:cid:bagaaierapostpostpostpost';
     const DATA = 'did:cid:bagaaieradatadatadata';
