@@ -633,6 +633,7 @@ export default class Gatekeeper implements GatekeeperInterface {
         this.historyReady = undefined;
         this.verifiedDIDs = {};
         this.searchIndex.clear();
+        this.fullQueues.clear();
         // The store no longer holds anything to deduplicate against, so an
         // event seen before the reset must import again. The Rust port clears
         // these on reset; leaving them made a reset TypeScript node skip such

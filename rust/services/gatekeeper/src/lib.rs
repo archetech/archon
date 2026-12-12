@@ -1777,6 +1777,17 @@ mod tests {
 
         assert!(events::require_queue_room(&state, "BTC:signet").await.is_ok());
         assert_eq!(state.store.lock().await.get_queue("BTC:signet").len(), 1);
+
+        // A reset empties the queue, so the registry takes operations again.
+        queue_outbound_operation(&state, "BTC:signet", operation(3), false)
+            .await
+            .expect("operation should queue");
+        assert!(events::require_queue_room(&state, "BTC:signet").await.is_err());
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-archon-admin-key", "admin".parse().unwrap());
+        crate::api::db_reset(axum::extract::State(state.clone()), headers).await;
+
+        assert!(events::require_queue_room(&state, "BTC:signet").await.is_ok());
     }
 
     #[tokio::test]

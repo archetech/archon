@@ -254,6 +254,11 @@ describe('createDID', () => {
             expect(error.message).toBe('Queue full: registry BTC:signet has 5 operations waiting to be anchored; retry once they are');
         }
         expect(await gk.listRegistries()).toContain('BTC:signet');
+
+        // A reset empties the queue, so the registry takes operations again.
+        await gk.resetDb();
+        const did = await gk.createDID(await helper.createAgentOp(cipher.generateRandomJwk(), { registry: 'BTC:signet' }));
+        expect(did).toBeDefined();
     });
 });
 

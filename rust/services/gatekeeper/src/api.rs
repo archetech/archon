@@ -917,6 +917,7 @@ pub(crate) async fn db_reset(State(state): State<AppState>, headers: HeaderMap) 
     *state.history_ready.lock().await = false;
     state.verified_dids.lock().await.clear();
     state.import_queue.lock().await.clear();
+    state.full_queues.lock().await.clear();
     clear_search_index(&state).await;
     record_metrics(
         &state,
