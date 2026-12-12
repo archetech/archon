@@ -7,7 +7,17 @@ interface DidsDoc {
     events: GatekeeperEvent[]
 }
 
-interface QueueDoc {
+// One queued operation. Each is its own document, because MongoDB limits a
+// document to 16 MiB and a registry's queue can hold more than that. A queue
+// is read in _id order.
+interface QueueEntry {
+    _id?: any
+    registry: string
+    op: Operation
+}
+
+// How a queue was stored before: all of a registry's operations in one document.
+interface LegacyQueueDoc {
     id: string
     ops: Operation[]
 }
@@ -70,6 +80,33 @@ export default class DbMongo implements GatekeeperDb {
         await this.db.collection('blocks').createIndex({ registry: 1, height: -1 });  // for latest and height lookups
         await this.db.collection('blocks').createIndex({ registry: 1, hash: 1 }, { unique: true });  // for hash lookup
         await this.db.collection('operations').createIndex({ opid: 1 }, { unique: true });
+        await this.db.collection('queue').createIndex({ registry: 1, _id: 1 });
+        await this.moveLegacyQueues();
+    }
+
+    // Moves each queue stored as one document into entries of its own. An
+    // entry's _id is fixed by its registry and place, so a move that stopped
+    // part way is finished on the next start without queueing anything twice.
+    // String _ids sort before generated ones, so moved operations stay first.
+    private async moveLegacyQueues(): Promise<void> {
+        const queue = this.db!.collection('queue');
+        const legacy = await queue.find({ ops: { $exists: true } }).toArray() as unknown as LegacyQueueDoc[];
+
+        for (const doc of legacy) {
+            const ops = Array.isArray(doc.ops) ? doc.ops : [];
+
+            if (ops.length > 0) {
+                await queue.bulkWrite(ops.map((op, index) => ({
+                    replaceOne: {
+                        filter: { _id: `${doc.id}/${String(index).padStart(10, '0')}` as any },
+                        replacement: { registry: doc.id, op },
+                        upsert: true,
+                    },
+                })), { ordered: true });
+            }
+
+            await queue.deleteOne({ id: doc.id, ops: { $exists: true } });
+        }
     }
 
     async stop(): Promise<void> {
@@ -205,22 +242,10 @@ export default class DbMongo implements GatekeeperDb {
             throw new Error(MONGO_NOT_STARTED_ERROR)
         }
 
-        const result = await this.db.collection<QueueDoc>('queue').findOneAndUpdate(
-            { id: registry },
-            {
-                $push: {
-                    ops: {
-                        $each: [op]
-                    }
-                }
-            },
-            {
-                upsert: true,
-                returnDocument: 'after'
-            }
-        );
+        const queue = this.db.collection<QueueEntry>('queue');
+        await queue.insertOne({ registry, op });
 
-        return result?.ops.length ?? 0;
+        return queue.countDocuments({ registry });
     }
 
     async getQueue(registry: string): Promise<Operation[]> {
@@ -229,8 +254,11 @@ export default class DbMongo implements GatekeeperDb {
         }
 
         try {
-            const row = await this.db.collection('queue').findOne({ id: registry });
-            return row?.ops ?? [];
+            const entries = await this.db.collection<QueueEntry>('queue')
+                .find({ registry })
+                .sort({ _id: 1 })
+                .toArray();
+            return entries.map(entry => entry.op);
         }
         catch {
             return [];
@@ -252,11 +280,8 @@ export default class DbMongo implements GatekeeperDb {
             }
 
             await this.db
-                .collection<QueueDoc>('queue')
-                .updateOne(
-                    { id: registry },
-                    { $pull: { ops: { 'proof.proofValue': { $in: proofValues } } } } as any
-                );
+                .collection<QueueEntry>('queue')
+                .deleteMany({ registry, 'op.proof.proofValue': { $in: proofValues } } as any);
 
             return true;
         }
