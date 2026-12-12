@@ -17,6 +17,45 @@ use serde_json::{json, Value};
 
 use crate::{config::Config, event_index::{EventIndex, EventQuery}, generate_json_cid};
 
+// Each queued operation is its own document in "queue", { registry, op },
+// because MongoDB limits a document to 16 MiB and a registry's queue can hold
+// more than that. A queue is read in _id order. A queue stored the old way, as
+// one { id, ops } document, is moved into entries at startup. An entry's _id is
+// fixed by its registry and place, so a move that stopped part way is finished
+// on the next start without queueing anything twice; string _ids sort before
+// generated ones, so moved operations stay first.
+fn move_legacy_mongo_queues(queue: &mongodb::sync::Collection<Document>) -> Result<()> {
+    let legacy = queue
+        .find(doc! { "ops": { "$exists": true } })
+        .run()
+        .context("failed to read mongodb legacy queues")?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .context("failed to read mongodb legacy queues")?;
+    for row in legacy {
+        let registry = row
+            .get_str("id")
+            .context("legacy queue without id")?
+            .to_string();
+        if let Ok(ops) = row.get_array("ops") {
+            for (index, op) in ops.iter().enumerate() {
+                queue
+                    .replace_one(
+                        doc! { "_id": format!("{registry}/{index:010}") },
+                        doc! { "registry": &registry, "op": op.clone() },
+                    )
+                    .upsert(true)
+                    .run()
+                    .context("failed to move mongodb legacy queue")?;
+            }
+        }
+        queue
+            .delete_one(doc! { "id": &registry, "ops": { "$exists": true } })
+            .run()
+            .context("failed to remove mongodb legacy queue")?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct EventRecord {
     pub(crate) registry: String,
@@ -1609,21 +1648,17 @@ impl JsonDb {
                 let client = self.mongo_client()?;
                 let database = self.mongo_database_name()?.to_string();
                 let coll = client.database(&database).collection::<Document>("queue");
-                let result = coll
-                    .find_one_and_update(
-                        doc! { "id": registry },
-                        doc! { "$push": { "ops": bson::to_bson(&operation).context("failed to encode mongodb queue item")? } },
-                    )
-                    .upsert(true)
-                    .return_document(mongodb::options::ReturnDocument::After)
+                coll.insert_one(doc! {
+                    "registry": registry,
+                    "op": bson::to_bson(&operation).context("failed to encode mongodb queue item")?,
+                })
+                .run()
+                .context("failed to persist mongodb queue")?;
+                let len = coll
+                    .count_documents(doc! { "registry": registry })
                     .run()
-                    .context("failed to persist mongodb queue")?;
-                let len = result
-                    .as_ref()
-                    .and_then(|doc| doc.get_array("ops").ok())
-                    .map(|ops| ops.len())
-                    .unwrap_or(0);
-                return Ok(len);
+                    .context("failed to count mongodb queue")?;
+                return Ok(len as usize);
             });
         }
 
@@ -1684,27 +1719,24 @@ impl JsonDb {
                     Ok(database) => database.to_string(),
                     Err(_) => return Vec::new(),
                 };
-                let row = match client
+                let entries = match client
                     .database(&database)
                     .collection::<Document>("queue")
-                    .find_one(doc! { "id": registry })
+                    .find(doc! { "registry": registry })
+                    .sort(doc! { "_id": 1 })
                     .run()
                 {
-                    Ok(row) => row,
+                    Ok(entries) => entries,
                     Err(_) => return Vec::new(),
                 };
-                let Some(row) = row else {
-                    return Vec::new();
-                };
-                return row
-                    .get_array("ops")
-                    .ok()
-                    .map(|ops| {
-                        ops.iter()
-                            .filter_map(|item| Self::value_from_bson(item).ok())
-                            .collect::<Vec<_>>()
+                return entries
+                    .filter_map(|entry| entry.ok())
+                    .filter_map(|entry| {
+                        entry
+                            .get("op")
+                            .and_then(|op| Self::value_from_bson(op).ok())
                     })
-                    .unwrap_or_default();
+                    .collect::<Vec<_>>();
             });
         }
 
@@ -1806,10 +1838,10 @@ impl JsonDb {
                 client
                     .database(&database)
                     .collection::<Document>("queue")
-                    .update_one(
-                        doc! { "id": registry },
-                        doc! { "$pull": { "ops": { "proof.proofValue": { "$in": bson::to_bson(&proof_values)? } } } },
-                    )
+                    .delete_many(doc! {
+                        "registry": registry,
+                        "op.proof.proofValue": { "$in": bson::to_bson(&proof_values)? },
+                    })
                     .run()
                     .context("failed to clear mongodb queue entries")?;
                 return Ok(true);
@@ -2533,6 +2565,16 @@ impl DbBackend {
                     )
                     .run()
                     .context("failed to initialize mongodb op index")?;
+                let queue = db.collection::<Document>("queue");
+                queue
+                    .create_index(
+                        IndexModel::builder()
+                            .keys(doc! { "registry": 1, "_id": 1 })
+                            .build(),
+                    )
+                    .run()
+                    .context("failed to initialize mongodb queue index")?;
+                move_legacy_mongo_queues(&queue)?;
                 Ok(JsonDbFile::default())
             }),
         }

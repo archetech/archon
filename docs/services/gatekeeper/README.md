@@ -1639,7 +1639,17 @@ The Rust service uses the synchronous MongoDB driver behind Tokio
 `block_in_place` boundaries for initialization and every collection operation,
 including cursor iteration. The service runs on Tokio's multi-thread runtime;
 the synchronous store must not be invoked from a current-thread async runtime.
-This changes no collection schema.
+
+Both implementations store each queued operation as its own document in the
+`queue` collection, `{ registry, op }`, indexed on `registry` and `_id`, and
+read a registry's queue in `_id` order. A queue cannot be one document, because
+MongoDB limits a document to 16 MiB and a registry's queue can hold thousands
+of operations of up to 64 KB each. Clearing deletes the entries of that registry
+whose `op.proof.proofValue` matches. At startup, a queue stored the old way, as
+one `{ id, ops }` document, is moved into entries whose `_id` is
+`<registry>/<index padded to 10 digits>`, so a move that stopped part way is
+finished on the next start without queueing anything twice. String `_id`s sort
+before generated ones, so moved operations stay at the front.
 
 The `rust-gatekeeper-test` CI workflow runs every Rust Gatekeeper library and
 integration test except the `convergence::` library tests, which
