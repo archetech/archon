@@ -1567,6 +1567,14 @@ function EmbeddedFiles({ text }: { text: string }) {
     );
 }
 
+// A publication as a pending version shows it: that version's object, and no
+// `preview`, which the indexer made from the body of the version it shows.
+function pendingAs(publication: Publication, memeplex: Publication['memeplex']): Publication {
+    const { preview: _preview, ...rest } = publication;
+
+    return { ...rest, memeplex };
+}
+
 // `full` shows the body of an article, where a list shows its summary, or
 // without one the excerpt from the top of its body that the indexer gives
 // (`preview`), with the first image its body embeds.
@@ -6343,7 +6351,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         }
     }, [mine]);
     // The post as the reader's pending edit leaves it, or as the indexer shows it where no edit is pending.
-    const current: Publication = waits ? { ...root, memeplex: waits } : root;
+    const current: Publication = waits ? pendingAs(root, waits) : root;
     const asGone = (publication: Publication): Publication => (gone ? { ...publication, state: 'withdrawn' } : publication);
 
     // Where the reader's post is not held here under their grant in force, a
@@ -6907,7 +6915,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     <Post
                         publication={taken.dids.has(each.publication.did ?? '')
                             ? { ...each.publication, state: 'withdrawn' }
-                            : answers[each.publication.did ?? ''] ? { ...each.publication, memeplex: answers[each.publication.did ?? ''] } : each.publication}
+                            : answers[each.publication.did ?? ''] ? pendingAs(each.publication, answers[each.publication.did ?? '']) : each.publication}
                         waiting={Boolean(answers[each.publication.did ?? ''])}
                         onOpen={open && each.publication.did ? () => open(each.publication) : undefined}
                         bare
@@ -6976,7 +6984,7 @@ function LabelledQuote({ api, me, publication, onOpen }: {
         return <p className="muted">The quote <span className="mono" title={publication.did}>{short(publication.did!)}</span> cannot be shown.</p>;
     }
 
-    return <Post publication={edit ? { ...labelled, memeplex: edit } : labelled} waiting={Boolean(edit)} onOpen={onOpen} under />;
+    return <Post publication={edit ? pendingAs(labelled, edit) : labelled} waiting={Boolean(edit)} onOpen={onOpen} under />;
 }
 
 // The boosts of one publication, newest first, under a card of the publication.
@@ -7037,7 +7045,7 @@ function BoostList({ api, me, target, shown, version, onBack }: {
         <section className="boost-list">
             <button className="quiet" onClick={onBack}>Back</button>
             <h2>Boosts</h2>
-            <div className="embed card"><Quoted publication={shown ?? (own && edit ? { ...target, memeplex: edit } : target)} /></div>
+            <div className="embed card"><Quoted publication={shown ?? (own && edit ? pendingAs(target, edit) : target)} /></div>
             {version && <p className="muted note">Only boosts of the version you were viewing.</p>}
             {error && <p role="alert" className="error">{error}</p>}
             {!responses && !error && <p className="muted">Loading…</p>}
@@ -7163,14 +7171,14 @@ function RelatedList({ api, me, target, shown, onBack }: {
         <section className="related-list">
             <button className="quiet" onClick={onBack}>Back</button>
             <h2>Related</h2>
-            <div className="embed card"><Quoted publication={shown ?? (own && edit ? { ...target, memeplex: edit } : target)} /></div>
+            <div className="embed card"><Quoted publication={shown ?? (own && edit ? pendingAs(target, edit) : target)} /></div>
             {error && <p role="alert" className="error">{error}</p>}
             {!list && !error && <p className="muted">Loading…</p>}
             {listed && listed.length === 0 && <p className="muted">Nothing states a relation to this yet.</p>}
             {listed?.map(each => (
                 <Post
                     key={each.did}
-                    publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                    publication={each.did && edits[each.did] ? pendingAs(each, edits[each.did]) : each}
                     waiting={Boolean(each.did && edits[each.did])}
                     onOpen={open && each.did ? () => open(each) : undefined}
                 />
@@ -8144,7 +8152,7 @@ function SavedItem({ api, me, did, saving, onOpen }: { api: Api; me: Me; did: st
     // A saved reply is opened in its thread, at the reply, as a listed one is.
     return (
         <Post
-            publication={edit ? { ...found, memeplex: edit } : found}
+            publication={edit ? pendingAs(found, edit) : found}
             waiting={Boolean(edit)}
             answers
             onOpen={opened => onOpen(opened, opened.did === found.did)}
@@ -8181,7 +8189,7 @@ function Notifications({ api, me, seen, onShown }: {
 
                 const edit = awaited(publication, await lastOf(api, me.did, publication));
 
-                return { publication, name: snippetOf({ ...publication, memeplex: edit ?? publication.memeplex }) };
+                return { publication, name: snippetOf(pendingAs(publication, edit ?? publication.memeplex)) };
             })();
             targets.current.set(did, found);
         }
@@ -9427,7 +9435,7 @@ function PublishedFeedPage({ base, api, me, did, list, onList, feeds, listed: fe
                 <Embeds.Provider value={embedding}><Reads.Provider value={loads}>{listed?.map(each => (
                     <Post
                         key={each.did}
-                        publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                        publication={each.did && edits[each.did] ? pendingAs(each, edits[each.did]) : each}
                         waiting={Boolean(each.did && edits[each.did])}
                         answers
                         onOpen={opened => onOpen(opened)}
@@ -9546,7 +9554,7 @@ function FoundList({ api, me, read, label, onOpen }: {
             <Embeds.Provider value={embedding}><Reads.Provider value={loads}>{listed?.map(each => (
                 <Post
                     key={each.did}
-                    publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                    publication={each.did && edits[each.did] ? pendingAs(each, edits[each.did]) : each}
                     waiting={Boolean(each.did && edits[each.did])}
                     answers
                     onOpen={onOpen}
@@ -12618,14 +12626,14 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                 ? listed?.map(each => (
                                     <CollectionItem
                                         key={each.did}
-                                        publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                                        publication={each.did && edits[each.did] ? pendingAs(each, edits[each.did]) : each}
                                         waiting={Boolean(each.did && edits[each.did])}
                                     />
                                 ))
                                 : listed?.map(each => (
                                     <Post
                                         key={each.did}
-                                        publication={each.did && edits[each.did] ? { ...each, memeplex: edits[each.did] } : each}
+                                        publication={each.did && edits[each.did] ? pendingAs(each, edits[each.did]) : each}
                                         waiting={Boolean(each.did && edits[each.did])}
                                         unread={!author && fresh.dids.has(each.did ?? '')}
                                         answers

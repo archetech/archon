@@ -37,7 +37,53 @@ const LEAD_LENGTH = 2 * EXCERPT_LENGTH + 200;
 const EMBED = /^(?:(did:[a-z0-9]+:[A-Za-z0-9._:%-]+)\?versionId=([A-Za-z0-9]+)|v:(b[a-z2-7]{20,}))$/;
 
 // An image, `![words](address)`, with an optional title after the address.
-const IMAGE = /!\[([^\]]*)\]\(\s*<?([^)\s>]*)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
+// An escaped `\![` is no image.
+const IMAGE = /(?<!\\)!\[([^\]]*)\]\(\s*<?([^)\s>]*)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
+
+// The first embed in a line of text, leaving out inline code spans.
+function imageIn(line: string): EmbeddedImage | undefined {
+    for (const found of line.replace(/(`+)[^`].*?\1/g, ' ').matchAll(IMAGE)) {
+        const image = embedded(found[1], found[2]);
+
+        if (image) {
+            return image;
+        }
+    }
+
+    return undefined;
+}
+
+// How an HTML block that opens on a line ends, as CommonMark has it: at a
+// line holding its closing (`<script>`, `<pre>`, `<style>` and `<textarea>`,
+// a comment, a processing instruction, a declaration and CDATA), or at a
+// blank line for any other tag. Nothing for a line that opens no HTML block.
+function htmlEnd(line: string): RegExp | 'blank' | undefined {
+    const opens = /^ {0,3}<(.*)$/.exec(line);
+
+    if (!opens) {
+        return undefined;
+    }
+
+    const rest = opens[1];
+
+    if (/^(?:script|pre|style|textarea)(?:[\s>]|$)/i.test(rest)) {
+        return /<\/(?:script|pre|style|textarea)>/i;
+    }
+    if (rest.startsWith('!--')) {
+        return /-->/;
+    }
+    if (rest.startsWith('?')) {
+        return /\?>/;
+    }
+    if (rest.startsWith('![CDATA[')) {
+        return /\]\]>/;
+    }
+    if (/^![A-Za-z]/.test(rest)) {
+        return />/;
+    }
+
+    return /^\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)/.test(rest) ? 'blank' : undefined;
+}
 
 function embedded(words: string, address: string): EmbeddedImage | undefined {
     const found = EMBED.exec(address);
@@ -82,29 +128,56 @@ function inline(line: string): string {
         .trim();
 }
 
-// The start of a body: its blocks as plain text until there is enough for an
-// excerpt, and the first embed anywhere outside code. Code blocks, math
-// blocks, HTML blocks, tables' rules, rules and reference definitions are left
-// out.
+// The start of a body: its blocks as plain text, up to `LEAD_LENGTH`
+// characters in all, which is enough for an excerpt, and the first embed
+// anywhere in its text. Code (fenced, indented and inline), math blocks, HTML
+// blocks, tables' rules, rules and reference definitions are left out of both.
 export function leadOf(markdown: string): Lead {
     const blocks: Lead['blocks'] = [];
     let image: EmbeddedImage | undefined;
+    // The lines of the paragraph being read, kept only while the lead has
+    // room for them, and whether a paragraph is open at all.
     let paragraph: string[] = [];
+    let open = false;
     let kept = 0;
     let fence = '';
     let math = false;
+    let html: RegExp | 'blank' | undefined;
 
-    const end = () => {
-        const text = inline(paragraph.join(' '));
-
-        if (text !== '' && kept < LEAD_LENGTH) {
-            blocks.push({ heading: false, text });
-            kept += text.length;
+    const keep = (heading: boolean, text: string) => {
+        if (text === '' || kept >= LEAD_LENGTH) {
+            return;
         }
+
+        const points = Array.from(text);
+        const room = LEAD_LENGTH - kept;
+        const part = points.length > room ? points.slice(0, room).join('') : text;
+
+        blocks.push({ heading, text: part });
+        kept += Math.min(points.length, room);
+    };
+    const end = () => {
+        keep(false, inline(paragraph.join(' ')));
         paragraph = [];
+        open = false;
+    };
+    // Adds a line to the paragraph, while what the paragraph holds is not
+    // already more than the lead could keep.
+    const add = (line: string) => {
+        open = true;
+        if (kept < LEAD_LENGTH && paragraph.reduce((length, each) => length + each.length, 0) < 2 * LEAD_LENGTH) {
+            paragraph.push(line);
+        }
     };
 
-    for (const raw of markdown.replace(/^﻿/, '').split(/\r?\n/)) {
+    for (const raw of markdown.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+        if (html !== undefined) {
+            if (html === 'blank' ? raw.trim() === '' : html.test(raw)) {
+                html = undefined;
+            }
+            continue;
+        }
+
         const fenced = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(raw);
 
         if (fence) {
@@ -133,15 +206,6 @@ export function leadOf(markdown: string): Lead {
             continue;
         }
 
-        if (!image) {
-            for (const found of raw.matchAll(IMAGE)) {
-                image = embedded(found[1], found[2]);
-                if (image) {
-                    break;
-                }
-            }
-        }
-
         const line = raw.replace(/\t/g, '    ');
 
         if (line.trim() === '') {
@@ -149,41 +213,49 @@ export function leadOf(markdown: string): Lead {
             continue;
         }
         // Indented code, which cannot interrupt a paragraph.
-        if (paragraph.length === 0 && /^ {4}/.test(line)) {
+        if (!open && /^ {4}/.test(line)) {
             continue;
         }
+        // An HTML block, which a paragraph's line does not start, except one
+        // that ends at a closing other than a blank line.
+        const ends = htmlEnd(line);
+
+        if (ends !== undefined && (!open || ends !== 'blank')) {
+            end();
+            // A block whose closing is on its first line is that line alone.
+            if (ends === 'blank' || !ends.test(line.replace(/^ {0,3}<(?:!--|\?|!\[CDATA\[|!)?/, ''))) {
+                html = ends;
+            }
+            continue;
+        }
+
+        image ??= imageIn(line);
 
         const heading = /^ {0,3}#{1,6}(?:\s+(.*?))?(?:\s+#+)?\s*$/.exec(line);
 
         if (heading) {
             end();
-            const text = inline(heading[1] ?? '');
-
-            if (text !== '' && kept < LEAD_LENGTH) {
-                blocks.push({ heading: true, text });
-            }
+            keep(true, inline(heading[1] ?? ''));
             continue;
         }
         // A line under a paragraph that makes it a heading.
-        if (paragraph.length > 0 && /^ {0,3}(=+|-+)\s*$/.test(line)) {
+        if (open && /^ {0,3}(=+|-+)\s*$/.test(line)) {
             const text = inline(paragraph.join(' '));
 
             paragraph = [];
-            if (text !== '' && kept < LEAD_LENGTH) {
-                blocks.push({ heading: true, text });
-            }
+            open = false;
+            keep(true, text);
             continue;
         }
         if (/^ {0,3}([-*_])(\s*\1){2,}\s*$/.test(line)
             || /^ {0,3}\[[^\]]+\]:\s*\S/.test(line)
-            || /^ {0,3}\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line)
-            || (paragraph.length === 0 && /^ {0,3}<[A-Za-z!/]/.test(line))) {
+            || /^ {0,3}\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(line)) {
             end();
             continue;
         }
 
         // A block quote's and a list item's marks, and a table's bars.
-        paragraph.push(line
+        add(line
             .replace(/^ {0,3}(>\s?)+/, '')
             .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+(\[[ xX]\]\s+)?/, '')
             .replace(/\s*\|\s*/g, ' '));

@@ -60,6 +60,48 @@ describe('an excerpt of a body', () => {
         expect(excerpt('Short.')).toBe('Short.');
     });
 
+    it('leaves out a whole HTML block over several lines, a script and a comment among them', () => {
+        const markdown = [
+            'Before.',
+            '<script>',
+            'const hidden = "script";',
+            '',
+            `![no](v:${V})`,
+            '</script>',
+            '<!--',
+            'a hidden comment',
+            '',
+            `![no](v:${V})`,
+            '-->',
+            '<div>',
+            'hidden in a div',
+            '',
+            'After.',
+            `![yes](v:${W})`,
+        ].join('\n');
+        const lead = leadOf(markdown);
+
+        expect(excerptOf(lead)).toBe('Before. After.');
+        expect(lead.image).toStrictEqual({ version: W, words: 'yes' });
+        // A block that closes on its first line is that line alone.
+        expect(excerpt('<!-- a comment -->\nText.')).toBe('Text.');
+        expect(excerpt('<script>x</script>\nText.')).toBe('Text.');
+    });
+
+    it('keeps a bounded lead of a long body, across paragraphs and headings', () => {
+        const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
+        const length = (markdown: string) => leadOf(markdown).blocks.reduce((sum, block) => sum + block.text.length, 0);
+        const bound = 3 * EXCERPT_LENGTH;
+
+        expect(length(words(10_000))).toBeLessThanOrEqual(bound);
+        expect(length(Array.from({ length: 200 }, () => words(30)).join('\n\n'))).toBeLessThanOrEqual(bound);
+        expect(length(Array.from({ length: 200 }, () => `# ${words(30)}`).join('\n'))).toBeLessThanOrEqual(bound);
+        expect(length(Array.from({ length: 200 }, () => `${words(30)}\n===`).join('\n\n'))).toBeLessThanOrEqual(bound);
+        // The excerpt is cut as before, and an image after the text is still found.
+        expect(excerpt(words(10_000))!.endsWith('…')).toBe(true);
+        expect(leadOf(`${words(10_000)}\n\n![late](v:${V})`).image).toStrictEqual({ version: V, words: 'late' });
+    });
+
     it('is nothing for a body with no text', () => {
         expect(excerpt('')).toBeUndefined();
         expect(excerpt('```\ncode only\n```')).toBeUndefined();
@@ -71,6 +113,13 @@ describe('the first image of a body', () => {
     it('is the first embed outside code, in either form', () => {
         expect(leadOf(`![*Cover*](did:cid:abc?versionId=${V})\n\n![b](v:${W})`).image).toStrictEqual({ did: 'did:cid:abc', version: V, words: 'Cover' });
         expect(leadOf(`\`\`\`\n![a](v:${V})\n\`\`\`\n\n![b](v:${W})`).image).toStrictEqual({ version: W, words: 'b' });
+    });
+
+    it('is not taken from code or an escaped image', () => {
+        expect(leadOf(`Text.\n\n    ![x](v:${V})\n\n![real](v:${W})`).image).toStrictEqual({ version: W, words: 'real' });
+        expect(leadOf(`Write \`![x](v:${V})\` to embed. ![real](v:${W})`).image).toStrictEqual({ version: W, words: 'real' });
+        expect(leadOf(`Write \`\`![x](v:${V})\`\` too.\n\n![real](v:${W})`).image).toStrictEqual({ version: W, words: 'real' });
+        expect(leadOf(`\\![x](v:${V}) and ![real](v:${W})`).image).toStrictEqual({ version: W, words: 'real' });
     });
 
     it('is never an address to load', () => {
