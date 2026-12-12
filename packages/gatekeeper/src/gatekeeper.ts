@@ -1158,8 +1158,9 @@ export default class Gatekeeper implements GatekeeperInterface {
             }
         }
 
-        // Distribute on specified registry
-        if (registry !== 'hyperswarm') {
+        // Distribute on specified registry. A full pin queue is skipped here
+        // too: an operation on the pin registry is still accepted and gossiped.
+        if (registry !== 'hyperswarm' && !(registry === PIN_QUEUE && this.fullQueues.has(PIN_QUEUE))) {
             const queueSize = await this.db.queueOperation(registry, operation);
 
             if (queueSize >= this.maxQueueSize) {
@@ -1171,8 +1172,10 @@ export default class Gatekeeper implements GatekeeperInterface {
     // The queue limit bounds what waits for a mediator that has stopped
     // clearing its queue. It refuses operations that would go on the queue,
     // before anything is written, and leaves the registry listed as supported.
+    // A full pin queue refuses nothing: the chain mediators create their batch
+    // assets on pin whenever it is listed, and refusing them would stop anchoring.
     private requireQueueRoom(registry: string): void {
-        if (this.fullQueues.has(registry)) {
+        if (registry !== PIN_QUEUE && this.fullQueues.has(registry)) {
             throw new QueueFullError(registry, this.maxQueueSize);
         }
     }

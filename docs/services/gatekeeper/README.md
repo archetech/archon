@@ -1604,8 +1604,9 @@ When a non-`local` operation is committed, the implementation MUST:
    registry's mediator next clears operations from it. The refusal comes
    before anything is written. The registry stays in `GET /registries`, since
    the node still supports it. The `hyperswarm` queue has no limit, and a full
-   `pin` queue only stops the copies made for pinning; operations created on
-   the `pin` registry itself are refused like any other.
+   `pin` queue refuses nothing: it only stops pinning, both the copies made
+   for pinning and operations created on the `pin` registry itself, which the
+   chain mediators use for their batch assets while `pin` is listed.
 
 The limit bounds what waits for a mediator that has stopped clearing its
 queue. It does not limit the size of a batch: each chain mediator puts at most

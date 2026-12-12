@@ -1814,6 +1814,14 @@ mod tests {
             .await
             .iter()
             .any(|item| item == "pin"));
+        // An operation on the pin registry is accepted and not queued for pinning.
+        assert!(events::require_queue_room(&state, "pin").await.is_ok());
+        queue_outbound_operation(&state, "pin", operation(4), false)
+            .await
+            .expect("operation should be accepted");
+        let store = state.store.lock().await;
+        assert_eq!(store.get_queue("pin"), vec![operation(1), operation(2)]);
+        assert_eq!(store.get_queue("hyperswarm").len(), 4);
     }
 
     #[tokio::test]

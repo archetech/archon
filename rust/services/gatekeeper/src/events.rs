@@ -161,14 +161,17 @@ pub(crate) fn operation_error_status(error: &str) -> axum::http::StatusCode {
 
 // The queue limit bounds what waits for a mediator that has stopped clearing
 // its queue. It refuses operations that would go on the queue, before anything
-// is written, and leaves the registry listed as supported.
+// is written, and leaves the registry listed as supported. A full pin queue
+// refuses nothing: the chain mediators create their batch assets on pin
+// whenever it is listed, and refusing them would stop anchoring.
 pub(crate) async fn require_queue_room(state: &AppState, registry: &str) -> Result<(), String> {
-    if state
-        .full_queues
-        .lock()
-        .await
-        .iter()
-        .any(|item| item == registry)
+    if registry != PIN_QUEUE
+        && state
+            .full_queues
+            .lock()
+            .await
+            .iter()
+            .any(|item| item == registry)
     {
         return Err(format!(
             "{QUEUE_FULL}registry {registry} has {} operations waiting to be anchored; retry once they are",
@@ -394,7 +397,9 @@ pub(crate) async fn queue_outbound_operation(
         } else {
             None
         };
-        if registry != "hyperswarm" {
+        // A full pin queue is skipped here too: an operation on the pin
+        // registry is still accepted and gossiped.
+        if registry != "hyperswarm" && !(registry == PIN_QUEUE && pin_full) {
             (Some(store.queue_operation(registry, operation)?), pin_queue_size)
         } else {
             (None, pin_queue_size)

@@ -259,6 +259,14 @@ describe('pin queue', () => {
         expect(await gk.getQueue('pin')).toStrictEqual([ops[0], ops[1]]);
         expect(await gk.getQueue('hyperswarm')).toStrictEqual(ops);
         expect(await gk.listRegistries()).toContain('pin');
+
+        // The chain mediators create batch assets on pin while it is listed,
+        // so a full pin queue accepts them and only leaves them unpinned.
+        const onPin = await gkHelper.createAgentOp(cipher.generateRandomJwk(), { registry: 'pin' });
+        await gk.createDID(onPin);
+
+        expect(await gk.getQueue('pin')).toStrictEqual([ops[0], ops[1]]);
+        expect(await gk.getQueue('hyperswarm')).toStrictEqual([...ops, onPin]);
     });
 
     it('pins again once the pin queue is cleared', async () => {
