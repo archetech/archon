@@ -126,7 +126,7 @@ unhandled paths.
 - `ARCHON_ADMIN_API_KEY` is **required**. Admin routes MUST require a matching header.
 - On missing or wrong key, return:
   - status `401`
-  - body `{"error":"Unauthorized — valid admin API key required"}` (note the em dash)
+  - body `{"error":"Unauthorized — send a valid admin API key in the X-Archon-Admin-Key header"}` (note the em dash)
 - The comparison MUST be constant-time (e.g. `crypto.timingSafeEqual`), so a wrong
   key cannot be recovered byte-by-byte from response timing.
 - When `ARCHON_ADMIN_API_KEY` is unset/empty, admin routes MUST **fail closed**:

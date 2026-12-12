@@ -62,7 +62,7 @@ Additional top-level routes:
 - Header name: `X-Archon-Admin-Key`
 - Missing or invalid key response:
   - status: `401`
-  - body: `{ "error": "Unauthorized — valid admin API key required" }`
+  - body: `{ "error": "Unauthorized — send a valid admin API key in the X-Archon-Admin-Key header" }`
 - The key comparison must be constant-time.
 - When `ARCHON_ADMIN_API_KEY` is unset, admin routes **fail closed**:
   - status: `403`

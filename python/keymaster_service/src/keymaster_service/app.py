@@ -203,7 +203,7 @@ async def require_admin_key(request: Request) -> None:
     # Constant-time, as the TypeScript service uses timingSafeEqual: a plain
     # comparison leaks how much of the key was guessed through its timing.
     if not any(_secret_matches(candidate, settings.admin_api_key) for candidate in (header_key, bearer_key)):
-        raise HTTPException(status_code=401, detail="Unauthorized — valid admin API key required")
+        raise HTTPException(status_code=401, detail="Unauthorized — send a valid admin API key in the X-Archon-Admin-Key header")
 
 
 protected_api = APIRouter(prefix="/api/v1", dependencies=[Depends(require_admin_key)])

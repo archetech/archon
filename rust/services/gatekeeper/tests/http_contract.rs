@@ -71,7 +71,7 @@ async fn http_contract_covers_ready_version_status_admin_and_metrics() -> Result
     assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
     assert_eq!(
         response.json::<Value>().await?["error"],
-        "Unauthorized — valid admin API key required"
+        "Unauthorized — send a valid admin API key in the X-Archon-Admin-Key header"
     );
 
     let response = service

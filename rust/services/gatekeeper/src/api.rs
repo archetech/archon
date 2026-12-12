@@ -3113,7 +3113,7 @@ fn check_admin_key(configured: &str, headers: &HeaderMap) -> Option<Response> {
         Some(
             (
                 StatusCode::UNAUTHORIZED,
-                Json(json!({ "error": "Unauthorized — valid admin API key required" })),
+                Json(json!({ "error": "Unauthorized — send a valid admin API key in the X-Archon-Admin-Key header" })),
             )
                 .into_response(),
         )
