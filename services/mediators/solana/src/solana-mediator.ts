@@ -1036,11 +1036,11 @@ async function anchorBatch(): Promise<void> {
                 anchoredDid = plan.did;
                 console.log(`Reusing batch ${anchoredDid} from the previous attempt (${covered.length} operation(s))`);
             } else {
-                const batch = { version: 1, ops: cids };
+                const batch = { version: 1, ops: plan.opids };
                 anchoredDid = await keymaster.createAsset({ batch }, { registry: await batchDidRegistry(), controller: config.nodeID });
                 const created = anchoredDid;
                 await jsonPersister.updateDb((data) => {
-                    data.pendingBatch = { did: created, opids: cids };
+                    data.pendingBatch = { did: created, opids: plan.opids };
                 });
             }
 
