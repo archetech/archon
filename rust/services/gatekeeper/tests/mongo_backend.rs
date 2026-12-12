@@ -178,3 +178,96 @@ async fn mongo_backend_preserves_block_shape_and_reset_contract() -> Result<()> 
 
     Ok(())
 }
+
+// A queue is stored as one document per operation, so it can hold more than
+// MongoDB's 16 MiB document limit. A queue stored the old way, as one
+// { id, ops } document, is moved into entries at startup, in order and without
+// repeating an entry that a move stopped part way had already written.
+#[tokio::test(flavor = "multi_thread")]
+async fn mongo_backend_stores_queue_entries_and_moves_legacy_queues() -> Result<()> {
+    let Some(mongo_url) = std::env::var("ARCHON_TEST_MONGODB_URL").ok() else {
+        eprintln!("skipping mongodb compatibility test; set ARCHON_TEST_MONGODB_URL");
+        return Ok(());
+    };
+    use mongodb::bson::{doc, Document};
+
+    let op = |n: usize, data: &str| json!({ "type": "update", "data": data, "proof": { "proofValue": format!("proof-{n}") } });
+    let queue = tokio::task::block_in_place(|| -> Result<_> {
+        let client = mongodb::sync::Client::with_uri_str(&mongo_url)?;
+        let queue = client.database("archon").collection::<Document>("queue");
+        queue.delete_many(doc! {}).run()?;
+        queue
+            .insert_one(doc! {
+                "id": "BTC:signet",
+                "ops": [
+                    mongodb::bson::to_bson(&op(1, ""))?,
+                    mongodb::bson::to_bson(&op(2, ""))?,
+                    mongodb::bson::to_bson(&op(3, ""))?,
+                ],
+            })
+            .run()?;
+        // The first entry was written by a move that stopped part way.
+        queue
+            .insert_one(doc! {
+                "_id": "BTC:signet/0000000000",
+                "registry": "BTC:signet",
+                "op": mongodb::bson::to_bson(&op(1, ""))?,
+            })
+            .run()?;
+        Ok(queue)
+    })?;
+
+    let service = spawn_mongodb(&mongo_url).await?;
+    let get_queue = || async {
+        let response = service
+            .admin(
+                service
+                    .client
+                    .get(format!("{}/queue/BTC:signet", service.base_url)),
+            )
+            .send()
+            .await?;
+        anyhow::Ok(response.json::<Vec<Value>>().await?)
+    };
+    assert_eq!(get_queue().await?, vec![op(1, ""), op(2, ""), op(3, "")]);
+    let legacy = tokio::task::block_in_place(|| {
+        queue
+            .count_documents(doc! { "ops": { "$exists": true } })
+            .run()
+    })?;
+    assert_eq!(legacy, 0);
+
+    // 300 entries of 60 KB are more than a single document could hold.
+    let large = "x".repeat(60_000);
+    tokio::task::block_in_place(|| -> Result<()> {
+        let entries = (4..304)
+            .map(|n| {
+                Ok(doc! {
+                    "registry": "BTC:signet",
+                    "op": mongodb::bson::to_bson(&op(n, &large))?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        queue.insert_many(entries).run()?;
+        Ok(())
+    })?;
+    let queued = get_queue().await?;
+    assert_eq!(queued.len(), 303);
+    assert_eq!(queued[3], op(4, &large));
+    assert_eq!(queued[302], op(303, &large));
+
+    let cleared = service
+        .admin(
+            service
+                .client
+                .post(format!("{}/queue/BTC:signet/clear", service.base_url)),
+        )
+        // Entries are cleared by proof value, which keeps the request small.
+        .json(&(1..303).map(|n| op(n, "")).collect::<Vec<_>>())
+        .send()
+        .await?;
+    assert!(cleared.status().is_success());
+    assert_eq!(get_queue().await?, vec![op(303, &large)]);
+
+    Ok(())
+}
