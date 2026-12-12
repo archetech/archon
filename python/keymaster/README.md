@@ -49,7 +49,9 @@ command prints `Update failed` on standard error, prints no `OK`, and exits 1.
 The `memeplex-*` commands publish [Memeplex](../../docs/plans/memeplex-reference-1436.md)
 objects as the current ID, under its own key (`-r <registry>`) or under a grant
 to it (`--grant <id>`), with the same arguments, checks and output as the
-TypeScript CLI ([packages/keymaster/README.md](../../packages/keymaster/README.md#memeplex)):
+TypeScript CLI ([packages/keymaster/README.md](../../packages/keymaster/README.md#memeplex)).
+Each command except `memeplex-status` takes `--identity <name or DID>` to act
+as another identity of the wallet without changing the current ID:
 
 | Command | Description |
 |---|---|

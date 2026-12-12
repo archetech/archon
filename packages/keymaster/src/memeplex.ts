@@ -5,9 +5,11 @@ import type {
     MemeplexEditOptions,
     MemeplexGrantRequest,
     MemeplexGrantRequestOptions,
+    MemeplexHandOverOptions,
     MemeplexObjectFields,
     MemeplexPublication,
     MemeplexPublishOptions,
+    MemeplexWithdrawOptions,
 } from '@didcid/keymaster/types';
 import { PERMITTED_REGISTRIES, validateGrant } from '@didcid/memeplex';
 import { MemeplexClient, MemeplexClientError, allows } from '@didcid/memeplex/client';
@@ -15,7 +17,8 @@ import type { ClientGatekeeper, ClientKeymaster, ObjectFields, UsableGrant } fro
 import { anchoredOn } from './grant.js';
 import type Keymaster from './keymaster.js';
 
-// Publishing Memeplex objects as the current identity: under its own key, as
+// Publishing Memeplex objects as an identity of the wallet, by default the
+// current one: under its own key, as
 // the author, or under a grant from a user to it, as that user's client
 // (docs/plans/memeplex-reference-1436.md). The checks are those of the client
 // library in @didcid/memeplex: the object is valid, it is on a registry
@@ -56,9 +59,15 @@ export interface MemeplexInternals {
 export class Memeplex {
     constructor(private readonly keymaster: Keymaster, private readonly internals: MemeplexInternals) { }
 
-    // A client library client acting as the current identity, and its DID.
-    private async client(): Promise<{ client: MemeplexClient; me: string }> {
-        const me = (await this.keymaster.fetchIdInfo()).did;
+    // A client library client acting as the identity named, or the current
+    // identity when none is, and its DID. Naming one changes nothing in the
+    // wallet, so other users of the wallet are not affected.
+    private async client(identity?: string): Promise<{ client: MemeplexClient; me: string }> {
+        if (identity !== undefined && identity !== null && (typeof identity !== 'string' || identity === '')) {
+            throw new InvalidParameterError('options.identity: the name or DID of an identity in the wallet is needed');
+        }
+
+        const me = (await this.keymaster.fetchIdInfo(identity ?? undefined)).did;
         const client = new MemeplexClient({
             keymaster: this.keymaster as unknown as ClientKeymaster,
             gatekeeper: this.internals.gatekeeper as unknown as ClientGatekeeper,
@@ -136,12 +145,12 @@ export class Memeplex {
         };
     }
 
-    // A grant to the current identity, which it can act under.
+    // A grant to the identity, which it can act under.
     private async grantToMe(id: unknown, me: string): Promise<ReadGrant> {
         const grant = await this.readGrant(id);
 
         if (grant.client !== me) {
-            throw new InvalidParameterError(`grant: ${grant.did} is a grant to ${grant.client}, not to the current identity`);
+            throw new InvalidParameterError(`grant: ${grant.did} is a grant to ${grant.client}, not to the identity`);
         }
 
         return grant;
@@ -226,7 +235,7 @@ export class Memeplex {
         return { ...fields, content: { cid, type: BODY_TYPE, bytes } };
     }
 
-    // Creates a grant request as the current identity: an asset on
+    // Creates a grant request as the identity: an asset on
     // hyperswarm, valid for an hour, that a wallet answers with a grant.
     async requestGrant(name: string, options: MemeplexGrantRequestOptions = {}): Promise<MemeplexGrantRequest> {
         if (typeof name !== 'string' || name.trim() === '') {
@@ -248,7 +257,7 @@ export class Memeplex {
             throw new InvalidParameterError(`registries: one or more of ${PERMITTED_REGISTRIES.join(', ')} are needed`);
         }
 
-        const { client } = await this.client();
+        const { client } = await this.client(options.identity);
         const made = await this.run(() => client.requestGrant({ name, registries, ...(actions === undefined || actions === null ? {} : { actions }) }));
 
         if (!made) {
@@ -258,7 +267,7 @@ export class Memeplex {
         return { did: made.did, link: made.link, request: made.request as unknown as Record<string, unknown> };
     }
 
-    // Publishes an object, under a grant to the current identity or under its
+    // Publishes an object, under a grant to the identity or under its
     // own key on a registry. Returns the object's DID.
     async publish(object: MemeplexObjectFields, options: MemeplexPublishOptions = {}): Promise<string> {
         const fields = this.fields(object);
@@ -268,13 +277,13 @@ export class Memeplex {
             throw new InvalidParameterError('options: a grant or a registry is needed, and not both');
         }
 
-        const { client, me } = await this.client();
+        const { client, me } = await this.client(options.identity);
         let published: string | false;
 
         // createAsset puts a local identity's assets on `local` whatever
         // registry is asked for, and Memeplex attributes nothing there.
         if ((await this.keymaster.resolveDID(me, { confirm: true })).didDocumentRegistration?.registry === 'local') {
-            throw new InvalidParameterError('the current identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing');
+            throw new InvalidParameterError('the identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing');
         }
 
         if (grant !== undefined && grant !== null) {
@@ -309,7 +318,7 @@ export class Memeplex {
     }
 
     // The grant an object is held under at its latest version, read only when it is one the
-    // current identity can act under, or undefined for an object held under
+    // identity can act under, or undefined for an object held under
     // a key.
     private async heldGrant(client: MemeplexClient, did: string, me: string): Promise<ReadGrant | undefined> {
         const held = await this.run(() => client.grantOf(did));
@@ -321,18 +330,18 @@ export class Memeplex {
         const grant = await this.readGrant(held);
 
         if (grant.client !== me) {
-            throw new InvalidParameterError(`${did} is held by ${grant.client} under ${grant.did}, not by the current identity`);
+            throw new InvalidParameterError(`${did} is held by ${grant.client} under ${grant.did}, not by the identity`);
         }
 
         return grant;
     }
 
-    // Replaces an object the current identity holds with another version of
+    // Replaces an object the identity holds with another version of
     // it, under the grant or the key it is held under.
     async edit(id: string, object: MemeplexObjectFields, options: MemeplexEditOptions = {}): Promise<boolean> {
         const fields = this.fields(object);
         const did = await this.lookup(id, 'did');
-        const { client, me } = await this.client();
+        const { client, me } = await this.client(options.identity);
         const grant = await this.heldGrant(client, did, me);
         let current: Record<string, any> | undefined;
 
@@ -349,22 +358,22 @@ export class Memeplex {
         return edited !== false;
     }
 
-    // Withdraws an object the current identity holds.
-    async withdraw(id: string): Promise<boolean> {
+    // Withdraws an object the identity holds.
+    async withdraw(id: string, options: MemeplexWithdrawOptions = {}): Promise<boolean> {
         const did = await this.lookup(id, 'did');
-        const { client, me } = await this.client();
+        const { client, me } = await this.client(options.identity);
         const grant = await this.heldGrant(client, did, me);
         const withdrawn = await this.run(() => grant ? client.withdraw(did, grant) : client.withdrawOwn(did));
 
         return withdrawn !== false;
     }
 
-    // Hands an object the current identity holds to its author, or to the
-    // client of a grant from its author on its registry.
-    async handOver(id: string, grant?: string): Promise<boolean> {
+    // Hands an object the identity holds to its author, or to the client of
+    // a grant from its author on its registry.
+    async handOver(id: string, grant?: string, options: MemeplexHandOverOptions = {}): Promise<boolean> {
         const did = await this.lookup(id, 'did');
         const to = grant === undefined || grant === null ? undefined : this.live(await this.readGrant(grant));
-        const { client } = await this.client();
+        const { client } = await this.client(options.identity);
         const handed = await this.run(() => client.handOverTo(did, to));
 
         return handed !== false;
@@ -373,8 +382,8 @@ export class Memeplex {
     // Creates an object that continues the object `id` at one of its
     // versions, by default its latest that is not a deletion, so that the
     // author can go on changing a publication that another client holds.
-    // Under a grant to the current identity, the continuation is published
-    // for the grant's user; with none, under the current identity's own key,
+    // Under a grant to the identity, the continuation is published for the
+    // grant's user; with none, under the identity's own key,
     // as the author. It is created on the object's registry, and returns its
     // DID.
     //
@@ -396,10 +405,10 @@ export class Memeplex {
 
         // A field given as null is removed, which JSON cannot say otherwise.
         const changed = Object.fromEntries(Object.entries(changes ?? {}).map(([key, value]) => [key, value === null ? undefined : value]));
-        const { client, me } = await this.client();
+        const { client, me } = await this.client(options.identity);
 
         if ((await this.keymaster.resolveDID(me, { confirm: true })).didDocumentRegistration?.registry === 'local') {
-            throw new InvalidParameterError('the current identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing');
+            throw new InvalidParameterError('the identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing');
         }
 
         const read = grant === undefined || grant === null ? undefined : this.live(await this.grantToMe(grant, me));

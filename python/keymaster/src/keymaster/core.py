@@ -2912,11 +2912,13 @@ class Keymaster:
     async def memeplex_edit(self, identifier: str, fields: dict[str, Any], options: dict[str, Any] | None = None) -> bool:
         return await self.memeplex.edit(identifier, fields, options)
 
-    async def memeplex_withdraw(self, identifier: str) -> bool:
-        return await self.memeplex.withdraw(identifier)
+    async def memeplex_withdraw(self, identifier: str, options: dict[str, Any] | None = None) -> bool:
+        return await self.memeplex.withdraw(identifier, options)
 
-    async def memeplex_hand_over(self, identifier: str, grant: str | None = None) -> bool:
-        return await self.memeplex.hand_over(identifier, grant)
+    async def memeplex_hand_over(
+        self, identifier: str, grant: str | None = None, options: dict[str, Any] | None = None,
+    ) -> bool:
+        return await self.memeplex.hand_over(identifier, grant, options)
 
     async def memeplex_continue(self, identifier: str, options: dict[str, Any] | None = None) -> str:
         return await self.memeplex.continue_object(identifier, options)

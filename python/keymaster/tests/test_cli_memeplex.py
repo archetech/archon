@@ -122,16 +122,28 @@ def test_withdraw_withdraws_and_prints_ok(monkeypatch, tmp_path, capsys):
 
     assert _run(monkeypatch, tmp_path, ["memeplex-withdraw", OBJECT], stub) == 0
     assert capsys.readouterr().out == "OK\n"
-    assert stub.calls == [("memeplex_withdraw", (OBJECT,))]
+    assert stub.calls == [("memeplex_withdraw", (OBJECT, {}))]
 
 
-@pytest.mark.parametrize("grant, passed", [([], None), (["did:cid:grant"], "did:cid:grant")])
-def test_hand_over_passes_the_grant_named(monkeypatch, tmp_path, capsys, grant, passed):
+def test_withdraw_acts_as_the_identity_named(monkeypatch, tmp_path, capsys):
+    stub = _keymaster(memeplex_withdraw=True)
+
+    assert _run(monkeypatch, tmp_path, ["memeplex-withdraw", OBJECT, "--identity", "second"], stub) == 0
+    assert capsys.readouterr().out == "OK\n"
+    assert stub.calls == [("memeplex_withdraw", (OBJECT, {"identity": "second"}))]
+
+
+@pytest.mark.parametrize("grant, passed, options", [
+    ([], None, {}),
+    (["did:cid:grant"], "did:cid:grant", {}),
+    (["did:cid:grant", "--identity", "second"], "did:cid:grant", {"identity": "second"}),
+])
+def test_hand_over_passes_the_grant_named(monkeypatch, tmp_path, capsys, grant, passed, options):
     stub = _keymaster(memeplex_hand_over=True)
 
     assert _run(monkeypatch, tmp_path, ["memeplex-hand-over", OBJECT, *grant], stub) == 0
     assert capsys.readouterr().out == "OK\n"
-    assert stub.calls == [("memeplex_hand_over", (OBJECT, passed))]
+    assert stub.calls == [("memeplex_hand_over", (OBJECT, passed, options))]
 
 
 def test_continue_passes_the_changes_the_grant_the_version_and_the_body_and_prints_the_did(monkeypatch, tmp_path, capsys):

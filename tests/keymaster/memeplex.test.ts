@@ -252,7 +252,7 @@ describe('publishing', () => {
         await local.loadOrCreateWallet();
         await local.createId('local', { registry: 'local' });
 
-        await expect(local.memeplexPublish({ kind: 'post' }, { registry: REGISTRY, body: 'A body.' })).rejects.toThrow('the current identity is on the local registry');
+        await expect(local.memeplexPublish({ kind: 'post' }, { registry: REGISTRY, body: 'A body.' })).rejects.toThrow('the identity is on the local registry');
         expect(addText).not.toHaveBeenCalled();
         expect(await local.listAssets()).toHaveLength(0);
     }, 60_000);
@@ -393,7 +393,7 @@ describe('changing an object', () => {
 
         await expect(agent.memeplexEdit(hers, { kind: 'post', text: 'Taken.' })).rejects.toThrow(`${hers} is not held under this identity's own key`);
         await expect(agent.memeplexWithdraw(hers)).rejects.toThrow(`${hers} is not held under this identity's own key`);
-        await expect(agent.memeplexEdit(readers, { kind: 'post', text: 'Taken.' })).rejects.toThrow(`${readers} is held by ${readerDid} under ${theirs}, not by the current identity`);
+        await expect(agent.memeplexEdit(readers, { kind: 'post', text: 'Taken.' })).rejects.toThrow(`${readers} is held by ${readerDid} under ${theirs}, not by the identity`);
         await expect(agent.memeplexWithdraw(readers)).rejects.toThrow(`${readers} is held by ${readerDid} under ${theirs}`);
         await expect(agent.memeplexEdit(mine, { kind: 'reply', target: hers, text: 'A reply instead.' })).rejects.toThrow('an edit cannot change an object\'s kind');
         await expect(agent.memeplexEdit(reply, { kind: 'reply', target: hers, text: 'Moved.' })).rejects.toThrow('an edit cannot change an object\'s target');
@@ -430,7 +430,7 @@ describe('changing an object', () => {
         const post = await agent.memeplexPublish({ kind: 'post', text: 'Through an agent.' }, { grant });
         await anchor();
 
-        await expect(alice.memeplexEdit(post, { kind: 'post', text: 'Not yet hers.' })).rejects.toThrow(`${post} is held by ${agentDid} under ${grant}, not by the current identity`);
+        await expect(alice.memeplexEdit(post, { kind: 'post', text: 'Not yet hers.' })).rejects.toThrow(`${post} is held by ${agentDid} under ${grant}, not by the identity`);
         expect(await agent.memeplexHandOver(post)).toBe(true);
         await anchor();
 
@@ -465,6 +465,48 @@ describe('changing an object', () => {
         await expect(agent.memeplexHandOver(post, waiting)).rejects.toThrow(`grant: ${waiting} is not anchored on ${REGISTRY} yet`);
         await expect(agent.memeplexHandOver(post, grant)).rejects.toThrow('already');
         await expect(alice.memeplexHandOver(post)).rejects.toThrow('is not held by this client');
+    });
+});
+
+describe('acting as a named identity', () => {
+    it('acts as the identity named in each operation and leaves the wallet\'s current identity as it was', async () => {
+        const second = await agent.createId('second', { registry: 'hyperswarm' });
+        await agent.setCurrentId('agent');
+
+        const { link } = await agent.memeplexRequestGrant('Second', { identity: 'second' });
+        expect(await alice.resolveDID(link.split('=')[1])).toMatchObject({ didDocument: { controller: second } });
+        const grant = await alice.createGrant(link);
+        await anchor();
+
+        const post = await agent.memeplexPublish({ kind: 'post', text: 'As the second identity.' }, { grant, identity: 'second' });
+        expect((await alice.resolveDID(post)).didDocument?.controller).toBe(second);
+        expect(await agent.getCurrentId()).toBe('agent');
+        await anchor();
+
+        await expect(agent.memeplexEdit(post, { kind: 'post', text: 'As the current identity.' })).rejects.toThrow(`${post} is held by ${second} under ${grant}, not by the identity`);
+        expect(await agent.memeplexEdit(post, { kind: 'post', text: 'Edited.' }, { identity: second })).toBe(true);
+        await anchor();
+        expect(await agent.memeplexWithdraw(post, { identity: 'second' })).toBe(true);
+
+        const handed = await agent.memeplexPublish({ kind: 'post', text: 'To hand over.' }, { grant, identity: 'second' });
+        await anchor();
+        await expect(agent.memeplexHandOver(handed)).rejects.toThrow('is not held by this client');
+        expect(await agent.memeplexHandOver(handed, undefined, { identity: 'second' })).toBe(true);
+        await anchor();
+        expect((await alice.resolveDID(handed)).didDocument?.controller).toBe(aliceDid);
+
+        const own = await agent.memeplexPublish({ kind: 'post', text: 'Its own.' }, { registry: REGISTRY, identity: 'second' });
+        expect(await memeplexOf(own)).toMatchObject({ author: second });
+        await anchor();
+        const continued = await agent.memeplexContinue(own, { identity: 'second', changes: { text: 'Continued.' } });
+        expect(await memeplexOf(continued)).toMatchObject({ author: second, continues: own });
+        expect(await agent.getCurrentId()).toBe('agent');
+    });
+
+    it('refuses an identity that is not in the wallet, or is not a name', async () => {
+        await expect(agent.memeplexPublish({ kind: 'post', text: 'Nobody.' }, { registry: REGISTRY, identity: 'nobody' })).rejects.toThrow('Unknown ID');
+        await expect(agent.memeplexWithdraw('did:cid:x', { identity: '' })).rejects.toThrow('options.identity: the name or DID of an identity in the wallet is needed');
+        await expect(agent.memeplexRequestGrant('Agent', { identity: ['second'] as never })).rejects.toThrow('options.identity');
     });
 });
 

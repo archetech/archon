@@ -1237,16 +1237,21 @@ def memeplex_edit(identifier, fields, options=None):
     return response["ok"]
 
 
-def memeplex_withdraw(identifier):
-    response = proxy_request("DELETE", f"{_keymaster_api}/memeplex/objects/{quote(identifier, safe='')}")
+def memeplex_withdraw(identifier, options=None):
+    identity = (options or {}).get("identity")
+    url = f"{_keymaster_api}/memeplex/objects/{quote(identifier, safe='')}"
+    if identity is None:
+        response = proxy_request("DELETE", url)
+    else:
+        response = proxy_request("DELETE", url, params={"identity": identity})
     return response["ok"]
 
 
-def memeplex_hand_over(identifier, grant=None):
+def memeplex_hand_over(identifier, grant=None, options=None):
     response = proxy_request(
         "POST",
         f"{_keymaster_api}/memeplex/objects/{quote(identifier, safe='')}/hand-over",
-        json=_given(grant=grant),
+        json=_given(grant=grant, identity=(options or {}).get("identity")),
     )
     return response["ok"]
 

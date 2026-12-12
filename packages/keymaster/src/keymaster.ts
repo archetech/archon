@@ -53,6 +53,8 @@ import {
     GrantInfo,
     MemeplexContinueOptions,
     MemeplexEditOptions,
+    MemeplexHandOverOptions,
+    MemeplexWithdrawOptions,
     MemeplexGrantRequest,
     MemeplexGrantRequestOptions,
     MemeplexObjectFields,
@@ -2135,8 +2137,8 @@ export default class Keymaster implements KeymasterInterface {
     memeplexRequestGrant(name: string, options: MemeplexGrantRequestOptions = {}): Promise<MemeplexGrantRequest> { return this.memeplex.requestGrant(name, options); }
     memeplexPublish(object: MemeplexObjectFields, options: MemeplexPublishOptions = {}): Promise<string> { return this.memeplex.publish(object, options); }
     memeplexEdit(id: string, object: MemeplexObjectFields, options: MemeplexEditOptions = {}): Promise<boolean> { return this.memeplex.edit(id, object, options); }
-    memeplexWithdraw(id: string): Promise<boolean> { return this.memeplex.withdraw(id); }
-    memeplexHandOver(id: string, grant?: string): Promise<boolean> { return this.memeplex.handOver(id, grant); }
+    memeplexWithdraw(id: string, options: MemeplexWithdrawOptions = {}): Promise<boolean> { return this.memeplex.withdraw(id, options); }
+    memeplexHandOver(id: string, grant?: string, options: MemeplexHandOverOptions = {}): Promise<boolean> { return this.memeplex.handOver(id, grant, options); }
     memeplexContinue(id: string, options: MemeplexContinueOptions = {}): Promise<string> { return this.memeplex.continue(id, options); }
     memeplexStatus(id: string): Promise<MemeplexPublication | null> { return this.memeplex.status(id); }
 

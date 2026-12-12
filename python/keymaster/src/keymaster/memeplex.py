@@ -438,7 +438,8 @@ class MemeplexClient:
 
 
 class Memeplex:
-    """The Memeplex operations of a Keymaster, as its current identity."""
+    """The Memeplex operations of a Keymaster, as an identity of its wallet,
+    by default the current one."""
 
     def __init__(self, keymaster: Keymaster) -> None:
         self.keymaster = keymaster
@@ -447,9 +448,13 @@ class Memeplex:
     def gatekeeper(self) -> Any:
         return self.keymaster.gatekeeper
 
-    async def _client(self) -> tuple[MemeplexClient, str]:
-        """A client acting as the current identity, and its DID."""
-        me = (await self.keymaster.fetch_id_info())["did"]
+    async def _client(self, identity: Any = None) -> tuple[MemeplexClient, str]:
+        """A client acting as the identity named, or the current identity when
+        none is, and its DID. Naming one changes nothing in the wallet, so
+        other users of the wallet are not affected."""
+        if identity is not None and (not isinstance(identity, str) or identity == ""):
+            raise _invalid_parameter("options.identity: the name or DID of an identity in the wallet is needed")
+        me = (await self.keymaster.fetch_id_info(identity))["did"]
         return MemeplexClient(self.keymaster, self.gatekeeper, me), me
 
     @staticmethod
@@ -530,7 +535,7 @@ class Memeplex:
     async def _grant_to_me(self, identifier: Any, me: str) -> dict[str, Any]:
         grant = await self._read_grant(identifier)
         if grant["client"] != me:
-            raise _invalid_parameter(f"grant: {grant['did']} is a grant to {grant['client']}, not to the current identity")
+            raise _invalid_parameter(f"grant: {grant['did']} is a grant to {grant['client']}, not to the identity")
         return grant
 
     @staticmethod
@@ -586,7 +591,7 @@ class Memeplex:
         return {**fields, "content": {"cid": cid, "type": BODY_TYPE, "bytes": size}}
 
     async def request_grant(self, name: Any, options: Any = None) -> dict[str, Any]:
-        """Creates a grant request as the current identity: an asset on
+        """Creates a grant request as the identity: an asset on
         hyperswarm, valid for an hour, that a wallet answers with a grant."""
         if not isinstance(name, str) or name.strip(JS_WHITESPACE) == "":
             raise _invalid_parameter("name: the name of the client is needed")
@@ -603,7 +608,7 @@ class Memeplex:
         elif not isinstance(registries, list) or not registries or not all(is_permitted(each) for each in registries):
             raise _invalid_parameter(f"registries: one or more of {', '.join(PERMITTED_REGISTRIES)} are needed")
 
-        client, _ = await self._client()
+        client, _ = await self._client(options.get("identity"))
         asked: dict[str, Any] = {"name": name, "registries": registries}
         if actions is not None:
             asked["actions"] = actions
@@ -613,7 +618,7 @@ class Memeplex:
         return {"did": made["did"], "link": made["link"], "request": made["request"]}
 
     async def publish(self, fields: Any, options: Any = None) -> str:
-        """Publishes an object, under a grant to the current identity or under
+        """Publishes an object, under a grant to the identity or under
         its own key on a registry. Returns the object's DID."""
         fields = self._fields(fields)
         options = options if isinstance(options, dict) else {}
@@ -622,13 +627,13 @@ class Memeplex:
         if (grant is None) == (registry is None):
             raise _invalid_parameter("options: a grant or a registry is needed, and not both")
 
-        client, me = await self._client()
+        client, me = await self._client(options.get("identity"))
         # create_asset puts a local identity's assets on `local` whatever
         # registry is asked for, and Memeplex attributes nothing there.
         mine = await self.keymaster.resolve_did(me, {"confirm": True})
         if (mine.get("didDocumentRegistration") or {}).get("registry") == "local":
             raise _invalid_parameter(
-                "the current identity is on the local registry, so what it creates is on local,"
+                "the identity is on the local registry, so what it creates is on local,"
                 " where Memeplex attributes nothing"
             )
         if grant is not None:
@@ -664,23 +669,23 @@ class Memeplex:
 
     async def _held_grant(self, client: MemeplexClient, did: str, me: str) -> dict[str, Any] | None:
         """The grant an object is held under at its latest version, read only
-        when it is one the current identity can act under, or None for an
+        when it is one the identity can act under, or None for an
         object held under a key."""
         held = await self._run(client.grant_of(did))
         if held is None or held is False:
             return None
         grant = await self._read_grant(held)
         if grant["client"] != me:
-            raise _invalid_parameter(f"{did} is held by {grant['client']} under {grant['did']}, not by the current identity")
+            raise _invalid_parameter(f"{did} is held by {grant['client']} under {grant['did']}, not by the identity")
         return grant
 
     async def edit(self, identifier: Any, fields: Any, options: Any = None) -> bool:
-        """Replaces an object the current identity holds with another version
+        """Replaces an object the identity holds with another version
         of it, under the grant or the key it is held under."""
         fields = self._fields(fields)
         did = await self._lookup(identifier, "did")
         options = options if isinstance(options, dict) else {}
-        client, me = await self._client()
+        client, me = await self._client(options.get("identity"))
         grant = await self._held_grant(client, did, me)
         current = None
 
@@ -697,20 +702,22 @@ class Memeplex:
             edited = await self._run(client.edit_own(did, stated))
         return edited is not False
 
-    async def withdraw(self, identifier: Any) -> bool:
-        """Withdraws an object the current identity holds."""
+    async def withdraw(self, identifier: Any, options: Any = None) -> bool:
+        """Withdraws an object the identity holds."""
         did = await self._lookup(identifier, "did")
-        client, me = await self._client()
+        options = options if isinstance(options, dict) else {}
+        client, me = await self._client(options.get("identity"))
         grant = await self._held_grant(client, did, me)
         withdrawn = await self._run(client.withdraw(did, grant) if grant else client.withdraw_own(did))
         return withdrawn is not False
 
-    async def hand_over(self, identifier: Any, grant: Any = None) -> bool:
-        """Hands an object the current identity holds to its author, or to the
-        client of a grant from its author on its registry."""
+    async def hand_over(self, identifier: Any, grant: Any = None, options: Any = None) -> bool:
+        """Hands an object the identity holds to its author, or to the client
+        of a grant from its author on its registry."""
         did = await self._lookup(identifier, "did")
         to = None if grant is None else self._live(await self._read_grant(grant))
-        client, _ = await self._client()
+        options = options if isinstance(options, dict) else {}
+        client, _ = await self._client(options.get("identity"))
         handed = await self._run(client.hand_over_to(did, to))
         return handed is not False
 
@@ -718,8 +725,8 @@ class Memeplex:
         """Creates an object that continues the object ``identifier`` at one
         of its versions, by default its latest that is not a deletion, so that
         the author can go on changing a publication that another client holds.
-        Under a grant to the current identity, the continuation is published
-        for the grant's user; with none, under the current identity's own key,
+        Under a grant to the identity, the continuation is published for the
+        grant's user; with none, under the identity's own key,
         as the author. It is created on the object's registry, and returns its
         DID.
 
@@ -741,11 +748,11 @@ class Memeplex:
 
         # A field given as None (JSON null) is removed.
         changed = dict(changes or {})
-        client, me = await self._client()
+        client, me = await self._client(options.get("identity"))
         mine = await self.keymaster.resolve_did(me, {"confirm": True})
         if (mine.get("didDocumentRegistration") or {}).get("registry") == "local":
             raise _invalid_parameter(
-                "the current identity is on the local registry, so what it creates is on local,"
+                "the identity is on the local registry, so what it creates is on local,"
                 " where Memeplex attributes nothing"
             )
 

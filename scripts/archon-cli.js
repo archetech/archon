@@ -1488,10 +1488,12 @@ program
     .description('Ask a user for a Memeplex grant to the current ID, with a link a wallet opens')
     .option('--registries <registries>', 'comma-separated registries the client can publish on (default: the permitted registries the node supports)')
     .option('--actions <actions>', 'comma-separated actions to ask for, such as memeplex:post (default: every core kind)')
+    .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (name, options) => {
         try {
-            const { registries, actions } = options;
+            const { registries, actions, identity } = options;
             const made = await keymaster.memeplexRequestGrant(name, {
+                identity,
                 registries: registries === undefined ? undefined : splitActions(registries),
                 actions: actions === undefined ? undefined : splitActions(actions),
             });
@@ -1508,11 +1510,13 @@ program
     .option('--grant <grant>', 'publish under this grant to the current ID, for the grant\'s user')
     .option('-r, --registry <registry>', 'publish under the current ID\'s own key on this registry, such as BTC:mainnet')
     .option('--body <file>', 'a Markdown file to store on the node as the body of a post or paper')
+    .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (file, options) => {
         try {
-            const { grant, registry, body } = options;
+            const { grant, registry, body, identity } = options;
             const object = JSON.parse(fs.readFileSync(file).toString());
             const did = await keymaster.memeplexPublish(object, {
+                identity,
                 grant,
                 registry,
                 body: body === undefined ? undefined : fs.readFileSync(body).toString(),
@@ -1528,11 +1532,13 @@ program
     .command('memeplex-edit <id> <file>')
     .description('Replace a Memeplex object the current ID holds with the fields in a JSON file')
     .option('--body <file>', 'a Markdown file to store on the node as the body of a post or paper')
+    .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (id, file, options) => {
         try {
-            const { body } = options;
+            const { body, identity } = options;
             const object = JSON.parse(fs.readFileSync(file).toString());
             const ok = await keymaster.memeplexEdit(id, object, {
+                identity,
                 body: body === undefined ? undefined : fs.readFileSync(body).toString(),
             });
             reportWrite(ok);
@@ -1545,9 +1551,10 @@ program
 program
     .command('memeplex-withdraw <id>')
     .description('Withdraw a Memeplex object the current ID holds')
-    .action(async (id) => {
+    .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
+    .action(async (id, options) => {
         try {
-            const ok = await keymaster.memeplexWithdraw(id);
+            const ok = await keymaster.memeplexWithdraw(id, { identity: options.identity });
             reportWrite(ok);
         }
         catch (error) {
@@ -1558,9 +1565,10 @@ program
 program
     .command('memeplex-hand-over <id> [grant]')
     .description('Hand a Memeplex object the current ID holds to its author, or to the client of a grant from its author')
-    .action(async (id, grant) => {
+    .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
+    .action(async (id, grant, options) => {
         try {
-            const ok = await keymaster.memeplexHandOver(id, grant);
+            const ok = await keymaster.memeplexHandOver(id, grant, { identity: options.identity });
             reportWrite(ok);
         }
         catch (error) {
@@ -1574,10 +1582,12 @@ program
     .option('--grant <grant>', 'publish the continuation under this grant to the current ID from the author (default: the current ID\'s own key, as the author)')
     .option('--version-id <versionId>', 'the version to continue (default: the latest that is not a deletion)')
     .option('--body <file>', 'a Markdown file to store on the node as the body of a post or paper')
+    .option('--identity <identity>', 'act as this identity of the wallet, by name or DID (default: the current ID)')
     .action(async (id, file, options) => {
         try {
-            const { grant, versionId, body } = options;
+            const { grant, versionId, body, identity } = options;
             const did = await keymaster.memeplexContinue(id, {
+                identity,
                 grant,
                 versionId,
                 changes: file === undefined ? undefined : JSON.parse(fs.readFileSync(file).toString()),

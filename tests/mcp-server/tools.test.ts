@@ -534,9 +534,11 @@ describe('mcp server tools', () => {
         expect(runtime.keymaster.memeplexEdit).toHaveBeenLastCalledWith('did:cid:object', reply, undefined);
 
         expectOk(await call('archon_memeplex_hand_over', { id: 'did:cid:object' }));
-        expect(runtime.keymaster.memeplexHandOver).toHaveBeenLastCalledWith('did:cid:object', undefined);
+        expect(runtime.keymaster.memeplexHandOver).toHaveBeenLastCalledWith('did:cid:object', undefined, undefined);
         expectOk(await call('archon_memeplex_hand_over', { id: 'did:cid:object', grant: 'did:cid:grant' }));
-        expect(runtime.keymaster.memeplexHandOver).toHaveBeenLastCalledWith('did:cid:object', 'did:cid:grant');
+        expect(runtime.keymaster.memeplexHandOver).toHaveBeenLastCalledWith('did:cid:object', 'did:cid:grant', undefined);
+        expectOk(await call('archon_memeplex_hand_over', { id: 'did:cid:object', identity: 'second' }));
+        expect(runtime.keymaster.memeplexHandOver).toHaveBeenLastCalledWith('did:cid:object', undefined, { identity: 'second' });
 
         expect(expectOk(await call('archon_memeplex_continue', { id: 'did:cid:object' }))).toBe('did:cid:continued');
         expect(runtime.keymaster.memeplexContinue).toHaveBeenLastCalledWith('did:cid:object', undefined);
@@ -549,7 +551,9 @@ describe('mcp server tools', () => {
         expect(expectFail(await call('archon_memeplex_withdraw', { id: 'did:cid:object' }))).toContain('Invalid input: expected true');
         expect(runtime.keymaster.memeplexWithdraw).not.toHaveBeenCalled();
         expectOk(await call('archon_memeplex_withdraw', { id: 'did:cid:object', confirm: true }));
-        expect(runtime.keymaster.memeplexWithdraw).toHaveBeenCalledWith('did:cid:object');
+        expect(runtime.keymaster.memeplexWithdraw).toHaveBeenLastCalledWith('did:cid:object', undefined);
+        expectOk(await call('archon_memeplex_withdraw', { id: 'did:cid:object', confirm: true, identity: 'second' }));
+        expect(runtime.keymaster.memeplexWithdraw).toHaveBeenLastCalledWith('did:cid:object', { identity: 'second' });
 
         const writes = ARCHON_MCP_TOOL_DEFINITIONS.filter(definition => definition.name.startsWith('archon_memeplex_') && definition.mutates).map(definition => definition.name);
         expect(writes.sort()).toStrictEqual(['archon_memeplex_continue', 'archon_memeplex_edit', 'archon_memeplex_hand_over', 'archon_memeplex_publish', 'archon_memeplex_request_grant', 'archon_memeplex_withdraw']);

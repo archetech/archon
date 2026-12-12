@@ -257,16 +257,22 @@ def test_memeplex_routes_pass_what_they_are_sent_and_take_a_name_with_slashes(mo
         calls.clear()
         assert client.put(path, json={"object": fields, "options": {"body": "Text."}}).json() == {"ok": True}
         assert client.delete(path).json() == {"ok": True}
+        assert client.delete(path, params={"identity": "second"}).json() == {"ok": True}
+        assert client.delete(f"{path}?identity=a&identity=b").json() == {"ok": True}
         assert client.post(f"{path}/hand-over", json={"grant": "did:cid:grant"}).json() == {"ok": False}
+        assert client.post(f"{path}/hand-over", json={"identity": "second"}).json() == {"ok": False}
         assert client.post(f"{path}/hand-over").json() == {"ok": False}
         assert client.post(f"{path}/continue", json={"options": {"grant": "did:cid:grant", "changes": {"text": "Continued."}}}).json() == {"did": "did:cid:continued"}
         assert client.post(f"{path}/continue").json() == {"did": "did:cid:continued"}
         assert client.get(f"{path}/status").json() == {"publication": None}
         assert calls == [
             ("memeplex_edit", identifier, fields, {"body": "Text."}),
-            ("memeplex_withdraw", identifier),
-            ("memeplex_hand_over", identifier, "did:cid:grant"),
-            ("memeplex_hand_over", identifier, None),
+            ("memeplex_withdraw", identifier, {}),
+            ("memeplex_withdraw", identifier, {"identity": "second"}),
+            ("memeplex_withdraw", identifier, {"identity": ["a", "b"]}),
+            ("memeplex_hand_over", identifier, "did:cid:grant", {}),
+            ("memeplex_hand_over", identifier, None, {"identity": "second"}),
+            ("memeplex_hand_over", identifier, None, {}),
             ("memeplex_continue", identifier, {"grant": "did:cid:grant", "changes": {"text": "Continued."}}),
             ("memeplex_continue", identifier, None),
             ("memeplex_status", identifier),
