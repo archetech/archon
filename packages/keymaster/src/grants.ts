@@ -161,7 +161,7 @@ export class Grants {
             throw new InvalidParameterError(`options.registry: the request lists ${listed.join(', ')}, not ${registry}`);
         }
         else if (!supported.includes(registry)) {
-            throw new InvalidParameterError(`options.registry: this node does not support ${registry}`);
+            throw new InvalidParameterError(`options.registry: this node does not support ${registry}, or its queue for it is full until the operations waiting in it are anchored`);
         }
 
         const grant: AppGrant = {

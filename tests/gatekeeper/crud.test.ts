@@ -240,19 +240,28 @@ describe('createDID', () => {
         }
     });
 
-    it('should throw exception when registry queue exceeds limit', async () => {
+    it('refuses a create once the registry queue is full, and accepts again once the queue is taken', async () => {
         const gk = new Gatekeeper({ db, ipfs, console: mockConsole, maxQueueSize: 5, registries: ['hyperswarm', 'BTC:signet'] });
+        const create = async () => gk.createDID(await helper.createAgentOp(cipher.generateRandomJwk(), { registry: 'BTC:signet' }));
 
-        try {
-            for (let i = 0; i < 10; i++) {
-                const keypair = cipher.generateRandomJwk();
-                const agentOp = await helper.createAgentOp(keypair, { registry: 'BTC:signet' });
-                await gk.createDID(agentOp);
-            }
-            throw new ExpectedExceptionError();
-        } catch (error: any) {
-            expect(error.message).toBe('Invalid operation: registry BTC:signet not supported');
+        for (let i = 0; i < 5; i++) {
+            await create();
         }
+
+        await expect(create()).rejects.toThrow('Queue full: registry BTC:signet has 5 operations waiting to be anchored; retry once they are');
+        await expect(create()).rejects.toMatchObject({ type: 'Queue full' });
+
+        const queue = await gk.getQueue('BTC:signet');
+        await gk.clearQueue('BTC:signet', queue);
+
+        await expect(create()).resolves.toMatch(/^did:/);
+    });
+
+    it('refuses a registry the node does not support, without calling it full', async () => {
+        const gk = new Gatekeeper({ db, ipfs, console: mockConsole, maxQueueSize: 5, registries: ['hyperswarm'] });
+        const agentOp = await helper.createAgentOp(cipher.generateRandomJwk(), { registry: 'BTC:signet' });
+
+        await expect(gk.createDID(agentOp)).rejects.toThrow('Invalid operation: registry BTC:signet not supported');
     });
 });
 
@@ -829,7 +838,7 @@ describe('updateDID', () => {
             }
             throw new ExpectedExceptionError();
         } catch (error: any) {
-            expect(error.message).toBe('Invalid operation: registry BTC:signet not supported');
+            expect(error.message).toBe('Queue full: registry BTC:signet has 5 operations waiting to be anchored; retry once they are');
         }
     });
 });

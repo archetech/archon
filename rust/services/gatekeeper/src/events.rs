@@ -146,6 +146,61 @@ fn summarize_record_event(event: &EventRecord) -> String {
     )
 }
 
+// The start of the refusal of an operation on a registry whose queue is full.
+pub(crate) const QUEUE_FULL: &str = "Queue full: ";
+
+// Lists a registry again when its mediator takes its queue, which also ends
+// its refusal as full.
+pub(crate) async fn relist_registry(state: &AppState, registry: &str) {
+    {
+        let mut supported = state.supported_registries.lock().await;
+        if !supported.iter().any(|item| item == registry) {
+            supported.push(registry.to_string());
+        }
+    }
+    state
+        .full_registries
+        .lock()
+        .await
+        .retain(|item| item != registry);
+}
+
+// The status of a refused operation: 503 for a full queue, which the node
+// accepts again once the queue is taken, and 500 otherwise.
+pub(crate) fn operation_error_status(error: &str) -> axum::http::StatusCode {
+    if error.starts_with(QUEUE_FULL) {
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
+
+async fn mark_full(state: &AppState, registry: &str) {
+    let mut full = state.full_registries.lock().await;
+    if !full.iter().any(|item| item == registry) {
+        full.push(registry.to_string());
+    }
+}
+
+// Refuses an operation on a registry the node does not accept now: one whose
+// queue is full, or one it does not support.
+pub(crate) async fn registry_refusal(state: &AppState, registry: &str) -> String {
+    if state
+        .full_registries
+        .lock()
+        .await
+        .iter()
+        .any(|item| item == registry)
+    {
+        format!(
+            "{QUEUE_FULL}registry {registry} has {} operations waiting to be anchored; retry once they are",
+            state.config.max_queue_size
+        )
+    } else {
+        format!("Invalid operation: registry {registry} not supported")
+    }
+}
+
 pub(crate) async fn handle_did_operation(
     state: &AppState,
     payload: &Value,
@@ -192,7 +247,7 @@ pub(crate) async fn handle_did_operation(
             .and_then(|value| value.get("validUntil"))
             .is_some();
         if !supported_registries.iter().any(|item| item == registry) {
-            return Err(format!("Invalid operation: registry {registry} not supported"));
+            return Err(registry_refusal(state, registry).await);
         }
     } else {
         let current_info = {
@@ -211,9 +266,7 @@ pub(crate) async fn handle_did_operation(
             .ok_or_else(|| "Invalid operation: registry missing".to_string())?;
         is_ephemeral = current_is_ephemeral;
         if !supported_registries.iter().any(|item| item == &current_registry) {
-            return Err(format!(
-                "Invalid operation: registry {current_registry} not supported"
-            ));
+            return Err(registry_refusal(state, &current_registry).await);
         }
 
         let new_registry = payload
@@ -225,9 +278,7 @@ pub(crate) async fn handle_did_operation(
             if new_registry != current_registry
                 && !supported_registries.iter().any(|item| item == new_registry)
             {
-                return Err(format!(
-                    "Invalid operation: registry {new_registry} not supported"
-                ));
+                return Err(registry_refusal(state, new_registry).await);
             }
         }
 
@@ -354,10 +405,14 @@ pub(crate) async fn queue_outbound_operation(
     if queue_size.0.is_some_and(|size| size >= state.config.max_queue_size) {
         let mut supported = state.supported_registries.lock().await;
         supported.retain(|item| item != registry);
+        drop(supported);
+        mark_full(state, registry).await;
     }
     if queue_size.1.is_some_and(|size| size >= state.config.max_queue_size) {
         let mut supported = state.supported_registries.lock().await;
         supported.retain(|item| item != PIN_QUEUE);
+        drop(supported);
+        mark_full(state, PIN_QUEUE).await;
     }
 
     Ok(())

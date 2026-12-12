@@ -85,7 +85,7 @@ unhandled paths.
 | `GET` | `/api/v1/version` | no | `{ "version": string, "commit": string }` (commit truncated to 7 chars). |
 | `GET` | `/api/v1/status` | no | `{ uptimeSeconds, dids, memoryUsage }`. See [§3.10](#310-status-payload). |
 | `GET` | `/api/v1/registries` | no | JSON array of supported registry names. |
-| `POST` | `/api/v1/did` | no | Submit a `create`, `update`, or `delete` operation. Create returns the new DID string; update/delete return `true`. See [§7](#7-did-create--update--delete-validation). |
+| `POST` | `/api/v1/did` | no | Submit a `create`, `update`, or `delete` operation. Create returns the new DID string; update/delete return `true`. See [§7](#7-did-create--update--delete-validation). Answers 503 when the registry's queue is full ([§10.4](#104-outbound-queue)). |
 | `POST` | `/api/v1/did/generate` | no | Deterministic DID generation without persistence. Body: `Operation`. Returns: DID string. |
 | `GET` | `/api/v1/did/:did` | no | Resolve a DID (internal resolver; returns the full document set incl. `didDocumentData`/`didDocumentRegistration`, see [§3.7](#37-didciddocument-resolution-result)). Query params: `versionTime` (ISO 8601), `versionSequence` (int), `versionId` (operation CID), `confirm` (`"true"`/`"false"`), `verify` (`"true"`/`"false"`). See [§6](#6-did-resolution-algorithm). For the standards-conformant surface see [§2.6](#26-conformant-did-resolution-surface). |
 | `POST` | `/api/v1/dids/` | no | List DIDs. Body: `GetDIDOptions`. Only `/dids/` is registered explicitly; Express matches both `/dids` and `/dids/`. |
@@ -1597,9 +1597,18 @@ When a non-`local` operation is committed, the implementation MUST:
 1. enqueue it on the `hyperswarm` registry queue (always)
 2. enqueue it on the originating `registry` (e.g. `BTC:signet`) **if it
    differs** from `hyperswarm`
-3. if the per-registry queue length exceeds `maxQueueSize` (default 100),
+3. if the per-registry queue length reaches `maxQueueSize` (default 100),
    remove that registry from the in-memory `supportedRegistries` set so no
-   new operations target it (operational pressure relief)
+   new operations target it (operational pressure relief), and remember that
+   it was removed for a full queue
+
+`GET /queue/:registry`, which the registry's mediator calls when it takes the
+queue, adds the registry back. Until then, a create, update or move on that
+registry is refused with HTTP 503 and the body `Error: Queue full: registry
+<registry> has <maxQueueSize> operations waiting to be anchored; retry once
+they are`. A registry the node does not support is still refused with HTTP 500
+and `Error: Invalid operation: registry <registry> not supported`.
+`GET /registries` lists neither.
 
 ### 10.5 Redis key schema (reference)
 
@@ -1971,7 +1980,7 @@ stale signature and hiding the split. This catches the acceptance fork — one
 port accepting what the other rejects — which is the class #1115 and #1118
 belonged to, and which no single-port test can see.
 
-`POST /did` collapses every rejection to HTTP 500, so this compares acceptance,
+`POST /did` collapses every rejection but a full queue to HTTP 500, so this compares acceptance,
 not the finer refuse-vs-`Invalid operation` error class; distinguishing those
 needs a verdict surface the endpoint does not expose, and is a follow-on
 (#1140). Determinism under out-of-order import — the property #1134 violated —

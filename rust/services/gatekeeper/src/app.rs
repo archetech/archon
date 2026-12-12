@@ -47,6 +47,9 @@ pub(crate) struct AppState {
     pub(crate) events_seen: Arc<Mutex<HashMap<String, bool>>>,
     pub(crate) verified_dids: Arc<Mutex<HashMap<String, bool>>>,
     pub(crate) supported_registries: Arc<Mutex<Vec<String>>>,
+    // Registries dropped from supported_registries because their queue is
+    // full. Each returns when its mediator next takes its queue.
+    pub(crate) full_registries: Arc<Mutex<Vec<String>>>,
     pub(crate) did_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     pub(crate) status_snapshot: Arc<Mutex<Option<CheckDidsResult>>>,
     pub(crate) status_scans: Arc<StatusScans>,
@@ -189,6 +192,7 @@ fn build_state(config: Config) -> Result<AppState> {
         events_seen: Arc::new(Mutex::new(HashMap::new())),
         verified_dids: Arc::new(Mutex::new(HashMap::new())),
         supported_registries: Arc::new(Mutex::new(config.registries.clone())),
+        full_registries: Arc::new(Mutex::new(Vec::new())),
         did_locks: Arc::new(Mutex::new(HashMap::new())),
         status_snapshot: Arc::new(Mutex::new(None)),
         status_scans: Arc::default(),

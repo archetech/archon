@@ -360,7 +360,7 @@ def test_create_grant_creates_the_grant_on_the_registry_named_when_the_request_l
 def test_create_grant_refuses_a_registry_the_request_does_not_list_or_the_node_does_not_support(node):
     with refuses("options.registry: the request lists ETH:mainnet, SOL:mainnet-beta, not BTC:mainnet$"):
         run(node.keymaster.create_grant(request_of(node, registries=[ETH, "SOL:mainnet-beta"]), {"registry": BTC}))
-    with refuses("options.registry: this node does not support ZEC:mainnet$"):
+    with refuses("options.registry: this node does not support ZEC:mainnet, or its queue for it is full until the operations waiting in it are anchored$"):
         run(node.keymaster.create_grant(request_of(node, registries=["ZEC:mainnet", BTC]), {"registry": "ZEC:mainnet"}))
     with refuses("options.registry: the request lists ZEC:mainnet, my chain and this node supports none of them$"):
         run(node.keymaster.create_grant(request_of(node, registries=["ZEC:mainnet", "my chain"])))

@@ -5,7 +5,7 @@ import { createV1Router } from '../../services/gatekeeper/server/src/v1-router.t
 import { checkAdminApiKey, MIN_ADMIN_API_KEY_LENGTH } from '../../services/gatekeeper/server/src/v1-admin.ts';
 import defaultConfig from '../../services/gatekeeper/server/src/config.js';
 import { sizeOf } from '../../services/gatekeeper/server/src/v1-ipfs-router.ts';
-import { ContentTooLargeError } from '@didcid/common/errors';
+import { ContentTooLargeError, QueueFullError } from '@didcid/common/errors';
 
 const adminKey = 'test-admin-key';
 const testConfig = {
@@ -525,6 +525,22 @@ describe('/api/v1 DID routes', () => {
         for (const [label, expected, call] of calls) {
             const response = await call();
             expect([label, response.status]).toEqual([label, expected]);
+        }
+    });
+});
+
+describe('POST /api/v1/did with a full queue', () => {
+    it('answers 503 with the error, for a create and for an update', async () => {
+        const { app, gatekeeper } = mount();
+        const full = () => Promise.reject(new QueueFullError('BTC:mainnet', 100));
+        (gatekeeper as any).createDID = full;
+        (gatekeeper as any).updateDID = full;
+
+        for (const type of ['create', 'update']) {
+            const response = await request(app).post('/api/v1/did').send({ type });
+
+            expect(response.status).toBe(503);
+            expect(response.text).toBe('Error: Queue full: registry BTC:mainnet has 100 operations waiting to be anchored; retry once they are');
         }
     });
 });

@@ -208,7 +208,7 @@ pub(crate) async fn create_did(
                 .did_operations_total
                 .with_label_values(&[&op_type, &registry, "error"])
                 .inc();
-            let status = StatusCode::INTERNAL_SERVER_ERROR;
+            let status = crate::events::operation_error_status(&error);
             record_metrics(
                 &state,
                 "POST",
@@ -792,12 +792,7 @@ pub(crate) async fn get_queue(
         );
     }
 
-    {
-        let mut supported = state.supported_registries.lock().await;
-        if !supported.contains(&registry) {
-            supported.push(registry.clone());
-        }
-    }
+    crate::events::relist_registry(&state, &registry).await;
 
     let store = state.store.lock().await;
     let queue = store.get_queue(&registry);

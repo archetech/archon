@@ -1,5 +1,5 @@
 import express from 'express';
-import { InvalidParameterError } from '@didcid/common/errors';
+import { InvalidParameterError, QueueFullError } from '@didcid/common/errors';
 import { ResolveDIDOptions, Operation } from '@didcid/gatekeeper/types';
 import type { CreateV1RouterOptions } from './v1-router-types.js';
 import { createRequireAdminKey } from './v1-admin.js';
@@ -190,6 +190,15 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
      *           application/json:
      *             schema:
      *               type: string
+     *       503:
+     *         description: >
+     *           The queue of the operation's registry is full. The node accepts the operation again once its mediator
+     *           takes the queue to anchor it. The body is `Error: Queue full: registry <registry> has <n> operations
+     *           waiting to be anchored; retry once they are`.
+     *         content:
+     *           text/plain:
+     *             schema:
+     *               type: string
      */
     router.post('/did', async (req, res) => {
         try {
@@ -209,7 +218,9 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
             const registry = req.body?.registration?.registry || 'unknown';
             didOperationsTotal.inc({ operation: opType, registry, status: 'error' });
             console.error(error);
-            res.status(500).send(error.toString());
+            // A full queue is temporary: the node accepts the operation once
+            // its mediator takes the queue.
+            res.status(error?.type === QueueFullError.type ? 503 : 500).send(error.toString());
         }
     });
     

@@ -156,9 +156,9 @@ def test_refuses_to_publish_on_a_permitted_registry_the_node_does_not_support(be
     bed.node.anchor()
     bed.node.registries = ["local", "hyperswarm"]
 
-    with refuses(f"this node does not support {REGISTRY}$"):
+    with refuses(f"this node does not support {REGISTRY}, or its queue for it is full until the operations waiting in it are anchored$"):
         run(bed.agent.memeplex_publish({"kind": "post"}, {"registry": REGISTRY, "body": "A body."}))
-    with refuses(f"this node does not support {REGISTRY}$"):
+    with refuses(f"this node does not support {REGISTRY}, or its queue for it is full until the operations waiting in it are anchored$"):
         run(bed.agent.memeplex_publish({"kind": "post"}, {"grant": grant, "body": "A body."}))
     assert run(bed.agent.list_assets()) == []
 
@@ -733,7 +733,7 @@ def test_continuing_refuses_an_object_on_a_registry_the_node_does_not_support_an
     bed.node.anchor()
     bed.node.registries = ["local", "hyperswarm"]
 
-    with refuses(f"this node does not support {REGISTRY}$"):
+    with refuses(f"this node does not support {REGISTRY}, or its queue for it is full until the operations waiting in it are anchored$"):
         run(bed.alice.memeplex_continue(post, {"body": "A new body."}))
     assert bed.node.texts_added == ["Its body."]
 

@@ -2714,7 +2714,10 @@ class Keymaster:
                 f"Invalid parameter: options.registry: the request lists {', '.join(listed)}, not {registry}"
             )
         elif registry not in supported:
-            raise KeymasterError(f"Invalid parameter: options.registry: this node does not support {registry}")
+            raise KeymasterError(
+                f"Invalid parameter: options.registry: this node does not support {registry}"
+                ", or its queue for it is full until the operations waiting in it are anchored"
+            )
 
         grant: dict[str, Any] = {}
         if "v" in request:
@@ -2931,7 +2934,9 @@ class Keymaster:
             raise KeymasterError("Invalid parameter: registry")
 
         if registry not in await self.list_registries():
-            raise KeymasterError(f"Registry not supported: {registry}")
+            raise KeymasterError(
+                f"Registry not supported: {registry}, or its queue for it is full until the operations waiting in it are anchored"
+            )
 
         did = await self.lookup_did(identifier)
         current = await self.resolve_did(did)

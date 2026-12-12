@@ -34,6 +34,16 @@ export class InvalidOperationError extends ArchonError {
     }
 }
 
+// A registry's queue holds as many operations as the node accepts before they
+// are anchored. The node accepts more once its mediator takes the queue.
+export class QueueFullError extends ArchonError {
+    static type = 'Queue full';
+
+    constructor(registry: string, limit: number) {
+        super(QueueFullError.type, `registry ${registry} has ${limit} operations waiting to be anchored; retry once they are`);
+    }
+}
+
 // What a CID names is larger than the reader would take. `limit` is the most
 // that would have been read, in bytes.
 export class ContentTooLargeError extends ArchonError {

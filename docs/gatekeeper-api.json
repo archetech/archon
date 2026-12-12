@@ -450,6 +450,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The queue of the operation's registry is full. The node accepts the operation again once its mediator takes the queue to anchor it. The body is `Error: Queue full: registry <registry> has <n> operations waiting to be anchored; retry once they are`.\n",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

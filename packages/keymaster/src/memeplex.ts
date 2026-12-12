@@ -173,11 +173,13 @@ export class Memeplex {
         return grant;
     }
 
-    // Refuses a registry the node does not anchor on, before a body is stored
-    // for an object the node would not accept.
+    // Refuses a registry the node does not accept now, before a body is stored
+    // for an object the node would not accept. The node lists neither a
+    // registry it does not support nor one whose queue is full, so the message
+    // names both.
     private async supported(registry: string): Promise<void> {
         if (!(await this.keymaster.listRegistries()).includes(registry)) {
-            throw new InvalidParameterError(`this node does not support ${registry}`);
+            throw new InvalidParameterError(`this node does not support ${registry}, or its queue for it is full until the operations waiting in it are anchored`);
         }
     }
 

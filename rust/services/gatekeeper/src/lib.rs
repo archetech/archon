@@ -138,6 +138,7 @@ mod tests {
             events_seen: Arc::new(Mutex::new(HashMap::new())),
             verified_dids: Arc::new(Mutex::new(HashMap::new())),
             supported_registries: Arc::new(Mutex::new(config.registries.clone())),
+            full_registries: Arc::new(Mutex::new(Vec::new())),
             did_locks: Arc::new(Mutex::new(HashMap::new())),
             status_snapshot: Arc::new(Mutex::new(None)),
             status_scans: Arc::default(),
@@ -1710,6 +1711,67 @@ mod tests {
         assert_eq!(store.get_queue("hyperswarm"), vec![operation.clone()]);
         assert_eq!(store.get_queue("BTC:signet"), vec![operation]);
         assert!(store.get_queue("pin").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_registry_whose_queue_is_full_is_refused_as_full_until_its_queue_is_taken() {
+        let (db, _db_dir) = temp_json_db();
+        let (mut state, _state_dir) = make_state(db);
+        state.config.max_queue_size = 1;
+        state
+            .supported_registries
+            .lock()
+            .await
+            .push("BTC:signet".to_string());
+        let operation = json!({
+            "type": "create",
+            "registration": {
+                "version": 1,
+                "registry": "BTC:signet"
+            }
+        });
+
+        queue_outbound_operation(&state, "BTC:signet", operation, false)
+            .await
+            .expect("operation should queue");
+
+        assert!(!state
+            .supported_registries
+            .lock()
+            .await
+            .iter()
+            .any(|item| item == "BTC:signet"));
+        let full = events::registry_refusal(&state, "BTC:signet").await;
+        assert_eq!(
+            full,
+            "Queue full: registry BTC:signet has 1 operations waiting to be anchored; retry once they are"
+        );
+        assert_eq!(
+            events::operation_error_status(&full),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        let unsupported = events::registry_refusal(&state, "ZEC:mainnet").await;
+        assert_eq!(
+            unsupported,
+            "Invalid operation: registry ZEC:mainnet not supported"
+        );
+        assert_eq!(
+            events::operation_error_status(&unsupported),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+
+        events::relist_registry(&state, "BTC:signet").await;
+
+        assert!(state
+            .supported_registries
+            .lock()
+            .await
+            .iter()
+            .any(|item| item == "BTC:signet"));
+        assert_eq!(
+            events::registry_refusal(&state, "BTC:signet").await,
+            "Invalid operation: registry BTC:signet not supported"
+        );
     }
 
     #[tokio::test]

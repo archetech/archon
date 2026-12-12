@@ -6,7 +6,8 @@ import { copyJSON, compareOrdinals } from '@didcid/common/utils';
 import { isValidCID, isValidDID, generateCID } from '@didcid/ipfs/utils';
 import {
     InvalidParameterError,
-    InvalidOperationError
+    InvalidOperationError,
+    QueueFullError
 } from '@didcid/common/errors';
 import { DataRange, IPFSClient } from '@didcid/ipfs/types';
 import { EcdsaJwkPublic } from '@didcid/cipher/types';
@@ -254,6 +255,9 @@ export default class Gatekeeper implements GatekeeperInterface {
     private readonly maxQueueSize: number;
     private readonly pinRegistries: string[];
     supportedRegistries: string[];
+    // Registries dropped from supportedRegistries because their queue is full.
+    // Each returns when its mediator next takes its queue.
+    private readonly fullRegistries = new Set<string>();
     private didLocks = new Map<string, Promise<void>>();
     private searchIndex: SearchIndex;
     private eventIndex = new EventIndex(timestampMillis);
@@ -1130,6 +1134,19 @@ export default class Gatekeeper implements GatekeeperInterface {
         return false;
     }
 
+    // Refuses an operation on a registry the node does not accept now: one
+    // whose queue is full, which it accepts again once that queue is taken, or
+    // one it does not support.
+    private requireRegistry(registry: string | undefined): asserts registry is string {
+        if (registry && this.supportedRegistries.includes(registry)) {
+            return;
+        }
+        if (registry && this.fullRegistries.has(registry)) {
+            throw new QueueFullError(registry, this.maxQueueSize);
+        }
+        throw new InvalidOperationError(`registry ${registry} not supported`);
+    }
+
     async queueOperation(registry: string, operation: Operation, options: { skipPin?: boolean } = {}) {
         // Don't distribute local DIDs
         if (registry === 'local') {
@@ -1149,6 +1166,7 @@ export default class Gatekeeper implements GatekeeperInterface {
 
             if (queueSize >= this.maxQueueSize) {
                 this.supportedRegistries = this.supportedRegistries.filter(reg => reg !== PIN_QUEUE);
+                this.fullRegistries.add(PIN_QUEUE);
             }
         }
 
@@ -1158,6 +1176,7 @@ export default class Gatekeeper implements GatekeeperInterface {
 
             if (queueSize >= this.maxQueueSize) {
                 this.supportedRegistries = this.supportedRegistries.filter(reg => reg !== registry);
+                this.fullRegistries.add(registry);
             }
         }
     }
@@ -1180,10 +1199,7 @@ export default class Gatekeeper implements GatekeeperInterface {
 
         const registry = operation.registration!.registry;
 
-        // Reject operations with unsupported registries
-        if (!registry || !this.supportedRegistries.includes(registry)) {
-            throw new InvalidOperationError(`registry ${registry} not supported`);
-        }
+        this.requireRegistry(registry);
 
         const did = await this.generateDID(operation);
 
@@ -1719,15 +1735,12 @@ export default class Gatekeeper implements GatekeeperInterface {
 
         const registry = doc.didDocumentRegistration?.registry;
 
-        // Reject operations with unsupported registries
-        if (!registry || !this.supportedRegistries.includes(registry)) {
-            throw new InvalidOperationError(`registry ${registry} not supported`);
-        }
+        this.requireRegistry(registry);
 
         const newRegistry = operation.doc?.didDocumentRegistration?.registry;
 
-        if (newRegistry && newRegistry !== registry && !this.supportedRegistries.includes(newRegistry)) {
-            throw new InvalidOperationError(`registry ${newRegistry} not supported`);
+        if (newRegistry && newRegistry !== registry) {
+            this.requireRegistry(newRegistry);
         }
 
         return this.withDidLock(operation.did, async () => {
@@ -2717,6 +2730,7 @@ export default class Gatekeeper implements GatekeeperInterface {
         if (!this.supportedRegistries.includes(registry)) {
             this.supportedRegistries.push(registry);
         }
+        this.fullRegistries.delete(registry);
 
         return this.db.getQueue(registry);
     }
