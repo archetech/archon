@@ -4666,6 +4666,10 @@
                   "options": {
                     "type": "object",
                     "properties": {
+                      "identity": {
+                        "type": "string",
+                        "description": "The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming one does not change it.\n"
+                      },
                       "registries": {
                         "type": "array",
                         "items": {
@@ -4737,6 +4741,10 @@
                   "options": {
                     "type": "object",
                     "properties": {
+                      "identity": {
+                        "type": "string",
+                        "description": "The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming one does not change it.\n"
+                      },
                       "grant": {
                         "type": "string",
                         "description": "The DID or alias of a grant to the current identity."
@@ -4810,6 +4818,10 @@
                   "options": {
                     "type": "object",
                     "properties": {
+                      "identity": {
+                        "type": "string",
+                        "description": "The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming one does not change it.\n"
+                      },
                       "body": {
                         "type": "string",
                         "description": "The text of a post or a paper, in Markdown."
@@ -4853,6 +4865,15 @@
               "type": "string"
             },
             "description": "The DID or alias of the object."
+          },
+          {
+            "in": "query",
+            "name": "identity",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming one does not change it.\n"
           }
         ],
         "responses": {
@@ -4902,6 +4923,10 @@
                   "grant": {
                     "type": "string",
                     "description": "The DID or alias of the grant whose client is to hold the object."
+                  },
+                  "identity": {
+                    "type": "string",
+                    "description": "The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming one does not change it.\n"
                   }
                 }
               }
@@ -4955,6 +4980,10 @@
                   "options": {
                     "type": "object",
                     "properties": {
+                      "identity": {
+                        "type": "string",
+                        "description": "The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming one does not change it.\n"
+                      },
                       "grant": {
                         "type": "string",
                         "description": "The DID or alias of a grant to the current identity from the object's author."

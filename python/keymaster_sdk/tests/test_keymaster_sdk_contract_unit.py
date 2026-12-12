@@ -113,7 +113,7 @@ def test_site_helpers_call_the_site_routes(monkeypatch):
 def test_memeplex_helpers_call_the_memeplex_routes(monkeypatch):
     calls: list[tuple[str, str, dict]] = []
     made = {"did": "did:test:request", "link": "archon://auth?grant=did:test:request", "request": {"v": 1}}
-    replies = iter([made, made, {"did": "did:test:post"}, {"ok": True}, {"ok": True}, {"ok": True}, {"ok": False}, {"did": "did:test:next"}, {"did": "did:test:next"}, {"publication": None}])
+    replies = iter([made, made, {"did": "did:test:post"}, {"ok": True}, {"ok": True}, {"ok": True}, {"ok": False}, {"did": "did:test:next"}, {"did": "did:test:next"}, {"publication": None}, {"ok": True}, {"ok": True}])
 
     def fake_proxy_request(method, url, **kwargs):
         calls.append((method, url, kwargs))
@@ -133,6 +133,13 @@ def test_memeplex_helpers_call_the_memeplex_routes(monkeypatch):
     assert sdk.memeplex_continue("did:test:post") == "did:test:next"
     assert sdk.memeplex_continue("posts/first", {"grant": "did:test:grant", "changes": {"text": "Continued."}}) == "did:test:next"
     assert sdk.memeplex_status("did:test:post") is None
+    assert sdk.memeplex_withdraw("posts/first", {"identity": "second"}) is True
+    assert sdk.memeplex_hand_over("did:test:post", None, {"identity": "second"}) is True
+    assert calls[-2:] == [
+        ("DELETE", "http://unit.test/api/v1/memeplex/objects/posts%2Ffirst", {"params": {"identity": "second"}}),
+        ("POST", "http://unit.test/api/v1/memeplex/objects/did%3Atest%3Apost/hand-over", {"json": {"identity": "second"}}),
+    ]
+    del calls[-2:]
     assert calls == [
         ("POST", "http://unit.test/api/v1/memeplex/grant-requests", {"json": {"name": "Agent"}}),
         ("POST", "http://unit.test/api/v1/memeplex/grant-requests", {"json": {"name": "Agent", "options": {"actions": ["memeplex:post"]}}}),

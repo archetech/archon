@@ -166,12 +166,23 @@ describe('memeplex-withdraw', () => {
         expect(stdout).toBe('OK');
         expect(requests).toEqual([{ route: `DELETE /memeplex/objects/${OBJECT}`, body: undefined }]);
     });
+
+    it('acts as the identity named', async () => {
+        routes[`DELETE /memeplex/objects/${OBJECT}?identity=second`] = () => ({ body: { ok: true } });
+
+        const { status, stdout } = await run('memeplex-withdraw', OBJECT, '--identity', 'second');
+
+        expect(status).toBe(0);
+        expect(stdout).toBe('OK');
+        expect(requests).toEqual([{ route: `DELETE /memeplex/objects/${OBJECT}?identity=second`, body: undefined }]);
+    });
 });
 
 describe('memeplex-hand-over', () => {
     it.each([
         [[], {}],
         [['did:cid:grant'], { grant: 'did:cid:grant' }],
+        [['did:cid:grant', '--identity', 'second'], { grant: 'did:cid:grant', identity: 'second' }],
     ])('with %j sends the grant named', async (grant, body) => {
         const { status, stdout } = await run('memeplex-hand-over', OBJECT, ...grant);
 

@@ -37,6 +37,8 @@ import {
     GrantInfo,
     MemeplexContinueOptions,
     MemeplexEditOptions,
+    MemeplexHandOverOptions,
+    MemeplexWithdrawOptions,
     MemeplexGrantRequest,
     MemeplexGrantRequestOptions,
     MemeplexObjectFields,
@@ -1333,9 +1335,10 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async memeplexWithdraw(id: string): Promise<boolean> {
+    async memeplexWithdraw(id: string, options?: MemeplexWithdrawOptions): Promise<boolean> {
         try {
-            const response = await this.axios.delete(`${this.API}/memeplex/objects/${segment(id)}`);
+            const params = options?.identity === undefined ? undefined : { identity: options.identity };
+            const response = await this.axios.delete(`${this.API}/memeplex/objects/${segment(id)}`, { params });
             return response.data.ok;
         }
         catch (error) {
@@ -1343,9 +1346,9 @@ export default class KeymasterClient implements KeymasterInterface {
         }
     }
 
-    async memeplexHandOver(id: string, grant?: string): Promise<boolean> {
+    async memeplexHandOver(id: string, grant?: string, options?: MemeplexHandOverOptions): Promise<boolean> {
         try {
-            const response = await this.axios.post(`${this.API}/memeplex/objects/${segment(id)}/hand-over`, { grant });
+            const response = await this.axios.post(`${this.API}/memeplex/objects/${segment(id)}/hand-over`, { grant, identity: options?.identity });
             return response.data.ok;
         }
         catch (error) {

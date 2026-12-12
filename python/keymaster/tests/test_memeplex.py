@@ -227,7 +227,7 @@ def test_refuses_to_publish_as_an_identity_on_the_local_registry_whose_assets_ar
     run(local.load_or_create_wallet())
     run(local.create_id("local", {"registry": "local"}))
 
-    with refuses("the current identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing$"):
+    with refuses("the identity is on the local registry, so what it creates is on local, where Memeplex attributes nothing$"):
         run(local.memeplex_publish({"kind": "post"}, {"registry": REGISTRY, "body": "A body."}))
     assert run(local.list_assets()) == []
 
@@ -250,7 +250,7 @@ def test_refuses_what_would_never_be_published_and_stores_no_body_for_it(bed):
         run(publish({"kind": "post", "text": "Both."}, {"grant": scoped, "registry": REGISTRY}))
     with refuses(f"grant: {scoped} does not allow a reply$"):
         run(publish({"kind": "reply", "target": scoped, "text": "Out of scope."}, {"grant": scoped}))
-    with refuses(f"grant: {theirs} is a grant to .+, not to the current identity$"):
+    with refuses(f"grant: {theirs} is a grant to .+, not to the identity$"):
         run(publish({"kind": "post", "text": "Not mine."}, {"grant": theirs}))
     with refuses(f"grant: {bed.alice_did} is not a Memeplex grant$"):
         run(publish({"kind": "post", "text": "Not a grant."}, {"grant": bed.alice_did}))
@@ -410,7 +410,7 @@ def test_refuses_an_object_it_does_not_hold_one_held_under_a_grant_to_another_cl
         run(agent.memeplex_edit(hers, {"kind": "post", "text": "Taken."}))
     with refuses(f"{hers} is not held under this identity's own key$"):
         run(agent.memeplex_withdraw(hers))
-    with refuses(f"{readers} is held by {reader_did} under {theirs}, not by the current identity$"):
+    with refuses(f"{readers} is held by {reader_did} under {theirs}, not by the identity$"):
         run(agent.memeplex_edit(readers, {"kind": "post", "text": "Taken."}))
     with refuses(f"{readers} is held by {reader_did} under {theirs}"):
         run(agent.memeplex_withdraw(readers))
@@ -444,7 +444,7 @@ def test_hands_an_object_to_its_author_who_then_changes_it_and_from_the_authors_
     post = run(bed.agent.memeplex_publish({"kind": "post", "text": "Through an agent."}, {"grant": grant}))
     bed.node.anchor()
 
-    with refuses(f"{post} is held by {bed.agent_did} under {grant}, not by the current identity$"):
+    with refuses(f"{post} is held by {bed.agent_did} under {grant}, not by the identity$"):
         run(bed.alice.memeplex_edit(post, {"kind": "post", "text": "Not yet hers."}))
     assert run(bed.agent.memeplex_hand_over(post)) is True
     bed.node.anchor()
@@ -491,6 +491,55 @@ def test_refuses_a_handover_of_what_is_held_under_the_authors_own_key_to_the_aut
 
     with refuses(f"{own} is held by {bed.agent_did} under no grant already$"):
         run(bed.agent.memeplex_hand_over(own))
+
+
+# Acting as a named identity ------------------------------------------------------------
+
+
+def test_acts_as_the_identity_named_in_each_operation_and_leaves_the_current_identity_as_it_was(bed):
+    second = run(bed.agent.create_id("second", {"registry": "hyperswarm"}))
+    run(bed.agent.set_current_id("agent"))
+
+    made = run(bed.agent.memeplex_request_grant("Second", {"identity": "second"}))
+    assert bed.resolved(made["did"])["didDocument"]["controller"] == second
+    grant = run(bed.alice.create_grant(made["link"]))
+    bed.node.anchor()
+
+    post = run(bed.agent.memeplex_publish({"kind": "post", "text": "As the second identity."}, {"grant": grant, "identity": "second"}))
+    assert bed.resolved(post)["didDocument"]["controller"] == second
+    assert run(bed.agent.get_current_id()) == "agent"
+    bed.node.anchor()
+
+    with refuses(f"{post} is held by {second} under {grant}, not by the identity$"):
+        run(bed.agent.memeplex_edit(post, {"kind": "post", "text": "As the current identity."}))
+    assert run(bed.agent.memeplex_edit(post, {"kind": "post", "text": "Edited."}, {"identity": second})) is True
+    bed.node.anchor()
+    assert run(bed.agent.memeplex_withdraw(post, {"identity": "second"})) is True
+
+    handed = run(bed.agent.memeplex_publish({"kind": "post", "text": "To hand over."}, {"grant": grant, "identity": "second"}))
+    bed.node.anchor()
+    with refuses(f"{handed} is not held by this client$"):
+        run(bed.agent.memeplex_hand_over(handed))
+    assert run(bed.agent.memeplex_hand_over(handed, None, {"identity": "second"})) is True
+    bed.node.anchor()
+    assert bed.resolved(handed)["didDocument"]["controller"] == bed.alice_did
+
+    own = run(bed.agent.memeplex_publish({"kind": "post", "text": "Its own."}, {"registry": REGISTRY, "identity": "second"}))
+    assert bed.memeplex_of(own)["author"] == second
+    bed.node.anchor()
+    continued = run(bed.agent.memeplex_continue(own, {"identity": "second", "changes": {"text": "Continued."}}))
+    assert bed.memeplex_of(continued)["author"] == second
+    assert bed.memeplex_of(continued)["continues"] == own
+    assert run(bed.agent.get_current_id()) == "agent"
+
+
+def test_refuses_an_identity_that_is_not_in_the_wallet_or_is_not_a_name(bed):
+    with pytest.raises(UnknownIDError):
+        run(bed.agent.memeplex_publish({"kind": "post", "text": "Nobody."}, {"registry": REGISTRY, "identity": "nobody"}))
+    with refuses("options.identity: the name or DID of an identity in the wallet is needed$"):
+        run(bed.agent.memeplex_withdraw("did:cid:x", {"identity": ""}))
+    with refuses("options.identity"):
+        run(bed.agent.memeplex_request_grant("Agent", {"identity": ["second"]}))
 
 
 # Continuing a publication ------------------------------------------------------------
@@ -661,7 +710,7 @@ def test_continuing_refuses_a_grant_not_to_the_identity_not_from_the_author_revo
     bed.node.anchor("ZEC:mainnet")
     agent = bed.agent
 
-    with refuses(f"grant: {theirs} is a grant to .+, not to the current identity$"):
+    with refuses(f"grant: {theirs} is a grant to .+, not to the identity$"):
         run(agent.memeplex_continue(post, {"grant": theirs}))
     with refuses(f"{forged} is not a grant from the publication's author$"):
         run(agent.memeplex_continue(post, {"grant": forged}))

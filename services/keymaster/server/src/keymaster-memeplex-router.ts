@@ -36,6 +36,11 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *               options:
      *                 type: object
      *                 properties:
+     *                   identity:
+     *                     type: string
+     *                     description: >
+     *                       The name or DID of the identity in the wallet to act as. Defaults to the current identity,
+     *                       and naming one does not change it.
      *                   registries:
      *                     type: array
      *                     items:
@@ -103,6 +108,11 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *               options:
      *                 type: object
      *                 properties:
+     *                   identity:
+     *                     type: string
+     *                     description: >
+     *                       The name or DID of the identity in the wallet to act as. Defaults to the current identity,
+     *                       and naming one does not change it.
      *                   grant:
      *                     type: string
      *                     description: The DID or alias of a grant to the current identity.
@@ -166,6 +176,11 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *               options:
      *                 type: object
      *                 properties:
+     *                   identity:
+     *                     type: string
+     *                     description: >
+     *                       The name or DID of the identity in the wallet to act as. Defaults to the current identity,
+     *                       and naming one does not change it.
      *                   body:
      *                     type: string
      *                     description: The text of a post or a paper, in Markdown.
@@ -190,6 +205,14 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *         schema:
      *           type: string
      *         description: The DID or alias of the object.
+     *       - in: query
+     *         name: identity
+     *         required: false
+     *         schema:
+     *           type: string
+     *         description: >
+     *           The name or DID of the identity in the wallet to act as. Defaults to the current identity, and naming
+     *           one does not change it.
      *     responses:
      *       200:
      *         description: Whether the node accepted the withdrawal.
@@ -215,7 +238,9 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
 
     router.delete('/memeplex/objects/:id', async (req, res) => {
         try {
-            const ok = await getKeymaster().memeplexWithdraw(req.params.id);
+            const { identity } = req.query;
+            // A repeated value is passed on, so that it is refused rather than ignored.
+            const ok = await getKeymaster().memeplexWithdraw(req.params.id, identity === undefined ? {} : { identity: identity as string });
             res.json({ ok });
         } catch (error: any) {
             sendError(res, error);
@@ -248,6 +273,11 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *               grant:
      *                 type: string
      *                 description: The DID or alias of the grant whose client is to hold the object.
+     *               identity:
+     *                 type: string
+     *                 description: >
+     *                   The name or DID of the identity in the wallet to act as. Defaults to the current identity, and
+     *                   naming one does not change it.
      *     responses:
      *       200:
      *         description: Whether the node accepted the handover.
@@ -263,8 +293,8 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      */
     router.post('/memeplex/objects/:id/hand-over', async (req, res) => {
         try {
-            const { grant } = req.body;
-            const ok = await getKeymaster().memeplexHandOver(req.params.id, grant);
+            const { grant, identity } = req.body;
+            const ok = await getKeymaster().memeplexHandOver(req.params.id, grant, identity === undefined || identity === null ? {} : { identity });
             res.json({ ok });
         } catch (error: any) {
             sendError(res, error);
@@ -304,6 +334,11 @@ export function createMemeplexRouter(options: CreateKeymasterRouterOptions): exp
      *               options:
      *                 type: object
      *                 properties:
+     *                   identity:
+     *                     type: string
+     *                     description: >
+     *                       The name or DID of the identity in the wallet to act as. Defaults to the current identity,
+     *                       and naming one does not change it.
      *                   grant:
      *                     type: string
      *                     description: The DID or alias of a grant to the current identity from the object's author.

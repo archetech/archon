@@ -388,6 +388,8 @@ keymaster unpublish-site
 
 The object's fields come from a JSON file. Keymaster states `v`, `author` and, under a grant, `grant`, whatever the file says.
 
+Every command except `memeplex-status` takes `--identity <name or DID>` to act as another identity of the wallet instead of the current ID. It does not change the current ID, so a service whose clients share one wallet can name the identity for each request without changing it for the others. The routes take it as `options.identity` (`identity` in the body for a handover, and the `identity` query parameter for a withdrawal), the MCP tools as `identity`.
+
 ```bash
 # A post under the current ID's own key
 echo '{ "kind": "post", "text": "Hello, Memeplex." }' > post.json

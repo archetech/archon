@@ -731,7 +731,15 @@ export interface MemeplexObjectFields {
     [field: string]: unknown;
 }
 
-export interface MemeplexGrantRequestOptions {
+// The identity a Memeplex operation acts as: the name or DID of an identity
+// in the wallet. Defaults to the current identity. Naming it lets a caller act
+// as one identity of a wallet without changing the wallet's current identity,
+// which every other user of the wallet shares.
+export interface MemeplexIdentityOption {
+    identity?: string;
+}
+
+export interface MemeplexGrantRequestOptions extends MemeplexIdentityOption {
     // The registries the client can publish on, each one of the registries
     // Memeplex permits. Defaults to those of them the node supports.
     registries?: string[];
@@ -741,7 +749,7 @@ export interface MemeplexGrantRequestOptions {
 }
 
 export interface MemeplexGrantRequest {
-    // The DID of the request, an asset of the current identity.
+    // The DID of the request, an asset of the identity that asked.
     did: string;
     // `archon://auth?grant=<did>`, which a wallet opens.
     link: string;
@@ -749,11 +757,11 @@ export interface MemeplexGrantRequest {
     request: Record<string, unknown>;
 }
 
-export interface MemeplexPublishOptions {
-    // The DID or alias of a grant to the current identity: the object is
-    // published for the grant's user, on the grant's registry.
+export interface MemeplexPublishOptions extends MemeplexIdentityOption {
+    // The DID or alias of a grant to the identity: the object is published
+    // for the grant's user, on the grant's registry.
     grant?: string;
-    // A registry Memeplex permits: the object is published under the current
+    // A registry Memeplex permits: the object is published under the
     // identity's own key, with it as the author.
     registry?: string;
     // The text of a post or a paper, in Markdown. It is stored on the node and
@@ -761,16 +769,20 @@ export interface MemeplexPublishOptions {
     body?: string;
 }
 
-export interface MemeplexEditOptions {
+export interface MemeplexEditOptions extends MemeplexIdentityOption {
     // As for publishing.
     body?: string;
 }
 
-export interface MemeplexContinueOptions {
-    // The DID or alias of a grant to the current identity, from the object's
-    // author: the continuation is published for the author under it. Without
-    // one, the continuation is published under the current identity's own
-    // key, and the current identity must be the object's author.
+export type MemeplexWithdrawOptions = MemeplexIdentityOption;
+
+export type MemeplexHandOverOptions = MemeplexIdentityOption;
+
+export interface MemeplexContinueOptions extends MemeplexIdentityOption {
+    // The DID or alias of a grant to the identity, from the object's author:
+    // the continuation is published for the author under it. Without one,
+    // the continuation is published under the identity's own key, and the
+    // identity must be the object's author.
     grant?: string;
     // The `versionId` of the version continued. Defaults to the object's
     // latest version that is not a deletion.
@@ -961,8 +973,8 @@ export interface KeymasterInterface {
     memeplexRequestGrant(name: string, options?: MemeplexGrantRequestOptions): Promise<MemeplexGrantRequest>;
     memeplexPublish(object: MemeplexObjectFields, options?: MemeplexPublishOptions): Promise<string>;
     memeplexEdit(did: string, object: MemeplexObjectFields, options?: MemeplexEditOptions): Promise<boolean>;
-    memeplexWithdraw(did: string): Promise<boolean>;
-    memeplexHandOver(did: string, grant?: string): Promise<boolean>;
+    memeplexWithdraw(did: string, options?: MemeplexWithdrawOptions): Promise<boolean>;
+    memeplexHandOver(did: string, grant?: string, options?: MemeplexHandOverOptions): Promise<boolean>;
     memeplexContinue(did: string, options?: MemeplexContinueOptions): Promise<string>;
     memeplexStatus(did: string): Promise<MemeplexPublication | null>;
 

@@ -629,13 +629,19 @@ async def memeplex_edit(identifier: str, body: MemeplexBody) -> dict[str, bool]:
 
 
 @protected_api.delete("/memeplex/objects/{identifier:path}")
-async def memeplex_withdraw(identifier: str) -> dict[str, bool]:
-    return {"ok": await service.memeplex_withdraw(identifier)}
+async def memeplex_withdraw(identifier: str, request: Request) -> dict[str, bool]:
+    # A repeated value is passed on as a list, so that it is refused rather
+    # than one of the values being used.
+    given = request.query_params.getlist("identity")
+    options = {} if not given else {"identity": given[0] if len(given) == 1 else given}
+    return {"ok": await service.memeplex_withdraw(identifier, options)}
 
 
 @protected_api.post("/memeplex/objects/{identifier:path}/hand-over")
 async def memeplex_hand_over(identifier: str, body: MemeplexBody) -> dict[str, bool]:
-    return {"ok": await service.memeplex_hand_over(identifier, body.get("grant"))}
+    identity = body.get("identity")
+    options = {} if identity is None else {"identity": identity}
+    return {"ok": await service.memeplex_hand_over(identifier, body.get("grant"), options)}
 
 
 @protected_api.post("/memeplex/objects/{identifier:path}/continue")
