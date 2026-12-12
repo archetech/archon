@@ -67,7 +67,7 @@ impl Config {
             ),
             confirm_fallback_url: env_var_or_default("ARCHON_GATEKEEPER_CONFIRM_FALLBACK_URL", ""),
             fallback_timeout_ms: env_parse("ARCHON_GATEKEEPER_FALLBACK_TIMEOUT", 5000)?,
-            max_queue_size: 100,
+            max_queue_size: env_parse("ARCHON_GATEKEEPER_MAX_QUEUE_SIZE", 10_000)?,
             git_commit: env::var("GIT_COMMIT")
                 .unwrap_or_else(|_| "unknown".to_string())
                 .chars()

@@ -208,7 +208,7 @@ pub(crate) async fn create_did(
                 .did_operations_total
                 .with_label_values(&[&op_type, &registry, "error"])
                 .inc();
-            let status = StatusCode::INTERNAL_SERVER_ERROR;
+            let status = crate::events::operation_error_status(&error);
             record_metrics(
                 &state,
                 "POST",
@@ -852,6 +852,10 @@ pub(crate) async fn clear_queue(
         let mut store = state.store.lock().await;
         store.clear_queue(&registry, &operations).unwrap_or(false)
     };
+    // The next operation queued finds out whether the queue is still full.
+    if cleared {
+        state.full_queues.lock().await.retain(|item| item != &registry);
+    }
     record_metrics(
         &state,
         "POST",

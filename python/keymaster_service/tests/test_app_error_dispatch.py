@@ -31,6 +31,7 @@ from keymaster.core import (  # noqa: E402
     WalletNotFoundError,
 )
 from keymaster.gatekeeper_client import (  # noqa: E402
+    GatekeeperQueueFullError,
     GatekeeperTimeoutError,
     GatekeeperUnavailableError,
 )
@@ -77,6 +78,10 @@ def _client() -> TestClient:
     @app.get("/gatekeeper-timeout")
     async def _gatekeeper_timeout():
         raise GatekeeperTimeoutError("Gatekeeper did not respond within 30s")
+
+    @app.get("/gatekeeper-queue-full")
+    async def _gatekeeper_queue_full():
+        raise GatekeeperQueueFullError("Error: Queue full: registry BTC:signet has 2 operations waiting to be anchored")
 
     @app.get("/gatekeeper-unavailable")
     async def _gatekeeper_unavailable():
@@ -544,3 +549,10 @@ def test_a_stored_name_with_a_slash_is_read_removed_and_renamed(monkeypatch):
     assert client.get("/api/v1/ids/current").json() == {"current": "Alice"}
     assert client.post("/api/v1/ids/Alice/backup").json() == {"ok": True}
     assert calls[-2:] == [("current",), ("backup", "Alice")]
+
+
+def test_a_full_registry_queue_dispatches_to_503():
+    response = _client().get("/gatekeeper-queue-full")
+
+    assert response.status_code == 503
+    assert response.json() == {"error": "Error: Queue full: registry BTC:signet has 2 operations waiting to be anchored"}

@@ -37,6 +37,26 @@ class GatekeeperUnavailableError(Exception):
     """No response came back from Gatekeeper at all: refused, unresolvable, reset."""
 
 
+class GatekeeperQueueFullError(Exception):
+    """Gatekeeper refused an operation with 503 because the queue of its registry
+    is full. A retry once the registry's mediator clears some of the queue can
+    succeed."""
+
+
+def _check_operation(response: httpx.Response) -> None:
+    """The errors of a POST to /did. Gatekeeper answers a full queue with 503
+    and the reason as text; Drawbridge passes it on as {"error": ...}."""
+    if response.status_code == 503:
+        try:
+            reply = response.json()
+            reason = reply.get("error") if isinstance(reply, dict) else None
+        except ValueError:
+            reason = response.text
+        raise GatekeeperQueueFullError(reason if isinstance(reason, str) and reason
+                                       else "Gatekeeper cannot accept the operation now")
+    response.raise_for_status()
+
+
 class _GatekeeperHTTP:
     """Translates httpx transport failures into the Gatekeeper errors above."""
 
@@ -104,7 +124,7 @@ class GatekeeperClient:
 
     async def create_did(self, operation: dict[str, Any]) -> str:
         response = await self._client.post("/did", json=operation)
-        response.raise_for_status()
+        _check_operation(response)
         return response.json()
 
     async def resolve_did(self, did: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -126,12 +146,12 @@ class GatekeeperClient:
 
     async def update_did(self, operation: dict[str, Any]) -> bool:
         response = await self._client.post("/did", json=operation)
-        response.raise_for_status()
+        _check_operation(response)
         return bool(response.json())
 
     async def delete_did(self, operation: dict[str, Any]) -> bool:
         response = await self._client.post("/did", json=operation)
-        response.raise_for_status()
+        _check_operation(response)
         return bool(response.json())
 
     async def get_block(self, registry: str, block: str | None = None) -> dict[str, Any] | None:

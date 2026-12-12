@@ -1,5 +1,6 @@
 import express from 'express';
 import { servedType, STORED_BYTES_HEADERS } from '@didcid/common/utils';
+import { GatekeeperQueueFullError } from '@didcid/clients/gatekeeper';
 
 import {
     handleGetPayments,
@@ -133,6 +134,11 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
             const result = await gatekeeper.createDID(req.body);
             res.json(result);
         } catch (error: any) {
+            // A full queue is passed on, so that the caller can retry later.
+            if (error instanceof GatekeeperQueueFullError) {
+                res.status(503).json({ error: error.message });
+                return;
+            }
             logger.error({ err: error }, 'Gatekeeper proxy error');
             res.status(502).json({ error: 'Upstream gatekeeper error' });
         }

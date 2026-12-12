@@ -450,6 +450,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The outbound queue of the operation's registry holds `ARCHON_GATEKEEPER_MAX_QUEUE_SIZE` operations. The node accepts operations on the registry again once its mediator clears some of them. The body is `Error: Queue full: registry <registry> has <n> operations waiting to be anchored; retry once they are`.\n",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

@@ -1,10 +1,11 @@
 import type express from 'express';
-import { GatekeeperTimeoutError, GatekeeperUnavailableError } from '@didcid/clients/gatekeeper';
+import { GatekeeperQueueFullError, GatekeeperTimeoutError, GatekeeperUnavailableError } from '@didcid/clients/gatekeeper';
 import {
     ArchonError,
     CashuUnavailableError,
     LightningUnavailableError,
     MemeplexUnavailableError,
+    QueueFullError,
     UnknownIDError,
     WalletNotFoundError,
 } from '@didcid/common/errors';
@@ -22,6 +23,11 @@ export function statusForError(error: unknown): number {
         return 504;
     }
     if (error instanceof GatekeeperUnavailableError) {
+        return 503;
+    }
+    if (error instanceof GatekeeperQueueFullError || error instanceof QueueFullError) {
+        // The node cannot take the operation until its mediator clears some
+        // of the registry's queue; a retry then can succeed.
         return 503;
     }
     if (error instanceof LightningUnavailableError || error instanceof CashuUnavailableError || error instanceof MemeplexUnavailableError) {

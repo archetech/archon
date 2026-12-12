@@ -5,6 +5,7 @@ import pytest
 
 from keymaster.gatekeeper_client import (
     GatekeeperClient,
+    GatekeeperQueueFullError,
     GatekeeperTimeoutError,
     GatekeeperUnavailableError,
 )
@@ -65,3 +66,45 @@ def test_readiness_probe_raises_the_typed_error(monkeypatch):
             await client.close()
 
     asyncio.run(probe())
+
+
+# A full registry queue is refused with 503: as text by Gatekeeper, as
+# {"error": ...} by Drawbridge. Both reach the service as GatekeeperQueueFullError.
+QUEUE_FULL = "Error: Queue full: registry BTC:signet has 2 operations waiting to be anchored; retry once they are"
+
+
+def _client_answering(monkeypatch, response):
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original_client(
+        **kwargs, transport=httpx.MockTransport(lambda request: response),
+    ))
+    return GatekeeperClient("http://gatekeeper:4224")
+
+
+@pytest.mark.parametrize("reply", [{"text": QUEUE_FULL}, {"json": {"error": QUEUE_FULL}}])
+@pytest.mark.parametrize("method", ["create_did", "update_did", "delete_did"])
+def test_a_full_queue_raises_gatekeeper_queue_full(monkeypatch, reply, method):
+    client = _client_answering(monkeypatch, httpx.Response(503, **reply))
+
+    async def submit():
+        try:
+            return await getattr(client, method)({"type": "create"})
+        finally:
+            await client.close()
+
+    with pytest.raises(GatekeeperQueueFullError) as raised:
+        asyncio.run(submit())
+    assert str(raised.value) == QUEUE_FULL
+
+
+def test_another_refusal_of_an_operation_is_still_an_http_error(monkeypatch):
+    client = _client_answering(monkeypatch, httpx.Response(500, text="Error: Invalid operation: proof"))
+
+    async def submit():
+        try:
+            return await client.create_did({"type": "create"})
+        finally:
+            await client.close()
+
+    with pytest.raises(httpx.HTTPStatusError):
+        asyncio.run(submit())

@@ -16,6 +16,7 @@ const config = {
     didPrefix: process.env.ARCHON_GATEKEEPER_DID_PREFIX || 'did:cid',
     registries: csvEnv('ARCHON_GATEKEEPER_REGISTRIES'),
     registriesPin: csvEnv('ARCHON_GATEKEEPER_REGISTRIES_PIN') || [],
+    maxQueueSize: process.env.ARCHON_GATEKEEPER_MAX_QUEUE_SIZE ? parseInt(process.env.ARCHON_GATEKEEPER_MAX_QUEUE_SIZE) : 10000,
     jsonLimit: process.env.ARCHON_GATEKEEPER_JSON_LIMIT || '4mb',
     uploadLimit: process.env.ARCHON_GATEKEEPER_UPLOAD_LIMIT || '10mb',
     downloadLimit: process.env.ARCHON_GATEKEEPER_DOWNLOAD_LIMIT || '10mb',

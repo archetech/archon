@@ -488,7 +488,8 @@ async function main(startupComplete: () => void) {
         ipfs,
         didPrefix: config.didPrefix,
         registries: config.registries,
-        registriesPin: config.registriesPin
+        registriesPin: config.registriesPin,
+        maxQueueSize: config.maxQueueSize,
     });
 
     const api = createGatekeeperApp({ gatekeeper, config, logger: defaultLogger });

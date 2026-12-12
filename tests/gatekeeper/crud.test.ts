@@ -251,8 +251,9 @@ describe('createDID', () => {
             }
             throw new ExpectedExceptionError();
         } catch (error: any) {
-            expect(error.message).toBe('Invalid operation: registry BTC:signet not supported');
+            expect(error.message).toBe('Queue full: registry BTC:signet has 5 operations waiting to be anchored; retry once they are');
         }
+        expect(await gk.listRegistries()).toContain('BTC:signet');
     });
 });
 
@@ -829,8 +830,9 @@ describe('updateDID', () => {
             }
             throw new ExpectedExceptionError();
         } catch (error: any) {
-            expect(error.message).toBe('Invalid operation: registry BTC:signet not supported');
+            expect(error.message).toBe('Queue full: registry BTC:signet has 5 operations waiting to be anchored; retry once they are');
         }
+        expect(await gk.listRegistries()).toContain('BTC:signet');
     });
 });
 
