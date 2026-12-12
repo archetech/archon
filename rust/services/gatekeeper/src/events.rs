@@ -378,7 +378,7 @@ pub(crate) async fn queue_outbound_operation(
         .await
         .iter()
         .any(|item| item == PIN_QUEUE);
-    let queue_size = {
+    {
         let pin_enabled = state
             .supported_registries
             .lock()
@@ -399,19 +399,20 @@ pub(crate) async fn queue_outbound_operation(
         };
         // A full pin queue is skipped here too: an operation on the pin
         // registry is still accepted and gossiped.
-        if registry != "hyperswarm" && !(registry == PIN_QUEUE && pin_full) {
-            (Some(store.queue_operation(registry, operation)?), pin_queue_size)
+        let queue_size = if registry != "hyperswarm" && !(registry == PIN_QUEUE && pin_full) {
+            Some(store.queue_operation(registry, operation)?)
         } else {
-            (None, pin_queue_size)
+            None
+        };
+        // Marked while the store is locked, as clear_queue lifts the mark, so
+        // that a size read before a clear cannot mark a drained queue full.
+        if queue_size.is_some_and(|size| size >= state.config.max_queue_size) {
+            mark_full(state, registry).await;
+        }
+        if pin_queue_size.is_some_and(|size| size >= state.config.max_queue_size) {
+            mark_full(state, PIN_QUEUE).await;
         }
     };
-
-    if queue_size.0.is_some_and(|size| size >= state.config.max_queue_size) {
-        mark_full(state, registry).await;
-    }
-    if queue_size.1.is_some_and(|size| size >= state.config.max_queue_size) {
-        mark_full(state, PIN_QUEUE).await;
-    }
 
     Ok(())
 }

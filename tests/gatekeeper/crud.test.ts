@@ -260,6 +260,31 @@ describe('createDID', () => {
         const did = await gk.createDID(await helper.createAgentOp(cipher.generateRandomJwk(), { registry: 'BTC:signet' }));
         expect(did).toBeDefined();
     });
+
+    it('does not mark a queue full from a size read before a clear drained it', async () => {
+        const store = new DbJsonMemory('race');
+        const gk = new Gatekeeper({ db: store, ipfs, console: mockConsole, maxQueueSize: 1, registries: ['hyperswarm', 'BTC:signet'] });
+        await gk.resetDb();
+        const gkHelper = new TestHelper(gk, cipher);
+
+        // The mediator clears the queue after the append has read its size,
+        // before that size is acted on.
+        const append = store.queueOperation.bind(store);
+        store.queueOperation = async (registry, op) => {
+            const size = await append(registry, op);
+            if (registry === 'BTC:signet') {
+                await gk.clearQueue(registry, await gk.getQueue(registry));
+            }
+            return size;
+        };
+
+        await gk.createDID(await gkHelper.createAgentOp(cipher.generateRandomJwk(), { registry: 'BTC:signet' }));
+        expect(await gk.getQueue('BTC:signet')).toStrictEqual([]);
+
+        store.queueOperation = append;
+        await gk.createDID(await gkHelper.createAgentOp(cipher.generateRandomJwk(), { registry: 'BTC:signet' }));
+        expect(await gk.getQueue('BTC:signet')).toHaveLength(1);
+    });
 });
 
 describe('resolveDID', () => {

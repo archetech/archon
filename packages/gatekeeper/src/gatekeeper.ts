@@ -258,6 +258,9 @@ export default class Gatekeeper implements GatekeeperInterface {
     // Registries whose outbound queue reached maxQueueSize, until their
     // mediator next clears operations from it.
     private fullQueues = new Set<string>();
+    // Counts the clears of each queue. An append marks its queue full only if
+    // no clear finished since it began, since a size read before a clear is stale.
+    private queueClears = new Map<string, number>();
     private didLocks = new Map<string, Promise<void>>();
     private searchIndex: SearchIndex;
     private eventIndex = new EventIndex(timestampMillis);
@@ -1146,15 +1149,18 @@ export default class Gatekeeper implements GatekeeperInterface {
 
         // Pinning is an auxiliary storage queue. When enabled, it receives a
         // copy of allowlisted non-local operations without changing their registry.
+        const clears = (queue: string) => this.queueClears.get(queue) ?? 0;
+
         // A full pin queue only stops the copies.
         if (!options.skipPin &&
             this.supportedRegistries.includes(PIN_QUEUE) &&
             this.pinRegistries.includes(registry) &&
             registry !== PIN_QUEUE &&
             !this.fullQueues.has(PIN_QUEUE)) {
+            const before = clears(PIN_QUEUE);
             const queueSize = await this.db.queueOperation(PIN_QUEUE, operation);
 
-            if (queueSize >= this.maxQueueSize) {
+            if (queueSize >= this.maxQueueSize && clears(PIN_QUEUE) === before) {
                 this.fullQueues.add(PIN_QUEUE);
             }
         }
@@ -1162,9 +1168,10 @@ export default class Gatekeeper implements GatekeeperInterface {
         // Distribute on specified registry. A full pin queue is skipped here
         // too: an operation on the pin registry is still accepted and gossiped.
         if (registry !== 'hyperswarm' && !(registry === PIN_QUEUE && this.fullQueues.has(PIN_QUEUE))) {
+            const before = clears(registry);
             const queueSize = await this.db.queueOperation(registry, operation);
 
-            if (queueSize >= this.maxQueueSize) {
+            if (queueSize >= this.maxQueueSize && clears(registry) === before) {
                 this.fullQueues.add(registry);
             }
         }
@@ -2754,6 +2761,7 @@ export default class Gatekeeper implements GatekeeperInterface {
 
         // The next operation queued finds out whether the queue is still full.
         if (cleared) {
+            this.queueClears.set(registry, (this.queueClears.get(registry) ?? 0) + 1);
             this.fullQueues.delete(registry);
         }
 

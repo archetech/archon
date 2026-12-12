@@ -850,12 +850,19 @@ pub(crate) async fn clear_queue(
     // `let _ =` meant a storage failure was reported as success.
     let cleared = {
         let mut store = state.store.lock().await;
-        store.clear_queue(&registry, &operations).unwrap_or(false)
+        let cleared = store.clear_queue(&registry, &operations).unwrap_or(false);
+        // Lifted while the store is locked, so that it cannot interleave with
+        // an append marking the queue full. The next operation queued finds
+        // out whether the queue is still full.
+        if cleared {
+            state
+                .full_queues
+                .lock()
+                .await
+                .retain(|item| item != &registry);
+        }
+        cleared
     };
-    // The next operation queued finds out whether the queue is still full.
-    if cleared {
-        state.full_queues.lock().await.retain(|item| item != &registry);
-    }
     record_metrics(
         &state,
         "POST",
