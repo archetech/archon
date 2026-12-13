@@ -10706,6 +10706,29 @@ describe('the services\' client', () => {
         }
     });
 
+    it('reads a version\'s resolution from the node, and nothing where the node answers with an error', async () => {
+        const V = 'bagaaieraversionfound';
+        const found = { didDocument: { id: 'did:cid:1' }, didDocumentMetadata: { versionId: V }, didResolutionMetadata: { retrieved: '2026-12-13T20:45:04.860Z' } };
+        const asked: string[] = [];
+        const answers: Record<string, () => Response> = {
+            [V]: () => new Response(JSON.stringify(found), { status: 200 }),
+            // The node answers 200 for a version it does not have, with the error in the metadata.
+            bagaaieraversionnotfound: () => new Response(JSON.stringify({ didResolutionMetadata: { error: 'notFound' }, didDocument: {}, didDocumentMetadata: {} }), { status: 200 }),
+            bagaaieraversionfailing: () => new Response('no', { status: 502 }),
+        };
+        const fetcher = (async (url: string) => {
+            asked.push(url);
+
+            return answers[decodeURIComponent(url.split('/').pop()!)]();
+        }) as unknown as typeof fetch;
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex', node: 'https://node.example' }, fetcher);
+
+        expect(await api.resolution(V)).toStrictEqual(found);
+        expect(asked).toStrictEqual([`https://node.example/api/v1/versions/${V}`]);
+        expect(await api.resolution('bagaaieraversionnotfound')).toBeUndefined();
+        expect(await api.resolution('bagaaieraversionfailing')).toBeUndefined();
+    });
+
     it('asks the node which DID a version belongs to, and keeps only an answer that names one', async () => {
         const V = 'bagaaieraversionfound';
         const asked: string[] = [];

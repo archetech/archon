@@ -1136,7 +1136,15 @@ export function createApi(
         async resolution(versionId) {
             const response = await fetcher(`${bases.node ?? ''}/api/v1/versions/${encodeURIComponent(versionId)}`);
 
-            return response.ok ? await response.json() as unknown : undefined;
+            if (!response.ok) {
+                return undefined;
+            }
+
+            // A version the node does not have, or that its DID's history did
+            // not accept, is answered with 200 and an error in the metadata.
+            const doc = await response.json() as { didResolutionMetadata?: { error?: unknown } } | null;
+
+            return doc && typeof doc === 'object' && doc.didResolutionMetadata?.error === undefined ? doc : undefined;
         },
         async unanchored(did) {
             // The node resolves a DID to its last version, anchored or not.
