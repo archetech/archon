@@ -8445,7 +8445,7 @@ function SavedPage({ api, me, saving, onOpen }: { api: Api; me: Me; saving: Savi
             <h2>Saved</h2>
             {saved === undefined ? <p className="muted">Reading what you saved.</p>
                 : saved === null ? <p className="error">What you saved could not be read. Reload the page to try again.</p>
-                    : saved.length === 0 ? <p className="muted">Nothing saved. Save a publication from the menu of its page to read it later. Only you can see what you saved.</p>
+                    : saved.length === 0 ? <p className="muted">Nothing saved. Press the bookmark, Save for later, under a publication to read it later. Only you can see what you saved.</p>
                         : (
                             <>
                                 {saved.slice(0, shown).map(each => <SavedItem key={each.did} api={api} me={me} did={each.did} saving={saving} onOpen={onOpen} />)}

@@ -11037,6 +11037,7 @@ describe('saved publications', () => {
         const { unmount } = render(<App api={api} />);
 
         expect(await screen.findByText(/Nothing saved/)).toBeTruthy();
+        expect(screen.getByText(/Nothing saved/).textContent).toContain('Save for later');
         unmount();
 
         const visiting = services({ timeline: [post('did:cid:1', BOB, 'Public.')] });
