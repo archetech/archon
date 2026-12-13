@@ -2,7 +2,7 @@ import request from 'supertest';
 import Gatekeeper from '@didcid/gatekeeper';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
-import { COLLECTION_LIMIT, MemeplexIndex, readCollection } from '@didcid/memeplex';
+import { COLLECTION_LIMIT, MemeplexIndex, readCollection, readCollectionOrWhy } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { IndexerClient } from '@didcid/memeplex/client';
 import { History } from './attribution-vectors.ts';
@@ -18,6 +18,7 @@ import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
 
 const text = (value: unknown) => JSON.stringify(value);
 const DID = 'did:cid:bagaaieramember';
+const ISSUE_TEXT = 'The first issue.\n\n![An interlude](did:cid:bagaaieramember?versionId=bagaaieraversionversionversion)';
 const VERSION = 'bagaaieraversionversionversion';
 
 describe('the document of a collection', () => {
@@ -33,6 +34,16 @@ describe('the document of a collection', () => {
 
         expect(readCollection(text(document))).toStrictEqual(document);
         expect(readCollection(text({ collection: 1, entries: [] }))).toStrictEqual({ collection: 1, entries: [] });
+    });
+
+    it('keeps the Markdown text that presents it, and is broken by a text that is not a string', () => {
+        const document = { collection: 1, entries: [{ did: DID }], text: '## Preface\n\nRead this first.' };
+
+        expect(readCollection(text(document))).toStrictEqual(document);
+        expect(readCollection(text({ collection: 1, entries: [], text: '' }))).toStrictEqual({ collection: 1, entries: [], text: '' });
+        for (const wrong of [1, null, ['a'], { markdown: 'a' }]) {
+            expect(readCollectionOrWhy(text({ collection: 1, entries: [], text: wrong }))).toStrictEqual({ problem: 'a collection\'s `text` is text' });
+        }
     });
 
     it('keeps only the members its rules name, and ignores the rest', () => {
@@ -181,7 +192,7 @@ beforeAll(async () => {
     await record('journal', await History.create(bot, { memeplex: { ...by(bob, bobGrant), kind: 'collection', title: 'The Journal', content: await stored({ collection: 1, entries: [] }) } }, 400));
     await record('issue', await History.create(bot, { memeplex: {
         ...by(bob, bobGrant), kind: 'collection', title: 'Issue 1', relations: [partOf('journal')],
-        content: await stored({ collection: 1, entries: [{ did: d.interlude, version: versionOf('interlude') }] }),
+        content: await stored({ collection: 1, entries: [{ did: d.interlude, version: versionOf('interlude') }], text: ISSUE_TEXT }),
     } }, 410));
     // A collection whose document is not valid, and one whose document is missing.
     await record('broken', await History.create(bot, { memeplex: { ...by(bob, bobGrant), kind: 'collection', title: 'Broken', content: await stored({ collection: 1, entries: [{}] }) } }, 420));
@@ -368,6 +379,23 @@ describe('the indexer', () => {
         const hidden = await both(`/publications/${d.three}`, { hides: bob.did }, { hides: [bob.did] });
 
         expect(hidden.body.publishedIn).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.two, previousVersion: versionOf('two', 0) }]);
+    });
+
+    it('gives a collection the text its document presents it with, alike by GET and POST, and none at a version', async () => {
+        const issue = await both(`/publications/${d.issue}`, {}, {});
+
+        expect(issue.body.presentation).toBe(ISSUE_TEXT);
+        expect(index.presentation(d.issue)).toBe(ISSUE_TEXT);
+
+        const book = await both(`/publications/${d.book}`, {}, {});
+
+        expect(book.body.contents).toBeDefined();
+        expect(book.body.presentation).toBeUndefined();
+
+        const then = await both(`/publications/${d.issue}`, { versionId: versionOf('issue') }, { versionId: versionOf('issue') });
+
+        expect(then.body.presentation).toBeUndefined();
+        expect(index.presentation(d.one)).toBeUndefined();
     });
 
     it('labels each member of the contents as it labels the publication, and gives no contents at a version', async () => {

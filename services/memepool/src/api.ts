@@ -2562,10 +2562,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // The fields of a collection in a request, and its document as it is
     // stored: the entries as the rules read them, with any member the rules do
-    // not name left out. A document that breaks a rule is refused with the rule.
+    // not name left out, and the Markdown `text` that presents them, where the
+    // request has one. A document that breaks a rule is refused with the rule.
     const collectionIn = (req: Request): { stated: ObjectFields; document: string } => {
-        const { title, subtitle, summary, entries, relations } = fields(req);
-        const read = readCollectionOrWhy(JSON.stringify({ collection: 1, entries }));
+        const { title, subtitle, summary, entries, relations, text } = fields(req);
+        const read = readCollectionOrWhy(JSON.stringify({ collection: 1, entries, ...(text !== undefined ? { text } : {}) }));
 
         if (typeof title !== 'string') {
             throw new FeedRefusal(400, '`title` is the collection\'s title');
@@ -2720,7 +2721,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                 res.status(502).json({ error: read ? `the collection's document breaks a rule: ${read.problem}` : 'the collection\'s document could not be read from the node' });
                 return;
             }
-            res.json({ did: at, entries: read.entries });
+            res.json({ did: at, entries: read.entries, ...(read.text !== undefined ? { text: read.text } : {}) });
         }
         catch {
             res.status(502).json({ error: 'the node could not be read' });

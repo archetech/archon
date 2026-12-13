@@ -3200,6 +3200,24 @@ describe('collections', () => {
         expect((await agent.get(`/api/v1/collections/${did}/entries`)).body).toStrictEqual({ did, entries: [{ did: aliceDid }] });
     }, 120_000);
 
+    it('stores the Markdown text that presents a collection in its document, gives it back with the entries, and refuses a text that is not a string', async () => {
+        const { agent } = await granted(alice);
+        const { did: member } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'A chapter.' })).body;
+        const text = '## The book\n\nStart here.';
+        const { did } = (await agent.post('/api/v1/collections').send({ title: 'A book', entries: [{ did: member }], text })).body;
+        await anchor();
+
+        expect(await documentOf(did)).toStrictEqual({ collection: 1, entries: [{ did: member }], text });
+        expect((await agent.get(`/api/v1/collections/${did}/entries`)).body).toStrictEqual({ did, entries: [{ did: member }], text });
+
+        // An edit without text leaves the collection with none.
+        await agent.put(`/api/v1/collections/${did}`).send({ title: 'A book', entries: [{ did: member }] });
+        expect(await documentOf(did)).toStrictEqual({ collection: 1, entries: [{ did: member }] });
+
+        expect(await agent.post('/api/v1/collections').send({ title: 'A book', entries: [], text: 3 }))
+            .toMatchObject({ status: 400, body: { error: 'a collection\'s `text` is text' } });
+    }, 120_000);
+
     it('edits a collection with a new document, gives its author the entries as stored, and withdraws it', async () => {
         const { agent } = await granted(alice);
         const { agent: other } = await granted(bob);

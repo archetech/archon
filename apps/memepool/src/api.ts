@@ -45,6 +45,9 @@ export interface Publication {
     // On a collection read at its latest version, once the indexer has read
     // its document: its entries, each member with its publication.
     contents?: ContentsEntry[];
+    // On such a collection, the Markdown its document gives to present it,
+    // where it has one. Membership and reading order still come from `contents`.
+    presentation?: string;
 }
 
 // A collection a publication is published in, by its DID and title, with the
@@ -91,6 +94,9 @@ export interface CollectionFields {
     summary?: string;
     entries: CollectionEntry[];
     relations?: RelationEntry[];
+    // Markdown that presents the collection as its author chooses. The
+    // entries still decide what it holds and in what order it is read.
+    text?: string;
 }
 
 // The rules a collection's document follows, which the service checks:
@@ -605,7 +611,7 @@ export interface Api {
     withdrawCollection(did: string): Promise<string | void>;
     // The entries of one of the reader's collections as the service stores
     // them, at the object that a change would be made to, which is named.
-    collectionEntries(did: string): Promise<{ did: string; entries: CollectionEntry[] }>;
+    collectionEntries(did: string): Promise<{ did: string; entries: CollectionEntry[]; text?: string }>;
     // The user's preferences as the service keeps them.
     preferences(): Promise<Preferences>;
     // Merges changed preferences into the user's stored ones, a key given as

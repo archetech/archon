@@ -273,6 +273,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         collectionObjects: [] as Publication[],
         // The entries the service stores for each collection, by DID.
         collectionEntries: {} as Record<string, CollectionEntry[]>,
+        collectionTexts: {} as Record<string, string>,
         // Each collection the service is asked to publish or edit, in order; `did` is absent for one made.
         collectionWrites: [] as { did?: string; collection: CollectionFields }[],
         // The collections withdrawn, in order.
@@ -509,12 +510,15 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             const did = `did:cid:bagaaieracollection${state.collectionWrites.length}`;
 
             state.collectionEntries[did] = collection.entries;
+            if (collection.text !== undefined) state.collectionTexts[did] = collection.text;
 
             return { did, version: `bcollectionversion${'a'.repeat(20)}${state.collectionWrites.length}` };
         }),
         editCollection: vi.fn(async (did: string, collection: CollectionFields) => {
             state.collectionWrites.push({ did, collection });
             state.collectionEntries[did] = collection.entries;
+            if (collection.text !== undefined) state.collectionTexts[did] = collection.text;
+            else delete state.collectionTexts[did];
 
             return { did, version: `bcollectionversion${'a'.repeat(20)}${state.collectionWrites.length}` };
         }),
@@ -524,7 +528,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
                 throw new ApiError(404, 'no collection of yours with that DID');
             }
 
-            return { did, entries: state.collectionEntries[did] };
+            return { did, entries: state.collectionEntries[did], ...(state.collectionTexts[did] !== undefined ? { text: state.collectionTexts[did] } : {}) };
         }),
         preferences: vi.fn(async () => state.preferences),
         // The service merges the keys it is sent, and removes a key sent as null.
@@ -15589,6 +15593,9 @@ describe('collections', () => {
         state.targets[MINE] = MINE;
     };
 
+    // A day as the contents give the day a member was anchored.
+    const day = (time: string) => new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+
     function reading(me: Me = granted) {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const made = services({ me, timeline: [] });
@@ -15627,8 +15634,8 @@ describe('collections', () => {
         const items = [...contents.querySelectorAll('li.contents-member')].map(each => each.textContent);
 
         expect(items).toStrictEqual([
-            'Chapter One',
-            'The first draft (a fixed version) (not confirmed: its author has not marked it part of this collection)',
+            `${day(state.known[ONE].versions[0].position!.time)} Chapter One`,
+            `${day('2026-11-21T12:00:00Z')} The first draft (a fixed version) (not confirmed: its author has not marked it part of this collection)`,
             `${short(LOST)}: not published`,
         ]);
         // Each member opens as part of the collection.
@@ -15639,6 +15646,158 @@ describe('collections', () => {
         await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}/in/${BOOK}`));
         expect(await screen.findByText('The first draft.')).toBeTruthy();
         expect(api.revision).toHaveBeenCalledWith(TWO, 'two1');
+    });
+
+    // A version of chapter one that an embed can name.
+    const ONE_VERSION = 'bagaaieraoneversionversionone';
+    const oneWithVersion = (more: Partial<Publication> = {}) => titled(ONE, BOB, 'Chapter One', {
+        versions: [{ opid: ONE_VERSION, type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } }],
+        ...more,
+    });
+
+    it('leads each member with the day its author gives for its first publication beside the day it was anchored, with its summary or excerpt under it and no numbers', async () => {
+        const { api, state } = reading();
+
+        state.known[ONE] = titled(ONE, BOB, 'Chapter One', { preview: { excerpt: 'The opening words of chapter one.' } });
+        state.known[ONE].memeplex!.firstPublished = '2024-03-05';
+        state.known[MINE] = titled(MINE, ALICE, 'A Guest Chapter');
+        state.known[MINE].memeplex!.summary = 'About the guest chapter.';
+        state.known[BOOK] = book(BOB, {
+            contents: [{
+                title: 'Part one',
+                entries: [
+                    { did: ONE, publication: state.known[ONE], confirmed: true },
+                    { did: MINE, publication: state.known[MINE], confirmed: true },
+                ],
+            }],
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        const contents = await screen.findByRole('navigation', { name: 'Contents' });
+        const [one, guest] = [...contents.querySelectorAll('li.contents-member')] as HTMLElement[];
+
+        expect(contents.querySelector('ol')).toBeNull();
+        const claimed = one.querySelector('.claimed') as HTMLElement;
+
+        expect(claimed.textContent).toBe('March 5, 2024');
+        expect(claimed.title).toBe('Date the author gives for first publication');
+        expect(one.querySelector('.anchored')!.textContent).toBe(`anchored ${day('2026-11-21T12:00:00Z')}`);
+        expect(one.querySelector('.anchored')!.classList.contains('muted')).toBe(true);
+        expect(within(one).getByText('The opening words of chapter one.')).toBeTruthy();
+        expect(one.querySelector('.by')).toBeNull();
+
+        expect(guest.querySelector('.claimed')).toBeNull();
+        expect(guest.querySelector('.anchored')!.textContent).toBe(day('2026-11-21T12:00:00Z'));
+        expect(guest.querySelector('.anchored')!.classList.contains('muted')).toBe(false);
+        expect(within(guest).getByText('About the guest chapter.')).toBeTruthy();
+        // A member by someone other than the collection's author says whose it is.
+        expect(guest.querySelector('.by')).not.toBeNull();
+
+        // A small collection shows every heading open, with how many it holds.
+        const heading = contents.querySelector('li.contents-heading details') as HTMLDetailsElement;
+
+        expect(heading.open).toBe(true);
+        expect(heading.querySelector('summary')!.textContent).toBe('Part one 2 entries');
+    });
+
+    it('folds every heading but the first where a collection lists more than a hundred members', async () => {
+        const { api, state } = reading();
+        const many = (count: number) => Array.from({ length: count }, () => ({ did: ONE, publication: state.known[ONE], confirmed: true as const }));
+
+        state.known[BOOK] = book(BOB, { contents: [{ title: 'Part one', entries: many(60) }, { title: 'Part two', entries: many(50) }] });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        const contents = await screen.findByRole('navigation', { name: 'Contents' });
+        const headings = [...contents.querySelectorAll('li.contents-heading details')] as HTMLDetailsElement[];
+
+        expect(headings.map(each => [each.querySelector('summary')!.textContent, each.open])).toStrictEqual([['Part one 60 entries', true], ['Part two 50 entries', false]]);
+    });
+
+    it('shows the presentation its author wrote, each member it embeds on a line of its own without reading it again, and every entry under it', async () => {
+        const { api, state } = reading();
+        const OTHER = 'did:cid:bagaaieraotherwork';
+        const OTHER_VERSION = 'bagaaieraotherversionversion';
+
+        state.known[ONE] = oneWithVersion();
+        state.revisions[`${OTHER} ${OTHER_VERSION}`] = titled(OTHER, ALICE, 'Another Work', {
+            versions: [{ opid: OTHER_VERSION, type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } }],
+        });
+        state.known[BOOK] = book(BOB, {
+            contents: [{ did: ONE, publication: state.known[ONE], confirmed: true }, { did: TWO, publication: state.known[TWO] }],
+            presentation: `Read these in order.\n\n![Chapter One](${ONE}?versionId=${ONE_VERSION})\n\nAnd something else:\n\n![Another](${OTHER}?versionId=${OTHER_VERSION})`,
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        expect(await screen.findByText('Read these in order.')).toBeTruthy();
+        const presentation = document.querySelector('.presentation') as HTMLElement;
+
+        await waitFor(() => expect(within(presentation).getByRole('link', { name: 'Chapter One' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`));
+        // Anything else is read as an embed is, and opens alone.
+        await waitFor(() => expect(within(presentation).getByRole('link', { name: 'Another Work' }).getAttribute('href')).toBe(`/p/${OTHER}`));
+        expect(api.revision).toHaveBeenCalledWith(OTHER, OTHER_VERSION);
+        expect(api.revision).not.toHaveBeenCalledWith(ONE, ONE_VERSION);
+
+        // The contents stay a click away, in full.
+        const all = document.querySelector('details.all-entries') as HTMLDetailsElement;
+
+        expect(all.open).toBe(false);
+        await user.click(screen.getByText('All 2 entries'));
+        expect(all.open).toBe(true);
+        const contents = within(all).getByRole('navigation', { name: 'Contents' });
+
+        expect(within(contents).getByRole('link', { name: 'Chapter Two' })).toBeTruthy();
+    });
+
+    it('shows every member a presentation embeds, beyond the number of embeds a text shows', async () => {
+        const { api, state } = reading();
+
+        state.known[ONE] = oneWithVersion();
+        state.known[BOOK] = book(BOB, {
+            contents: [{ did: ONE, publication: state.known[ONE], confirmed: true }],
+            presentation: Array.from({ length: 25 }, () => `![Chapter One](${ONE}?versionId=${ONE_VERSION})`).join('\n\n'),
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelectorAll('.presentation .compact')).toHaveLength(25));
+        expect(api.revision).not.toHaveBeenCalledWith(ONE, ONE_VERSION);
+    });
+
+    it('writes a presentation from the entries, says where it and the entries disagree, and saves it', async () => {
+        const { api, state } = reading();
+        const TWO_VERSION = 'bagaaieratwoversionversiontwo';
+        const STRANGER = 'did:cid:bagaaierastranger';
+
+        state.known[ONE] = oneWithVersion();
+        state.known[BOOK] = under(book(ALICE, { contents: [{ title: 'Part one', entries: [{ did: ONE, publication: state.known[ONE] }] }, { did: TWO, publication: state.known[TWO] }] }), 'did:cid:grant');
+        state.collectionEntries[BOOK] = [{ title: 'Part one', entries: [{ did: ONE }] }, { did: TWO, version: TWO_VERSION }];
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        const editor = await screen.findByRole('region', { name: 'Edit collection' });
+        const field = within(editor).getByLabelText('Presentation') as HTMLTextAreaElement;
+
+        await user.click(within(editor).getByRole('button', { name: 'Start from the default view' }));
+        const written = `## Part one\n\n- ![Chapter One](${ONE}?versionId=${ONE_VERSION})\n- ![Chapter Two](${TWO}?versionId=${TWO_VERSION})\n`;
+
+        await waitFor(() => expect(field.value).toBe(written));
+        expect(editor.querySelectorAll('.warning')).toHaveLength(0);
+
+        await user.clear(field);
+        fireEvent.change(field, { target: { value: `Intro.\n\n![Chapter One](${ONE}?versionId=${ONE_VERSION})\n![Elsewhere](${STRANGER}?versionId=bagaaierastrangerversionx)` } });
+        expect([...editor.querySelectorAll('.warning')].map(each => each.textContent)).toStrictEqual([
+            'The presentation does not show this member: Chapter Two.',
+            `The presentation embeds something that is not a member: ${short(STRANGER)}.`,
+        ]);
+
+        await user.click(within(editor).getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(state.collectionWrites[state.collectionWrites.length - 1]?.collection.text).toBe(field.value));
     });
 
     it('says on a member which collection it is in, with the members before and after it, in every version shown', async () => {
@@ -15951,6 +16110,8 @@ describe('collections', () => {
         state.known[BOOK] = under(book(ALICE), 'did:cid:grant');
         state.collectionObjects = [state.known[BOOK]];
         state.collectionEntries[BOOK] = [{ did: ONE }];
+        // The collection's presentation is kept as it is.
+        state.collectionTexts[BOOK] = 'The chapters so far.';
         go(`p/${MINE}`);
         render(<App api={api} />);
         const user = userEvent.setup();
@@ -15964,7 +16125,7 @@ describe('collections', () => {
         expect((await within(adding).findByRole('status')).textContent).toBe('Added to A Living Book, and marked part of it. Both wait to be anchored.');
         expect(state.collectionWrites).toStrictEqual([{
             did: BOOK,
-            collection: { title: 'A Living Book', subtitle: 'In parts', summary: 'Chapters on anchoring.', entries: [{ did: ONE }, { did: MINE }] },
+            collection: { title: 'A Living Book', subtitle: 'In parts', summary: 'Chapters on anchoring.', entries: [{ did: ONE }, { did: MINE }], text: 'The chapters so far.' },
         }]);
         expect(state.edited).toStrictEqual([{
             did: MINE,
@@ -16045,6 +16206,7 @@ describe('collections', () => {
             }), 'did:cid:grant');
             state.targets[ISSUE] = ISSUE;
             state.collectionEntries[ISSUE] = [{ did: ONE }];
+            state.collectionTexts[ISSUE] = 'The first issue.';
             go(`a/${ALICE}/collections`);
             render(<App api={api} />);
             const user = userEvent.setup();
@@ -16054,7 +16216,7 @@ describe('collections', () => {
 
             await waitFor(() => expect(state.collectionWrites).toStrictEqual([
                 { collection: { title: 'A Living Book', entries: [{ did: ISSUE }] } },
-                { did: ISSUE, collection: { title: 'Issue 1', entries: [{ did: ONE }], relations: [PART] } },
+                { did: ISSUE, collection: { title: 'Issue 1', entries: [{ did: ONE }], text: 'The first issue.', relations: [PART] } },
             ]));
             expect(api.edit).not.toHaveBeenCalled();
         });

@@ -1,8 +1,12 @@
 // The document a collection's `content` refers to: docs/plans/memeplex-1436.md,
 // "Collections", and the reference's "The contents of a collection".
 //
-//     { "collection": 1, "entries": [ <entry>, ... ] }
+//     { "collection": 1, "entries": [ <entry>, ... ], "text"?: <string> }
 //     entry = { "did"?: <DID>, "version"?: <versionId>, "title"?: <string>, "entries"?: [ <entry>, ... ] }
+//
+// `text` is Markdown that presents the collection as its author chose. It is
+// presentation only: membership and reading order come from `entries`, and a
+// publication embedded in `text` is not a member unless an entry names it.
 //
 // The verifier never reads it. An indexer reads it, and uses it only when it
 // follows every rule here; a document that breaks one is not used, and the
@@ -36,6 +40,7 @@ export interface CollectionEntry {
 export interface CollectionDocument {
     collection: 1;
     entries: CollectionEntry[];
+    text?: string;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -125,8 +130,14 @@ export function readCollectionOrWhy(text: string): CollectionDocument | { proble
         return { problem: 'a collection\'s document is an object with `"collection": 1`' };
     }
 
+    if (value.text !== undefined && typeof value.text !== 'string') {
+        return { problem: 'a collection\'s `text` is text' };
+    }
+
     try {
-        return { collection: 1, entries: readEntries(value.entries, 1, { entries: 0 }) };
+        const entries = readEntries(value.entries, 1, { entries: 0 });
+
+        return { collection: 1, entries, ...(typeof value.text === 'string' ? { text: value.text } : {}) };
     }
     catch (error) {
         if (error instanceof Broken) {
