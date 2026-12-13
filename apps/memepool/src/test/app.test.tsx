@@ -213,6 +213,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         coauthors: {} as Record<string, Coauthor[]>,
         // The last version of each object as the node has it, anchored or not, by DID.
         unanchored: {} as Record<string, { versionId: string; memeplex: NonNullable<Publication['memeplex']> }>,
+        // What the node resolves each DID to, by DID and the version asked for (`<DID> <version>`, or the DID alone for none).
+        resolutions: {} as Record<string, unknown>,
         // What the service says of each identity, by its DID.
         people: {} as Record<string, { name?: string; address?: string; lightning?: true }>,
         // Each zap invoice asked for, in order, and why the service gives none where a test says so.
@@ -390,6 +392,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
 
             return state.unanchored[did] ?? (shown?.memeplex && opid ? { versionId: opid, memeplex: shown.memeplex } : undefined);
         }),
+        resolution: vi.fn(async (did: string, versionId?: string) => state.resolutions[versionId ? `${did} ${versionId}` : did]),
         avatar: (did: string) => `/memepool/api/v1/avatars/${encodeURIComponent(did)}`,
         identity: vi.fn(async (did: string) => state.people[did] ?? {}),
         addressOwner: vi.fn(async (_address: string): Promise<string | undefined> => undefined),
@@ -3988,7 +3991,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click(more);
         expect(more.getAttribute('aria-expanded')).toBe('true');
-        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Retract']);
+        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Retract']);
         // The first is where the keyboard is, and the arrows go round.
         expect(document.activeElement?.textContent).toBe('Withdraw');
         await user.keyboard('{ArrowUp}');
@@ -4051,12 +4054,12 @@ describe('a post that is listed, and what an open one offers', () => {
         await user.click((await screen.findByText('As I left it.')).closest('article')!);
         await waitFor(() => expect(editWaits()).not.toBeNull());
         // An embed is of a version, and the one waiting is not one yet.
-        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy DID', 'View source']);
+        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy DID', 'View source', 'View DID']);
 
         // An earlier version is there to copy, and is not withdrawn by itself.
         await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
         await screen.findByText('As it was at first.');
-        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Retract']);
+        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Retract']);
     });
 
     it('shows the text of a post as its author wrote it, and renders none of it', async () => {
@@ -4125,6 +4128,65 @@ describe('a post that is listed, and what an open one offers', () => {
         expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
     });
 
+    it('shows the DID as the node resolves it at the version shown, as text, and reads it only when asked', async () => {
+        const two = (current: number): Publication => ({
+            ...post('did:cid:1', BOB, current === 1 ? 'As it is <b>now</b>.' : 'As it was.'), current,
+            versions: [
+                { opid: 'bafyone', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'bafytwo', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+            ] as Publication['versions'],
+        });
+        const now = {
+            didDocument: { id: 'did:cid:1', controller: BOB },
+            didDocumentMetadata: { versionId: 'bafytwo', versionSequence: '2', confirmed: true },
+            didDocumentData: { memeplex: { kind: 'post', author: BOB, text: 'As it is <b>now</b>.' } },
+        };
+        const then = { ...now, didDocumentMetadata: { versionId: 'bafyone', versionSequence: '1', confirmed: true } };
+        const { api, state } = services({ me: granted, timeline: [two(1)] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        state.resolutions['did:cid:1 bafytwo'] = now;
+        state.resolutions['did:cid:1 bafyone'] = then;
+        state.revisions['did:cid:1 bafyone'] = two(0);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('now');
+        expect(api.resolution).not.toHaveBeenCalled();
+
+        await choose(user, 'View DID');
+        const shown = await screen.findByRole('region', { name: 'DID document' });
+
+        expect(api.resolution).toHaveBeenCalledWith('did:cid:1', 'bafytwo');
+        await waitFor(() => expect(shown.querySelector('pre')?.textContent).toBe(JSON.stringify(now, null, 4)));
+        // Nothing in it is made into an element.
+        expect(shown.querySelector('pre')!.children).toHaveLength(0);
+        expect(shown.querySelector('b')).toBeNull();
+
+        expect(await offered(user)).toContain('Hide DID');
+        await choose(user, 'Hide DID');
+        expect(screen.queryByRole('region', { name: 'DID document' })).toBeNull();
+
+        // An earlier version's view resolves that version.
+        await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
+        await screen.findByText('As it was.');
+        await choose(user, 'View DID');
+        await waitFor(() => expect(api.resolution).toHaveBeenCalledWith('did:cid:1', 'bafyone'));
+        await waitFor(() => expect([...document.querySelectorAll('.did-document pre')].map(each => each.textContent)).toContain(JSON.stringify(then, null, 4)));
+    });
+
+    it('says so when the node does not resolve the DID', async () => {
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'From Bob.')] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await choose(user, 'View DID');
+        expect(await screen.findByText('Could not read this DID from the node.')).toBeTruthy();
+        expect(api.resolution).toHaveBeenCalledWith('did:cid:1', 'op-did:cid:1');
+    });
+
     it('leaves the reader where they went while a post was being withdrawn', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api } = services({ me: granted, timeline: listed() });
@@ -4181,7 +4243,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
         await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:2'));
-        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Block']);
+        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Block']);
     });
 
     it('opens a reply from the thread it is in, and what a reply answers from the card above it', async () => {
@@ -4289,7 +4351,7 @@ describe('blocking an author', () => {
         const user = userEvent.setup();
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
-        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Block']));
+        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Block']));
         await choose(user, 'Block');
         await waitFor(() => expect(hidesOf(state, HOME)).toStrictEqual([BOB]));
         cleanup();
@@ -9601,7 +9663,7 @@ describe('a visitor, who has not signed in', () => {
         expect(api.state).not.toHaveBeenCalled();
         expect(api.publish).not.toHaveBeenCalled();
         // A link to copy is theirs to give on, and nothing that changes the post.
-        expect(await offered(userEvent.setup())).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source']);
+        expect(await offered(userEvent.setup())).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID']);
     });
 
     it('sees the counts under a listed post, and nothing that publishes or saves', async () => {

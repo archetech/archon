@@ -667,6 +667,13 @@ same names, tooltips and conditions, so its `⋯` menu offers neither. The
 bookmark is named "Save for later" rather than "Save" so that it is not taken
 for the Save button of the editor that an open publication can show.
 
+The `⋯` menu's View source shows the publication's text as its author wrote
+it, and View DID shows its DID as the node resolves it (`GET /api/v1/did/:did`)
+at the version displayed, or at the latest version while an edit of the
+reader's waits. Both are plain text in a `pre`, so nothing in them is rendered,
+loaded or followed. The resolution is read only when View DID is chosen, and
+again when another version is displayed.
+
 The counts of everything a list shows are read in one request,
 `GET /responses?did=…&feed=`, of at most 100 objects, and again each time the
 list is read. They may be behind the open publication's, which reads its own.

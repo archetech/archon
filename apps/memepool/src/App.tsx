@@ -2101,6 +2101,8 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
     const object = publication.memeplex;
     // Whether the post's text is shown as its author wrote it, where it has one.
     const [source, setSource] = useState(false);
+    // Whether the DID is shown as the node resolves it.
+    const [resolved, setResolved] = useState(false);
     const blocking = useContext(Blocks);
     const siteBlocking = useContext(SiteBlocks);
     const view = useContext(Passages);
@@ -2140,6 +2142,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
             : []),
         { label: 'Copy DID', act: copying(publication.did, `Could not copy. The DID is ${publication.did}`) },
         ...(written ? [{ label: source ? 'Hide source' : 'View source', act: () => setSource(!source) }] : []),
+        ...(full ? [{ label: resolved ? 'Hide DID' : 'View DID', act: () => setResolved(!resolved) }] : []),
         // A retraction names the version shown, so none is offered while an edit of the reader's waits.
         ...(onRetract && shownVersion(publication) && !waiting && object.author === blocking.me ? [{ label: 'Retract', act: onRetract }] : []),
         ...blockItems(blocking, object.author),
@@ -2188,6 +2191,8 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                     <Authors key={`${publication.did} ${shownVersion(publication)}`} publication={publication} api={full} reader={waiting ? undefined : reader} past={past} />
                 )}
                 <Body object={object} preview={publication.preview} full={full} source={source && Boolean(more)} marking={source ? undefined : marking} />
+                {/* An edit of the reader's that waits is the node's latest version, which it resolves to with no version named. */}
+                {resolved && more && full && publication.did && <DidDocument api={full} did={publication.did} version={waiting ? undefined : shownVersion(publication)} />}
                 {/* A quote post: what it quotes, under what its author says of it. */}
                 {object.kind === 'post' && typeof object.target === 'string' && written && !under && (
                     <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} lead="" />
@@ -2198,6 +2203,36 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                 {onOpen && !bare && <Row publication={publication} />}
             </article>
         </Collapsed>
+    );
+}
+
+// A DID as the node resolves it at a version, shown as JSON text that nothing
+// renders, loads or follows. It is read when it is first shown and again for
+// another version.
+function DidDocument({ api, did, version }: { api: Api; did: string; version?: string }) {
+    const key = `${did} ${version ?? ''}`;
+    const [read, setRead] = useState<{ key: string; text?: string }>();
+
+    useEffect(() => {
+        let live = true;
+
+        api.resolution(did, version).then(
+            document => { if (live) setRead({ key, text: document === undefined ? undefined : JSON.stringify(document, null, 4) }); },
+            () => { if (live) setRead({ key }); },
+        );
+
+        return () => { live = false; };
+    }, [api, did, version, key]);
+
+    return (
+        <section className="did-document" aria-label="DID document">
+            <h4>DID document</h4>
+            {read?.key !== key
+                ? <p className="muted">Reading…</p>
+                : read.text === undefined
+                    ? <p className="muted">Could not read this DID from the node.</p>
+                    : <pre className="source">{read.text}</pre>}
+        </section>
     );
 }
 
