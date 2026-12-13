@@ -4,9 +4,10 @@ import path from 'path';
 // The path the explorer is served under, from VITE_EXPLORER_BASE: a leading
 // slash and no trailing one, or '' when it is served at the root. It must
 // match the `base` the bundle was built with, or the asset URLs baked into
-// index.html will not resolve.
-export function basePath(value = '/explorer/') {
-    const trimmed = value.replace(/^\/+|\/+$/g, '');
+// index.html will not resolve, so an unset or empty value means `/explorer/`,
+// as it does in vite.config.ts, and only an explicit `/` serves at the root.
+export function basePath(value) {
+    const trimmed = (value || '/explorer/').replace(/^\/+|\/+$/g, '');
 
     return trimmed ? `/${trimmed}` : '';
 }

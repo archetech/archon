@@ -21,12 +21,14 @@ describe('the explorer server', () => {
 
     const app = (base: string, env: Record<string, string> = {}) => createApp({ base, dist, version: '1.0.0', commit: 'abc1234', env });
 
-    it('reads the prefix with a leading slash and no trailing one, or none at the root', () => {
+    it('reads the prefix with a leading slash and no trailing one, none for an explicit root, and the build\'s default when unset or empty', () => {
         expect(basePath('/explorer/')).toBe('/explorer');
         expect(basePath('explorer')).toBe('/explorer');
         expect(basePath('/tools/explorer')).toBe('/tools/explorer');
         expect(basePath('/')).toBe('');
+        // Unset or empty is the build's default (`vite.config.ts`), not the root.
         expect(basePath(undefined)).toBe('/explorer');
+        expect(basePath('')).toBe('/explorer');
     });
 
     describe('under a prefix', () => {
