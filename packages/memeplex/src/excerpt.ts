@@ -215,8 +215,12 @@ function embedded(words: string, address: string): EmbeddedImage | undefined {
         : { did: found[1], version: found[2], words: plainWords(words) };
 }
 
+// The most code points of an embed's words that a preview keeps, for an
+// image's alternative text.
+const WORDS_LENGTH = 200;
+
 function plainWords(words: string): string {
-    return words.replace(/[*_`~\\]/g, '').replace(/\s+/g, ' ').trim();
+    return Array.from(words.replace(/[*_`~\\]/g, '').replace(/\s+/g, ' ').trim()).slice(0, WORDS_LENGTH).join('').trim();
 }
 
 // One line of inline Markdown as plain text. Images are left out, links keep
@@ -315,7 +319,7 @@ export function leadOf(markdown: string): Lead {
             continue;
         }
         if (math) {
-            if (/\$\$\s*$/.test(raw)) {
+            if (raw.trimEnd().endsWith('$$')) {
                 math = false;
             }
             continue;
@@ -329,7 +333,11 @@ export function leadOf(markdown: string): Lead {
             continue;
         }
 
-        const line = raw.replace(/\t/g, '    ');
+        // The line as its structure is read: cut to what the lead could keep
+        // of it, so that no expression below sees more than that. The first
+        // image and the end of an HTML block are looked for in the whole line,
+        // by scans that are linear in its length.
+        const line = raw.slice(0, 2 * LEAD_LENGTH).replace(/\t/g, '    ');
 
         if (line.trim() === '') {
             end();
@@ -344,19 +352,19 @@ export function leadOf(markdown: string): Lead {
         if (ends !== undefined) {
             end();
             // A block whose closing is on its first line is that line alone.
-            if (ends === 'blank' || !ends.test(line.replace(/^ {0,3}<(?:!--|\?|!\[CDATA\[|!)?/, ''))) {
+            if (ends === 'blank' || !ends.test(raw.replace(/^ {0,3}<(?:!--|\?|!\[CDATA\[|!)?/, ''))) {
                 html = ends;
             }
             continue;
         }
 
-        image ??= imageIn(line);
+        image ??= imageIn(raw);
 
         const heading = /^ {0,3}#{1,6}(?:\s+(.*?))?(?:\s+#+)?\s*$/.exec(line);
 
         if (heading) {
             end();
-            keep(true, inline((heading[1] ?? '').slice(0, 2 * LEAD_LENGTH)));
+            keep(true, inline(heading[1] ?? ''));
             continue;
         }
         // A line under a paragraph that makes it a heading.
@@ -378,7 +386,7 @@ export function leadOf(markdown: string): Lead {
 
         // A block quote's and a list item's marks, and a table's bars, in
         // what of the line a paragraph could keep.
-        add(line.slice(0, 2 * LEAD_LENGTH)
+        add(line
             .replace(/^ {0,3}(>\s?)+/, '')
             .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+(\[[ xX]\]\s+)?/, '')
             .replace(/\s*\|\s*/g, ' '));

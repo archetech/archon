@@ -99,7 +99,7 @@ describe('an excerpt of a body', () => {
     it('reads a body of many unclosed openers in linear time', () => {
         const started = Date.now();
 
-        for (const body of ['![a'.repeat(100_000), `${'![a]'.repeat(100_000)}`, `${'\\![a'.repeat(100_000)}`, '`'.repeat(1) + ' `x'.repeat(100_000), `# ${'[a'.repeat(100_000)}`, `a${' '.repeat(100_000)}b`]) {
+        for (const body of ['![a'.repeat(100_000), `${'![a]'.repeat(100_000)}`, `${'\\![a'.repeat(100_000)}`, '`'.repeat(1) + ' `x'.repeat(100_000), `# ${'[a'.repeat(100_000)}`, `a${' '.repeat(100_000)}b`, `# a${' '.repeat(100_000)}b`, `a\n${' '.repeat(100_000)}=`, `<span${' '.repeat(100_000)}b`]) {
             leadOf(body);
         }
         expect(Date.now() - started).toBeLessThan(2000);
@@ -137,6 +137,14 @@ describe('the first image of a body', () => {
         expect(leadOf(`Write \`![x](v:${V})\` to embed. ![real](v:${W})`).image).toStrictEqual({ version: W, words: 'real' });
         expect(leadOf(`Write \`\`![x](v:${V})\`\` too.\n\n![real](v:${W})`).image).toStrictEqual({ version: W, words: 'real' });
         expect(leadOf(`\\![x](v:${V}) and ![real](v:${W})`).image).toStrictEqual({ version: W, words: 'real' });
+    });
+
+    it('keeps at most 200 code points of the words, never half of a pair', () => {
+        const words = (text: string) => leadOf(`![${text}](v:${V})`).image!.words;
+
+        expect(Array.from(words('a'.repeat(250_000)))).toHaveLength(200);
+        expect(words(`${'a'.repeat(199)}😀😀`)).toBe(`${'a'.repeat(199)}😀`);
+        expect(words('😀'.repeat(300))).toBe('😀'.repeat(200));
     });
 
     it('is never an address to load', () => {
