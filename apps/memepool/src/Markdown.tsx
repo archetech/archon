@@ -100,7 +100,8 @@ export interface Embedding {
     // and nothing for any other file. Without it, a PDF is a download.
     view?: (file: EmbeddedFile) => string | undefined;
     // The card for an object that `object` gave.
-    card: (object: unknown) => ReactNode;
+    // `version` is the version the embed names.
+    card: (object: unknown, version: string) => ReactNode;
     // Counts the reads of what the text is shown in. An embed is read anew at
     // each, and shows what it showed meanwhile.
     read?: number;
@@ -871,7 +872,7 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
         return <p className="embed muted">{words}: this version is no longer in its history.</p>;
     }
     if (held.found !== undefined) {
-        return <div className="embed card">{embeds.card(held.found)}</div>;
+        return <div className="embed card">{embeds.card(held.found, version)}</div>;
     }
     if (held.file && embeds.download) {
         return <div className="embed card"><FileCard file={held.file} href={embeds.download(held.file)} play={embeds.play} view={embeds.view} /></div>;

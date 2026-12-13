@@ -15886,6 +15886,29 @@ describe('collections', () => {
         expect(within(presentation).getByRole('link', { name: 'Another Work' }).getAttribute('href')).toBe(`/p/${OTHER}`);
     });
 
+    it('names and opens each version of a member the collection lists at several fixed versions by its own entry', async () => {
+        const { api, state } = reading();
+
+        state.known[BOOK] = book(BOB, {
+            contents: [
+                { did: TWO, version: 'two1', title: 'Original', publication: state.revisions[`${TWO} two1`], confirmed: true },
+                { did: TWO, version: 'two2', title: 'Revised', publication: state.known[TWO], confirmed: true },
+            ],
+            presentation: `![Second](${TWO}?versionId=two2)`,
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(document.querySelector('.presentation .compact')).not.toBeNull());
+        const presentation = document.querySelector('.presentation') as HTMLElement;
+
+        expect(within(presentation).queryByRole('link', { name: 'Original' })).toBeNull();
+        await user.click(within(presentation).getByRole('link', { name: 'Revised' }));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}/in/${BOOK}`));
+        expect(api.revision).not.toHaveBeenCalledWith(TWO, 'two1');
+    });
+
     it('writes a presentation from the entries, says where it and the entries disagree, and saves it', async () => {
         const { api, state } = reading();
         const TWO_VERSION = 'bagaaieratwoversionversiontwo';

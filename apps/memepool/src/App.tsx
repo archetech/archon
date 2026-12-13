@@ -2899,11 +2899,14 @@ function ContentsTree({ contents, within, author }: { contents: ContentsEntry[];
 function Presentation({ text, contents, within, author }: { text: string; contents: ContentsEntry[]; within: string; author?: string }) {
     const embeds = useContext(Embeds);
     // The members by DID, any object of a member's chain naming it, with what
-    // the entry says of it; and the versions of them the contents hold, which
-    // are shown without a read. Whether an embed is of a member is decided by
-    // its DID, whatever version it names.
-    const { members, held } = useMemo(() => {
+    // the entry says of it, and by DID and version where an entry fixes one,
+    // since a collection can list one DID at several versions; and the
+    // versions of them the contents hold, which are shown without a read.
+    // Whether an embed is of a member is decided by its DID, whatever version
+    // it names.
+    const { members, fixed, held } = useMemo(() => {
         const byDid = new Map<string, { did: string; version?: string; named?: string; confirmed: boolean }>();
+        const byFixed = new Map<string, { did: string; version?: string; named?: string; confirmed: boolean }>();
         const byVersion = new Map<string, Publication>();
         const owners = new Map<string, string>();
         const walk = (entries: ContentsEntry[]) => {
@@ -2915,6 +2918,9 @@ function Presentation({ text, contents, within, author }: { text: string; conten
                     for (const did of dids) {
                         if (!byDid.has(did)) {
                             byDid.set(did, member);
+                        }
+                        if (entry.version && !byFixed.has(`${did} ${entry.version}`)) {
+                            byFixed.set(`${did} ${entry.version}`, member);
                         }
                     }
 
@@ -2932,7 +2938,7 @@ function Presentation({ text, contents, within, author }: { text: string; conten
         };
 
         walk(contents);
-        return { members: byDid, held: { byVersion, owners } };
+        return { members: byDid, fixed: byFixed, held: { byVersion, owners } };
     }, [contents]);
     const free = useCallback((address: string) => {
         const embed = embedOf(address);
@@ -2954,9 +2960,10 @@ function Presentation({ text, contents, within, author }: { text: string; conten
         // Every publication embedded is moderated as any embed is: labelled,
         // and collapsed by a label that hides. A member keeps the curator's
         // title for it and opens as part of the collection.
-        card: object => {
+        card: (object, version) => {
             const publication = object as Publication;
-            const member = [publication.did, ...(publication.chain ?? [])].map(did => (did ? members.get(did) : undefined)).find(Boolean);
+            const dids = [publication.did, ...(publication.chain ?? [])].filter((did): did is string => Boolean(did));
+            const member = dids.map(did => fixed.get(`${did} ${version}`)).find(Boolean) ?? dids.map(did => members.get(did)).find(Boolean);
 
             return (
                 <Collapsed publication={publication} what={publication.memeplex ? whatIs(publication.memeplex) : 'Post'}>
@@ -2975,7 +2982,7 @@ function Presentation({ text, contents, within, author }: { text: string; conten
                 </Collapsed>
             );
         },
-    }, [embeds, held, members, within, author]);
+    }, [embeds, held, members, fixed, within, author]);
     const count = membersCount(contents);
 
     return (
