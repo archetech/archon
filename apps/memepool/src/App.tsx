@@ -2064,19 +2064,11 @@ async function quoted(body: Reading['body'], publication: Publication, passage: 
 // reply is read apart from its thread, and not in the thread itself.
 // What the menu of an open post offers for blocking its author in the
 // current feed: Block, or Unblock. Nothing for a visitor or for the user's own post.
-// What the menu of an open post offers a signed-in user to keep it for later:
-// Save, or Remove from saved. Nothing until what they saved has been read.
-const savingItems = (saving: Saving | undefined, did: string) => (saving?.saved
-    ? [saving.saved.some(each => each.did === did)
-        ? { label: 'Remove from saved', act: () => saving.save(did, false) }
-        : { label: 'Save', act: () => saving.save(did, true) }]
-    : []);
-
 const blockItems = ({ me, hides, block }: Blocking, author: string) => (block && hides && author !== me
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCollect, undo, full, answers, waiting, reader, past, unread, quote, under = false, bare = false }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCollect, undo, full, answers, waiting, reader, past, unread, quote, under = false, bare = false }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
     // The words of its target that a response quotes, where its passage was
     // checked against the target's text, and how its place there is shown.
@@ -2085,10 +2077,9 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
     onMove?: () => void;
     // Offers to add the publication, the reader's own, to one of their collections.
     onCollect?: () => void;
-    // Offers to write a publication that states a relation to the version
-    // shown, where the reader can publish: a translation, a correction, one
-    // that uses it, and a retraction of the reader's own.
-    onRelate?: (relation: Relation) => void;
+    // Offers to write a retraction of the version shown, where the post is the
+    // reader's own and they can publish.
+    onRetract?: () => void;
     // How a boost of the reader's own is undone, where it is listed.
     undo?: () => void; full?: Api; answers?: boolean;
     // Who is reading, where the post is open to them: a paper that lists them
@@ -2112,15 +2103,10 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
     const [source, setSource] = useState(false);
     const blocking = useContext(Blocks);
     const siteBlocking = useContext(SiteBlocks);
-    const saving = useContext(Saves);
     const view = useContext(Passages);
     // The open post's text is marked for the version that the view is of, and
     // not while an edit of the reader's that it is not of is shown.
     const marking = opened && !waiting && view && view.did === publication.did && view.version === shownVersion(publication) ? view : undefined;
-    // Zapping the author, from the menu of the open post.
-    const rows = useContext(Rows);
-    const { lightning } = usePerson(opened && typeof object?.author === 'string' ? object.author : '');
-    const [zapping, setZapping] = useState(false);
 
     if (publication.state === 'withdrawn' || !object) {
         return <article className="post muted">Withdrawn</article>;
@@ -2148,21 +2134,14 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
         ...(onWithdraw ? [{ label: 'Withdraw', act: onWithdraw }] : []),
         ...(onMove ? [{ label: 'Move…', act: onMove }] : []),
         ...(onCollect ? [{ label: 'Add to collection…', act: onCollect }] : []),
-        ...savingItems(saving, publication.did),
         { label: 'Copy link', act: copying(link, `Could not copy. The link is ${link}`) },
         ...(shownVersion(publication) && !waiting
             ? [{ label: 'Copy embed', act: copying(embedFor(publication), `Could not copy. The embed is ${embedFor(publication)}`) }]
             : []),
         { label: 'Copy DID', act: copying(publication.did, `Could not copy. The DID is ${publication.did}`) },
         ...(written ? [{ label: source ? 'Hide source' : 'View source', act: () => setSource(!source) }] : []),
-        // A relation names the version shown, so none is offered while an edit of the reader's waits.
-        ...(onRelate && shownVersion(publication) && !waiting ? [
-            { label: 'Write a translation', act: () => onRelate('translation-of') },
-            { label: 'Write a correction', act: () => onRelate('corrects') },
-            { label: 'Write something that uses this', act: () => onRelate('uses') },
-            ...(object.author === blocking.me ? [{ label: 'Retract', act: () => onRelate('retracts') }] : []),
-        ] : []),
-        ...(rows && lightning && rows.me.did !== object.author ? [{ label: 'Zap the author', act: () => setZapping(true) }] : []),
+        // A retraction names the version shown, so none is offered while an edit of the reader's waits.
+        ...(onRetract && shownVersion(publication) && !waiting && object.author === blocking.me ? [{ label: 'Retract', act: onRetract }] : []),
         ...blockItems(blocking, object.author),
         ...siteBlockItems(siteBlocking, object.author, blocking.me),
     ] : null;
@@ -2195,9 +2174,6 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRelate, onCol
                         )
                         : <time title={at}>{when(publication)}</time>}
                     {more && <Menu items={more} />}
-                    {zapping && rows && publication.did && (
-                        <ZapDialog api={rows.api} author={object.author} publication={publication.did} onClose={() => setZapping(false)} />
-                    )}
                 </header>
                 <Labels publication={publication} />
                 <Stated object={object} open={opened} />
@@ -5913,11 +5889,33 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
         />
     );
 
+    // Saving the publication for later, once what the reader saved has been read,
+    // and zapping its author. Both rows offer them alike.
+    const saved = saving?.saved?.some(each => each.did === target.did);
+    const saveAction = saving?.saved && target.did && (
+        <Action
+            icon="save"
+            label={saved ? 'Remove from saved' : 'Save for later'}
+            tip={saved ? 'Remove from saved' : 'Save for later'}
+            pressed={Boolean(saved)}
+            disabled={savingNow}
+            onClick={async () => {
+                setSavingNow(true);
+                try {
+                    setRowSaid((await saving.save(target.did!, !saved)) || '');
+                }
+                finally {
+                    setSavingNow(false);
+                }
+            }}
+        />
+    );
+    const zap = typeof target.memeplex?.author === 'string' && <Zap author={target.memeplex.author} publication={target.did} icon />;
+
     if (listed) {
         const replies = read?.replies ?? 0;
         const likes = whole?.tags.find(each => each.tag === LIKE)?.authors.length ?? 0;
         const liked = tagged(LIKE);
-        const saved = saving?.saved?.some(each => each.did === target.did);
         const link = linkTo({ publication: target.did! });
         const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -5963,25 +5961,8 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                         : acting && may(me, 'memeplex:tag')
                             ? <Action icon="like" label={`Like, ${likes}`} tip="Like" count={likes} pressed={false} disabled={busy} onClick={() => tag(LIKE, 'Your like')} />
                             : <Counted icon="like" count={likes} words={count(likes, 'like', 'likes')} />}
-                    {saving?.saved && (
-                        <Action
-                            icon="save"
-                            label={saved ? 'Remove from saved' : 'Save'}
-                            tip={saved ? 'Remove from saved' : 'Save'}
-                            pressed={Boolean(saved)}
-                            disabled={savingNow}
-                            onClick={async () => {
-                                setSavingNow(true);
-                                try {
-                                    setRowSaid((await saving.save(target.did!, !saved)) || '');
-                                }
-                                finally {
-                                    setSavingNow(false);
-                                }
-                            }}
-                        />
-                    )}
-                    {typeof target.memeplex?.author === 'string' && <Zap author={target.memeplex.author} publication={target.did} icon />}
+                    {saveAction}
+                    {zap}
                     <Action icon="link" label="Copy link" tip="Copy link" onClick={async () => setRowSaid(await copying(link, `Could not copy. The link is ${link}`)())} />
                 </div>
                 {rowSaid && <span className="muted" role="status">{rowSaid}</span>}
@@ -6173,7 +6154,10 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
                     ))}
                 </>
             )}
+            {saveAction}
+            {zap}
             <button className="quiet" onClick={load}>Refresh counts</button>
+            {rowSaid && <span className="muted" role="status">{rowSaid}</span>}
             {boostComposer}
         </div>
     );
@@ -6421,15 +6405,15 @@ function Edit({ api, publication, continuing, onDone, draftKey, version }: {
     );
 }
 
-function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, onRelated, onRelate, showing, marked, onlyAtFirst = false, reread = 0, replying }: {
+function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, onRelated, onRetract, showing, marked, onlyAtFirst = false, reread = 0, replying }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
     // Changes each time the reader asks to reply from a list: the reply box is brought into view, ready to write in.
     replying?: number;
     // Opens the list of the publications that state a relation to the post,
     // under the post as the thread shows it.
     onRelated?: (shown: Publication) => void;
-    // Opens a composer for a publication that states a relation to the version of the post shown.
-    onRelate?: (relation: Relation, shown: Publication) => void;
+    // Opens a composer for a retraction of the version of the post shown.
+    onRetract?: (shown: Publication) => void;
     // A version of the post that a link asked to show, each time it asked (`n`).
     showing?: { version: string; n: number };
     // Changes when what the reader has waiting may have changed elsewhere, such
@@ -6741,8 +6725,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // A post the reader withdrew is shown as the indexer will show it once
     // that is anchored, at any version, with nothing to answer or change.
     const gone = root.state === 'withdrawn' || taken.dids.has(root.did ?? '');
-    // How a publication stating a relation to a version shown is begun, where the reader may publish one.
-    const relating = onRelate && may(me, 'memeplex:post') && !gone ? onRelate : undefined;
+    // How a retraction of a version shown is begun, where the reader may publish one.
+    const retracting = onRetract && may(me, 'memeplex:post') && !gone ? onRetract : undefined;
     // Where the post is being moved to, where it is.
     const movingTo = moving.where.get(root.did ?? '');
 
@@ -7153,7 +7137,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             {looking && then && then !== 'no-revision' && (
                 <>
                     <Passages.Provider value={passageView}>
-                        <Post publication={asGone(then)} full={api} past opened onRelate={relating && (relation => relating(relation, then))} />
+                        <Post publication={asGone(then)} full={api} past opened onRetract={retracting && (() => retracting(then))} />
                     </Passages.Provider>
                     <div aria-live="polite">{onPassage}</div>
                     {/* What the author stated about the publication is of the publication, whichever version is shown. */}
@@ -7183,7 +7167,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                             // Offered for a post of the reader's own that is not being moved: whether
                             // this site holds it, under which grant, is asked of the service when chosen.
                             onMove={root.memeplex?.author === me.did && root.state === 'published' && !gone && !movingTo ? () => setMoveShown(true) : undefined}
-                            onRelate={relating && (relation => relating(relation, root))}
+                            onRetract={retracting && (() => retracting(root))}
                             onCollect={collectable ? () => setCollecting(true) : undefined}
                         />
                     </Passages.Provider>
@@ -8461,7 +8445,7 @@ function SavedPage({ api, me, saving, onOpen }: { api: Api; me: Me; saving: Savi
             <h2>Saved</h2>
             {saved === undefined ? <p className="muted">Reading what you saved.</p>
                 : saved === null ? <p className="error">What you saved could not be read. Reload the page to try again.</p>
-                    : saved.length === 0 ? <p className="muted">Nothing saved. Save a publication from the menu of its page to read it later. Only you can see what you saved.</p>
+                    : saved.length === 0 ? <p className="muted">Nothing saved. Press the bookmark, Save for later, under a publication to read it later. Only you can see what you saved.</p>
                         : (
                             <>
                                 {saved.slice(0, shown).map(each => <SavedItem key={each.did} api={api} me={me} did={each.did} saving={saving} onOpen={onOpen} />)}
@@ -12132,30 +12116,23 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         setAuthor(did);
     };
 
-    // Goes to the reader's timeline with its composer opened on a publication
-    // that states a relation to the version of `publication` shown. A
-    // translation takes the shape of what it translates: an article, a paper
-    // or a post. Anything else starts as a post.
-    const relate = useCallback(async (relation: Relation, publication: Publication) => {
+    // Goes to the reader's timeline with its composer opened on a post that
+    // retracts the version of `publication` shown.
+    const retract = useCallback(async (publication: Publication) => {
         const version = shownVersion(publication);
 
         if (!publication.did || !version) {
             return;
         }
 
-        const object = publication.memeplex;
-        const shape = relation !== 'translation-of' ? false
-            : object?.kind === 'paper' ? 'paper' as const
-                : typeof object?.title === 'string' && object.title.trim() ? 'article' as const : false;
-
         window.history.pushState(null, '', pathOf(null));
         await arrive();
-        setWriting(shape);
+        setWriting(false);
         setDrafting(now => ({
-            relations: [{ relation, target: publication.did!, targetVersion: version }],
-            retraction: relation === 'retracts',
+            relations: [{ relation: 'retracts', target: publication.did!, targetVersion: version }],
+            retraction: true,
             n: (now?.n ?? 0) + 1,
-            origin: { relation, target: publication.did! },
+            origin: { relation: 'retracts', target: publication.did! },
         }));
     }, [arrive]);
 
@@ -12816,7 +12793,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     onlyAtFirst={preferences.onlyThisVersion === true}
                                     onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
                                     onRelated={showing => setRelatedOf({ of: open.did!, shown: showing })}
-                                    onRelate={visitor ? undefined : relate}
+                                    onRetract={visitor ? undefined : retract}
                                     showing={atVersion && atVersion.of === open.did ? atVersion : undefined}
                                     reread={putAway}
                                     replying={replyTo && replyTo.of === open.did ? replyTo.n : undefined}

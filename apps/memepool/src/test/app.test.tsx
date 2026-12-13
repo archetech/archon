@@ -2957,7 +2957,37 @@ describe('zapping an author', () => {
         localStorage.clear();
     });
 
-    it('is offered in the menu of an open post and on the author\'s page', async () => {
+    it('is not in the row of an open post of the reader\'s own, or of an author without Lightning', async () => {
+        const mine = post('did:cid:1', ALICE, 'From me.');
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        state.known['did:cid:1'] = mine;
+        state.people[ALICE] = { lightning: true };
+        at('p/did:cid:1');
+        const view = render(<App api={api} />);
+
+        await screen.findByText('From me.');
+        const row = within(await waitFor(() => document.querySelector<HTMLElement>('.respond')!));
+
+        await row.findByRole('button', { name: 'Save for later' });
+        await waitFor(() => expect(api.identity).toHaveBeenCalledWith(ALICE));
+        expect(row.queryByRole('button', { name: 'Zap' })).toBeNull();
+        view.unmount();
+
+        const bobs = post('did:cid:2', BOB, 'From Bob.');
+        const other = services({ me: granted, timeline: [bobs] });
+        other.state.known['did:cid:2'] = bobs;
+        at('p/did:cid:2');
+        render(<App api={other.api} />);
+
+        await screen.findByText('From Bob.');
+        const theirs = within(await waitFor(() => document.querySelector<HTMLElement>('.respond')!));
+
+        await theirs.findByRole('button', { name: 'Save for later' });
+        await waitFor(() => expect(other.api.identity).toHaveBeenCalledWith(BOB));
+        expect(theirs.queryByRole('button', { name: 'Zap' })).toBeNull();
+    });
+
+    it('is offered in the row of an open post, not its menu, and on the author\'s page', async () => {
         const { api, state } = services({ timeline: [post('did:cid:2', BOB, 'From Bob.')] });
         state.known['did:cid:2'] = state.timeline[0];
         state.people[BOB] = { lightning: true };
@@ -2966,8 +2996,13 @@ describe('zapping an author', () => {
         const user = userEvent.setup();
 
         await screen.findByText('From Bob.');
-        await waitFor(async () => expect(await offered(user)).toContain('Zap the author'));
-        await choose(user, 'Zap the author');
+        const row = within(await waitFor(() => document.querySelector<HTMLElement>('.respond')!));
+        const zap = await row.findByRole('button', { name: 'Zap' });
+
+        expect(zap.title).toMatch(/^Zap /);
+        expect(await offered(user)).not.toContain('Zap the author');
+        await user.keyboard('{Escape}');
+        await user.click(zap);
         await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Get an invoice for 100 sats' }));
         await waitFor(() => expect(state.zaps).toStrictEqual([{ did: BOB, amount: 100, note: '', publication: 'did:cid:2' }]));
         view.unmount();
@@ -3011,7 +3046,7 @@ describe('the row of actions under a listed post', () => {
         await waitFor(() => expect(state.published[1]).toStrictEqual({ kind: 'post', target: 'did:cid:2', targetVersion: 'op-did:cid:2' }));
         expect(await row.findByRole('button', { name: 'Undo boost, 1' })).toBeTruthy();
 
-        await user.click(row.getByRole('button', { name: 'Save' }));
+        await user.click(row.getByRole('button', { name: 'Save for later' }));
         await waitFor(() => expect(state.saved.map(each => each.did)).toStrictEqual(['did:cid:2']));
         await user.click(await row.findByRole('button', { name: 'Remove from saved' }));
         await waitFor(() => expect(state.saved).toStrictEqual([]));
@@ -3070,7 +3105,7 @@ describe('the row of actions under a listed post', () => {
         await user.tab();
         expect(focused.className).not.toContain('dismissed');
         expect(like.getAttribute('aria-pressed')).toBe('false');
-        expect(row.getByRole('button', { name: 'Save' }).title).toBe('Save');
+        expect(row.getByRole('button', { name: 'Save for later' }).title).toBe('Save for later');
         expect(row.getByRole('button', { name: 'Copy link' }).title).toBe('Copy link');
         expect((await row.findByRole('button', { name: 'Zap' })).title).toBe('Zap Bob B.');
 
@@ -3089,7 +3124,7 @@ describe('the row of actions under a listed post', () => {
         await user.click(undo);
         expect(await row.findByRole('button', { name: 'Boost, 0' })).toBeTruthy();
 
-        await user.click(row.getByRole('button', { name: 'Save' }));
+        await user.click(row.getByRole('button', { name: 'Save for later' }));
         expect((await row.findByRole('button', { name: 'Remove from saved' })).getAttribute('aria-pressed')).toBe('true');
         localStorage.clear();
     });
@@ -3103,7 +3138,7 @@ describe('the row of actions under a listed post', () => {
         vi.mocked(api.setSaved).mockImplementation((did, on) => new Promise(resolve => { finish = () => resolve(save(did, on)); }));
         render(<App api={api} />);
         const user = userEvent.setup();
-        const button = await (await rowOf('From Bob.')).findByRole('button', { name: 'Save' });
+        const button = await (await rowOf('From Bob.')).findByRole('button', { name: 'Save for later' });
 
         await user.click(button);
         await user.click(button);
@@ -3182,7 +3217,7 @@ describe('the row of actions under a listed post', () => {
         render(<App api={ungranted} />);
         row = await rowOf('From Bob.');
         expect(await row.findByText('0 replies')).toBeTruthy();
-        expect(row.getAllByRole('button').map(each => each.getAttribute('aria-label'))).toStrictEqual(['Save', 'Copy link']);
+        expect(row.getAllByRole('button').map(each => each.getAttribute('aria-label'))).toStrictEqual(['Save for later', 'Copy link']);
         localStorage.clear();
     });
 });
@@ -3953,7 +3988,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click(more);
         expect(more.getAttribute('aria-expanded')).toBe('true');
-        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Save', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Retract']);
+        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Retract']);
         // The first is where the keyboard is, and the arrows go round.
         expect(document.activeElement?.textContent).toBe('Withdraw');
         await user.keyboard('{ArrowUp}');
@@ -4016,12 +4051,12 @@ describe('a post that is listed, and what an open one offers', () => {
         await user.click((await screen.findByText('As I left it.')).closest('article')!);
         await waitFor(() => expect(editWaits()).not.toBeNull());
         // An embed is of a version, and the one waiting is not one yet.
-        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Save', 'Copy link', 'Copy DID', 'View source']);
+        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy DID', 'View source']);
 
         // An earlier version is there to copy, and is not withdrawn by itself.
         await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
         await screen.findByText('As it was at first.');
-        expect(await offered(user)).toStrictEqual(['Save', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Retract']);
+        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Retract']);
     });
 
     it('shows the text of a post as its author wrote it, and renders none of it', async () => {
@@ -4146,7 +4181,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
         await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:2'));
-        expect(await offered(user)).toStrictEqual(['Save', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Block']);
+        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Block']);
     });
 
     it('opens a reply from the thread it is in, and what a reply answers from the card above it', async () => {
@@ -4254,7 +4289,7 @@ describe('blocking an author', () => {
         const user = userEvent.setup();
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
-        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Save', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Write a translation', 'Write a correction', 'Write something that uses this', 'Block']));
+        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Block']));
         await choose(user, 'Block');
         await waitFor(() => expect(hidesOf(state, HOME)).toStrictEqual([BOB]));
         cleanup();
@@ -10894,27 +10929,38 @@ describe('the services\' client', () => {
 });
 
 describe('saved publications', () => {
-    it('saves an open post from its menu, lists it on the Saved page, and removes it', async () => {
+    it('saves an open post from the icon in its row, lists it on the Saved page, and removes it', async () => {
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, 'First.'), post('did:cid:2', BOB, 'Second.')] });
         state.known['did:cid:2'] = post('did:cid:2', BOB, 'Second.');
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         render(<App api={api} />);
         const user = userEvent.setup();
+        const row = () => within(document.querySelector<HTMLElement>('.respond')!);
 
         await user.click((await screen.findByText('Second.')).closest('article')!);
-        await choose(user, 'Save');
+        const save = await waitFor(() => row().getByRole('button', { name: 'Save for later' }));
+
+        expect(save.title).toBe('Save for later');
+        expect(save.getAttribute('aria-pressed')).toBe('false');
+        // The menu no longer offers it.
+        expect(await offered(user)).not.toContain('Save');
+        await user.keyboard('{Escape}');
+        await user.click(save);
         await waitFor(() => expect(state.saved.map(each => each.did)).toStrictEqual(['did:cid:2']));
-        expect(await offered(user)).toContain('Remove from saved');
+        const remove = await row().findByRole('button', { name: 'Remove from saved' });
+
+        expect(remove.getAttribute('aria-pressed')).toBe('true');
+        expect(remove.title).toBe('Remove from saved');
 
         await user.click(screen.getByRole('link', { name: 'Saved' }));
         expect(window.location.pathname).toBe('/saved');
         expect(await screen.findByText('Second.')).toBeTruthy();
 
-        // It opens from there like any listed post, and is removed from its menu.
+        // It opens from there like any listed post, and is removed from its row.
         await user.click(await toOpen());
-        await choose(user, 'Remove from saved');
+        await user.click(await waitFor(() => row().getByRole('button', { name: 'Remove from saved' })));
         await waitFor(() => expect(state.saved).toStrictEqual([]));
-        expect(await offered(user)).toContain('Save');
+        expect(await row().findByRole('button', { name: 'Save for later' })).toBeTruthy();
         localStorage.clear();
     });
 
@@ -10991,6 +11037,7 @@ describe('saved publications', () => {
         const { unmount } = render(<App api={api} />);
 
         expect(await screen.findByText(/Nothing saved/)).toBeTruthy();
+        expect(screen.getByText(/Nothing saved/).textContent).toContain('Save for later');
         unmount();
 
         const visiting = services({ timeline: [post('did:cid:1', BOB, 'Public.')] });
@@ -11001,6 +11048,7 @@ describe('saved publications', () => {
         expect(await screen.findByText('Public.')).toBeTruthy();
         expect(screen.queryByRole('link', { name: 'Saved' })).toBeNull();
         expect(await offered(userEvent.setup())).not.toContain('Save');
+        expect(screen.queryByRole('button', { name: 'Save for later' })).toBeNull();
     });
 });
 
@@ -15171,40 +15219,6 @@ describe('relations between publications', () => {
 
         expect(await screen.findByRole('heading', { name: 'Related' })).toBeTruthy();
         expect(await within(document.querySelector<HTMLElement>('.related-list')!).findByText('Une traduction.')).toBeTruthy();
-    });
-
-    it('opens the composer from the menu of an open post with the relation to the version shown, as one entry', async () => {
-        const { api, state } = reading([original(), post('did:cid:bagaaierashort', BOB, 'A short post.')]);
-        go(`p/${ORIGINAL}`);
-        render(<App api={api} />);
-        const user = userEvent.setup();
-        const entries = () => [...document.querySelectorAll('.relations li')].map(each => each.textContent);
-
-        // A translation of an article is an article.
-        await screen.findByText('Anchors, as they are.');
-        await choose(user, 'Write a translation');
-        await waitFor(() => expect(window.location.pathname).toBe('/'));
-        expect(await screen.findByLabelText('Title')).toBeTruthy();
-        await waitFor(() => expect(entries()).toStrictEqual(['Translation of On Anchors Remove']));
-        await user.type(screen.getByLabelText('Title'), 'Sur les ancres');
-        await user.type(screen.getByLabelText('Article'), 'Les ancres.');
-        await user.click(screen.getByRole('button', { name: 'Publish article' }));
-        await waitFor(() => expect(state.published).toHaveLength(1));
-        expect(state.published[0]).toMatchObject({ kind: 'post', title: 'Sur les ancres', relations: [{ relation: 'translation-of', target: ORIGINAL, targetVersion: 'o2' }] });
-
-        // A correction, and anything that uses a publication, is a post.
-        await user.click(await screen.findByRole('tab', { name: /^Posts/ }));
-        for (const [item, relation] of [['Write a correction', 'corrects'], ['Write something that uses this', 'uses']]) {
-            await user.click((await screen.findByText('A short post.')).closest('article')!);
-            await choose(user, item);
-            await waitFor(() => expect(entries()).toHaveLength(1));
-            await user.type(screen.getByLabelText('Post'), `About it: ${relation}.`);
-            await user.click(screen.getByRole('button', { name: 'Publish' }));
-            await waitFor(() => expect(state.published[state.published.length - 1]).toStrictEqual({
-                kind: 'post', text: `About it: ${relation}.`, relations: [{ relation, target: 'did:cid:bagaaierashort', targetVersion: 'op-did:cid:bagaaierashort' }],
-            }));
-            expect(entries()).toStrictEqual([]);
-        }
     });
 
     it('offers Retract on the user\'s own publication, which asks for the reason as the text', async () => {

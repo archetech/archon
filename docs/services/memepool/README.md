@@ -646,8 +646,8 @@ Boost and Like show their count next to the icon when it is above 0:
   withdrawn and the card has no row.
 - **Like** (heart) likes it, or takes the like back; a filled heart is the
   reader's like.
-- **Save** (bookmark) saves it, or removes it from saved; a filled bookmark
-  means it is saved.
+- **Save for later** (bookmark) saves it, or removes it from saved; a filled
+  bookmark means it is saved.
 - **Zap** (lightning bolt), where the author can receive one. See [Zaps](#zaps).
 - **Copy link** copies its address.
 
@@ -662,6 +662,11 @@ button. Save is offered to anyone signed in. A response made from the row is
 shown at once as the reader's and waits to be anchored as one made under an
 open publication does. A click in the row does not open the publication.
 
+An open publication's row has the same Save for later and Zap icons, with the
+same names, tooltips and conditions, so its `⋯` menu offers neither. The
+bookmark is named "Save for later" rather than "Save" so that it is not taken
+for the Save button of the editor that an open publication can show.
+
 The counts of everything a list shows are read in one request,
 `GET /responses?did=…&feed=`, of at most 100 objects, and again each time the
 list is read. They may be behind the open publication's, which reads its own.
@@ -669,8 +674,8 @@ list is read. They may be behind the open publication's, which reads its own.
 ## Zaps
 
 A reader can send sats to an author who publishes a Lightning service on their
-DID document. Zap is offered in the row under a listed publication, in the menu
-of an open publication and on the author's page, to visitors as well as users,
+DID document. Zap is offered in the row under a listed or an open publication
+and on the author's page, to visitors as well as users,
 and never for the reader's own DID.
 
 - **The service gets the invoice, the reader pays it.** `POST /zaps` asks the
@@ -854,11 +859,10 @@ The pages:
 - count, under an open publication, what everyone states about it, and link the
   count to `p/<DID>/related`, which lists those publications newest first under a
   card of the publication, collapsed by hiding labels as anywhere else;
-- offer in the menu of an open publication, to a user who may publish posts,
-  "Write a translation", "Write a correction", "Write something that uses this",
-  and on the user's own publication "Retract". Each opens the composer with that
-  relation to the version shown. A translation of an article or a paper is
-  written as one; anything else is a post, and a retraction's text is its reason;
+- offer in the menu of the user's own open publication, where they may publish
+  posts, "Retract", which opens the post composer with a `retracts` relation to
+  the version shown; the retraction's text is its reason. Other relations are
+  added in the composer;
 - list in the composer and the editor the relations what is written states, each
   with Remove, and add one from a link to a publication (`p/<DID>` on any site),
   a DID or an embed (`v:<versionId>`), with the relation chosen. A link or a DID
