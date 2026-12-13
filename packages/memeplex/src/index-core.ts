@@ -1092,8 +1092,8 @@ export class MemeplexIndex {
     // in it: the members on either side of it when the collection is read
     // depth first. The order is each confirmed member of `top` in reading
     // order, where a member that is itself a published collection is followed
-    // by its own members, read the same way, as its contents are now whatever
-    // version its entry names. Each publication is taken once, where it is
+    // by its own members, read the same way from its current contents,
+    // whatever version its entry names. Each publication is taken once, where it is
     // first reached, so collections that include each other end, and no more
     // than WALK_DEPTH collections are entered one inside another. Undefined
     // when `top` is not a published collection or the walk does not reach
