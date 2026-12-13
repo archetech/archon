@@ -15660,6 +15660,45 @@ describe('collections', () => {
         await waitFor(() => expect(shown()).toStrictEqual(['In A Living Book · Previous: Chapter One · Next: Chapter Three']));
     });
 
+    it('does not repeat the collection being walked in the In line, in every version shown, and still lists the others', async () => {
+        const { api, state } = reading();
+        const SHELF = 'did:cid:bagaaierashelf';
+
+        state.known[TWO] = two({
+            publishedIn: [
+                { did: BOOK, title: 'A Living Book', previous: ONE, next: MINE },
+                { did: SHELF, title: 'A Shelf' },
+            ],
+        });
+        state.known[MINE] = titled(MINE, BOB, 'Chapter Three');
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: ONE, next: MINE };
+        go(`p/${TWO}/in/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const shown = () => [...document.querySelectorAll('.in-collection')].filter(each => !each.closest('[hidden]')).map(each => each.textContent);
+
+        await waitFor(() => expect(shown()).toStrictEqual(['Reading A Living Book · Previous: Chapter One · Next: Chapter Three', 'In A Shelf']));
+
+        await user.selectOptions(await screen.findByLabelText('Version'), 'two1');
+        expect(await screen.findByText('The first draft.')).toBeTruthy();
+        await waitFor(() => expect(shown()).toStrictEqual(['Reading A Living Book · Previous: Chapter One · Next: Chapter Three', 'In A Shelf']));
+    });
+
+    it('shows only the walk for a member of the collection walked that is in no other', async () => {
+        const { api, state } = reading();
+
+        state.known[TWO] = two({ publishedIn: [{ did: BOOK, title: 'A Living Book', previous: ONE, next: MINE }] });
+        state.known[MINE] = titled(MINE, BOB, 'Chapter Three');
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: ONE, next: MINE };
+        go(`p/${TWO}/in/${BOOK}`);
+        render(<App api={api} />);
+
+        const shown = () => [...document.querySelectorAll('.in-collection')].filter(each => !each.closest('[hidden]')).map(each => each.textContent);
+
+        await waitFor(() => expect(shown()).toStrictEqual(['Reading A Living Book · Previous: Chapter One · Next: Chapter Three']));
+    });
+
     it('walks the collection the address names, with Previous and Next that keep to the walk, and opens members of a nested collection in it', async () => {
         const { api, state } = reading();
         const PART = 'did:cid:bagaaierapart';

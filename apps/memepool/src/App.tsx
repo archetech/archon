@@ -2818,8 +2818,12 @@ function WalkLine({ walk }: { walk?: PublishedIn }) {
 }
 
 // The collections a publication is published in, each as a link, with the
-// members on either side of it in reading order.
-function InCollections({ publishedIn }: { publishedIn?: PublishedIn[] }) {
+// members on either side of it in reading order. The collection being walked
+// is left out: the walk's own line already names it, and its Previous and
+// Next are the ones that keep to the walk.
+function InCollections({ publishedIn: all, walk }: { publishedIn?: PublishedIn[]; walk?: PublishedIn }) {
+    const publishedIn = all?.filter(each => each.did !== walk?.did);
+
     if (!publishedIn || publishedIn.length === 0) {
         return null;
     }
@@ -6793,7 +6797,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     {/* What the author stated about the publication is of the publication, whichever version is shown. */}
                     {(then.related ?? root.related) && <AuthorRelated related={(then.related ?? root.related)!} />}
                     <WalkLine walk={walk} />
-                    <InCollections publishedIn={then.publishedIn ?? root.publishedIn} />
+                    <InCollections publishedIn={then.publishedIn ?? root.publishedIn} walk={walk} />
                 </>
             )}
             {/* The latest is put out of sight while an earlier version is looked at, and
@@ -6838,7 +6842,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     {offPassage}
                     {root.related && <AuthorRelated related={root.related} />}
                     <WalkLine walk={walk} />
-                    <InCollections publishedIn={root.publishedIn} />
+                    <InCollections publishedIn={root.publishedIn} walk={walk} />
                 </Reads.Provider>
                 {collecting && collectable && <AddToCollection api={api} me={me} publication={root} onClose={() => setCollecting(false)} />}
                 {askingWithdrawal && (
