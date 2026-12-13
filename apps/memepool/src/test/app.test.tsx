@@ -15650,6 +15650,42 @@ describe('collections', () => {
         expect(within(contents).getByRole('link', { name: 'Chapter Two' }).getAttribute('href')).toBe(`/p/${TWO}/in/${BOOK}`);
     });
 
+    it('reads the walk again on Refresh', async () => {
+        const { api, state } = reading();
+
+        state.known[TWO] = two();
+        state.known[MINE] = titled(MINE, BOB, 'Chapter Three');
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: ONE };
+        go(`p/${TWO}/in/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const walking = () => document.querySelector('.walking:not([hidden] *)');
+
+        await waitFor(() => expect(walking()?.textContent).toBe('Reading A Living Book · Previous: Chapter One'));
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: ONE, next: MINE };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(walking()?.textContent).toBe('Reading A Living Book · Previous: Chapter One · Next: Chapter Three'));
+    });
+
+    it('does not bring a walk back to a publication opened again from a list', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const chapter = post(TWO, BOB, 'The second chapter.');
+        const { api, state } = services({ me: granted, timeline: [chapter] });
+
+        state.known[ONE] = titled(ONE, BOB, 'Chapter One');
+        state.known[TWO] = chapter;
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: ONE };
+        go(`p/${TWO}/in/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(document.querySelector('.walking:not([hidden] *)')).not.toBeNull());
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+        await user.click(await screen.findByText('The second chapter.'));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}`));
+        expect(document.querySelector('.walking')).toBeNull();
+    });
+
     it('reads a publication opened without a walk by itself', async () => {
         const { api, state } = reading();
 

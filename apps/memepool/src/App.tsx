@@ -6123,26 +6123,22 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         }
     }, [marked]);
 
-    // Where the reader is in the collection they are walking, read apart from
-    // the publication, which is the same in every walk.
+    // Where the reader is in the collection they are walking, read with the
+    // thread each time it is read, apart from the publication, which is the
+    // same in every walk.
     const within = useContext(Walking);
     const [walk, setWalk] = useState<PublishedIn | undefined>(undefined);
 
-    useEffect(() => {
-        let current = true;
-
-        setWalk(undefined);
-        if (within) {
-            api.walk(opened.did!, within).then(found => { if (current) setWalk(found); }, () => undefined);
-        }
-
-        return () => { current = false; };
-    }, [api, opened.did, within]);
+    useEffect(() => { setWalk(undefined); }, [opened.did, within]);
 
     const load = useCallback(async () => {
         const asked = reads.current += 1;
 
         setLoads(asked);
+        // A walk that cannot be read is read again with the thread.
+        if (within) {
+            api.walk(opened.did!, within).then(found => { if (asked === reads.current) setWalk(found); }, () => undefined);
+        }
 
         try {
             // What the node has of what the reader wrote, which is ahead of the
@@ -6214,7 +6210,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 setError(message(failure));
             }
         }
-    }, [api, opened, me.did, onRead]);
+    }, [api, opened, me.did, onRead, within]);
 
     useEffect(() => {
         load();
@@ -11053,6 +11049,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // with its thread, not one of its lists.
     const setOpen = useCallback((publication: Publication | null) => {
         setOpened(publication);
+        // Only an address with `/in/` starts a walk.
+        setWalkingOf(null);
         setFocus(null);
         setBoostsOf(null);
         setRelatedOf(null);
@@ -11676,6 +11674,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             return;
         }
         setOpened(root);
+        setWalkingOf(null);
         setFocus({ root: root.did, reply: reply.did });
         setBoostsOf(null);
         setRelatedOf(null);
