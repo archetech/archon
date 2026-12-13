@@ -213,7 +213,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         coauthors: {} as Record<string, Coauthor[]>,
         // The last version of each object as the node has it, anchored or not, by DID.
         unanchored: {} as Record<string, { versionId: string; memeplex: NonNullable<Publication['memeplex']> }>,
-        // What the node resolves each DID to, by DID and the version asked for (`<DID> <version>`, or the DID alone for none).
+        // What the node resolves each version to, by the version, whichever DID it belongs to.
         resolutions: {} as Record<string, unknown>,
         // What the service says of each identity, by its DID.
         people: {} as Record<string, { name?: string; address?: string; lightning?: true }>,
@@ -392,7 +392,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
 
             return state.unanchored[did] ?? (shown?.memeplex && opid ? { versionId: opid, memeplex: shown.memeplex } : undefined);
         }),
-        resolution: vi.fn(async (did: string, versionId?: string) => state.resolutions[versionId ? `${did} ${versionId}` : did]),
+        resolution: vi.fn(async (versionId: string) => state.resolutions[versionId]),
         avatar: (did: string) => `/memepool/api/v1/avatars/${encodeURIComponent(did)}`,
         identity: vi.fn(async (did: string) => state.people[did] ?? {}),
         addressOwner: vi.fn(async (_address: string): Promise<string | undefined> => undefined),
@@ -4144,8 +4144,8 @@ describe('a post that is listed, and what an open one offers', () => {
         const then = { ...now, didDocumentMetadata: { versionId: 'bafyone', versionSequence: '1', confirmed: true } };
         const { api, state } = services({ me: granted, timeline: [two(1)] });
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
-        state.resolutions['did:cid:1 bafytwo'] = now;
-        state.resolutions['did:cid:1 bafyone'] = then;
+        state.resolutions.bafytwo = now;
+        state.resolutions.bafyone = then;
         state.revisions['did:cid:1 bafyone'] = two(0);
         render(<App api={api} />);
         const user = userEvent.setup();
@@ -4157,7 +4157,7 @@ describe('a post that is listed, and what an open one offers', () => {
         await choose(user, 'View DID');
         const shown = await screen.findByRole('region', { name: 'DID document' });
 
-        expect(api.resolution).toHaveBeenCalledWith('did:cid:1', 'bafytwo');
+        expect(api.resolution).toHaveBeenCalledWith('bafytwo');
         await waitFor(() => expect(shown.querySelector('pre')?.textContent).toBe(JSON.stringify(now, null, 4)));
         // Nothing in it is made into an element.
         expect(shown.querySelector('pre')!.children).toHaveLength(0);
@@ -4171,8 +4171,53 @@ describe('a post that is listed, and what an open one offers', () => {
         await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
         await screen.findByText('As it was.');
         await choose(user, 'View DID');
-        await waitFor(() => expect(api.resolution).toHaveBeenCalledWith('did:cid:1', 'bafyone'));
+        await waitFor(() => expect(api.resolution).toHaveBeenCalledWith('bafyone'));
         await waitFor(() => expect([...document.querySelectorAll('.did-document pre')].map(each => each.textContent)).toContain(JSON.stringify(then, null, 4)));
+    });
+
+    it('resolves the version of an edit of the reader\'s that waits, and reads again for the next one', async () => {
+        const mine = listed()[0];
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        state.unanchored['did:cid:1'] = { versionId: 'bafythree', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        state.resolutions.bafythree = { didDocument: { id: 'did:cid:1' }, didDocumentMetadata: { versionId: 'bafythree' } };
+        state.resolutions.bafyfour = { didDocument: { id: 'did:cid:1' }, didDocumentMetadata: { versionId: 'bafyfour' } };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('As I left it.')).closest('article')!);
+        await waitFor(() => expect(editWaits()).not.toBeNull());
+        await choose(user, 'View DID');
+        await waitFor(() => expect(document.querySelector('.did-document pre')?.textContent).toBe(JSON.stringify(state.resolutions.bafythree, null, 4)));
+        expect(api.resolution).toHaveBeenCalledWith('bafythree');
+
+        // Another edit, made here or in another browser, is read when the thread is.
+        state.unanchored['did:cid:1'] = { versionId: 'bafyfour', memeplex: { ...mine.memeplex!, text: 'As I left it later.' } };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await screen.findByText('As I left it later.');
+        await waitFor(() => expect(document.querySelector('.did-document pre')?.textContent).toBe(JSON.stringify(state.resolutions.bafyfour, null, 4)));
+        expect(api.resolution).toHaveBeenCalledWith('bafyfour');
+    });
+
+    it('resolves a version of a continuation as the continuation\'s, under the publication\'s first DID', async () => {
+        const CONTINUATION = 'did:cid:bagaaieracontinuationcontinuation';
+        const chain: Publication = {
+            ...post('did:cid:1', BOB, 'As it was continued.'), current: 1,
+            versions: [
+                { opid: 'bafyone', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'bafycontinued', type: 'create', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' }, did: CONTINUATION },
+            ] as Publication['versions'],
+            chain: ['did:cid:1', CONTINUATION], head: CONTINUATION,
+        } as Publication;
+        const { api, state } = services({ me: granted, timeline: [chain] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        state.resolutions.bafycontinued = { didDocument: { id: CONTINUATION }, didDocumentMetadata: { versionId: 'bafycontinued' } };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await choose(user, 'View DID');
+        await waitFor(() => expect(document.querySelector('.did-document pre')?.textContent).toBe(JSON.stringify(state.resolutions.bafycontinued, null, 4)));
+        expect(api.resolution).toHaveBeenCalledWith('bafycontinued');
     });
 
     it('says so when the node does not resolve the DID', async () => {
@@ -4184,7 +4229,7 @@ describe('a post that is listed, and what an open one offers', () => {
         await user.click(await toOpen());
         await choose(user, 'View DID');
         expect(await screen.findByText('Could not read this DID from the node.')).toBeTruthy();
-        expect(api.resolution).toHaveBeenCalledWith('did:cid:1', 'op-did:cid:1');
+        expect(api.resolution).toHaveBeenCalledWith('op-did:cid:1');
     });
 
     it('leaves the reader where they went while a post was being withdrawn', async () => {

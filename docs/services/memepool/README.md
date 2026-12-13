@@ -668,11 +668,13 @@ bookmark is named "Save for later" rather than "Save" so that it is not taken
 for the Save button of the editor that an open publication can show.
 
 The `⋯` menu's View source shows the publication's text as its author wrote
-it, and View DID shows its DID as the node resolves it (`GET /api/v1/did/:did`)
-at the version displayed, or at the latest version while an edit of the
-reader's waits. Both are plain text in a `pre`, so nothing in them is rendered,
-loaded or followed. The resolution is read only when View DID is chosen, and
-again when another version is displayed.
+it, and View DID shows the DID that the version displayed belongs to, as the
+node resolves it at that version (`GET /api/v1/versions/:versionId`). That is
+the version an edit of the reader's that waits has, where one is shown, and a
+continuation's DID where the version is one of a continuation. Both are plain
+text in a `pre`, so nothing in them is rendered, loaded or followed. The
+resolution is read only when View DID is chosen, and again when another
+version is displayed.
 
 The counts of everything a list shows are read in one request,
 `GET /responses?did=…&feed=`, of at most 100 objects, and again each time the
