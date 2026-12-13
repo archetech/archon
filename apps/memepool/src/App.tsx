@@ -2817,11 +2817,27 @@ function ContentsMember({ entry, within, author }: { entry: ContentsEntry & { di
         return <span className="muted absent" title={entry.did}>{named || short(entry.did)}: not published</span>;
     }
 
+    // Labelled as any listed publication is: a label that hides collapses it to one line.
     return (
-        <>
+        <Collapsed publication={entry.publication} what={entry.publication.memeplex ? whatIs(entry.publication.memeplex) : 'Post'}>
             <MemberLine publication={entry.publication} did={entry.did} version={entry.version} named={named} within={within} author={author} confirmed={Boolean(entry.confirmed)} />
+            <Labels publication={entry.publication} />
             {entry.publication.memeplex && <ListedPreview {...previewOf(entry.publication.memeplex, entry.publication.preview)} />}
-        </>
+        </Collapsed>
+    );
+}
+
+// A section that folds, whose content is mounted only while it is open, so
+// that nothing in a folded section, such as a thumbnail, is read before the
+// reader opens it.
+function Fold({ open: initially, className, summary, children }: { open: boolean; className?: string; summary: ReactNode; children: ReactNode }) {
+    const [open, setOpen] = useState(initially);
+
+    return (
+        <details className={className} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+            <summary>{summary}</summary>
+            {open && children}
+        </details>
     );
 }
 
@@ -2848,10 +2864,9 @@ function ContentsList({ entries, depth, within, author, small, first }: {
 
                     return (
                         <li key={key} className="contents-heading">
-                            <details open={open}>
-                                <summary><Level>{entry.title}</Level> <span className="muted count">{count === 1 ? '1 entry' : `${count} entries`}</span></summary>
+                            <Fold open={open} summary={<><Level>{entry.title}</Level> <span className="muted count">{count === 1 ? '1 entry' : `${count} entries`}</span></>}>
                                 {below(open)}
-                            </details>
+                            </Fold>
                         </li>
                     );
                 }
@@ -2883,63 +2898,84 @@ function ContentsTree({ contents, within, author }: { contents: ContentsEntry[];
 // read in still come from the contents, listed in full under it.
 function Presentation({ text, contents, within, author }: { text: string; contents: ContentsEntry[]; within: string; author?: string }) {
     const embeds = useContext(Embeds);
-    const held = useMemo(() => {
-        const found = new Map<string, { publication: Publication; did: string; version?: string; confirmed: boolean }>();
+    // The members by DID, any object of a member's chain naming it, with what
+    // the entry says of it; and the versions of them the contents hold, which
+    // are shown without a read. Whether an embed is of a member is decided by
+    // its DID, whatever version it names.
+    const { members, held } = useMemo(() => {
+        const byDid = new Map<string, { did: string; version?: string; named?: string; confirmed: boolean }>();
+        const byVersion = new Map<string, Publication>();
+        const owners = new Map<string, string>();
         const walk = (entries: ContentsEntry[]) => {
             for (const entry of entries) {
-                const version = entry.publication ? entry.version ?? shownVersion(entry.publication) : undefined;
+                if (entry.did) {
+                    const member = { did: entry.did, version: entry.version, named: entry.title?.trim() || undefined, confirmed: Boolean(entry.confirmed) };
+                    const dids = new Set([entry.did, ...(entry.publication?.did ? [entry.publication.did] : []), ...(entry.publication?.chain ?? [])]);
 
-                if (entry.did && entry.publication && version) {
-                    const member = { publication: entry.publication, did: entry.did, version: entry.version, confirmed: Boolean(entry.confirmed) };
-
-                    for (const did of new Set([entry.did, entry.publication.did ?? entry.did])) {
-                        found.set(`${did} ${version}`, member);
+                    for (const did of dids) {
+                        if (!byDid.has(did)) {
+                            byDid.set(did, member);
+                        }
                     }
-                    found.set(` ${version}`, member);
+
+                    const version = entry.publication ? entry.version ?? shownVersion(entry.publication) : undefined;
+
+                    if (entry.publication && version) {
+                        for (const did of dids) {
+                            byVersion.set(`${did} ${version}`, entry.publication);
+                        }
+                        owners.set(version, entry.did);
+                    }
                 }
                 walk(entry.entries ?? []);
             }
         };
 
         walk(contents);
-        return found;
+        return { members: byDid, held: { byVersion, owners } };
     }, [contents]);
     const free = useCallback((address: string) => {
         const embed = embedOf(address);
 
-        return embed !== undefined && held.has(`${embed.did ?? ''} ${embed.version}`);
+        return embed !== undefined && (embed.did === undefined ? held.owners.has(embed.version) : held.byVersion.has(`${embed.did} ${embed.version}`));
     }, [held]);
     const embedding = useMemo<Embedding | undefined>(() => embeds && {
         ...embeds,
         object: (did, version) => {
-            const member = held.get(`${did} ${version}`);
+            const publication = held.byVersion.get(`${did} ${version}`);
 
-            return member ? Promise.resolve(member.publication) : embeds.object(did, version);
+            return publication ? Promise.resolve(publication) : embeds.object(did, version);
         },
         owner: version => {
-            const member = held.get(` ${version}`);
+            const did = held.owners.get(version);
 
-            return member ? Promise.resolve(member.did) : embeds.owner ? embeds.owner(version) : Promise.resolve(undefined);
+            return did ? Promise.resolve(did) : embeds.owner ? embeds.owner(version) : Promise.resolve(undefined);
         },
+        // Every publication embedded is moderated as any embed is: labelled,
+        // and collapsed by a label that hides. A member keeps the curator's
+        // title for it and opens as part of the collection.
         card: object => {
             const publication = object as Publication;
-            const version = shownVersion(publication);
-            const member = held.get(`${publication.did ?? ''} ${version}`);
+            const member = [publication.did, ...(publication.chain ?? [])].map(did => (did ? members.get(did) : undefined)).find(Boolean);
 
             return (
-                <div className="compact">
-                    <MemberLine
-                        publication={publication}
-                        did={member?.did ?? publication.did!}
-                        version={member?.version}
-                        within={member ? within : undefined}
-                        author={author}
-                        confirmed={member ? member.confirmed : true}
-                    />
-                </div>
+                <Collapsed publication={publication} what={publication.memeplex ? whatIs(publication.memeplex) : 'Post'}>
+                    <div className="compact">
+                        <MemberLine
+                            publication={publication}
+                            did={member?.did ?? publication.did!}
+                            version={member?.version}
+                            named={member?.named}
+                            within={member ? within : undefined}
+                            author={author}
+                            confirmed={member ? member.confirmed : true}
+                        />
+                        <Labels publication={publication} />
+                    </div>
+                </Collapsed>
             );
         },
-    }, [embeds, held, within, author]);
+    }, [embeds, held, members, within, author]);
     const count = membersCount(contents);
 
     return (
@@ -2947,10 +2983,9 @@ function Presentation({ text, contents, within, author }: { text: string; conten
             <div className="presentation">
                 <Embeds.Provider value={embedding}><Markdown text={text} free={free} /></Embeds.Provider>
             </div>
-            <details className="all-entries">
-                <summary>{count === 1 ? 'All 1 entry' : `All ${count} entries`}</summary>
+            <Fold open={false} className="all-entries" summary={count === 1 ? 'All 1 entry' : `All ${count} entries`}>
                 <ContentsTree contents={contents} within={within} author={author} />
-            </details>
+            </Fold>
         </>
     );
 }

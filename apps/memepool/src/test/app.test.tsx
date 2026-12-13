@@ -15767,6 +15767,125 @@ describe('collections', () => {
         expect(api.revision).not.toHaveBeenCalledWith(ONE, ONE_VERSION);
     });
 
+    const LABELLER = 'did:cid:bagaaieralabellerlabellerlabellerlabellerlabellerlabel';
+    const SPAM = [{ tag: 'spam', author: LABELLER, hides: true as const }];
+
+    it('reads nothing of a folded heading\'s members until the reader opens it', async () => {
+        const { api, state } = reading();
+        const pictured = titled(ONE, BOB, 'Chapter One', { preview: { image: { version: 'bagaaierafoldedimage', words: 'A figure' } } });
+        const many = (count: number) => Array.from({ length: count }, () => ({ did: ONE, publication: pictured, confirmed: true as const }));
+
+        state.owners.bagaaierafoldedimage = 'did:cid:bagaaierafoldedimageasset';
+        state.known[BOOK] = book(BOB, { contents: [{ title: 'Part one', entries: many(60).map(each => ({ ...each, publication: state.known[ONE] })) }, { title: 'Part two', entries: many(50) }] });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const contents = await screen.findByRole('navigation', { name: 'Contents' });
+        const folded = contents.querySelectorAll('li.contents-heading details')[1] as HTMLDetailsElement;
+
+        expect(folded.open).toBe(false);
+        expect(folded.querySelector('li.contents-member')).toBeNull();
+        expect(api.owner).not.toHaveBeenCalledWith('bagaaierafoldedimage');
+
+        await user.click(within(folded).getByText('Part two'));
+        await waitFor(() => expect(folded.querySelectorAll('li.contents-member')).toHaveLength(50));
+        await waitFor(() => expect(api.owner).toHaveBeenCalledWith('bagaaierafoldedimage'));
+    });
+
+    it('collapses a member labelled with a label that hides, as a listed publication is, with Show', async () => {
+        const { api, state } = reading();
+
+        state.known[ONE] = titled(ONE, BOB, 'Chapter One', { labels: SPAM, preview: { excerpt: 'The opening words.' } });
+        state.known[BOOK] = book(BOB, { contents: [{ did: ONE, publication: state.known[ONE], confirmed: true }] });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const contents = await screen.findByRole('navigation', { name: 'Contents' });
+        const member = contents.querySelector('li.contents-member') as HTMLElement;
+
+        expect(member.querySelector('.collapsed')!.textContent).toContain('labelled spam');
+        expect(within(member).queryByRole('link', { name: 'Chapter One' })).toBeNull();
+        expect(within(member).queryByText('The opening words.')).toBeNull();
+
+        await user.click(within(member).getByRole('button', { name: 'Show' }));
+        expect(within(member).getByRole('link', { name: 'Chapter One' })).toBeTruthy();
+        expect(within(member).getByText('The opening words.')).toBeTruthy();
+    });
+
+    it('names a member the presentation embeds by the title its entry gives it', async () => {
+        const { api, state } = reading();
+
+        state.known[ONE] = oneWithVersion();
+        state.known[BOOK] = book(BOB, {
+            contents: [{ did: ONE, title: 'The Beginning', publication: state.known[ONE], confirmed: true }],
+            presentation: `![Chapter One](${ONE}?versionId=${ONE_VERSION})`,
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelector('.presentation .compact')).not.toBeNull());
+        const presentation = document.querySelector('.presentation') as HTMLElement;
+
+        expect(within(presentation).getByRole('link', { name: 'The Beginning' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`);
+        expect(within(presentation).queryByRole('link', { name: 'Chapter One' })).toBeNull();
+    });
+
+    it('treats an embed of a member at an earlier version as the member, part of the collection and marked where it is not confirmed', async () => {
+        const { api, state } = reading();
+        const EARLIER = 'bagaaieraoneearlierversion';
+
+        state.known[ONE] = oneWithVersion();
+        state.revisions[`${ONE} ${EARLIER}`] = titled(ONE, BOB, 'Chapter One, a draft', {
+            versions: [{ opid: EARLIER, type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-20T12:00:00Z' } }],
+        });
+        state.known[BOOK] = book(BOB, {
+            contents: [{ did: ONE, publication: state.known[ONE] }],
+            presentation: `![Chapter One](${ONE}?versionId=${EARLIER})`,
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelector('.presentation .compact')).not.toBeNull());
+        const card = document.querySelector('.presentation .compact') as HTMLElement;
+
+        expect(within(card).getByRole('link', { name: 'Chapter One, a draft' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`);
+        expect(card.textContent).toContain('not confirmed');
+        expect(api.revision).toHaveBeenCalledWith(ONE, EARLIER);
+    });
+
+    it('collapses a publication the presentation embeds that is labelled with a label that hides, member or not', async () => {
+        const { api, state } = reading();
+        const OTHER = 'did:cid:bagaaieraotherwork';
+        const OTHER_VERSION = 'bagaaieraotherversionversion';
+
+        state.known[ONE] = oneWithVersion({ labels: SPAM });
+        state.revisions[`${OTHER} ${OTHER_VERSION}`] = titled(OTHER, BOB, 'Another Work', {
+            labels: SPAM,
+            versions: [{ opid: OTHER_VERSION, type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } }],
+        });
+        state.known[BOOK] = book(BOB, {
+            contents: [{ did: ONE, publication: state.known[ONE], confirmed: true }],
+            presentation: `![Chapter One](${ONE}?versionId=${ONE_VERSION})\n\n![Another](${OTHER}?versionId=${OTHER_VERSION})`,
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const presentation = await waitFor(() => {
+            const shown = document.querySelector('.presentation') as HTMLElement;
+
+            expect(shown.querySelectorAll('.collapsed')).toHaveLength(2);
+            return shown;
+        });
+
+        expect(within(presentation).queryByRole('link', { name: 'Another Work' })).toBeNull();
+        expect(within(presentation).queryByRole('link', { name: 'Chapter One' })).toBeNull();
+        await user.click(within(presentation).getAllByRole('button', { name: 'Show' })[1]);
+        expect(within(presentation).getByRole('link', { name: 'Another Work' }).getAttribute('href')).toBe(`/p/${OTHER}`);
+    });
+
     it('writes a presentation from the entries, says where it and the entries disagree, and saves it', async () => {
         const { api, state } = reading();
         const TWO_VERSION = 'bagaaieratwoversionversiontwo';
