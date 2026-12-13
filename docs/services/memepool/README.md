@@ -850,7 +850,11 @@ The pages:
   names, such as "Translation of" or "Corrects" and the target's title: one line for
   each where the publication is open, and all on one line where it is listed or
   in a card. Where the version named is not the one the target shows now, it is
-  "an earlier version of" the title, and the link opens that version;
+  "an earlier version of" the title, and the link opens that version. A
+  "Part of" line is the exception: it names the collection and opens it as it
+  is now, whichever of its versions the relation names, because membership
+  follows the collection. On an open publication it is left out for a
+  collection already shown under "In …";
 - show on an open publication what its own author stated about it in other
   publications (the indexer's `related`): "Translations: …" and "Corrected in …",
   each linked, and a notice at the top, "The author retracted this", with a link

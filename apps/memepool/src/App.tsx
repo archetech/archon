@@ -2176,7 +2176,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                     {more && <Menu items={more} />}
                 </header>
                 <Labels publication={publication} />
-                <Stated object={object} open={opened} />
+                <Stated object={object} open={opened} publishedIn={opened ? publication.publishedIn : undefined} />
                 {answers && object.kind === 'reply' && typeof object.target === 'string' && (
                     <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} passage={object.passage} />
                 )}
@@ -2364,10 +2364,15 @@ function useNow(did: string): Publication | null | undefined {
 // The object a relation names, by its title, and whether the version named is
 // an earlier one than the object shows now. As a link, it opens the object at
 // the version named, whichever version of it was shown before.
-function RelationTarget({ did, version, linked = true }: { did: string; version: string; linked?: boolean }) {
+//
+// A collection that a `part-of` names is named and opened as it is now:
+// membership follows the collection, whichever of its versions the relation
+// names, as the index decides it (`statesPartOf`), so a collection that has
+// changed since is not "an earlier version" of itself.
+function RelationTarget({ did, version, linked = true, whole = false }: { did: string; version: string; linked?: boolean; whole?: boolean }) {
     const now = useNow(did);
     const showVersion = useContext(ShowsVersion);
-    const earlier = now ? shownVersion(now) !== version : false;
+    const earlier = !whole && now ? shownVersion(now) !== version : false;
     const name = <>{earlier && 'an earlier version of '}<MathLine text={nameOf(did, now ?? undefined)} /></>;
 
     if (!linked) {
@@ -2380,27 +2385,50 @@ function RelationTarget({ did, version, linked = true }: { did: string; version:
             href={pathOf({ publication: did })}
             title={did}
             // The pages follow the link; the version to show is said first.
-            onClick={event => { if (plainClick(event)) { showVersion?.(did, version); } }}
+            onClick={event => { if (!whole && plainClick(event)) { showVersion?.(did, version); } }}
         >
             {name}
         </a>
     );
 }
 
+// A `part-of` line, left out where the open publication already names the
+// collection under "In …" (`publishedIn`, by the collection's first DID).
+function PartOf({ each, shown }: { each: RelationEntry; shown: ReadonlySet<string> }) {
+    const now = useNow(each.target);
+    const first = now?.chain?.[0] ?? now?.did ?? each.target;
+
+    if (shown.has(each.target) || shown.has(first)) {
+        return null;
+    }
+
+    return <p className="muted note relation">{RELATION_WORDS[each.relation]} <RelationTarget did={each.target} version={each.targetVersion} whole /></p>;
+}
+
 // The relations a publication states, each in plain words with a link to what
 // it names: one line each where the publication is open, and all on one line
 // where it is listed or in a card.
-function Stated({ object, open = false }: { object: NonNullable<Publication['memeplex']>; open?: boolean }) {
+//
+// Where it is open, `publishedIn` names the collections shown under "In …",
+// whose `part-of` lines would say the same again.
+function Stated({ object, open = false, publishedIn }: { object: NonNullable<Publication['memeplex']>; open?: boolean; publishedIn?: PublishedIn[] }) {
     const relations = relationsIn(object);
 
     if (relations.length === 0) {
         return null;
     }
 
-    const entry = (each: RelationEntry) => <>{RELATION_WORDS[each.relation]} <RelationTarget did={each.target} version={each.targetVersion} /></>;
+    const entry = (each: RelationEntry) => <>{RELATION_WORDS[each.relation]} <RelationTarget did={each.target} version={each.targetVersion} whole={each.relation === 'part-of'} /></>;
+    const shown = new Set((publishedIn ?? []).map(each => each.did));
 
     return open
-        ? <>{relations.map(each => <p key={`${each.relation} ${each.target} ${each.targetVersion}`} className="muted note relation">{entry(each)}</p>)}</>
+        ? (
+            <>
+                {relations.map(each => (each.relation === 'part-of'
+                    ? <PartOf key={`${each.relation} ${each.target} ${each.targetVersion}`} each={each} shown={shown} />
+                    : <p key={`${each.relation} ${each.target} ${each.targetVersion}`} className="muted note relation">{entry(each)}</p>))}
+            </>
+        )
         : (
             <p className="muted note relation">
                 {relations.map((each, index) => <span key={`${each.relation} ${each.target} ${each.targetVersion}`}>{index > 0 && '; '}{entry(each)}</span>)}
@@ -2641,7 +2669,7 @@ function RelationsField({ api, value, onChange, onAdding, disabled = false }: {
                 <ul>
                     {value.map((each, index) => (
                         <li key={`${each.relation} ${each.target} ${each.targetVersion}`}>
-                            {RELATION_WORDS[each.relation]} <RelationTarget did={each.target} version={each.targetVersion} linked={false} />{' '}
+                            {RELATION_WORDS[each.relation]} <RelationTarget did={each.target} version={each.targetVersion} linked={false} whole={each.relation === 'part-of'} />{' '}
                             <button
                                 type="button"
                                 className="quiet"
