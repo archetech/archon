@@ -45,6 +45,27 @@ export class GatekeeperUnavailableError extends Error {
     }
 }
 
+// Raised when Gatekeeper refused an operation with 503: it cannot take it now,
+// because the queue of the operation's registry is full. A retry once the
+// registry's mediator clears some of the queue can succeed.
+export class GatekeeperQueueFullError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'GatekeeperQueueFullError';
+    }
+}
+
+// The errors of a POST to /did. Gatekeeper answers a full queue with 503 and
+// the reason as text; Drawbridge passes it on as { error }.
+function throwOperationError(error: AxiosError | any): never {
+    if (error.response?.status === 503) {
+        const data = error.response.data;
+        const reason = typeof data === 'string' ? data : data?.error;
+        throw new GatekeeperQueueFullError(typeof reason === 'string' ? reason : 'Gatekeeper cannot accept the operation now');
+    }
+    throwError(error);
+}
+
 export function throwError(error: AxiosError | any): never {
     if (error.response) {
         throw error.response.data;
@@ -223,7 +244,7 @@ export default class GatekeeperClient implements GatekeeperInterface {
             return response.data;
         }
         catch (error) {
-            throwError(error);
+            throwOperationError(error);
         }
     }
 
@@ -260,7 +281,7 @@ export default class GatekeeperClient implements GatekeeperInterface {
             return response.data;
         }
         catch (error) {
-            throwError(error);
+            throwOperationError(error);
         }
     }
 
@@ -271,7 +292,7 @@ export default class GatekeeperClient implements GatekeeperInterface {
             return response.data;
         }
         catch (error) {
-            throwError(error);
+            throwOperationError(error);
         }
     }
 

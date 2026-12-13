@@ -16,7 +16,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from keymaster.cashu import CashuUnavailableError
 from keymaster.core import KeymasterError, UnknownIDError, WalletNotFoundError
-from keymaster.gatekeeper_client import GatekeeperTimeoutError, GatekeeperUnavailableError
+from keymaster.gatekeeper_client import GatekeeperQueueFullError, GatekeeperTimeoutError, GatekeeperUnavailableError
 from keymaster.memeplex import MemeplexUnavailableError
 
 from .metrics import (
@@ -161,6 +161,14 @@ async def gatekeeper_timeout_handler(request: Request, exc: GatekeeperTimeoutErr
 
 @app.exception_handler(GatekeeperUnavailableError)
 async def gatekeeper_unavailable_handler(request: Request, exc: GatekeeperUnavailableError):
+    LOGGER.warning("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(status_code=503, content={"error": str(exc)})
+
+
+# The node cannot take the operation until its mediator clears some of the
+# registry's queue; a retry then can succeed.
+@app.exception_handler(GatekeeperQueueFullError)
+async def gatekeeper_queue_full_handler(request: Request, exc: GatekeeperQueueFullError):
     LOGGER.warning("%s %s: %s", request.method, request.url.path, exc)
     return JSONResponse(status_code=503, content={"error": str(exc)})
 

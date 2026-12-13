@@ -138,6 +138,7 @@ mod tests {
             events_seen: Arc::new(Mutex::new(HashMap::new())),
             verified_dids: Arc::new(Mutex::new(HashMap::new())),
             supported_registries: Arc::new(Mutex::new(config.registries.clone())),
+            full_queues: Arc::new(Mutex::new(Vec::new())),
             did_locks: Arc::new(Mutex::new(HashMap::new())),
             status_snapshot: Arc::new(Mutex::new(None)),
             status_scans: Arc::default(),
@@ -1710,6 +1711,128 @@ mod tests {
         assert_eq!(store.get_queue("hyperswarm"), vec![operation.clone()]);
         assert_eq!(store.get_queue("BTC:signet"), vec![operation]);
         assert!(store.get_queue("pin").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_full_queue_refuses_operations_until_its_mediator_clears_some() {
+        let (db, _db_dir) = temp_json_db();
+        let (mut state, _state_dir) = make_state(db);
+        state.config.max_queue_size = 2;
+        state.config.admin_api_key = "admin".to_string();
+        state
+            .supported_registries
+            .lock()
+            .await
+            .push("BTC:signet".to_string());
+        let operation = |n: u64| {
+            json!({
+                "type": "create",
+                "created": format!("2026-12-12T00:00:0{n}.000Z"),
+                "registration": { "version": 1, "registry": "BTC:signet" },
+                "proof": { "proofValue": format!("proof-{n}") }
+            })
+        };
+
+        queue_outbound_operation(&state, "BTC:signet", operation(1), false)
+            .await
+            .expect("operation should queue");
+        assert!(events::require_queue_room(&state, "BTC:signet").await.is_ok());
+
+        queue_outbound_operation(&state, "BTC:signet", operation(2), false)
+            .await
+            .expect("operation should queue");
+        let refusal = events::require_queue_room(&state, "BTC:signet")
+            .await
+            .expect_err("a full queue should refuse");
+        assert_eq!(
+            refusal,
+            "Queue full: registry BTC:signet has 2 operations waiting to be anchored; retry once they are"
+        );
+        assert_eq!(
+            events::operation_error_status(&refusal),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            events::operation_error_status("Invalid operation: registry ZEC:mainnet not supported"),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        // The registry stays listed while its queue is full.
+        assert!(state
+            .supported_registries
+            .lock()
+            .await
+            .iter()
+            .any(|item| item == "BTC:signet"));
+        assert!(events::require_queue_room(&state, "hyperswarm").await.is_ok());
+
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-archon-admin-key", "admin".parse().unwrap());
+        crate::api::clear_queue(
+            axum::extract::State(state.clone()),
+            headers,
+            axum::extract::Path("BTC:signet".to_string()),
+            axum::Json(json!([operation(1)])),
+        )
+        .await;
+
+        assert!(events::require_queue_room(&state, "BTC:signet").await.is_ok());
+        assert_eq!(state.store.lock().await.get_queue("BTC:signet").len(), 1);
+
+        // A reset empties the queue, so the registry takes operations again.
+        queue_outbound_operation(&state, "BTC:signet", operation(3), false)
+            .await
+            .expect("operation should queue");
+        assert!(events::require_queue_room(&state, "BTC:signet").await.is_err());
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-archon-admin-key", "admin".parse().unwrap());
+        crate::api::db_reset(axum::extract::State(state.clone()), headers).await;
+
+        assert!(events::require_queue_room(&state, "BTC:signet").await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_full_pin_queue_stops_the_copies_and_stays_listed() {
+        let (db, _db_dir) = temp_json_db();
+        let (mut state, _state_dir) =
+            make_state_with_pin_registries(db, vec!["hyperswarm".to_string()]);
+        state.config.max_queue_size = 2;
+        state
+            .supported_registries
+            .lock()
+            .await
+            .push("pin".to_string());
+        let operation = |n: u64| {
+            json!({
+                "type": "create",
+                "created": format!("2026-12-12T00:00:0{n}.000Z"),
+                "registration": { "version": 1, "registry": "hyperswarm" }
+            })
+        };
+
+        for n in 1..=3 {
+            queue_outbound_operation(&state, "hyperswarm", operation(n), false)
+                .await
+                .expect("operation should queue");
+        }
+
+        let store = state.store.lock().await;
+        assert_eq!(store.get_queue("pin"), vec![operation(1), operation(2)]);
+        assert_eq!(store.get_queue("hyperswarm").len(), 3);
+        drop(store);
+        assert!(state
+            .supported_registries
+            .lock()
+            .await
+            .iter()
+            .any(|item| item == "pin"));
+        // An operation on the pin registry is accepted and not queued for pinning.
+        assert!(events::require_queue_room(&state, "pin").await.is_ok());
+        queue_outbound_operation(&state, "pin", operation(4), false)
+            .await
+            .expect("operation should be accepted");
+        let store = state.store.lock().await;
+        assert_eq!(store.get_queue("pin"), vec![operation(1), operation(2)]);
+        assert_eq!(store.get_queue("hyperswarm").len(), 4);
     }
 
     #[tokio::test]

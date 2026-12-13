@@ -6,7 +6,8 @@ import { copyJSON, compareOrdinals } from '@didcid/common/utils';
 import { isValidCID, isValidDID, generateCID } from '@didcid/ipfs/utils';
 import {
     InvalidParameterError,
-    InvalidOperationError
+    InvalidOperationError,
+    QueueFullError
 } from '@didcid/common/errors';
 import { DataRange, IPFSClient } from '@didcid/ipfs/types';
 import { EcdsaJwkPublic } from '@didcid/cipher/types';
@@ -254,6 +255,12 @@ export default class Gatekeeper implements GatekeeperInterface {
     private readonly maxQueueSize: number;
     private readonly pinRegistries: string[];
     supportedRegistries: string[];
+    // Registries whose outbound queue reached maxQueueSize, until their
+    // mediator next clears operations from it.
+    private fullQueues = new Set<string>();
+    // Counts the clears of each queue. An append marks its queue full only if
+    // no clear finished since it began, since a size read before a clear is stale.
+    private queueClears = new Map<string, number>();
     private didLocks = new Map<string, Promise<void>>();
     private searchIndex: SearchIndex;
     private eventIndex = new EventIndex(timestampMillis);
@@ -284,7 +291,7 @@ export default class Gatekeeper implements GatekeeperInterface {
         this.cipher = new CipherNode();
         this.didPrefix = options.didPrefix || 'did:cid';
         this.maxOpBytes = options.maxOpBytes || 64 * 1024; // 64KB
-        this.maxQueueSize = options.maxQueueSize || 100;
+        this.maxQueueSize = options.maxQueueSize || 10_000;
 
         // Only DIDs registered on supported registries will be created by this node
         this.supportedRegistries = options.registries || ['local', 'hyperswarm'];
@@ -629,6 +636,7 @@ export default class Gatekeeper implements GatekeeperInterface {
         this.historyReady = undefined;
         this.verifiedDIDs = {};
         this.searchIndex.clear();
+        this.fullQueues.clear();
         // The store no longer holds anything to deduplicate against, so an
         // event seen before the reset must import again. The Rust port clears
         // these on reset; leaving them made a reset TypeScript node skip such
@@ -1141,24 +1149,42 @@ export default class Gatekeeper implements GatekeeperInterface {
 
         // Pinning is an auxiliary storage queue. When enabled, it receives a
         // copy of allowlisted non-local operations without changing their registry.
+        const clears = (queue: string) => this.queueClears.get(queue) ?? 0;
+
+        // A full pin queue only stops the copies.
         if (!options.skipPin &&
             this.supportedRegistries.includes(PIN_QUEUE) &&
             this.pinRegistries.includes(registry) &&
-            registry !== PIN_QUEUE) {
+            registry !== PIN_QUEUE &&
+            !this.fullQueues.has(PIN_QUEUE)) {
+            const before = clears(PIN_QUEUE);
             const queueSize = await this.db.queueOperation(PIN_QUEUE, operation);
 
-            if (queueSize >= this.maxQueueSize) {
-                this.supportedRegistries = this.supportedRegistries.filter(reg => reg !== PIN_QUEUE);
+            if (queueSize >= this.maxQueueSize && clears(PIN_QUEUE) === before) {
+                this.fullQueues.add(PIN_QUEUE);
             }
         }
 
-        // Distribute on specified registry
-        if (registry !== 'hyperswarm') {
+        // Distribute on specified registry. A full pin queue is skipped here
+        // too: an operation on the pin registry is still accepted and gossiped.
+        if (registry !== 'hyperswarm' && !(registry === PIN_QUEUE && this.fullQueues.has(PIN_QUEUE))) {
+            const before = clears(registry);
             const queueSize = await this.db.queueOperation(registry, operation);
 
-            if (queueSize >= this.maxQueueSize) {
-                this.supportedRegistries = this.supportedRegistries.filter(reg => reg !== registry);
+            if (queueSize >= this.maxQueueSize && clears(registry) === before) {
+                this.fullQueues.add(registry);
             }
+        }
+    }
+
+    // The queue limit bounds what waits for a mediator that has stopped
+    // clearing its queue. It refuses operations that would go on the queue,
+    // before anything is written, and leaves the registry listed as supported.
+    // A full pin queue refuses nothing: the chain mediators create their batch
+    // assets on pin whenever it is listed, and refusing them would stop anchoring.
+    private requireQueueRoom(registry: string): void {
+        if (registry !== PIN_QUEUE && this.fullQueues.has(registry)) {
+            throw new QueueFullError(registry, this.maxQueueSize);
         }
     }
 
@@ -1184,6 +1210,8 @@ export default class Gatekeeper implements GatekeeperInterface {
         if (!registry || !this.supportedRegistries.includes(registry)) {
             throw new InvalidOperationError(`registry ${registry} not supported`);
         }
+
+        this.requireQueueRoom(registry);
 
         const did = await this.generateDID(operation);
 
@@ -1729,6 +1757,9 @@ export default class Gatekeeper implements GatekeeperInterface {
         if (newRegistry && newRegistry !== registry && !this.supportedRegistries.includes(newRegistry)) {
             throw new InvalidOperationError(`registry ${newRegistry} not supported`);
         }
+
+        // The update goes on the queue of the registry it is confirmed on.
+        this.requireQueueRoom(registry);
 
         return this.withDidLock(operation.did, async () => {
             const opid = await this.generateCID(operation, true);
@@ -2726,7 +2757,15 @@ export default class Gatekeeper implements GatekeeperInterface {
             throw new InvalidParameterError(`registry=${registry}`);
         }
 
-        return this.db.clearQueue(registry, events);
+        const cleared = await this.db.clearQueue(registry, events);
+
+        // The next operation queued finds out whether the queue is still full.
+        if (cleared) {
+            this.queueClears.set(registry, (this.queueClears.get(registry) ?? 0) + 1);
+            this.fullQueues.delete(registry);
+        }
+
+        return cleared;
     }
 
     async getBlock(registry: string, block?: BlockId): Promise<BlockInfo | null> {

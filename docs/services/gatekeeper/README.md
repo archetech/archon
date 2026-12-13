@@ -85,7 +85,7 @@ unhandled paths.
 | `GET` | `/api/v1/version` | no | `{ "version": string, "commit": string }` (commit truncated to 7 chars). |
 | `GET` | `/api/v1/status` | no | `{ uptimeSeconds, dids, memoryUsage }`. See [§3.10](#310-status-payload). |
 | `GET` | `/api/v1/registries` | no | JSON array of supported registry names. |
-| `POST` | `/api/v1/did` | no | Submit a `create`, `update`, or `delete` operation. Create returns the new DID string; update/delete return `true`. See [§7](#7-did-create--update--delete-validation). |
+| `POST` | `/api/v1/did` | no | Submit a `create`, `update`, or `delete` operation. Create returns the new DID string; update/delete return `true`. `503` when the queue of the operation's registry is full ([§10.4](#104-outbound-queue)). See [§7](#7-did-create--update--delete-validation). |
 | `POST` | `/api/v1/did/generate` | no | Deterministic DID generation without persistence. Body: `Operation`. Returns: DID string. |
 | `GET` | `/api/v1/did/:did` | no | Resolve a DID (internal resolver; returns the full document set incl. `didDocumentData`/`didDocumentRegistration`, see [§3.7](#37-didciddocument-resolution-result)). Query params: `versionTime` (ISO 8601), `versionSequence` (int), `versionId` (operation CID), `confirm` (`"true"`/`"false"`), `verify` (`"true"`/`"false"`). See [§6](#6-did-resolution-algorithm). For the standards-conformant surface see [§2.6](#26-conformant-did-resolution-surface). |
 | `POST` | `/api/v1/dids/` | no | List DIDs. Body: `GetDIDOptions`. Only `/dids/` is registered explicitly; Express matches both `/dids` and `/dids/`. |
@@ -1597,9 +1597,21 @@ When a non-`local` operation is committed, the implementation MUST:
 1. enqueue it on the `hyperswarm` registry queue (always)
 2. enqueue it on the originating `registry` (e.g. `BTC:signet`) **if it
    differs** from `hyperswarm`
-3. if the per-registry queue length exceeds `maxQueueSize` (default 100),
-   remove that registry from the in-memory `supportedRegistries` set so no
-   new operations target it (operational pressure relief)
+3. when the registry's queue length reaches `ARCHON_GATEKEEPER_MAX_QUEUE_SIZE`
+   (default 10,000), refuse every later operation that would go on that queue
+   with `503` and the body `Error: Queue full: registry <registry> has <n>
+   operations waiting to be anchored; retry once they are`, until the
+   registry's mediator next clears operations from it. The refusal comes
+   before anything is written. The registry stays in `GET /registries`, since
+   the node still supports it. The `hyperswarm` queue has no limit, and a full
+   `pin` queue refuses nothing: it only stops pinning, both the copies made
+   for pinning and operations created on the `pin` registry itself, which the
+   chain mediators use for their batch assets while `pin` is listed.
+
+The limit bounds what waits for a mediator that has stopped clearing its
+queue. It does not limit the size of a batch: each chain mediator puts at most
+as many operations in one batch as fit in a single operation, and leaves the
+rest queued for the next batch.
 
 ### 10.5 Redis key schema (reference)
 
@@ -1856,6 +1868,7 @@ or under neither, is labelled `/:unrouted`.
 | `ARCHON_GATEKEEPER_JSON_LIMIT` | `4mb` | JSON request-body size cap. |
 | `ARCHON_GATEKEEPER_UPLOAD_LIMIT` | `10mb` | Raw/text body cap on `/ipfs/text` and `/ipfs/data`. |
 | `ARCHON_GATEKEEPER_DOWNLOAD_LIMIT` | `10mb` | The most bytes read for `GET /ipfs/text/:cid` and `GET /ipfs/data/:cid`. A caller may ask for less with `?limit=`. |
+| `ARCHON_GATEKEEPER_MAX_QUEUE_SIZE` | `10000` | The most operations a registry's outbound queue holds before the node refuses new operations on that registry with `503` ([§10.4](#104-outbound-queue)). |
 | `ARCHON_GATEKEEPER_GC_INTERVAL` | `60` | GC loop interval in minutes (`0` disables). |
 | `ARCHON_GATEKEEPER_STATUS_INTERVAL` | `1` | Status loop interval in minutes (`0` disables). |
 | `ARCHON_ADMIN_API_KEY` | empty (**required**) | Admin API key. The service refuses to start without it; admin routes return 403 when unset. A warning is logged if it is shorter than 32 characters. Generate with `openssl rand -hex 32`. |
@@ -1981,7 +1994,7 @@ stale signature and hiding the split. This catches the acceptance fork — one
 port accepting what the other rejects — which is the class #1115 and #1118
 belonged to, and which no single-port test can see.
 
-`POST /did` collapses every rejection to HTTP 500, so this compares acceptance,
+`POST /did` collapses every rejection but a full queue to HTTP 500, so this compares acceptance,
 not the finer refuse-vs-`Invalid operation` error class; distinguishing those
 needs a verdict surface the endpoint does not expose, and is a follow-on
 (#1140). Determinism under out-of-order import — the property #1134 violated —

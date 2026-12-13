@@ -146,6 +146,48 @@ fn summarize_record_event(event: &EventRecord) -> String {
     )
 }
 
+// The start of the refusal of an operation on a registry whose queue is full.
+pub(crate) const QUEUE_FULL: &str = "Queue full: ";
+
+// The status of a refused operation: 503 for a full queue, which the node
+// accepts again once its mediator clears some of it, and 500 otherwise.
+pub(crate) fn operation_error_status(error: &str) -> axum::http::StatusCode {
+    if error.starts_with(QUEUE_FULL) {
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
+
+// The queue limit bounds what waits for a mediator that has stopped clearing
+// its queue. It refuses operations that would go on the queue, before anything
+// is written, and leaves the registry listed as supported. A full pin queue
+// refuses nothing: the chain mediators create their batch assets on pin
+// whenever it is listed, and refusing them would stop anchoring.
+pub(crate) async fn require_queue_room(state: &AppState, registry: &str) -> Result<(), String> {
+    if registry != PIN_QUEUE
+        && state
+            .full_queues
+            .lock()
+            .await
+            .iter()
+            .any(|item| item == registry)
+    {
+        return Err(format!(
+            "{QUEUE_FULL}registry {registry} has {} operations waiting to be anchored; retry once they are",
+            state.config.max_queue_size
+        ));
+    }
+    Ok(())
+}
+
+async fn mark_full(state: &AppState, registry: &str) {
+    let mut full = state.full_queues.lock().await;
+    if !full.iter().any(|item| item == registry) {
+        full.push(registry.to_string());
+    }
+}
+
 pub(crate) async fn handle_did_operation(
     state: &AppState,
     payload: &Value,
@@ -194,6 +236,7 @@ pub(crate) async fn handle_did_operation(
         if !supported_registries.iter().any(|item| item == registry) {
             return Err(format!("Invalid operation: registry {registry} not supported"));
         }
+        require_queue_room(state, registry).await?;
     } else {
         let current_info = {
             let store = state.store.lock().await;
@@ -231,6 +274,8 @@ pub(crate) async fn handle_did_operation(
             }
         }
 
+        // The update goes on the queue of the registry it is confirmed on.
+        require_queue_room(state, &current_registry).await?;
         resolved_registry = Some(current_registry);
     }
 
@@ -326,7 +371,14 @@ pub(crate) async fn queue_outbound_operation(
         return Ok(());
     }
 
-    let queue_size = {
+    // A full pin queue only stops the copies.
+    let pin_full = state
+        .full_queues
+        .lock()
+        .await
+        .iter()
+        .any(|item| item == PIN_QUEUE);
+    {
         let pin_enabled = state
             .supported_registries
             .lock()
@@ -337,6 +389,7 @@ pub(crate) async fn queue_outbound_operation(
         let _ = store.queue_operation("hyperswarm", operation.clone())?;
         let pin_queue_size = if !skip_pin
             && pin_enabled
+            && !pin_full
             && state.config.pin_registries.iter().any(|item| item == registry)
             && registry != PIN_QUEUE
         {
@@ -344,21 +397,22 @@ pub(crate) async fn queue_outbound_operation(
         } else {
             None
         };
-        if registry != "hyperswarm" {
-            (Some(store.queue_operation(registry, operation)?), pin_queue_size)
+        // A full pin queue is skipped here too: an operation on the pin
+        // registry is still accepted and gossiped.
+        let queue_size = if registry != "hyperswarm" && !(registry == PIN_QUEUE && pin_full) {
+            Some(store.queue_operation(registry, operation)?)
         } else {
-            (None, pin_queue_size)
+            None
+        };
+        // Marked while the store is locked, as clear_queue lifts the mark, so
+        // that a size read before a clear cannot mark a drained queue full.
+        if queue_size.is_some_and(|size| size >= state.config.max_queue_size) {
+            mark_full(state, registry).await;
+        }
+        if pin_queue_size.is_some_and(|size| size >= state.config.max_queue_size) {
+            mark_full(state, PIN_QUEUE).await;
         }
     };
-
-    if queue_size.0.is_some_and(|size| size >= state.config.max_queue_size) {
-        let mut supported = state.supported_registries.lock().await;
-        supported.retain(|item| item != registry);
-    }
-    if queue_size.1.is_some_and(|size| size >= state.config.max_queue_size) {
-        let mut supported = state.supported_registries.lock().await;
-        supported.retain(|item| item != PIN_QUEUE);
-    }
 
     Ok(())
 }

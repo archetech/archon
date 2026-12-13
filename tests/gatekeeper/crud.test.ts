@@ -251,8 +251,39 @@ describe('createDID', () => {
             }
             throw new ExpectedExceptionError();
         } catch (error: any) {
-            expect(error.message).toBe('Invalid operation: registry BTC:signet not supported');
+            expect(error.message).toBe('Queue full: registry BTC:signet has 5 operations waiting to be anchored; retry once they are');
         }
+        expect(await gk.listRegistries()).toContain('BTC:signet');
+
+        // A reset empties the queue, so the registry takes operations again.
+        await gk.resetDb();
+        const did = await gk.createDID(await helper.createAgentOp(cipher.generateRandomJwk(), { registry: 'BTC:signet' }));
+        expect(did).toBeDefined();
+    });
+
+    it('does not mark a queue full from a size read before a clear drained it', async () => {
+        const store = new DbJsonMemory('race');
+        const gk = new Gatekeeper({ db: store, ipfs, console: mockConsole, maxQueueSize: 1, registries: ['hyperswarm', 'BTC:signet'] });
+        await gk.resetDb();
+        const gkHelper = new TestHelper(gk, cipher);
+
+        // The mediator clears the queue after the append has read its size,
+        // before that size is acted on.
+        const append = store.queueOperation.bind(store);
+        store.queueOperation = async (registry, op) => {
+            const size = await append(registry, op);
+            if (registry === 'BTC:signet') {
+                await gk.clearQueue(registry, await gk.getQueue(registry));
+            }
+            return size;
+        };
+
+        await gk.createDID(await gkHelper.createAgentOp(cipher.generateRandomJwk(), { registry: 'BTC:signet' }));
+        expect(await gk.getQueue('BTC:signet')).toStrictEqual([]);
+
+        store.queueOperation = append;
+        await gk.createDID(await gkHelper.createAgentOp(cipher.generateRandomJwk(), { registry: 'BTC:signet' }));
+        expect(await gk.getQueue('BTC:signet')).toHaveLength(1);
     });
 });
 
@@ -829,8 +860,9 @@ describe('updateDID', () => {
             }
             throw new ExpectedExceptionError();
         } catch (error: any) {
-            expect(error.message).toBe('Invalid operation: registry BTC:signet not supported');
+            expect(error.message).toBe('Queue full: registry BTC:signet has 5 operations waiting to be anchored; retry once they are');
         }
+        expect(await gk.listRegistries()).toContain('BTC:signet');
     });
 });
 

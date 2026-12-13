@@ -253,15 +253,44 @@ describe('pin queue', () => {
         }
 
         await gk.createDID(ops[0]);
-        expect(await gk.listRegistries()).toContain('pin');
         await gk.createDID(ops[1]);
-
-        expect(await gk.listRegistries()).toStrictEqual(['local', 'hyperswarm']);
-
         await gk.createDID(ops[2]);
 
         expect(await gk.getQueue('pin')).toStrictEqual([ops[0], ops[1]]);
         expect(await gk.getQueue('hyperswarm')).toStrictEqual(ops);
+        expect(await gk.listRegistries()).toContain('pin');
+
+        // The chain mediators create batch assets on pin while it is listed,
+        // so a full pin queue accepts them and only leaves them unpinned.
+        const onPin = await gkHelper.createAgentOp(cipher.generateRandomJwk(), { registry: 'pin' });
+        await gk.createDID(onPin);
+
+        expect(await gk.getQueue('pin')).toStrictEqual([ops[0], ops[1]]);
+        expect(await gk.getQueue('hyperswarm')).toStrictEqual([...ops, onPin]);
+    });
+
+    it('pins again once the pin queue is cleared', async () => {
+        const gk = new Gatekeeper({
+            db: new DbJsonMemory('test'),
+            ipfs,
+            console: mockConsole,
+            maxQueueSize: 1,
+            registries: ['local', 'hyperswarm', 'pin'],
+            registriesPin: ['hyperswarm'],
+        });
+        await gk.resetDb();
+        const gkHelper = new TestHelper(gk, cipher);
+        const ops = [];
+        for (let i = 0; i < 3; i++) {
+            ops.push(await gkHelper.createAgentOp(cipher.generateRandomJwk(), { registry: 'hyperswarm' }));
+        }
+
+        await gk.createDID(ops[0]);
+        await gk.createDID(ops[1]);
+        expect(await gk.clearQueue('pin', [ops[0]])).toBe(true);
+        await gk.createDID(ops[2]);
+
+        expect(await gk.getQueue('pin')).toStrictEqual([ops[2]]);
     });
 });
 

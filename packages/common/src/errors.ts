@@ -46,6 +46,17 @@ export class ContentTooLargeError extends ArchonError {
     }
 }
 
+// A registry's outbound queue holds as many operations as the node keeps
+// waiting for its mediator. The node accepts operations on the registry again
+// once the mediator clears some of them.
+export class QueueFullError extends ArchonError {
+    static type = 'Queue full';
+
+    constructor(registry: string, limit: number) {
+        super(QueueFullError.type, `registry ${registry} has ${limit} operations waiting to be anchored; retry once they are`);
+    }
+}
+
 export class KeymasterError extends ArchonError {
     static type = 'Keymaster';
 
