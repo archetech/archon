@@ -31,7 +31,7 @@ Then edit the `.env` file to set your desired configuration:
 VITE_EXPLORER_PORT=4000
 
 # Path prefix the app is served under. Baked into the bundle's asset URLs at
-# build time AND used by server.js to decide where to mount, so the two must
+# build time AND used by the server (`server.js`, `app.js`) to decide where to mount, so the two must
 # match — see "Serving under a prefix" below.
 VITE_EXPLORER_BASE=/explorer/
 
@@ -63,7 +63,10 @@ Two consequences worth knowing:
   routes, because the app is mounted at it.
 
 Reaching the container directly on its port redirects `/` to the prefix, so both
-paths behave the same.
+paths behave the same. The bare prefix (`/explorer`) redirects once to
+`/explorer/`, keeping any query string, and `/explorer/` serves the app, so a
+proxy in front of the explorer can pass both through unchanged. With
+`VITE_EXPLORER_BASE=/` the app is served at the root, with no redirect.
 
 ### Backend URLs are resolved at runtime
 
