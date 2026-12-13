@@ -161,6 +161,10 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
     white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.5rem 0; padding: 0.6rem; font: 0.85rem/1.5 ui-monospace, monospace;
     background: var(--ground); border: 1px solid var(--line); border-radius: 6px;
 }
+/* A DID as the node resolves it: its lines are kept, and a long one scrolls. */
+.post .did-document { margin: 0.75rem 0; }
+.post .did-document h4 { margin: 0 0 0.25rem; font-size: 0.9rem; }
+.post .did-document .source { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
 .post .subtitle { margin: 0 0 0.5rem; color: var(--soft); font-size: 1.05rem; overflow-wrap: anywhere; }
 .post .summary { font-style: italic; }
 /* An article or paper in a list: its summary, or an excerpt from the top of

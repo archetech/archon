@@ -213,6 +213,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         coauthors: {} as Record<string, Coauthor[]>,
         // The last version of each object as the node has it, anchored or not, by DID.
         unanchored: {} as Record<string, { versionId: string; memeplex: NonNullable<Publication['memeplex']> }>,
+        // What the node resolves each version to, by the version, whichever DID it belongs to.
+        resolutions: {} as Record<string, unknown>,
         // What the service says of each identity, by its DID.
         people: {} as Record<string, { name?: string; address?: string; lightning?: true }>,
         // Each zap invoice asked for, in order, and why the service gives none where a test says so.
@@ -390,6 +392,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
 
             return state.unanchored[did] ?? (shown?.memeplex && opid ? { versionId: opid, memeplex: shown.memeplex } : undefined);
         }),
+        resolution: vi.fn(async (versionId: string) => state.resolutions[versionId]),
         avatar: (did: string) => `/memepool/api/v1/avatars/${encodeURIComponent(did)}`,
         identity: vi.fn(async (did: string) => state.people[did] ?? {}),
         addressOwner: vi.fn(async (_address: string): Promise<string | undefined> => undefined),
@@ -3988,7 +3991,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click(more);
         expect(more.getAttribute('aria-expanded')).toBe('true');
-        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'Retract']);
+        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Retract']);
         // The first is where the keyboard is, and the arrows go round.
         expect(document.activeElement?.textContent).toBe('Withdraw');
         await user.keyboard('{ArrowUp}');
@@ -4051,12 +4054,12 @@ describe('a post that is listed, and what an open one offers', () => {
         await user.click((await screen.findByText('As I left it.')).closest('article')!);
         await waitFor(() => expect(editWaits()).not.toBeNull());
         // An embed is of a version, and the one waiting is not one yet.
-        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy DID', 'View source']);
+        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy DID', 'View source', 'View DID']);
 
         // An earlier version is there to copy, and is not withdrawn by itself.
         await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
         await screen.findByText('As it was at first.');
-        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Retract']);
+        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Retract']);
     });
 
     it('shows the text of a post as its author wrote it, and renders none of it', async () => {
@@ -4125,6 +4128,110 @@ describe('a post that is listed, and what an open one offers', () => {
         expect(screen.queryByRole('button', { name: 'More' })).toBeNull();
     });
 
+    it('shows the DID as the node resolves it at the version shown, as text, and reads it only when asked', async () => {
+        const two = (current: number): Publication => ({
+            ...post('did:cid:1', BOB, current === 1 ? 'As it is <b>now</b>.' : 'As it was.'), current,
+            versions: [
+                { opid: 'bafyone', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'bafytwo', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+            ] as Publication['versions'],
+        });
+        const now = {
+            didDocument: { id: 'did:cid:1', controller: BOB },
+            didDocumentMetadata: { versionId: 'bafytwo', versionSequence: '2', confirmed: true },
+            didDocumentData: { memeplex: { kind: 'post', author: BOB, text: 'As it is <b>now</b>.' } },
+        };
+        const then = { ...now, didDocumentMetadata: { versionId: 'bafyone', versionSequence: '1', confirmed: true } };
+        const { api, state } = services({ me: granted, timeline: [two(1)] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        state.resolutions.bafytwo = now;
+        state.resolutions.bafyone = then;
+        state.revisions['did:cid:1 bafyone'] = two(0);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await screen.findByText('now');
+        expect(api.resolution).not.toHaveBeenCalled();
+
+        await choose(user, 'View DID');
+        const shown = await screen.findByRole('region', { name: 'DID document' });
+
+        expect(api.resolution).toHaveBeenCalledWith('bafytwo');
+        await waitFor(() => expect(shown.querySelector('pre')?.textContent).toBe(JSON.stringify(now, null, 4)));
+        // Nothing in it is made into an element.
+        expect(shown.querySelector('pre')!.children).toHaveLength(0);
+        expect(shown.querySelector('b')).toBeNull();
+
+        expect(await offered(user)).toContain('Hide DID');
+        await choose(user, 'Hide DID');
+        expect(screen.queryByRole('region', { name: 'DID document' })).toBeNull();
+
+        // An earlier version's view resolves that version.
+        await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
+        await screen.findByText('As it was.');
+        await choose(user, 'View DID');
+        await waitFor(() => expect(api.resolution).toHaveBeenCalledWith('bafyone'));
+        await waitFor(() => expect([...document.querySelectorAll('.did-document pre')].map(each => each.textContent)).toContain(JSON.stringify(then, null, 4)));
+    });
+
+    it('resolves the version of an edit of the reader\'s that waits, and reads again for the next one', async () => {
+        const mine = listed()[0];
+        const { api, state } = services({ me: granted, timeline: [mine] });
+        state.unanchored['did:cid:1'] = { versionId: 'bafythree', memeplex: { ...mine.memeplex!, text: 'As I left it.' } };
+        state.resolutions.bafythree = { didDocument: { id: 'did:cid:1' }, didDocumentMetadata: { versionId: 'bafythree' } };
+        state.resolutions.bafyfour = { didDocument: { id: 'did:cid:1' }, didDocumentMetadata: { versionId: 'bafyfour' } };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('As I left it.')).closest('article')!);
+        await waitFor(() => expect(editWaits()).not.toBeNull());
+        await choose(user, 'View DID');
+        await waitFor(() => expect(document.querySelector('.did-document pre')?.textContent).toBe(JSON.stringify(state.resolutions.bafythree, null, 4)));
+        expect(api.resolution).toHaveBeenCalledWith('bafythree');
+
+        // Another edit, made here or in another browser, is read when the thread is.
+        state.unanchored['did:cid:1'] = { versionId: 'bafyfour', memeplex: { ...mine.memeplex!, text: 'As I left it later.' } };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await screen.findByText('As I left it later.');
+        await waitFor(() => expect(document.querySelector('.did-document pre')?.textContent).toBe(JSON.stringify(state.resolutions.bafyfour, null, 4)));
+        expect(api.resolution).toHaveBeenCalledWith('bafyfour');
+    });
+
+    it('resolves a version of a continuation as the continuation\'s, under the publication\'s first DID', async () => {
+        const CONTINUATION = 'did:cid:bagaaieracontinuationcontinuation';
+        const chain: Publication = {
+            ...post('did:cid:1', BOB, 'As it was continued.'), current: 1,
+            versions: [
+                { opid: 'bafyone', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'bafycontinued', type: 'create', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' }, did: CONTINUATION },
+            ] as Publication['versions'],
+            chain: ['did:cid:1', CONTINUATION], head: CONTINUATION,
+        } as Publication;
+        const { api, state } = services({ me: granted, timeline: [chain] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        state.resolutions.bafycontinued = { didDocument: { id: CONTINUATION }, didDocumentMetadata: { versionId: 'bafycontinued' } };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await choose(user, 'View DID');
+        await waitFor(() => expect(document.querySelector('.did-document pre')?.textContent).toBe(JSON.stringify(state.resolutions.bafycontinued, null, 4)));
+        expect(api.resolution).toHaveBeenCalledWith('bafycontinued');
+    });
+
+    it('says so when the node does not resolve the DID', async () => {
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'From Bob.')] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await choose(user, 'View DID');
+        expect(await screen.findByText('Could not read this DID from the node.')).toBeTruthy();
+        expect(api.resolution).toHaveBeenCalledWith('op-did:cid:1');
+    });
+
     it('leaves the reader where they went while a post was being withdrawn', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api } = services({ me: granted, timeline: listed() });
@@ -4181,7 +4288,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
         await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:2'));
-        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Block']);
+        expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Block']);
     });
 
     it('opens a reply from the thread it is in, and what a reply answers from the card above it', async () => {
@@ -4289,7 +4396,7 @@ describe('blocking an author', () => {
         const user = userEvent.setup();
 
         await user.click((await screen.findByText('From Bob.')).closest('article')!);
-        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'Block']));
+        await waitFor(async () => expect(await offered(user)).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Block']));
         await choose(user, 'Block');
         await waitFor(() => expect(hidesOf(state, HOME)).toStrictEqual([BOB]));
         cleanup();
@@ -9601,7 +9708,7 @@ describe('a visitor, who has not signed in', () => {
         expect(api.state).not.toHaveBeenCalled();
         expect(api.publish).not.toHaveBeenCalled();
         // A link to copy is theirs to give on, and nothing that changes the post.
-        expect(await offered(userEvent.setup())).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source']);
+        expect(await offered(userEvent.setup())).toStrictEqual(['Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID']);
     });
 
     it('sees the counts under a listed post, and nothing that publishes or saves', async () => {
@@ -10597,6 +10704,29 @@ describe('the services\' client', () => {
 
             expect([memeplex, await odd.unanchored('did:cid:1')]).toStrictEqual([memeplex, undefined]);
         }
+    });
+
+    it('reads a version\'s resolution from the node, and nothing where the node answers with an error', async () => {
+        const V = 'bagaaieraversionfound';
+        const found = { didDocument: { id: 'did:cid:1' }, didDocumentMetadata: { versionId: V }, didResolutionMetadata: { retrieved: '2026-12-13T20:45:04.860Z' } };
+        const asked: string[] = [];
+        const answers: Record<string, () => Response> = {
+            [V]: () => new Response(JSON.stringify(found), { status: 200 }),
+            // The node answers 200 for a version it does not have, with the error in the metadata.
+            bagaaieraversionnotfound: () => new Response(JSON.stringify({ didResolutionMetadata: { error: 'notFound' }, didDocument: {}, didDocumentMetadata: {} }), { status: 200 }),
+            bagaaieraversionfailing: () => new Response('no', { status: 502 }),
+        };
+        const fetcher = (async (url: string) => {
+            asked.push(url);
+
+            return answers[decodeURIComponent(url.split('/').pop()!)]();
+        }) as unknown as typeof fetch;
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex', node: 'https://node.example' }, fetcher);
+
+        expect(await api.resolution(V)).toStrictEqual(found);
+        expect(asked).toStrictEqual([`https://node.example/api/v1/versions/${V}`]);
+        expect(await api.resolution('bagaaieraversionnotfound')).toBeUndefined();
+        expect(await api.resolution('bagaaieraversionfailing')).toBeUndefined();
     });
 
     it('asks the node which DID a version belongs to, and keeps only an answer that names one', async () => {

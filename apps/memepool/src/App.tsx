@@ -2068,7 +2068,7 @@ const blockItems = ({ me, hides, block }: Blocking, author: string) => (block &&
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCollect, undo, full, answers, waiting, reader, past, unread, quote, under = false, bare = false }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCollect, undo, full, answers, waiting, reader, past, unread, quote, under = false, bare = false, pending }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
     // The words of its target that a response quotes, where its passage was
     // checked against the target's text, and how its place there is shown.
@@ -2097,10 +2097,15 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
     under?: boolean;
     // Whether a listed publication goes without the row of actions, as a reply in its thread does.
     bare?: boolean;
+    // The version that an edit of the reader's that waits is, as the node last
+    // gave it, where one is shown and known.
+    pending?: string;
 }) {
     const object = publication.memeplex;
     // Whether the post's text is shown as its author wrote it, where it has one.
     const [source, setSource] = useState(false);
+    // Whether the DID is shown as the node resolves it.
+    const [resolved, setResolved] = useState(false);
     const blocking = useContext(Blocks);
     const siteBlocking = useContext(SiteBlocks);
     const view = useContext(Passages);
@@ -2140,6 +2145,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
             : []),
         { label: 'Copy DID', act: copying(publication.did, `Could not copy. The DID is ${publication.did}`) },
         ...(written ? [{ label: source ? 'Hide source' : 'View source', act: () => setSource(!source) }] : []),
+        ...(full ? [{ label: resolved ? 'Hide DID' : 'View DID', act: () => setResolved(!resolved) }] : []),
         // A retraction names the version shown, so none is offered while an edit of the reader's waits.
         ...(onRetract && shownVersion(publication) && !waiting && object.author === blocking.me ? [{ label: 'Retract', act: onRetract }] : []),
         ...blockItems(blocking, object.author),
@@ -2188,6 +2194,8 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                     <Authors key={`${publication.did} ${shownVersion(publication)}`} publication={publication} api={full} reader={waiting ? undefined : reader} past={past} />
                 )}
                 <Body object={object} preview={publication.preview} full={full} source={source && Boolean(more)} marking={source ? undefined : marking} />
+                {/* Where an edit of the reader's waits, what is shown is that version. */}
+                {resolved && more && full && <DidDocument api={full} version={waiting ? pending : shownVersion(publication)} />}
                 {/* A quote post: what it quotes, under what its author says of it. */}
                 {object.kind === 'post' && typeof object.target === 'string' && written && !under && (
                     <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} lead="" />
@@ -2198,6 +2206,43 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                 {onOpen && !bare && <Row publication={publication} />}
             </article>
         </Collapsed>
+    );
+}
+
+// The DID that a version belongs to, as the node resolves it at that version,
+// shown as JSON text that nothing renders, loads or follows. It is read when it
+// is first shown and again for another version. A version is resolved without
+// its DID, since a version shown under a publication's first DID may be one of
+// a continuation.
+function DidDocument({ api, version }: { api: Api; version?: string }) {
+    const [read, setRead] = useState<{ version: string; text?: string }>();
+
+    useEffect(() => {
+        if (version === undefined) {
+            return;
+        }
+
+        let live = true;
+
+        api.resolution(version).then(
+            document => { if (live) setRead({ version, text: document === undefined ? undefined : JSON.stringify(document, null, 4) }); },
+            () => { if (live) setRead({ version }); },
+        );
+
+        return () => { live = false; };
+    }, [api, version]);
+
+    return (
+        <section className="did-document" aria-label="DID document">
+            <h4>DID document</h4>
+            {version === undefined
+                ? <p className="muted">The version you saved has not been read from the node yet.</p>
+                : read?.version !== version
+                    ? <p className="muted">Reading…</p>
+                    : read.text === undefined
+                        ? <p className="muted">Could not read this DID from the node.</p>
+                        : <pre className="source">{read.text}</pre>}
+        </section>
     );
 }
 
@@ -7192,6 +7237,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                             publication={asGone(current)}
                             full={api}
                             waiting={Boolean(waits) || edited !== undefined}
+                            // The node's last version of it, until a save makes that out of date.
+                            pending={waits && edited === undefined ? lastId : undefined}
                             reader={me}
                             opened
                             // A reply opened alone shows what it replies to.

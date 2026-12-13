@@ -521,6 +521,11 @@ export interface Api {
     // its chain has anchored that one: what an edit that waits says. Nothing
     // when the node cannot say.
     unanchored(did: string): Promise<{ versionId: string; memeplex: NonNullable<Publication['memeplex']> } | undefined>;
+    // The DID that a version belongs to, resolved at that version, as the node
+    // gives it: the document a wallet or another node reads. A version of a
+    // continuation is resolved as the continuation's, whichever DID of its
+    // chain the pages show. Nothing when the node does not answer with one.
+    resolution(versionId: string): Promise<unknown>;
     // The address of an identity's avatar, which answers 404 when it has none.
     avatar(did: string): string;
     // The address of an image asset at a version, which answers 404 for what
@@ -1127,6 +1132,19 @@ export function createApi(
             }
 
             return reading;
+        },
+        async resolution(versionId) {
+            const response = await fetcher(`${bases.node ?? ''}/api/v1/versions/${encodeURIComponent(versionId)}`);
+
+            if (!response.ok) {
+                return undefined;
+            }
+
+            // A version the node does not have, or that its DID's history did
+            // not accept, is answered with 200 and an error in the metadata.
+            const doc = await response.json() as { didResolutionMetadata?: { error?: unknown } } | null;
+
+            return doc && typeof doc === 'object' && doc.didResolutionMetadata?.error === undefined ? doc : undefined;
         },
         async unanchored(did) {
             // The node resolves a DID to its last version, anchored or not.
