@@ -497,7 +497,7 @@ mark.passage:focus-visible, mark.passage:focus { outline: 2px solid var(--accent
 .selection-menu, .passage-tag { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: 0.25rem 0 0.5rem; }
 .thread-open { position: relative; }
 .selection-menu.floating {
-    position: absolute; z-index: 3; width: max-content; margin: 0; padding: 0.2rem 0.4rem;
+    position: absolute; z-index: 3; box-sizing: border-box; width: max-content; margin: 0; padding: 0.2rem 0.4rem;
     background: var(--paper); border: 1px solid var(--line); border-radius: 0.4rem; box-shadow: 0 2px 8px rgb(0 0 0 / 0.2);
 }
 .passage-tag .passage-quote { flex-basis: 100%; }
