@@ -915,8 +915,11 @@ The pages:
 - show on an open publication, in every version shown, each collection it is in
   as "In <title>", with Previous and Next where it has neighbours;
 - open each member of an open collection's contents at `p/<DID>/in/<collection DID>`,
-  as part of that collection, or of the collection the reader is walking where the
-  collection itself was opened in a walk. There a publication shows "Reading
+  as part of that collection, where the collection lists another collection, or as
+  part of the collection the reader is walking where the collection itself was
+  opened in a walk. A member of a collection that lists only publications opens at
+  `p/<DID>`, because its "In" line already gives the same Previous and Next as a
+  walk would. In a walk a publication shows "Reading
   <title>" above its collections, with Previous and Next from the indexer's
   `walk`: the walk goes into a collection listed in the one walked and out at its
   end, and both links keep to it. The collection walked is not listed again

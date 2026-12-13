@@ -15767,12 +15767,12 @@ describe('collections', () => {
             `${day('2026-11-21T12:00:00Z')} The first draft (a fixed version) (not confirmed: its author has not marked it part of this collection)`,
             `${short(LOST)}: not published`,
         ]);
-        // Each member opens as part of the collection.
-        expect(within(contents).getByRole('link', { name: 'Chapter One' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`);
+        // The collection lists no collection, so a walk adds nothing and each member opens by its DID.
+        expect(within(contents).getByRole('link', { name: 'Chapter One' }).getAttribute('href')).toBe(`/p/${ONE}`);
 
         // The fixed version is the one opened.
         await user.click(within(contents).getByRole('link', { name: 'The first draft' }));
-        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}/in/${BOOK}`));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}`));
         expect(await screen.findByText('The first draft.')).toBeTruthy();
         expect(api.revision).toHaveBeenCalledWith(TWO, 'two1');
     });
@@ -15864,7 +15864,7 @@ describe('collections', () => {
         expect(await screen.findByText('Read these in order.')).toBeTruthy();
         const presentation = document.querySelector('.presentation') as HTMLElement;
 
-        await waitFor(() => expect(within(presentation).getByRole('link', { name: 'Chapter One' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`));
+        await waitFor(() => expect(within(presentation).getByRole('link', { name: 'Chapter One' }).getAttribute('href')).toBe(`/p/${ONE}`));
         // Anything else is read as an embed is, and opens alone.
         await waitFor(() => expect(within(presentation).getByRole('link', { name: 'Another Work' }).getAttribute('href')).toBe(`/p/${OTHER}`));
         expect(api.revision).toHaveBeenCalledWith(OTHER, OTHER_VERSION);
@@ -15957,7 +15957,7 @@ describe('collections', () => {
         await waitFor(() => expect(document.querySelector('.presentation .compact')).not.toBeNull());
         const presentation = document.querySelector('.presentation') as HTMLElement;
 
-        expect(within(presentation).getByRole('link', { name: 'The Beginning' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`);
+        expect(within(presentation).getByRole('link', { name: 'The Beginning' }).getAttribute('href')).toBe(`/p/${ONE}`);
         expect(within(presentation).queryByRole('link', { name: 'Chapter One' })).toBeNull();
     });
 
@@ -15979,7 +15979,7 @@ describe('collections', () => {
         await waitFor(() => expect(document.querySelector('.presentation .compact')).not.toBeNull());
         const card = document.querySelector('.presentation .compact') as HTMLElement;
 
-        expect(within(card).getByRole('link', { name: 'Chapter One, a draft' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`);
+        expect(within(card).getByRole('link', { name: 'Chapter One, a draft' }).getAttribute('href')).toBe(`/p/${ONE}`);
         expect(card.textContent).toContain('not confirmed');
         expect(api.revision).toHaveBeenCalledWith(ONE, EARLIER);
     });
@@ -16034,7 +16034,7 @@ describe('collections', () => {
 
         expect(within(presentation).queryByRole('link', { name: 'Original' })).toBeNull();
         await user.click(within(presentation).getByRole('link', { name: 'Revised' }));
-        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}/in/${BOOK}`));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}`));
         expect(api.revision).not.toHaveBeenCalledWith(TWO, 'two1');
     });
 
@@ -16193,6 +16193,35 @@ describe('collections', () => {
         const shown = () => [...document.querySelectorAll('.in-collection')].filter(each => !each.closest('[hidden]')).map(each => each.textContent);
 
         await waitFor(() => expect(shown()).toStrictEqual(['Reading A Living Book · Previous: Chapter One · Next: Chapter Three']));
+    });
+
+    it('opens each member as part of a collection that lists another collection under a heading, in its contents and its presentation', async () => {
+        const { api, state } = reading();
+        const PART = 'did:cid:bagaaierapart';
+
+        state.known[ONE] = oneWithVersion();
+        state.known[PART] = post(PART, BOB, '', {
+            memeplex: { kind: 'collection', author: BOB, title: 'Part Two', content: { cid: 'bafypart', type: 'application/json', bytes: 50 } },
+        });
+        state.known[BOOK] = book(BOB, {
+            contents: [
+                { did: ONE, publication: state.known[ONE], confirmed: true },
+                { title: 'Later', entries: [{ did: PART, publication: state.known[PART], confirmed: true }] },
+            ],
+            presentation: `![Chapter One](${ONE}?versionId=${ONE_VERSION})`,
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelector('.presentation .compact')).not.toBeNull());
+        const presentation = document.querySelector('.presentation') as HTMLElement;
+
+        expect(within(presentation).getByRole('link', { name: 'Chapter One' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`);
+        await userEvent.setup().click(screen.getByText('All 2 entries'));
+        const contents = await screen.findByRole('navigation', { name: 'Contents' });
+
+        expect(within(contents).getByRole('link', { name: 'Chapter One' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`);
+        expect(within(contents).getByRole('link', { name: 'Part Two' }).getAttribute('href')).toBe(`/p/${PART}/in/${BOOK}`);
     });
 
     it('walks the collection the address names, with Previous and Next that keep to the walk, and opens members of a nested collection in it', async () => {
