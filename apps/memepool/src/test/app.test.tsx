@@ -17207,17 +17207,20 @@ describe('passages', () => {
         document.head.querySelectorAll('meta[name="memepool:labellers"]').forEach(tag => tag.remove());
     });
 
+    const rect = (left: number, top: number, width: number, height: number) => ({
+        left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}),
+    }) as DOMRect;
+    // The open thread measures as `box`, and everything else as nothing.
+    const threadAt = (box: DOMRect) => vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        return this.classList.contains('thread-open') ? box : rect(0, 0, 0, 0);
+    });
+
     it('shows the actions for a selected passage just under the end of the selection', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
-        const rect = (left: number, top: number, width: number, height: number) => ({
-            left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}),
-        }) as DOMRect;
         const ranges = Range.prototype as unknown as { getClientRects?: unknown; getBoundingClientRect?: unknown };
         const had = { rects: ranges.getClientRects, box: ranges.getBoundingClientRect };
-        const boxes = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-            return this.classList.contains('thread-open') ? rect(100, 50, 600, 2000) : rect(0, 0, 0, 0);
-        });
+        const boxes = threadAt(rect(100, 50, 600, 2000));
         // The selection ends on a line in the left half of the column, and then in the right half.
         let end = rect(140, 230, 80, 20);
         ranges.getClientRects = () => [rect(300, 210, 200, 20), end];
@@ -17248,6 +17251,49 @@ describe('passages', () => {
             expect(state.published).toStrictEqual([]);
         } finally {
             boxes.mockRestore();
+            ranges.getClientRects = had.rects;
+            ranges.getBoundingClientRect = had.box;
+        }
+    });
+
+    it('places the actions for a selected passage again when what is above the selection changes height', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        const ranges = Range.prototype as unknown as { getClientRects?: unknown; getBoundingClientRect?: unknown };
+        const had = { rects: ranges.getClientRects, box: ranges.getBoundingClientRect };
+        const boxes = threadAt(rect(100, 50, 600, 2000));
+        let end = rect(140, 230, 80, 20);
+        ranges.getClientRects = () => [end];
+        ranges.getBoundingClientRect = () => end;
+        const watchers: { callback: () => void; watched: Element[] }[] = [];
+
+        vi.stubGlobal('ResizeObserver', class {
+            watched: Element[] = [];
+            constructor(public callback: () => void) { watchers.push(this); }
+            observe(element: Element) { this.watched.push(element); }
+            unobserve() {}
+            disconnect() { this.watched = []; }
+        });
+
+        try {
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await user.click(await toOpen());
+            await select('naïve 😀 readers');
+            const menu = (await screen.findByRole('group', { name: 'Selected passage' })) as HTMLElement;
+
+            expect(menu.style.top).toBe('206px');
+
+            // An image above the selection loads, and the selected line moves down.
+            end = rect(140, 430, 80, 20);
+            const watcher = watchers.find(each => each.watched.some(element => element.classList.contains('thread-open')))!;
+
+            act(() => watcher.callback());
+            expect(menu.style.top).toBe('406px');
+        } finally {
+            boxes.mockRestore();
+            vi.unstubAllGlobals();
             ranges.getClientRects = had.rects;
             ranges.getBoundingClientRect = had.box;
         }

@@ -6529,8 +6529,17 @@ function SelectionMenu({ selection, children }: { selection: unknown; children: 
 
         place();
         window.addEventListener('resize', place);
+        // What is above the selection can change height without the selection
+        // changing, as an image or an embed loads, so the thread is watched too.
+        const holder = menu.current?.closest<HTMLElement>('.thread-open');
+        const watching = holder && typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined;
 
-        return () => window.removeEventListener('resize', place);
+        watching?.observe(holder!);
+
+        return () => {
+            window.removeEventListener('resize', place);
+            watching?.disconnect();
+        };
     }, [selection]);
 
     return (
