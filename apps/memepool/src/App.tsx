@@ -1609,7 +1609,9 @@ function Body({ object, preview, full, embeds = true, source, marking }: {
                 </div>
             )}
             {words && article && !listed && <Summary text={words} source={source} />}
-            {words && !article && !collection && (source ? <pre className="source">{words}</pre> : <Markdown text={words} embeds={embeds} {...markingOf(marking, words)} />)}
+            {object.text && !collection && (source ? <pre className="source">{object.text}</pre> : <Markdown text={object.text} embeds={embeds} {...markingOf(marking, object.text)} />)}
+            {/* A post with a summary and neither text nor content shows the summary as a summary. */}
+            {summary && object.text === undefined && !article && !collection && <Summary text={summary} source={source} />}
             {article && (!listed
                 ? <Article api={full!} cid={cid as string} source={source} marking={marking} />
                 : !words && !excerpt && !image && <p className="muted">Open it to read the full text.</p>)}

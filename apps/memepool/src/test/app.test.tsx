@@ -11116,6 +11116,24 @@ describe('notifications', () => {
         expect(vi.mocked(api.publication).mock.calls.filter(([did]) => did === MINE)).toHaveLength(1);
     });
 
+    it('shows the summary of a post that has neither text nor content as a summary, and not as Markdown', async () => {
+        const summary = String.raw`Exactly $\mu(V_b) = b$, for *all* of them: [see](https://example.org)`;
+        const { api } = setup([
+            entry('did:cid:summed', BOB, { kind: 'post', title: 'On Exponents', summary, target: 'did:cid:theirs', targetVersion: 'bagaaieratheirs', mentions: [ALICE] }, 1),
+        ]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices().map(said)).toStrictEqual(['mentioned you']));
+        const excerpt = notices()[0].querySelector('.excerpt') as HTMLElement;
+
+        await waitFor(() => expect(excerpt.querySelector('.text.summary')).not.toBeNull());
+        expect(excerpt.querySelectorAll('.katex')).toHaveLength(1);
+        expect(excerpt.textContent).toContain('for *all* of them: [see](https://example.org)');
+        expect(excerpt.querySelector('.markdown')).toBeNull();
+        expect(excerpt.querySelector('a, em')).toBeNull();
+    });
+
     it('shows a mention with its text, and opens a reply that mentions the user in its thread', async () => {
         const { api } = setup([
             entry('did:cid:mention', BOB, { kind: 'post', text: `Ask [@alice](${ALICE}).`, mentions: [ALICE] }, 3),
