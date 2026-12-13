@@ -54,6 +54,11 @@ $$`;
                 if (new RegExp(`\\.${name}(?![\\w-])`).test(selector)) {
                     expect(selector).toContain('katex');
                 }
+                // The exclusion adds no specificity, or it would outrank later
+                // rules for the same element, such as Markdown's `white-space: normal`.
+                if (/:not\(\s*\.katex/.test(selector)) {
+                    expect(selector).toMatch(/:not\(:where\(\.katex/);
+                }
             }
         }
     });
