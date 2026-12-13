@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Preview, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState, ZapInvoice } from './api';
-import Markdown, { Embeds, FileCard, Thumbnail, ViewPdf, embedsShown, pausePlaying, sized } from './Markdown';
+import Markdown, { Embeds, FileCard, MathText, Thumbnail, ViewPdf, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
 import type { Passage, PassageRange } from './passage';
@@ -1598,16 +1598,17 @@ function Body({ object, preview, full, embeds = true, source, marking }: {
 
     return (
         <>
-            {/* A post's text is Markdown. An article's or a collection's summary is a line about it, shown as it is. */}
-            {words && collection && <p className="text summary">{words}</p>}
+            {/* A post's text is Markdown. An article's or a collection's summary is a line about it, shown as it
+                is apart from its math, and exactly as written where the source is asked for. */}
+            {words && collection && <Summary text={words} source={source} />}
             {listed && (words || excerpt || image) && (
                 <div className={image ? 'preview imaged' : 'preview'}>
                     {image && <Thumbnail image={image} otherwise={!words && !excerpt && <p className="muted">Open it to read the full text.</p>} />}
-                    {words && <p className="text summary">{words}</p>}
+                    {words && <Summary text={words} source={source} />}
                     {excerpt && <p className="text opening">{excerpt}</p>}
                 </div>
             )}
-            {words && article && !listed && <p className="text summary">{words}</p>}
+            {words && article && !listed && <Summary text={words} source={source} />}
             {words && !article && !collection && (source ? <pre className="source">{words}</pre> : <Markdown text={words} embeds={embeds} {...markingOf(marking, words)} />)}
             {article && (!listed
                 ? <Article api={full!} cid={cid as string} source={source} marking={marking} />
@@ -2852,7 +2853,7 @@ function CollectionItem({ publication, waiting = false }: { publication: Publica
         <article className="card collection-item">
             <a className="own" href={pathOf({ publication: publication.did! })}>{title || 'Untitled collection'}</a>{' '}
             {when(publication) && <span className="muted" title={waiting ? `${WAITS}. Until it is, others see this as it was.` : undefined}>{when(publication)}</span>}
-            {subtitle && <p className="subtitle">{subtitle}</p>}
+            {subtitle && <MathText className="subtitle" text={subtitle} />}
         </article>
     );
 }
@@ -3873,15 +3874,22 @@ function Authors({ publication, api, reader, past = false }: { publication: Publ
     );
 }
 
+// A summary: plain text with its math rendered, or exactly as written where
+// the source is asked for.
+function Summary({ text, source = false }: { text: string; source?: boolean }) {
+    return source ? <p className="text summary">{text}</p> : <MathText className="text summary" text={text} />;
+}
+
 // What an entry shows above its text, as it was written: its title, and the
 // subtitle a writer may give under it. A summary is a paper's, and is shown
-// under them where there is one.
+// under them where there is one. A subtitle and a summary are plain text with
+// their math rendered.
 function Heading({ title, subtitle = '', summary = '' }: { title: string; subtitle?: string; summary?: string }) {
     return (
         <>
             {title.trim() && <h3>{title.trim()}</h3>}
-            {subtitle.trim() && <p className="subtitle">{subtitle.trim()}</p>}
-            {summary.trim() && <p className="text summary">{summary.trim()}</p>}
+            {subtitle.trim() && <MathText className="subtitle" text={subtitle.trim()} />}
+            {summary.trim() && <MathText className="text summary" text={summary.trim()} />}
         </>
     );
 }

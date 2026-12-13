@@ -1500,6 +1500,28 @@ describe('reading and publishing', () => {
         expect(api.body).not.toHaveBeenCalled();
     });
 
+    it('renders the math in a paper\'s summary, in a list and where the paper is open, and shows the rest as written', async () => {
+        const summary = String.raw`Their irrationality exponents are exactly $\mu(V_b) = b$ for every base $b \geq 2$, for *all* of them.`;
+        const paper = { ...post('did:cid:2', ALICE, ''), memeplex: { kind: 'paper', author: ALICE, title: 'On Exponents', summary, content: { cid: 'bafy' } } };
+        const { api, state } = services({ me: granted, timeline: [paper] });
+
+        state.known['did:cid:2'] = paper;
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('tab', { name: 'Papers' }));
+        expect(await screen.findByText('On Exponents')).toBeTruthy();
+        const listed = document.querySelector('.text.summary') as HTMLElement;
+
+        expect([...listed.querySelectorAll('.katex annotation')].map(each => each.textContent)).toStrictEqual([String.raw`\mu(V_b) = b`, String.raw`b \geq 2`]);
+        expect(listed.textContent).toContain('for *all* of them.');
+        expect(listed.querySelector('em')).toBeNull();
+
+        await user.click(screen.getByText('On Exponents'));
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:2'));
+        await waitFor(() => expect(document.querySelectorAll('.text.summary .katex')).toHaveLength(2));
+    });
+
     it('shows a listed article\'s summary, or the excerpt the indexer gives, beside the first image its body embeds', async () => {
         const image = { did: 'did:cid:bagaaierafigure', version: 'bagaaierafigureversion', words: 'A figure' };
         const titled = (did: string, more: Record<string, unknown>, preview?: Record<string, unknown>) => ({
