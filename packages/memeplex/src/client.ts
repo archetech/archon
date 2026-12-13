@@ -862,7 +862,7 @@ export type Labelled = Publication & { labels?: Label[]; preview?: Preview };
 // relations its own author stated about it in other publications and the
 // collections it is published in, and for a collection whose document the
 // indexer has read, its contents.
-export type Shown = Labelled & { related: Related[]; publishedIn: PublishedIn[]; contents?: ContentsEntry[] };
+export type Shown = Labelled & { related: Related[]; publishedIn: PublishedIn[]; walk?: PublishedIn; contents?: ContentsEntry[] };
 
 // The lists a read can name: whose word tags to give as labels, which authors to
 // leave out, and which labels to mark as hiding a publication.
@@ -922,6 +922,7 @@ interface ReadParams extends ReadLists {
     offset?: number;
     titled?: boolean;
     versionId?: string;
+    in?: string;
     q?: string;
     tag?: string;
     relation?: string;
@@ -978,6 +979,7 @@ export class IndexerClient {
             if (params.offset !== undefined) body.offset = params.offset;
             if (params.titled !== undefined) body.titled = params.titled;
             if (params.versionId !== undefined) body.versionId = params.versionId;
+            if (params.in !== undefined) body.in = params.in;
             if (params.q !== undefined) body.q = params.q;
             if (params.tag !== undefined) body.tag = params.tag;
             if (params.relation !== undefined) body.relation = params.relation;
@@ -999,6 +1001,7 @@ export class IndexerClient {
         if (params.offset !== undefined) query.set('offset', String(params.offset));
         if (params.titled !== undefined) query.set('titled', String(params.titled));
         if (params.versionId !== undefined) query.set('versionId', params.versionId);
+        if (params.in !== undefined) query.set('in', params.in);
         if (params.q !== undefined) query.set('q', params.q);
         if (params.tag !== undefined) query.set('tag', params.tag);
         if (params.relation !== undefined) query.set('relation', params.relation);
@@ -1025,8 +1028,11 @@ export class IndexerClient {
     // `no-revision`. Either way, `related` lists the relations the object's
     // own author stated about it in other publications, and `publishedIn`
     // the collections it is published in. Without `versionId`, a collection
-    // has `contents` once the indexer has read its document.
-    async publication(did: string, options: ReadLists & { versionId?: string } = {}): Promise<Shown | undefined> {
+    // has `contents` once the indexer has read its document. With `in`, the
+    // DID of a collection, `walk` gives the object's neighbours when that
+    // collection and the collections in it are read depth first, where the
+    // walk reaches the object.
+    async publication(did: string, options: ReadLists & { versionId?: string; in?: string } = {}): Promise<Shown | undefined> {
         return await this.read(`/publications/${encodeURIComponent(did)}`, options, true) as Shown | undefined;
     }
 

@@ -92,6 +92,7 @@ describe('metrics route labels', () => {
         ['/memepool/p/did:cid:bagaaiera/boosts', '/memepool/p/:did/boosts'],
         ['/memepool/p/did:cid:bagaaiera/related', '/memepool/p/:did/related'],
         ['/memepool/p/did:cid:bagaaiera/r/did:cid:bagaaierareply', '/memepool/p/:did/r/:reply'],
+        ['/memepool/p/did:cid:bagaaiera/in/did:cid:bagaaieracollection', '/memepool/p/:did/in/:collection'],
         ['/memepool/p/did:cid:bagaaiera/r', '/memepool/:other'],
         ['/memepool/p/did:cid:bagaaiera/r/did:cid:bagaaierareply/more', '/memepool/:other'],
         ['/memepool/p/did:cid:bagaaiera/x/did:cid:bagaaierareply', '/memepool/:other'],

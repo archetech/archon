@@ -871,7 +871,8 @@ and stores the document, as it does a published feed's, so a collection is
 published, edited and withdrawn only through `/collections`; `POST /objects` and
 `PUT /objects/:did` refuse one with `400`. A collection held by another site is
 edited by continuing it, as any publication is. The reads through a feed pass on
-the indexer's `contents` and `publishedIn` with the feed's moderation applied. An
+the indexer's `contents`, `publishedIn` and, with `in`, `walk` with the feed's
+moderation applied. An
 author's collections are read from the indexer's `/collections?author=`, and a
 collection is served at `p/<DID>` with its title and summary in the page's head.
 
@@ -888,6 +889,12 @@ The pages:
   any publication;
 - show on an open publication, in every version shown, each collection it is in
   as "In <title>", with Previous and Next where it has neighbours;
+- open each member of an open collection's contents at `p/<DID>/in/<collection DID>`,
+  as part of that collection, or of the collection the reader is walking where the
+  collection itself was opened in a walk. There a publication shows "Reading
+  <title>" above its collections, with Previous and Next from the indexer's
+  `walk`: the walk goes into a collection listed in the one walked and out at its
+  end, and both links keep to it;
 - list an author's collections on their Collections tab, `a/<DID>/collections`;
 - offer the user, where their grant allows `memeplex:collection`, "New collection"
   on their own Collections tab, and Edit and Withdraw on their own collection. The

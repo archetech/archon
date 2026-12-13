@@ -1,7 +1,7 @@
 import express from 'express';
 import { ACTIVITY_KINDS, TIMELINE_KINDS } from '@didcid/memeplex';
 import { FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, RELATIONS, queryWords } from '@didcid/memeplex';
-import type { ContentsEntry, MemeplexIndex, Publication } from '@didcid/memeplex';
+import type { ContentsEntry, Hidden, MemeplexIndex, Publication } from '@didcid/memeplex';
 
 // The indexer's views over HTTP. Every answer is read from the index as it
 // stands; nothing here reaches a Gatekeeper.
@@ -105,6 +105,8 @@ interface Params {
     offset: unknown;
     titled: boolean | undefined | null;
     versionId: string | undefined | null;
+    // The collection a publication is read as part of (`in`). Null when not a DID.
+    within: string | undefined | null;
     labellers: ReadonlySet<string> | undefined | null;
     hides: ReadonlySet<string> | undefined | null;
     hideLabels: ReadonlySet<string> | undefined | null;
@@ -117,6 +119,9 @@ interface Params {
     // The objects a read of responses asks about.
     dids: string[] | undefined;
 }
+
+// A collection's DID, undefined when absent and null when anything else.
+const collectionOf = (value: unknown): string | undefined | null => (value === undefined ? undefined : typeof value === 'string' && isDid(value) ? value : null);
 
 // A string parameter, undefined when absent and null when anything else.
 const text = (value: unknown): string | undefined | null => (value === undefined ? undefined : typeof value === 'string' ? value : null);
@@ -133,6 +138,7 @@ function fromQuery(query: Record<string, unknown>): Params {
         offset: query.offset,
         titled: query.titled === undefined ? undefined : query.titled === 'true' ? true : query.titled === 'false' ? false : null,
         versionId: typeof query.versionId === 'string' ? query.versionId : undefined,
+        within: collectionOf(query.in),
         labellers: commaList(query.labellers, MAX_AUTHORS, isDid),
         hides: commaList(query.hides, MAX_AUTHORS, isDid),
         hideLabels: commaList(query.hideLabels, MAX_LABELS, isLabel),
@@ -168,6 +174,7 @@ function fromBody(body: unknown): Params | undefined {
         offset: numeric(fields.offset),
         titled: fields.titled === undefined || typeof fields.titled === 'boolean' ? fields.titled as boolean | undefined : null,
         versionId: fields.versionId === undefined || typeof fields.versionId === 'string' ? fields.versionId as string | undefined : null,
+        within: collectionOf(fields.in),
         labellers: arrayList(fields.labellers, isDid),
         hides: arrayList(fields.hides, isDid),
         hideLabels: arrayList(fields.hideLabels, isLabel),
@@ -247,6 +254,9 @@ const publication: Read = (index, params, did) => {
     if (params.versionId === null) {
         return refused('expected versionId as a string');
     }
+    if (params.within === null) {
+        return refused('expected in as the DID of a collection');
+    }
 
     const hides = params.hides ?? NONE;
     const found = params.versionId === undefined ? index.publication(did, hides) : index.revision(did, params.versionId, hides);
@@ -274,9 +284,18 @@ const publication: Read = (index, params, did) => {
         ...label(found),
         related: index.related(did, hides),
         publishedIn: index.publishedIn(did, hides),
+        ...walking(index, params.within, did, hides),
         ...(contents ? { contents: labelled(contents) } : {}),
     });
 };
+
+// With `in`, `walk`: the publication's neighbours when that collection and
+// the collections in it are read depth first (`MemeplexIndex.walk`).
+function walking(index: MemeplexIndex, within: string | undefined, did: string, hides: Hidden) {
+    const walk = within === undefined ? undefined : index.walk(within, did, hides);
+
+    return walk ? { walk } : {};
+}
 
 const timeline: Read = (index, params) => {
     const { authors, titled } = params;

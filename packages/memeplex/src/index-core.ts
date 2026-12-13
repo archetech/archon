@@ -149,6 +149,26 @@ export interface PublishedIn {
     nextVersion?: string;
 }
 
+// The members on either side of `did` among those in `order`, each with the
+// version its entry names, where it names one.
+function neighboursIn(order: Map<string, string | undefined>, did: string): Omit<PublishedIn, 'did' | 'title'> {
+    const members = [...order.keys()];
+    const at = members.indexOf(did);
+    const neighbour = (index: number, name: 'previous' | 'next') => {
+        const version = order.get(members[index]);
+
+        return { [name]: members[index], ...(version !== undefined ? { [`${name}Version`]: version } : {}) };
+    };
+
+    return {
+        ...(at > 0 ? neighbour(at - 1, 'previous') : {}),
+        ...(at >= 0 && at < members.length - 1 ? neighbour(at + 1, 'next') : {}),
+    };
+}
+
+// How many collections a walk enters one inside another, the top one included.
+export const WALK_DEPTH = 8;
+
 // Content on IPFS that the publications held refer to by CID, which whoever
 // runs the index reads and hands over. Each CID is read once for every
 // publication that refers to it, so an edit that keeps it reads nothing, and
@@ -1069,21 +1089,51 @@ export class MemeplexIndex {
 
             walk(this.contents(collection.did!, hides) ?? []);
 
-            const members = [...order.keys()];
-            const at = members.indexOf(member.did!);
-            const neighbour = (index: number, name: 'previous' | 'next') => {
-                const version = order.get(members[index]);
-
-                return { [name]: members[index], ...(version !== undefined ? { [`${name}Version`]: version } : {}) };
-            };
-
-            return {
-                did: collection.did!,
-                title: collection.memeplex!.title,
-                ...(at > 0 ? neighbour(at - 1, 'previous') : {}),
-                ...(at >= 0 && at < members.length - 1 ? neighbour(at + 1, 'next') : {}),
-            };
+            return { did: collection.did!, title: collection.memeplex!.title, ...neighboursIn(order, member.did!) };
         });
+    }
+
+    // A publication read as part of the collection `top` and the collections
+    // in it: the members on either side of it when the collection is read
+    // depth first. The order is each confirmed member of `top` in reading
+    // order, where a member that is itself a published collection is followed
+    // by its own members, read the same way from its current contents,
+    // whatever version its entry names. Each publication is taken once, where it is
+    // first reached, so collections that include each other end, and no more
+    // than WALK_DEPTH collections are entered one inside another. Undefined
+    // when `top` is not a published collection or the walk does not reach
+    // the publication.
+    walk(top: string, did: string, hides: Hidden = NONE): PublishedIn | undefined {
+        const collection = this.publication(top, hides);
+        const member = this.publication(did, hides);
+
+        if (!collection || kindOf(collection) !== 'collection' || collection.state !== 'published' || !member) {
+            return undefined;
+        }
+
+        const order = new Map<string, string | undefined>();
+        const entered = new Set<string>([collection.did!]);
+        const visit = (contents: ContentsEntry[], depth: number) => {
+            for (const entry of contents) {
+                const reached = entry.confirmed ? entry.publication! : undefined;
+
+                if (reached && !order.has(reached.did!) && !entered.has(reached.did!)) {
+                    order.set(reached.did!, entry.version);
+
+                    if (kindOf(reached) === 'collection' && depth < WALK_DEPTH) {
+                        entered.add(reached.did!);
+                        visit(this.contents(reached.did!, hides) ?? [], depth + 1);
+                    }
+                }
+                if (entry.entries) {
+                    visit(entry.entries, depth);
+                }
+            }
+        };
+
+        visit(this.contents(collection.did!, hides) ?? [], 1);
+
+        return order.has(member.did!) ? { did: collection.did!, title: collection.memeplex!.title, ...neighboursIn(order, member.did!) } : undefined;
     }
 
     // The grants a user has created, to any client, each as the verifier reads

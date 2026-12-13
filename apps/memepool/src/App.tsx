@@ -2293,6 +2293,10 @@ const relationsIn = (object: NonNullable<Publication['memeplex']> | undefined): 
 // link is followed. The address names the object alone.
 const ShowsVersion = createContext<((did: string, version: string) => void) | undefined>(undefined);
 
+// The collection the reader is walking, which the address names as
+// `p/<DID>/in/<collection DID>`, if any.
+const Walking = createContext<string | undefined>(undefined);
+
 // What a publication is called where another names it: its title, or its
 // shortened DID where it has none or cannot be read.
 const nameOf = (did: string, found?: Publication) => {
@@ -2431,14 +2435,14 @@ function Stated({ object, open = false }: { object: NonNullable<Publication['mem
 
 // A publication that another names, by its title, as a link to it.
 // A link to a publication by its title. With `version`, following it shows that version.
-function PublicationLink({ did, version }: { did: string; version?: string }) {
+function PublicationLink({ did, version, within }: { did: string; version?: string; within?: string }) {
     const now = useNow(did);
     const showVersion = useContext(ShowsVersion);
 
     return (
         <a
             className="own"
-            href={pathOf({ publication: did })}
+            href={pathOf(within ? { publication: did, within } : { publication: did })}
             title={did}
             // The pages follow the link; the version to show is said first.
             onClick={event => { if (version && plainClick(event)) { showVersion?.(did, version); } }}
@@ -2728,7 +2732,7 @@ const CONTENTS_HEADINGS = ['h4', 'h5', 'h6', 'h6'] as const;
 // fixes one. A member that is not published, or that the reader's feed
 // leaves out, is a short line. One whose author has not said that it is part
 // of the collection is marked.
-function ContentsMember({ entry }: { entry: ContentsEntry & { did: string } }) {
+function ContentsMember({ entry, within }: { entry: ContentsEntry & { did: string }; within: string }) {
     const showVersion = useContext(ShowsVersion);
     const named = entry.title?.trim();
 
@@ -2743,7 +2747,7 @@ function ContentsMember({ entry }: { entry: ContentsEntry & { did: string } }) {
         <>
             <a
                 className="own"
-                href={pathOf({ publication: entry.did })}
+                href={pathOf({ publication: entry.did, within })}
                 title={entry.did}
                 // The pages follow the link; the version to show is said first.
                 onClick={event => { if (version && plainClick(event)) { showVersion?.(entry.did, version); } }}
@@ -2756,15 +2760,15 @@ function ContentsMember({ entry }: { entry: ContentsEntry & { did: string } }) {
     );
 }
 
-function ContentsList({ entries, depth }: { entries: ContentsEntry[]; depth: number }) {
+function ContentsList({ entries, depth, within }: { entries: ContentsEntry[]; depth: number; within: string }) {
     const Level = CONTENTS_HEADINGS[Math.min(depth, CONTENTS_HEADINGS.length) - 1];
 
     return (
         <ol>
             {entries.map((entry, index) => (
                 <li key={`${index} ${entry.did ?? entry.title ?? ''}`} className={entry.did === undefined ? 'contents-heading' : 'contents-member'}>
-                    {entry.did === undefined ? <Level>{entry.title}</Level> : <ContentsMember entry={entry as ContentsEntry & { did: string }} />}
-                    {entry.entries && entry.entries.length > 0 && <ContentsList entries={entry.entries} depth={depth + 1} />}
+                    {entry.did === undefined ? <Level>{entry.title}</Level> : <ContentsMember entry={entry as ContentsEntry & { did: string }} within={within} />}
+                    {entry.entries && entry.entries.length > 0 && <ContentsList entries={entry.entries} depth={depth + 1} within={within} />}
                 </li>
             ))}
         </ol>
@@ -2772,8 +2776,13 @@ function ContentsList({ entries, depth }: { entries: ContentsEntry[]; depth: num
 }
 
 // The contents of a collection as the indexer gives them, which it does for
-// the latest version only, once it has read the collection's document.
+// the latest version only, once it has read the collection's document. Each
+// member opens as part of the collection, so that its Previous and Next walk
+// it, or as part of the collection the reader is walking, where this one was
+// opened in a walk.
 function Contents({ publication, past = false }: { publication: Publication; past?: boolean }) {
+    const within = useContext(Walking) ?? publication.did!;
+
     if (past) {
         return <p className="muted">The contents are shown with the latest version.</p>;
     }
@@ -2786,8 +2795,25 @@ function Contents({ publication, past = false }: { publication: Publication; pas
 
     return (
         <nav className="contents" aria-label="Contents">
-            <ContentsList entries={publication.contents} depth={1} />
+            <ContentsList entries={publication.contents} depth={1} within={within} />
         </nav>
+    );
+}
+
+// Where the reader is in the collection they are walking: the collection, as
+// a link, and the publications before and after this one when it and the
+// collections in it are read depth first. Both keep to the walk.
+function WalkLine({ walk }: { walk?: PublishedIn }) {
+    if (!walk) {
+        return null;
+    }
+
+    return (
+        <p className="muted note in-collection walking">
+            Reading <a className="own" href={pathOf({ publication: walk.did })} title={walk.did}>{walk.title.trim() || short(walk.did)}</a>
+            {walk.previous && <>{' · '}Previous: <PublicationLink did={walk.previous} version={walk.previousVersion} within={walk.did} /></>}
+            {walk.next && <>{' · '}Next: <PublicationLink did={walk.next} version={walk.nextVersion} within={walk.did} /></>}
+        </p>
     );
 }
 
@@ -6122,10 +6148,22 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
         }
     }, [marked]);
 
+    // Where the reader is in the collection they are walking, read with the
+    // thread each time it is read, apart from the publication, which is the
+    // same in every walk.
+    const within = useContext(Walking);
+    const [walk, setWalk] = useState<PublishedIn | undefined>(undefined);
+
+    useEffect(() => { setWalk(undefined); }, [opened.did, within]);
+
     const load = useCallback(async () => {
         const asked = reads.current += 1;
 
         setLoads(asked);
+        // A walk that cannot be read is read again with the thread.
+        if (within) {
+            api.walk(opened.did!, within).then(found => { if (asked === reads.current) setWalk(found); }, () => undefined);
+        }
 
         try {
             // What the node has of what the reader wrote, which is ahead of the
@@ -6197,7 +6235,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 setError(message(failure));
             }
         }
-    }, [api, opened, me.did, onRead]);
+    }, [api, opened, me.did, onRead, within]);
 
     useEffect(() => {
         load();
@@ -6754,6 +6792,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     <div aria-live="polite">{onPassage}</div>
                     {/* What the author stated about the publication is of the publication, whichever version is shown. */}
                     {(then.related ?? root.related) && <AuthorRelated related={(then.related ?? root.related)!} />}
+                    <WalkLine walk={walk} />
                     <InCollections publishedIn={then.publishedIn ?? root.publishedIn} />
                 </>
             )}
@@ -6798,6 +6837,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     <div aria-live="polite">{!looking && onPassage}</div>
                     {offPassage}
                     {root.related && <AuthorRelated related={root.related} />}
+                    <WalkLine walk={walk} />
                     <InCollections publishedIn={root.publishedIn} />
                 </Reads.Provider>
                 {collecting && collectable && <AddToCollection api={api} me={me} publication={root} onClose={() => setCollecting(false)} />}
@@ -11024,11 +11064,18 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // kept for the publication the address then opens.
     const askedVersion = useRef<{ of: string; version: string } | null>(null);
     const [atVersion, setAtVersion] = useState<{ of: string; version: string; n: number } | null>(null);
+    // The collection the address said the publication `of` is read as part
+    // of. It applies only while that publication is open: one opened any other
+    // way is read by itself.
+    const [walkingOf, setWalkingOf] = useState<{ of: string; within: string } | null>(null);
+    const walking = walkingOf && walkingOf.of === open?.did ? walkingOf.within : undefined;
     const showVersion = useCallback((did: string, version: string) => { askedVersion.current = { of: did, version }; }, []);
     // Opens a publication by itself: at no reply, at its latest version, and
     // with its thread, not one of its lists.
     const setOpen = useCallback((publication: Publication | null) => {
         setOpened(publication);
+        // Only an address with `/in/` starts a walk.
+        setWalkingOf(null);
         setFocus(null);
         setBoostsOf(null);
         setRelatedOf(null);
@@ -11207,7 +11254,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // on the page and the browser's back button goes to what was shown before.
     const address = pathOf(guide
         ? { wallet: true }
-        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : listingRelated ? { related: true as const } : marked ? { reply: marked.reply } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : savedShown ? { saved: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
+        : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : listingRelated ? { related: true as const } : marked ? { reply: marked.reply } : walking ? { within: walking } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : savedShown ? { saved: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
     const addressed = useRef(address);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
@@ -11579,6 +11626,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             if (asked) {
                 setAtVersion(version(route.publication));
             }
+            setWalkingOf(route.within ? { of: route.publication, within: route.within } : null);
             // The same thread, at another reply or at none.
             if (shown.current.marked?.reply !== route.reply) {
                 setFocus(route.reply ? { root: route.publication, reply: route.reply } : null);
@@ -11604,6 +11652,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         // What its author withdrew is published no longer.
         if (found?.state === 'published' && found.memeplex) {
             setOpened(found);
+            setWalkingOf(route.within ? { of: found.did ?? route.publication, within: route.within } : null);
             setFocus(route.reply ? { root: route.publication, reply: route.reply } : null);
             // A list is of the publication found, which the indexer names by
             // its first DID whichever DID of its chain the address named.
@@ -11650,6 +11699,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
             return;
         }
         setOpened(root);
+        setWalkingOf(null);
         setFocus({ root: root.did, reply: reply.did });
         setBoostsOf(null);
         setRelatedOf(null);
@@ -12375,35 +12425,37 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         {/* The thread is hidden, not unmounted, while a list of boosts or of
                             related publications is shown, so that what the user was writing in it is kept. */}
                         <div hidden={listingInstead}>
-                            <Thread
-                                key={open.did}
-                                api={api}
-                                me={me}
-                                grants={grants}
-                                root={open}
-                                mine={changeable(open)}
-                                waiting={waiting}
-                                onPublished={published => setWaiting(current => [...current, published])}
-                                onDismiss={dismiss}
-                                onBack={() => { setOpen(null); loadTimeline(); }}
-                                onWithdrawn={() => {
-                                    // The reader may have gone elsewhere while it was withdrawn: only the post withdrawn is put away.
-                                    withdrawals.add(open.did!);
-                                    if (shown.current.open?.did === open.did) {
-                                        setOpen(null);
-                                    }
-                                    shown.current.loadTimeline();
-                                }}
-                                onRead={read}
-                                marked={marked?.reply}
-                                onlyAtFirst={preferences.onlyThisVersion === true}
-                                onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
-                                onRelated={showing => setRelatedOf({ of: open.did!, shown: showing })}
-                                onRelate={visitor ? undefined : relate}
-                                showing={atVersion && atVersion.of === open.did ? atVersion : undefined}
-                                reread={putAway}
-                                replying={replyTo && replyTo.of === open.did ? replyTo.n : undefined}
-                            />
+                            <Walking.Provider value={walking}>
+                                <Thread
+                                    key={open.did}
+                                    api={api}
+                                    me={me}
+                                    grants={grants}
+                                    root={open}
+                                    mine={changeable(open)}
+                                    waiting={waiting}
+                                    onPublished={published => setWaiting(current => [...current, published])}
+                                    onDismiss={dismiss}
+                                    onBack={() => { setOpen(null); loadTimeline(); }}
+                                    onWithdrawn={() => {
+                                        // The reader may have gone elsewhere while it was withdrawn: only the post withdrawn is put away.
+                                        withdrawals.add(open.did!);
+                                        if (shown.current.open?.did === open.did) {
+                                            setOpen(null);
+                                        }
+                                        shown.current.loadTimeline();
+                                    }}
+                                    onRead={read}
+                                    marked={marked?.reply}
+                                    onlyAtFirst={preferences.onlyThisVersion === true}
+                                    onBoosts={(version, showing) => setBoostsOf({ of: open.did!, shown: showing, ...(version ? { version } : {}) })}
+                                    onRelated={showing => setRelatedOf({ of: open.did!, shown: showing })}
+                                    onRelate={visitor ? undefined : relate}
+                                    showing={atVersion && atVersion.of === open.did ? atVersion : undefined}
+                                    reread={putAway}
+                                    replying={replyTo && replyTo.of === open.did ? replyTo.n : undefined}
+                                />
+                            </Walking.Provider>
                         </div>
                     </>
                 ) : finding ? (

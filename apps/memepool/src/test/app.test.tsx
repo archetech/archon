@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, collectionProblem, namesOf, relationTargetIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
-import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, Responses, Saved, Seen, SeenState } from '../api';
+import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, PublishedIn, Responses, Saved, Seen, SeenState } from '../api';
 import { chosen, readDrafts, removed, written } from '../drafts';
 import type { Draft, DraftRecord } from '../drafts';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
@@ -205,6 +205,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         listed: {} as Record<string, Responses>,
         // The publications that state a relation to each object, newest first, by the object's DID.
         relations: {} as Record<string, Publication[]>,
+        // A publication's place in a walk, by the collection walked and its DID: `<collection> <DID>`.
+        walks: {} as Record<string, PublishedIn>,
         // The bodies the node has, by CID.
         bodies: {} as Record<string, string>,
         // How each coauthor a paper lists stands, by the paper's DID.
@@ -365,6 +367,7 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             return { total: all.length, publications: all.slice(offset, offset + PAGE) };
         }),
         publication: vi.fn(async (did: string) => state.known[did]),
+        walk: vi.fn(async (did: string, within: string) => state.walks[`${within} ${did}`]),
         state: vi.fn(async (did: string) => state.states[did]),
         target: vi.fn(async (did: string): Promise<string | undefined> => state.targets[did]),
         upload: vi.fn(async () => ({ did: 'did:cid:bagaaieraimage', versionId: 'bagaaieraimagestoredversion' })),
@@ -8973,6 +8976,12 @@ describe('the address of what is shown', () => {
         // The thread of a publication, at one of its replies.
         expect(at(`/p/${BOB}/r/${ALICE}`)).toStrictEqual({ publication: BOB, reply: ALICE });
         expect(pathOf({ publication: BOB, reply: ALICE })).toBe(`/p/${BOB}/r/${ALICE}`);
+        // A publication read as part of a collection.
+        expect(at(`/p/${BOB}/in/${ALICE}`)).toStrictEqual({ publication: BOB, within: ALICE });
+        expect(pathOf({ publication: BOB, within: ALICE })).toBe(`/p/${BOB}/in/${ALICE}`);
+        for (const path of [`/p/${BOB}/in`, `/p/${BOB}/in/`, `/p/${BOB}/in/not-a-did`, `/p/${BOB}/in/${ALICE}/more`, `/a/${BOB}/in/${ALICE}`]) {
+            expect([path, at(path)]).toStrictEqual([path, null]);
+        }
         for (const path of [`/p/${BOB}/r`, `/p/${BOB}/r/`, `/p/${BOB}/r/not-a-did`, `/p/not-a-did/r/${ALICE}`, `/p/${BOB}/x/${ALICE}`, `/p/${BOB}/r/${ALICE}/more`, `/a/${BOB}/r/${ALICE}`]) {
             expect([path, at(path)]).toStrictEqual([path, null]);
         }
@@ -8996,7 +9005,7 @@ describe('the address of what is shown', () => {
 
         // An address is read back as the route it was made from.
         // A DID's own part may have colons in it.
-        for (const route of [{ feed: BOB }, { publication: BOB }, { publication: BOB, reply: ALICE }, { publication: BOB, boosts: true as const }, { author: BOB, list: 'posts' as const }, { author: BOB, list: 'articles' as const }, { author: BOB, list: 'papers' as const }, { author: BOB, list: 'replies' as const }, { publication: 'did:web:example.org:users:alice' }]) {
+        for (const route of [{ feed: BOB }, { publication: BOB }, { publication: BOB, reply: ALICE }, { publication: BOB, within: ALICE }, { publication: BOB, boosts: true as const }, { author: BOB, list: 'posts' as const }, { author: BOB, list: 'articles' as const }, { author: BOB, list: 'papers' as const }, { author: BOB, list: 'replies' as const }, { publication: 'did:web:example.org:users:alice' }]) {
             expect(at(pathOf(route))).toStrictEqual(route);
         }
         expect(pathOf(null)).toBe('/');
@@ -15622,11 +15631,12 @@ describe('collections', () => {
             'The first draft (a fixed version) (not confirmed: its author has not marked it part of this collection)',
             `${short(LOST)}: not published`,
         ]);
-        expect(within(contents).getByRole('link', { name: 'Chapter One' }).getAttribute('href')).toBe(`/p/${ONE}`);
+        // Each member opens as part of the collection.
+        expect(within(contents).getByRole('link', { name: 'Chapter One' }).getAttribute('href')).toBe(`/p/${ONE}/in/${BOOK}`);
 
         // The fixed version is the one opened.
         await user.click(within(contents).getByRole('link', { name: 'The first draft' }));
-        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}`));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}/in/${BOOK}`));
         expect(await screen.findByText('The first draft.')).toBeTruthy();
         expect(api.revision).toHaveBeenCalledWith(TWO, 'two1');
     });
@@ -15648,6 +15658,90 @@ describe('collections', () => {
         await user.selectOptions(await screen.findByLabelText('Version'), 'two1');
         expect(await screen.findByText('The first draft.')).toBeTruthy();
         await waitFor(() => expect(shown()).toStrictEqual(['In A Living Book · Previous: Chapter One · Next: Chapter Three']));
+    });
+
+    it('walks the collection the address names, with Previous and Next that keep to the walk, and opens members of a nested collection in it', async () => {
+        const { api, state } = reading();
+        const PART = 'did:cid:bagaaierapart';
+
+        state.known[BOOK] = book(BOB);
+        state.known[PART] = post(PART, BOB, '', {
+            memeplex: { kind: 'collection', author: BOB, title: 'Part One', content: { cid: 'bafypart', type: 'application/json', bytes: 50 } },
+            contents: [{ did: TWO, publication: state.known[TWO], confirmed: true }],
+            publishedIn: [{ did: BOOK, title: 'A Living Book', previous: ONE }],
+        });
+        state.known[TWO] = two({ publishedIn: [{ did: PART, title: 'Part One' }] });
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: PART, next: MINE };
+        state.walks[`${BOOK} ${PART}`] = { did: BOOK, title: 'A Living Book', previous: ONE, next: TWO };
+        state.known[MINE] = titled(MINE, BOB, 'Chapter Three');
+        go(`p/${TWO}/in/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const walking = () => document.querySelector('.walking:not([hidden] *)');
+
+        await waitFor(() => expect(walking()?.textContent).toBe('Reading A Living Book · Previous: Part One · Next: Chapter Three'));
+        expect(api.walk).toHaveBeenCalledWith(TWO, BOOK);
+        // The collection's own line is still shown, apart from the walk.
+        expect([...document.querySelectorAll('.in-collection:not(.walking)')].filter(each => !each.closest('[hidden]')).map(each => each.textContent))
+            .toStrictEqual(['In Part One']);
+        expect(within(walking() as HTMLElement).getByRole('link', { name: 'Chapter Three' }).getAttribute('href')).toBe(`/p/${MINE}/in/${BOOK}`);
+
+        // Previous goes up to the nested collection, read in the same walk, whose members open in it too.
+        await user.click(within(walking() as HTMLElement).getByRole('link', { name: 'Part One' }));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${PART}/in/${BOOK}`));
+        await waitFor(() => expect(walking()?.textContent).toBe('Reading A Living Book · Previous: Chapter One · Next: Chapter Two'));
+        const contents = await screen.findByRole('navigation', { name: 'Contents' });
+
+        expect(within(contents).getByRole('link', { name: 'Chapter Two' }).getAttribute('href')).toBe(`/p/${TWO}/in/${BOOK}`);
+    });
+
+    it('reads the walk again on Refresh', async () => {
+        const { api, state } = reading();
+
+        state.known[TWO] = two();
+        state.known[MINE] = titled(MINE, BOB, 'Chapter Three');
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: ONE };
+        go(`p/${TWO}/in/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const walking = () => document.querySelector('.walking:not([hidden] *)');
+
+        await waitFor(() => expect(walking()?.textContent).toBe('Reading A Living Book · Previous: Chapter One'));
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: ONE, next: MINE };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(walking()?.textContent).toBe('Reading A Living Book · Previous: Chapter One · Next: Chapter Three'));
+    });
+
+    it('does not bring a walk back to a publication opened again from a list', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const chapter = post(TWO, BOB, 'The second chapter.');
+        const { api, state } = services({ me: granted, timeline: [chapter] });
+
+        state.known[ONE] = titled(ONE, BOB, 'Chapter One');
+        state.known[TWO] = chapter;
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: ONE };
+        go(`p/${TWO}/in/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(document.querySelector('.walking:not([hidden] *)')).not.toBeNull());
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+        await user.click(await screen.findByText('The second chapter.'));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}`));
+        expect(document.querySelector('.walking')).toBeNull();
+    });
+
+    it('reads a publication opened without a walk by itself', async () => {
+        const { api, state } = reading();
+
+        state.known[TWO] = two({ publishedIn: [{ did: BOOK, title: 'A Living Book', previous: ONE }] });
+        go(`p/${TWO}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelector('.in-collection')?.textContent).toBe('In A Living Book · Previous: Chapter One'));
+        expect(document.querySelector('.walking')).toBeNull();
+        expect(api.walk).not.toHaveBeenCalled();
     });
 
     it('lists an author\'s collections on their Collections tab, each linking to it', async () => {

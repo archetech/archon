@@ -668,6 +668,10 @@ describe('reading through a feed', () => {
         await compare(`/publications/${post}`, [['versionId', about.targetVersion!]]);
         expect((await compare(`/publications/${post}`, [['versionId', 'bagaaieranosuchversion']])).body.reason).toBe('no-revision');
         expect((await compare(`/publications/${carolReply}`, [])).body.reason).toBe('no-publication');
+        // `in` is passed on, and the indexer's refusal of one that is not a DID with it.
+        await compare(`/publications/${post}`, [['in', post]]);
+        expect((await compare(`/publications/${post}`, [['in', 'not-a-did']])).status).toBe(400);
+        expect((await aliceAgent.get(`/api/v1/publications/${post}?in=${post}&in=${post}&feed=${feed}`)).status).toBe(400);
 
         const thread = await compare(`/threads/${post}`, []);
 
