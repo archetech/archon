@@ -780,6 +780,7 @@ describe('an embedded PDF', () => {
     afterEach(() => {
         cleanup();
         vi.restoreAllMocks();
+        vi.unstubAllGlobals();
         pdfs.open = undefined;
     });
 
@@ -795,7 +796,9 @@ describe('an embedded PDF', () => {
 
         expect(await screen.findByRole('img', { name: 'Page 2 of 2' })).toBeTruthy();
         expect(pdfs.opened).toStrictEqual(['/node/ipfs/stream/bafypdf?type=application%2Foctet-stream']);
-        expect(drawn).toStrictEqual([1, 2]);
+        // A page is drawn by an effect after its canvas is on the page, which a
+        // render outside act runs a moment later.
+        await waitFor(() => expect(drawn).toStrictEqual([1, 2]));
         expect(page.querySelector('iframe, embed, object')).toBeNull();
 
         fireEvent.click(screen.getByRole('button', { name: 'Close paper1.pdf' }));
@@ -878,6 +881,8 @@ describe('an embedded PDF', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'View paper1.pdf' }));
         const first = await screen.findByRole('img', { name: 'Page 1 of 2' }) as HTMLCanvasElement;
 
+        // Each page starts watching by an effect after its canvas is on the page.
+        await waitFor(() => expect(watchers).toHaveLength(2));
         expect(drawn).toStrictEqual([]);
         act(() => watchers[0].tell(true));
         expect(drawn).toStrictEqual([1]);
@@ -890,7 +895,6 @@ describe('an embedded PDF', () => {
 
         act(() => watchers[0].tell(true));
         expect(drawn).toStrictEqual([1, 1]);
-        vi.unstubAllGlobals();
     });
 
     it('is closed when asked to, as a recording is paused', async () => {
