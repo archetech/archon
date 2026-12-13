@@ -15133,6 +15133,42 @@ describe('relations between publications', () => {
         expect(screen.queryByText('An earlier version of this.')).toBeNull();
     });
 
+    it('names a collection a publication is part of as it is now, whichever of its versions the relation names, and opens its latest', async () => {
+        // ORIGINAL stands for a collection that has changed since the relation was stated: o1 is not what it shows now.
+        const member = stating('did:cid:bagaaierachapter', CAROL, 'A chapter.', [{ relation: 'part-of', target: ORIGINAL, targetVersion: 'o1' }]);
+        const { api } = reading([member]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await waitFor(() => expect(lines()).toStrictEqual(['Part of On Anchors']));
+
+        await user.click((await screen.findByText('A chapter.')).closest('article')!);
+        await waitFor(() => expect(lines()).toStrictEqual(['Part of On Anchors']));
+        await user.click(screen.getByRole('link', { name: 'On Anchors' }));
+
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${ORIGINAL}`));
+        expect(await screen.findByText('Anchors, as they are.')).toBeTruthy();
+        expect(api.revision).not.toHaveBeenCalledWith(ORIGINAL, 'o1');
+    });
+
+    it('leaves out a part-of line on an open publication for a collection it already shows under In', async () => {
+        const OTHER = 'did:cid:bagaaieraothershelf';
+        const member = stating('did:cid:bagaaierachapter', CAROL, 'A chapter.', [
+            { relation: 'part-of', target: ORIGINAL, targetVersion: 'o1' },
+            { relation: 'part-of', target: OTHER, targetVersion: 'bafyshelf' },
+        ], { publishedIn: [{ did: ORIGINAL, title: 'On Anchors' }] });
+        const { api, state } = reading([member]);
+
+        state.known[OTHER] = post(OTHER, BOB, '', { memeplex: { kind: 'collection', author: BOB, title: 'A Shelf' } });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('A chapter.')).closest('article')!);
+        await waitFor(() => expect(lines()).toStrictEqual(['Part of A Shelf']));
+        expect([...document.querySelectorAll('.in-collection')].filter(each => !each.closest('[hidden]')).map(each => each.textContent))
+            .toStrictEqual(['In On Anchors']);
+    });
+
     it('shows on a publication its author\'s retraction at the top, and its translations and corrections, and leaves it readable', async () => {
         const by = (did: string, title: string) => post(did, BOB, '', { memeplex: { kind: 'post', author: BOB, title, text: 'Something.' } });
         const { api, state } = reading([]);
