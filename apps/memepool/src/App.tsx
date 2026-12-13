@@ -6485,6 +6485,82 @@ function Edit({ api, publication, continuing, onDone, draftKey, version }: {
     );
 }
 
+// The actions for a selected passage, put just under the end of the
+// selection, where the reader is looking, and not after the whole post, which
+// in an article can be screens away. They stay where they are in the page's
+// order, so the keyboard reaches them as before. Below the selection, because
+// a phone shows its own toolbar above it. Where no place can be measured, they
+// stay in the flow after the post.
+const SELECTION_GAP = 6;
+
+function SelectionMenu({ selection, children }: { selection: unknown; children: ReactNode }) {
+    const menu = useRef<HTMLDivElement>(null);
+    const [at, setAt] = useState<{ top: number; left?: number; right?: number } | undefined>(undefined);
+
+    useLayoutEffect(() => {
+        const place = () => {
+            const holder = menu.current?.closest<HTMLElement>('.thread-open');
+            const chosen = window.getSelection();
+            const range = chosen && chosen.rangeCount > 0 ? chosen.getRangeAt(0) : undefined;
+
+            if (!holder || !range || range.collapsed || typeof range.getClientRects !== 'function') {
+                setAt(undefined);
+                return;
+            }
+
+            const rects = [...range.getClientRects()].filter(each => each.width > 0 || each.height > 0);
+            const end = rects.length > 0 ? rects[rects.length - 1] : range.getBoundingClientRect();
+
+            if (end.width === 0 && end.height === 0) {
+                setAt(undefined);
+                return;
+            }
+
+            const box = holder.getBoundingClientRect();
+            const top = end.bottom - box.top + SELECTION_GAP;
+            const fromLeft = end.left - box.left;
+
+            // A selection that ends in the right half of the column has the
+            // menu end where the selection ends, so that it stays in the column.
+            setAt(fromLeft <= box.width / 2
+                ? { top, left: Math.max(0, fromLeft) }
+                : { top, right: Math.max(0, box.right - end.right) });
+        };
+
+        place();
+        window.addEventListener('resize', place);
+        // What is above the selection can change height without the selection
+        // changing, as an image or an embed loads, so the thread is watched too.
+        const holder = menu.current?.closest<HTMLElement>('.thread-open');
+        const watching = holder && typeof ResizeObserver === 'function' ? new ResizeObserver(place) : undefined;
+
+        watching?.observe(holder!);
+
+        return () => {
+            window.removeEventListener('resize', place);
+            watching?.disconnect();
+        };
+    }, [selection]);
+
+    return (
+        <div
+            ref={menu}
+            className={at ? 'selection-menu floating' : 'selection-menu'}
+            role="group"
+            aria-label="Selected passage"
+            style={at
+                ? {
+                    top: `${at.top}px`,
+                    ...(at.left !== undefined ? { left: `${at.left}px`, maxWidth: `calc(100% - ${at.left}px)` } : {}),
+                    ...(at.right !== undefined ? { right: `${at.right}px`, maxWidth: `calc(100% - ${at.right}px)` } : {}),
+                }
+                : undefined}
+        >
+            {children}
+        </div>
+    );
+}
+
 function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, onRelated, onRetract, showing, marked, onlyAtFirst = false, reread = 0, replying }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
     // Changes each time the reader asks to reply from a list: the reply box is brought into view, ready to write in.
@@ -7197,7 +7273,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // from here and nothing is changed. What the reader has made of the post
     // and is waiting on is kept between the two.
     return (
-        <section ref={thread} tabIndex={-1}>
+        <section ref={thread} className="thread-open" tabIndex={-1}>
             <button className="quiet" onClick={onBack}>Back</button>{' '}
             {looking
                 ? <button className="quiet" onClick={() => see(null)}>Latest version</button>
@@ -7254,7 +7330,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         />
                     </Passages.Provider>
                     {selected && (
-                        <div className="selection-menu" role="group" aria-label="Selected passage">
+                        <SelectionMenu selection={selected}>
                             {'refused' in selected
                                 ? <span className="muted" role="status">{selected.refused}</span>
                                 : (
@@ -7264,7 +7340,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                                         {may(me, 'memeplex:reply') && root.memeplex?.kind === 'paper' && <button className="quiet" onClick={() => respondTo('review')}>Review this</button>}
                                     </>
                                 )}
-                        </div>
+                        </SelectionMenu>
                     )}
                     <div aria-live="polite">{!looking && onPassage}</div>
                     {offPassage}
