@@ -118,7 +118,7 @@ interface Node {
     alt?: string | null;
     identifier?: string;
     children?: Node[];
-    data?: { hProperties?: Record<string, unknown> };
+    data?: { hName?: string; hProperties?: Record<string, unknown>; hChildren?: Node[] };
 }
 
 // Lifts embeds out of the paragraphs they are written in, up to a number of
@@ -417,6 +417,81 @@ const markMath = () => (tree: Node, file: unknown) => {
 
     walk(tree);
 };
+
+// A line of plain text with its math rendered, for a title, a subtitle or a summary:
+// what is between dollars is math by the same rule as in a text, rendered by
+// the same KaTeX, and everything else is shown exactly as written, with no
+// Markdown read in it. The math is found in the text with its dollars
+// settled, and each piece outside it is taken from the text as written.
+function mathIn(written: string): Node[] {
+    const { text, added } = settled(written);
+    const ranges: { from: number; to: number; node: Node }[] = [];
+    const walk = (node: Node) => {
+        const from = node.position?.start.offset;
+        const to = node.position?.end.offset;
+
+        if ((node.type === 'inlineMath' || node.type === 'math') && from !== undefined && to !== undefined) {
+            ranges.push({ from, to, node });
+            return;
+        }
+        node.children?.forEach(walk);
+    };
+
+    walk(withMath.parse(text) as unknown as Node);
+
+    // The offset in the text as written of an offset in the settled text.
+    let skipped = 0;
+    const writtenAt = (offset: number) => {
+        while (skipped < added.length && added[skipped] < offset) {
+            skipped += 1;
+        }
+        return offset - skipped;
+    };
+    const pieces: Node[] = [];
+    let at = 0;
+
+    for (const { from, to, node } of ranges) {
+        const value = node.value ?? '';
+        const start = writtenAt(from);
+        const end = writtenAt(to);
+
+        if (value.trim() === '' || value.length > MATH_LIMIT) {
+            continue;
+        }
+        if (start > at) {
+            pieces.push({ type: 'text', value: written.slice(at, start) });
+        }
+        const kind = node.type === 'math' || text.charAt(from + 1) === DOLLAR ? 'math-display' : 'math-inline';
+
+        // As remark-math gives inline math to be rendered, set apart by its
+        // class where it is between double dollars or on lines of its own.
+        pieces.push({ type: 'inlineMath', value, data: { hName: 'code', hProperties: { className: ['language-math', kind] }, hChildren: [{ type: 'text', value }] } });
+        at = end;
+    }
+    if (at < written.length) {
+        pieces.push({ type: 'text', value: written.slice(at) });
+    }
+
+    return pieces;
+}
+
+// The one paragraph `mathIn` makes is the `p` MathText draws.
+const INLINE: Components = { p: ({ children }) => <>{children}</> };
+
+// The line as it is shown inside an element that holds it, such as a heading
+// or a link. A line with no dollar in it is the text alone.
+export function MathLine({ text }: { text: string }) {
+    const plugins = useMemo(() => [() => () => ({ type: 'root', children: [{ type: 'paragraph', children: mathIn(text) }] })], [text]);
+
+    return text.includes(DOLLAR)
+        ? <ReactMarkdown remarkPlugins={plugins as never} rehypePlugins={MATH as never} urlTransform={safeUrl} components={INLINE}>{text}</ReactMarkdown>
+        : <>{text}</>;
+}
+
+// The line as a paragraph of its own.
+export function MathText({ text, className }: { text: string; className?: string }) {
+    return <p className={className}><MathLine text={text} /></p>;
+}
 
 // How KaTeX is asked to render: what is written is a stranger's, so no command
 // that makes a link, loads an image or sets a class or an attribute is run, and

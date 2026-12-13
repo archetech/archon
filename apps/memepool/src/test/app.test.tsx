@@ -1504,6 +1504,67 @@ describe('reading and publishing', () => {
         expect(api.body).not.toHaveBeenCalled();
     });
 
+    it('renders the math in a paper\'s summary, in a list and where the paper is open, and shows the rest as written', async () => {
+        const summary = String.raw`Their irrationality exponents are exactly $\mu(V_b) = b$ for every base $b \geq 2$, for *all* of them.`;
+        const paper = { ...post('did:cid:2', ALICE, ''), memeplex: { kind: 'paper', author: ALICE, title: 'On Exponents', summary, content: { cid: 'bafy' } } };
+        const { api, state } = services({ me: granted, timeline: [paper] });
+
+        state.known['did:cid:2'] = paper;
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('tab', { name: 'Papers' }));
+        expect(await screen.findByText('On Exponents')).toBeTruthy();
+        const listed = document.querySelector('.text.summary') as HTMLElement;
+
+        expect([...listed.querySelectorAll('.katex annotation')].map(each => each.textContent)).toStrictEqual([String.raw`\mu(V_b) = b`, String.raw`b \geq 2`]);
+        expect(listed.textContent).toContain('for *all* of them.');
+        expect(listed.querySelector('em')).toBeNull();
+
+        await user.click(screen.getByText('On Exponents'));
+        await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:2'));
+        await waitFor(() => expect(document.querySelectorAll('.text.summary .katex')).toHaveLength(2));
+    });
+
+    it('renders the math in a paper\'s title in a list row, where it is open and in a card that embeds it', async () => {
+        const title = String.raw`Irrationality of $V_b$ for $b \geq 2$`;
+        const PAPER = 'did:cid:bagaaierapaperpaperpaperpaperpaperpaperpaperpaperpaperpaper';
+        const paper = {
+            ...post(PAPER, ALICE, ''),
+            memeplex: { kind: 'paper', author: ALICE, title, summary: 'About it.', content: { cid: 'bafy' } },
+            versions: [{ opid: 'bafypaper', type: 'create' as const, outcome: 'attributed' as const }],
+        };
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, `See:\n\n![it](${PAPER}?versionId=bafypaper)`), paper] });
+        const titled = (root: ParentNode) => [...root.querySelectorAll('h3')].filter(each => each.querySelector('.katex'));
+        const latexIn = (heading: Element) => [...heading.querySelectorAll('.katex annotation')].map(each => each.textContent);
+        const tab = document.title;
+
+        state.known[PAPER] = paper;
+        state.revisions[`${PAPER} bafypaper`] = paper;
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        // In a card that embeds it, on the Posts tab.
+        await waitFor(() => expect(document.querySelector('.quoted h3 .katex')).not.toBeNull());
+        expect(latexIn(document.querySelector('.quoted h3')!)).toStrictEqual(['V_b', String.raw`b \geq 2`]);
+
+        // In a list row, on the Papers tab.
+        await user.click(screen.getByRole('tab', { name: 'Papers' }));
+        await waitFor(() => expect(titled(document).filter(each => !each.closest('.quoted'))).toHaveLength(1));
+        const row = titled(document).find(each => !each.closest('.quoted'))!;
+
+        expect(latexIn(row)).toStrictEqual(['V_b', String.raw`b \geq 2`]);
+        expect(row.textContent).toContain('Irrationality of ');
+
+        // Where it is open.
+        await user.click(row);
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${PAPER}`));
+        await waitFor(() => expect(titled(document).length).toBeGreaterThan(0));
+        expect(latexIn(titled(document)[0])).toStrictEqual(['V_b', String.raw`b \geq 2`]);
+        // The browser's tab title is the page's, which the service writes from the title as written.
+        expect(document.title).toBe(tab);
+    });
+
     it('shows a listed article\'s summary, or the excerpt the indexer gives, beside the first image its body embeds', async () => {
         const image = { did: 'did:cid:bagaaierafigure', version: 'bagaaierafigureversion', words: 'A figure' };
         const titled = (did: string, more: Record<string, unknown>, preview?: Record<string, unknown>) => ({
@@ -11057,6 +11118,24 @@ describe('notifications', () => {
         ]);
         // The page asks for the user's publication once, however many entries are about it.
         expect(vi.mocked(api.publication).mock.calls.filter(([did]) => did === MINE)).toHaveLength(1);
+    });
+
+    it('shows the summary of a post that has neither text nor content as a summary, and not as Markdown', async () => {
+        const summary = String.raw`Exactly $\mu(V_b) = b$, for *all* of them: [see](https://example.org)`;
+        const { api } = setup([
+            entry('did:cid:summed', BOB, { kind: 'post', title: 'On Exponents', summary, target: 'did:cid:theirs', targetVersion: 'bagaaieratheirs', mentions: [ALICE] }, 1),
+        ]);
+        atNotifications();
+        render(<App api={api} />);
+
+        await waitFor(() => expect(notices().map(said)).toStrictEqual(['mentioned you']));
+        const excerpt = notices()[0].querySelector('.excerpt') as HTMLElement;
+
+        await waitFor(() => expect(excerpt.querySelector('.text.summary')).not.toBeNull());
+        expect(excerpt.querySelectorAll('.katex')).toHaveLength(1);
+        expect(excerpt.textContent).toContain('for *all* of them: [see](https://example.org)');
+        expect(excerpt.querySelector('.markdown')).toBeNull();
+        expect(excerpt.querySelector('a, em')).toBeNull();
     });
 
     it('shows a mention with its text, and opens a reply that mentions the user in its thread', async () => {

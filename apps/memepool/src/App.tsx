@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Preview, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState, ZapInvoice } from './api';
-import Markdown, { Embeds, FileCard, Thumbnail, ViewPdf, embedOf, embedsShown, pausePlaying, sized } from './Markdown';
+import Markdown, { Embeds, FileCard, MathLine, MathText, Thumbnail, ViewPdf, embedOf, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
 import type { Passage, PassageRange } from './passage';
@@ -1598,13 +1598,16 @@ function Body({ object, preview, full, embeds = true, source, marking }: {
 
     return (
         <>
-            {/* A post's text is Markdown. An article's or a collection's summary is a line about it, shown as it is. */}
-            {words && collection && <p className="text summary">{words}</p>}
+            {/* A post's text is Markdown. An article's or a collection's summary is a line about it, shown as it
+                is apart from its math, and exactly as written where the source is asked for. */}
+            {words && collection && <Summary text={words} source={source} />}
             {listed && (words || excerpt || image) && (
-                <ListedPreview summary={words} excerpt={excerpt} image={image} otherwise={<p className="muted">Open it to read the full text.</p>} />
+                <ListedPreview summary={words} excerpt={excerpt} image={image} source={source} otherwise={<p className="muted">Open it to read the full text.</p>} />
             )}
-            {words && article && !listed && <p className="text summary">{words}</p>}
-            {words && !article && !collection && (source ? <pre className="source">{words}</pre> : <Markdown text={words} embeds={embeds} {...markingOf(marking, words)} />)}
+            {words && article && !listed && <Summary text={words} source={source} />}
+            {object.text && !collection && (source ? <pre className="source">{object.text}</pre> : <Markdown text={object.text} embeds={embeds} {...markingOf(marking, object.text)} />)}
+            {/* A post with a summary and neither text nor content shows the summary as a summary. */}
+            {summary && object.text === undefined && !article && !collection && <Summary text={summary} source={source} />}
             {article && (!listed
                 ? <Article api={full!} cid={cid as string} source={source} marking={marking} />
                 : !words && !excerpt && !image && <p className="muted">Open it to read the full text.</p>)}
@@ -2389,7 +2392,7 @@ function RelationTarget({ did, version, linked = true }: { did: string; version:
     const now = useNow(did);
     const showVersion = useContext(ShowsVersion);
     const earlier = now ? shownVersion(now) !== version : false;
-    const name = `${earlier ? 'an earlier version of ' : ''}${nameOf(did, now ?? undefined)}`;
+    const name = <>{earlier && 'an earlier version of '}<MathLine text={nameOf(did, now ?? undefined)} /></>;
 
     if (!linked) {
         return <span title={did}>{name}</span>;
@@ -2443,7 +2446,7 @@ function PublicationLink({ did, version, within }: { did: string; version?: stri
             // The pages follow the link; the version to show is said first.
             onClick={event => { if (version && plainClick(event)) { showVersion?.(did, version); } }}
         >
-            {nameOf(did, now ?? undefined)}
+            <MathLine text={nameOf(did, now ?? undefined)} />
         </a>
     );
 }
@@ -2751,8 +2754,8 @@ function MemberDates({ publication }: { publication: Publication }) {
 // What a list shows of an article or paper under its title: its summary, or
 // without one the excerpt the indexer made of its body (`preview`), and the
 // first image its body embeds. `otherwise` is shown where there is none.
-function ListedPreview({ summary, excerpt, image, otherwise }: {
-    summary?: string; excerpt?: string; image?: { did?: string; version: string; words: string }; otherwise?: ReactNode;
+function ListedPreview({ summary, excerpt, image, otherwise, source = false }: {
+    summary?: string; excerpt?: string; image?: { did?: string; version: string; words: string }; otherwise?: ReactNode; source?: boolean;
 }) {
     if (!summary && !excerpt && !image) {
         return <>{otherwise}</>;
@@ -2761,7 +2764,7 @@ function ListedPreview({ summary, excerpt, image, otherwise }: {
     return (
         <div className={image ? 'preview imaged' : 'preview'}>
             {image && <Thumbnail image={image} otherwise={!summary && !excerpt && otherwise} />}
-            {summary && <p className="text summary">{summary}</p>}
+            {summary && <Summary text={summary} source={source} />}
             {excerpt && <p className="text opening">{excerpt}</p>}
         </div>
     );
@@ -2798,7 +2801,7 @@ function MemberLine({ publication, did, version, named, within, author, confirme
         <span className="member-line">
             <MemberDates publication={publication} />{' '}
             {withdrawn
-                ? <span title={did}>{name}</span>
+                ? <span title={did}><MathLine text={name} /></span>
                 : (
                     <a
                         className="own"
@@ -2807,7 +2810,7 @@ function MemberLine({ publication, did, version, named, within, author, confirme
                         // The pages follow the link; the version to show is said first.
                         onClick={event => { if (version && plainClick(event)) { showVersion?.(did, version); } }}
                     >
-                        {name}
+                        <MathLine text={name} />
                     </a>
                 )}
             {version && <span className="muted"> (a fixed version)</span>}
@@ -2825,7 +2828,7 @@ function ContentsMember({ entry, within, author }: { entry: ContentsEntry & { di
     const named = entry.title?.trim();
 
     if (!entry.publication) {
-        return <span className="muted absent" title={entry.did}>{named || short(entry.did)}: not published</span>;
+        return <span className="muted absent" title={entry.did}><MathLine text={named || short(entry.did)} />: not published</span>;
     }
 
     // Labelled as any listed publication is: a label that hides collapses it to one line.
@@ -2875,7 +2878,7 @@ function ContentsList({ entries, depth, within, author, small, first }: {
 
                     return (
                         <li key={key} className="contents-heading">
-                            <Fold open={open} summary={<><Level>{entry.title}</Level> <span className="muted count">{count === 1 ? '1 entry' : `${count} entries`}</span></>}>
+                            <Fold open={open} summary={<><Level><MathLine text={entry.title ?? ''} /></Level> <span className="muted count">{count === 1 ? '1 entry' : `${count} entries`}</span></>}>
                                 {below(open)}
                             </Fold>
                         </li>
@@ -3044,7 +3047,7 @@ function WalkLine({ walk }: { walk?: PublishedIn }) {
 
     return (
         <p className="muted note in-collection walking">
-            Reading <a className="own" href={pathOf({ publication: walk.did })} title={walk.did}>{walk.title.trim() || short(walk.did)}</a>
+            Reading <a className="own" href={pathOf({ publication: walk.did })} title={walk.did}><MathLine text={walk.title.trim() || short(walk.did)} /></a>
             {walk.previous && <>{' · '}Previous: <PublicationLink did={walk.previous} version={walk.previousVersion} within={walk.did} /></>}
             {walk.next && <>{' · '}Next: <PublicationLink did={walk.next} version={walk.nextVersion} within={walk.did} /></>}
         </p>
@@ -3066,7 +3069,7 @@ function InCollections({ publishedIn: all, walk }: { publishedIn?: PublishedIn[]
         <>
             {publishedIn.map(each => (
                 <p key={each.did} className="muted note in-collection">
-                    In <a className="own" href={pathOf({ publication: each.did })} title={each.did}>{each.title.trim() || short(each.did)}</a>
+                    In <a className="own" href={pathOf({ publication: each.did })} title={each.did}><MathLine text={each.title.trim() || short(each.did)} /></a>
                     {each.previous && <>{' · '}Previous: <PublicationLink did={each.previous} version={each.previousVersion} /></>}
                     {each.next && <>{' · '}Next: <PublicationLink did={each.next} version={each.nextVersion} /></>}
                 </p>
@@ -3084,9 +3087,9 @@ function CollectionItem({ publication, waiting = false }: { publication: Publica
 
     return (
         <article className="card collection-item">
-            <a className="own" href={pathOf({ publication: publication.did! })}>{title || 'Untitled collection'}</a>{' '}
+            <a className="own" href={pathOf({ publication: publication.did! })}><MathLine text={title || 'Untitled collection'} /></a>{' '}
             {when(publication) && <span className="muted" title={waiting ? `${WAITS}. Until it is, others see this as it was.` : undefined}>{when(publication)}</span>}
-            {subtitle && <p className="subtitle">{subtitle}</p>}
+            {subtitle && <MathText className="subtitle" text={subtitle} />}
         </article>
     );
 }
@@ -3665,7 +3668,7 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
                             )
                             : (
                                 <>
-                                    <span className="mono" title={entry.did}>{known.has(entry.did) ? nameOf(entry.did, known.get(entry.did)) : <EntryName did={entry.did} />}</span>{' '}
+                                    <span className="mono" title={entry.did}>{known.has(entry.did) ? <MathLine text={nameOf(entry.did, known.get(entry.did))} /> : <EntryName did={entry.did} />}</span>{' '}
                                     <label className="inline">
                                         Title {where}{' '}
                                         <input value={entry.title} disabled={busy} maxLength={ENTRY_TITLE} placeholder="Its own title" onChange={event => set(path, { title: event.target.value })} />
@@ -3836,7 +3839,7 @@ function CollectionEdit({ api, me, publication, continuing, onDone }: {
 function EntryName({ did }: { did: string }) {
     const now = useNow(did);
 
-    return <>{nameOf(did, now ?? undefined)}</>;
+    return <MathLine text={nameOf(did, now ?? undefined)} />;
 }
 
 // Adds a publication of the reader's to one of their collections, at the
@@ -4226,15 +4229,21 @@ function Authors({ publication, api, reader, past = false }: { publication: Publ
     );
 }
 
+// A summary: plain text with its math rendered, or exactly as written where
+// the source is asked for.
+function Summary({ text, source = false }: { text: string; source?: boolean }) {
+    return source ? <p className="text summary">{text}</p> : <MathText className="text summary" text={text} />;
+}
+
 // What an entry shows above its text, as it was written: its title, and the
 // subtitle a writer may give under it. A summary is a paper's, and is shown
-// under them where there is one.
+// under them where there is one. Each is plain text with its math rendered.
 function Heading({ title, subtitle = '', summary = '' }: { title: string; subtitle?: string; summary?: string }) {
     return (
         <>
-            {title.trim() && <h3>{title.trim()}</h3>}
-            {subtitle.trim() && <p className="subtitle">{subtitle.trim()}</p>}
-            {summary.trim() && <p className="text summary">{summary.trim()}</p>}
+            {title.trim() && <h3><MathLine text={title.trim()} /></h3>}
+            {subtitle.trim() && <MathText className="subtitle" text={subtitle.trim()} />}
+            {summary.trim() && <MathText className="text summary" text={summary.trim()} />}
         </>
     );
 }
@@ -7609,7 +7618,7 @@ function FeedItem({ publication }: { publication: Publication }) {
 
     return (
         <article className="card feed-item">
-            <a className="own" href={pathOf({ published: publication.did! })}>{title || 'Untitled feed'}</a>{' '}
+            <a className="own" href={pathOf({ published: publication.did! })}><MathLine text={title || 'Untitled feed'} /></a>{' '}
             {when(publication) && <span className="muted">{when(publication)}</span>}
         </article>
     );
@@ -9782,7 +9791,7 @@ function PublishedFeedPage({ base, api, me, did, list, onList, feeds, listed: fe
     return (
         <section className="published-feed">
             <section className="card">
-                <h2>{title}</h2>
+                <h2><MathLine text={title} /></h2>
                 <p>A feed published by <Identity did={found.author} /></p>
                 <p className="muted">
                     It follows {count(found.follows, 'author')}, blocks {count(found.hides, 'author')}, and uses the labels of {count(found.labellers, 'labeller')}.

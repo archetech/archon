@@ -1025,6 +1025,11 @@ Every client renders the same text the same way:
   closing `$` must be preceded immediately by a non-space character and not followed by
   a digit, so "it costs $5 and $10" stays text. The math itself is LaTeX, rendered by
   the client (for example with KaTeX or MathJax).
+- **`title`, `subtitle` and `summary` are plain text with math.** Math in them
+  follows the rule above and is rendered; anything else, Markdown or HTML, is
+  displayed as written. A title or an abstract can state a result, and none of these
+  lines can carry links, images or embeds. Where math cannot be rendered, as in a
+  page's title or a link preview, the text is shown as written.
 - **No raw HTML.** HTML inside Markdown is displayed as text, never rendered.
 - **Safe links only.** Links use `https:` or `did:`. Other schemes, including
   `javascript:` and `data:`, are not followed.

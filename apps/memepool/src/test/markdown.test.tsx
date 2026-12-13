@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import Markdown, { EMBED_LIMIT, Embeds, Thumbnail, embedOf, embedsShown, pausePlaying, safeUrl } from '../Markdown';
+import Markdown, { EMBED_LIMIT, Embeds, MathText, Thumbnail, embedOf, embedsShown, pausePlaying, safeUrl } from '../Markdown';
 import type { Embedding } from '../Markdown';
 import type { EmbeddedFile } from '../api';
 import type { Pdf } from '../pdf';
@@ -132,6 +132,38 @@ describe('what a stranger cannot do with text', () => {
 
 // An embed is an image whose address is a DID and a version of it. What it
 // shows depends on what the DID is.
+// A summary and a subtitle are shown by MathText: plain text with only its
+// math rendered, so nothing else in what a stranger wrote makes an element.
+describe('a summary', () => {
+    const summary = (text: string) => render(<MathText className="text summary" text={text} />).container;
+
+    it('shows Markdown, HTML, links, images and embeds as the text they are', () => {
+        const text = '*x* and **y**, [a](https://example.org), ![i](v:bagaaieraversion), ![j](https://tracker.example/x.png), <b>bold</b> <img src="https://tracker.example/y.png"> # not a heading';
+        const page = summary(text);
+
+        for (const tag of ['em', 'strong', 'a', 'img', 'b', 'h1', 'figure']) {
+            expect(page.querySelector(tag)).toBeNull();
+        }
+        expect(page.textContent).toBe(text);
+    });
+
+    it('keeps its backslashes and its dollars that are not math, as written', () => {
+        const text = String.raw`It costs $5, not \*$6\*.`;
+
+        expect(summary(text).textContent).toBe(text);
+        expect(summary(text).querySelector('.katex')).toBeNull();
+    });
+
+    it('renders its math, and only its math, between dollars', () => {
+        const page = summary(String.raw`Exactly $\mu(V_b) = b$ for *every* base.`);
+
+        expect(page.querySelectorAll('.katex')).toHaveLength(1);
+        expect(page.querySelector('.katex annotation')?.textContent).toBe(String.raw`\mu(V_b) = b`);
+        expect(page.querySelector('em')).toBeNull();
+        expect(page.querySelector('p')?.className).toBe('text summary');
+    });
+});
+
 describe('an embed', () => {
     const POST = 'did:cid:bagaaierapostpostpostpost';
     const IMAGE = 'did:cid:bagaaieraimageimageimage';

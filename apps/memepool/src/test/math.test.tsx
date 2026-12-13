@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { render, screen, waitFor } from '@testing-library/react';
-import Markdown, { Embeds, MATH_LIMIT, settleDollars } from '../Markdown';
+import Markdown, { Embeds, MATH_LIMIT, MathText, settleDollars } from '../Markdown';
 import type { Embedding } from '../Markdown';
 
 // Math as Memeplex says a client shows it: docs/plans/memeplex-reference-1436.md,
@@ -264,5 +264,33 @@ describe('math', () => {
         expect(math(page).map(latex)).toStrictEqual(['x < y', 'a']);
         expect(page.querySelector('strong')?.textContent).toBe('bold');
         expect(page.querySelectorAll('li')).toHaveLength(2);
+    });
+});
+
+// A summary or a subtitle is plain text, but its math is math by the same rule
+// as in a text, and is rendered by the same KaTeX.
+describe('math in a summary', () => {
+    const summary = (text: string) => render(<MathText className="text summary" text={text} />).container;
+
+    it('is rendered in a line between single dollars, and set apart between double dollars', () => {
+        const page = summary(String.raw`So $\mu(V_b) = b$ for every base $b \geq 2$, and $$\sum_n 10^{-n!}$$ is one.`);
+
+        expect(math(page).map(latex)).toStrictEqual([String.raw`\mu(V_b) = b`, String.raw`b \geq 2`, String.raw`\sum_n 10^{-n!}`]);
+        expect(math(page).map(apart)).toStrictEqual([false, false, true]);
+    });
+
+    it('follows the rule for which dollars are math', () => {
+        const text = 'It cost $5 and then $6.';
+
+        expect(math(summary(text))).toHaveLength(0);
+        expect(summary(text).textContent).toBe(text);
+        expect(math(summary('Code `$x$` is no math here, but $y$ is.')).map(latex)).toStrictEqual(['y']);
+    });
+
+    it('shows math too long to render as it was written', () => {
+        const long = `$${'x'.repeat(MATH_LIMIT + 1)}$`;
+
+        expect(math(summary(long))).toHaveLength(0);
+        expect(summary(long).textContent).toBe(long);
     });
 });
