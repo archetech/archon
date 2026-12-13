@@ -2828,7 +2828,7 @@ function MemberLine({ publication, did, version, named, within, author, confirme
 // A member in a collection's contents, by the entry's title or the member's,
 // with its date and, under it, its summary or excerpt and image. A member that
 // is not published, or that the reader's feed leaves out, is a short line.
-function ContentsMember({ entry, within, author }: { entry: ContentsEntry & { did: string }; within: string; author?: string }) {
+function ContentsMember({ entry, within, author }: { entry: ContentsEntry & { did: string }; within?: string; author?: string }) {
     const named = entry.title?.trim();
 
     if (!entry.publication) {
@@ -2864,7 +2864,7 @@ function Fold({ open: initially, className, summary, children }: { open: boolean
 // larger one only the first heading of each list on the way to the first
 // member does (`first`).
 function ContentsList({ entries, depth, within, author, small, first }: {
-    entries: ContentsEntry[]; depth: number; within: string; author?: string; small: boolean; first: boolean;
+    entries: ContentsEntry[]; depth: number; within?: string; author?: string; small: boolean; first: boolean;
 }) {
     const Level = CONTENTS_HEADINGS[Math.min(depth, CONTENTS_HEADINGS.length) - 1];
     const firstHeading = entries.findIndex(entry => entry.did === undefined);
@@ -2900,8 +2900,12 @@ function ContentsList({ entries, depth, within, author, small, first }: {
     );
 }
 
+// Whether contents list a collection, under any heading.
+const nestsCollections = (entries: ContentsEntry[]): boolean =>
+    entries.some(entry => entry.publication?.memeplex?.kind === 'collection' || nestsCollections(entry.entries ?? []));
+
 // The contents of a collection as a tree, each heading folding what is under it.
-function ContentsTree({ contents, within, author }: { contents: ContentsEntry[]; within: string; author?: string }) {
+function ContentsTree({ contents, within, author }: { contents: ContentsEntry[]; within?: string; author?: string }) {
     return (
         <nav className="contents" aria-label="Contents">
             <ContentsList entries={contents} depth={1} within={within} author={author} small={membersCount(contents) <= CONTENTS_OPEN} first />
@@ -2914,7 +2918,7 @@ function ContentsTree({ contents, within, author }: { contents: ContentsEntry[];
 // the contents the indexer gave, so that showing them reads nothing; an embed
 // of anything else is read as any embed is. What it holds and the order it is
 // read in still come from the contents, listed in full under it.
-function Presentation({ text, contents, within, author }: { text: string; contents: ContentsEntry[]; within: string; author?: string }) {
+function Presentation({ text, contents, within, author }: { text: string; contents: ContentsEntry[]; within?: string; author?: string }) {
     const embeds = useContext(Embeds);
     // The members by DID, any object of a member's chain naming it, with what
     // the entry says of it, and by DID and version where an entry fixes one,
@@ -3018,11 +3022,14 @@ function Presentation({ text, contents, within, author }: { text: string; conten
 // The contents of a collection as the indexer gives them, which it does for
 // the latest version only, once it has read the collection's document: the
 // presentation its author wrote, where there is one, and otherwise the tree
-// of its entries. Each member opens as part of the collection, so that its
-// Previous and Next walk it, or as part of the collection the reader is
-// walking, where this one was opened in a walk.
+// of its entries. Where this one was opened in a walk, each member opens as
+// part of the collection the reader is walking. Otherwise each member opens
+// as part of this collection only where it lists another collection, since
+// only then does a walk give other neighbours than the member's own "In"
+// line; in a collection of publications alone, a member opens by its DID.
 function Contents({ publication, past = false }: { publication: Publication; past?: boolean }) {
-    const within = useContext(Walking) ?? publication.did!;
+    const walking = useContext(Walking);
+    const within = walking ?? (publication.contents && nestsCollections(publication.contents) ? publication.did! : undefined);
     const author = typeof publication.memeplex?.author === 'string' ? publication.memeplex.author : undefined;
 
     if (past) {
