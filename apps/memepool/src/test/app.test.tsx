@@ -17207,6 +17207,67 @@ describe('passages', () => {
         document.head.querySelectorAll('meta[name="memepool:labellers"]').forEach(tag => tag.remove());
     });
 
+    it('shows the actions for a selected passage just under the end of the selection', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        const rect = (left: number, top: number, width: number, height: number) => ({
+            left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}),
+        }) as DOMRect;
+        const ranges = Range.prototype as unknown as { getClientRects?: unknown; getBoundingClientRect?: unknown };
+        const had = { rects: ranges.getClientRects, box: ranges.getBoundingClientRect };
+        const boxes = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            return this.classList.contains('thread-open') ? rect(100, 50, 600, 2000) : rect(0, 0, 0, 0);
+        });
+        // The selection ends on a line in the left half of the column, and then in the right half.
+        let end = rect(140, 230, 80, 20);
+        ranges.getClientRects = () => [rect(300, 210, 200, 20), end];
+        ranges.getBoundingClientRect = () => end;
+
+        try {
+            render(<App api={api} />);
+            const user = userEvent.setup();
+
+            await user.click(await toOpen());
+            await select('naïve 😀 readers');
+            const menu = (await screen.findByRole('group', { name: 'Selected passage' })) as HTMLElement;
+
+            expect(menu.classList.contains('floating')).toBe(true);
+            expect(menu.style.top).toBe('206px');
+            expect(menu.style.left).toBe('40px');
+            expect(menu.style.right).toBe('');
+
+            end = rect(560, 250, 90, 20);
+            await select('Memepool');
+            await waitFor(() => expect(menu.style.right).toBe('50px'));
+            expect(menu.style.left).toBe('');
+            expect(menu.style.top).toBe('226px');
+
+            // Its actions work as before.
+            await user.click(within(menu).getByRole('button', { name: 'Reply to this' }));
+            expect(screen.getByLabelText('Reply').closest('.composer')!.querySelector('.passage-quote')!.textContent).toBe('Memepool');
+            expect(state.published).toStrictEqual([]);
+        } finally {
+            boxes.mockRestore();
+            ranges.getClientRects = had.rects;
+            ranges.getBoundingClientRect = had.box;
+        }
+    });
+
+    it('leaves the actions for a selected passage after the post where the selection has no place to measure', async () => {
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        const { api } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await select('naïve 😀 readers');
+        const menu = (await screen.findByRole('group', { name: 'Selected passage' })) as HTMLElement;
+
+        expect(menu.classList.contains('floating')).toBe(false);
+        expect(menu.getAttribute('style')).toBeNull();
+        expect(within(menu).getByRole('button', { name: 'Reply to this' })).toBeTruthy();
+    });
+
     it('replies to a selected passage, with its offsets in bytes, and shows the reply at its place while it waits', async () => {
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, TEXT)] });

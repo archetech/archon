@@ -1006,8 +1006,9 @@ object. The pages:
   exactly once in the version shown, unless "Only responses to this version" is
   checked;
 - offer "Reply to this", "Tag this" and, on a paper, "Review this" for text
-  selected in the open post, by a user whose grant allows a reply or a tag. A
-  selection that starts or ends in math, code or an embed takes in all of it.
+  selected in the open post, by a user whose grant allows a reply or a tag, in a
+  bar just under the last line of the selection. A selection that starts or
+  ends in math, code or an embed takes in all of it.
 
 ## Running it
 
