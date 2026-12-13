@@ -100,7 +100,8 @@ export interface Embedding {
     // and nothing for any other file. Without it, a PDF is a download.
     view?: (file: EmbeddedFile) => string | undefined;
     // The card for an object that `object` gave.
-    card: (object: unknown) => ReactNode;
+    // `version` is the version the embed names.
+    card: (object: unknown, version: string) => ReactNode;
     // Counts the reads of what the text is shown in. An embed is read anew at
     // each, and shows what it showed meanwhile.
     read?: number;
@@ -128,7 +129,10 @@ interface Node {
 //
 // Without `lift`, the embeds are marked where they are, for text shown inside
 // a card: there an image is shown as a thumbnail in its paragraph, and anything else by its words.
-const liftEmbeds = (limit: number, lift = true) => () => (tree: Node) => {
+//
+// An embed whose address `free` accepts is lifted without counting toward
+// the limit: one the page already holds, which costs no read to show.
+const liftEmbeds = (limit: number, lift = true, free?: (address: string) => boolean) => () => (tree: Node) => {
     let lifted = 0;
     // An image may give its address apart from itself, `![words][name]` with
     // `[name]: address` elsewhere in the text. It is the same image.
@@ -142,6 +146,17 @@ const liftEmbeds = (limit: number, lift = true) => () => (tree: Node) => {
     const addressOf = (node: Node) =>
         (node.type === 'image' ? node.url : node.type === 'imageReference' ? defined.get(node.identifier ?? '') : undefined);
     const embeds = (node: Node) => embedOf(addressOf(node) ?? '') !== undefined;
+    // Whether an embed is lifted: one that is free, or one more within the limit.
+    const lifts = (node: Node) => {
+        if (free?.(addressOf(node)!)) {
+            return true;
+        }
+        if (lifted < limit) {
+            lifted += 1;
+            return true;
+        }
+        return false;
+    };
     // The renderer's `urlTransform` empties an image's `src` when its scheme
     // is not one a link may use, which a `v:` address is not. The address is
     // passed in `data-embed`, which is not a URL attribute and is not
@@ -160,7 +175,7 @@ const liftEmbeds = (limit: number, lift = true) => () => (tree: Node) => {
                 return [child];
             }
             if (!lift) {
-                return [{ ...child, children: child.children.map(each => (embeds(each) && lifted < limit ? (lifted += 1, marked(each)) : each)) }];
+                return [{ ...child, children: child.children.map(each => (embeds(each) && lifts(each) ? marked(each) : each)) }];
             }
 
             const parts: Node[] = [];
@@ -174,8 +189,7 @@ const liftEmbeds = (limit: number, lift = true) => () => (tree: Node) => {
             };
 
             for (const each of child.children) {
-                if (embeds(each) && lifted < limit) {
-                    lifted += 1;
+                if (embeds(each) && lifts(each)) {
                     end();
                     parts.push(marked(each));
                 }
@@ -933,7 +947,7 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
         return <p className="embed muted">{words}: this version is no longer in its history.</p>;
     }
     if (held.found !== undefined) {
-        return <div className="embed card">{embeds.card(held.found)}</div>;
+        return <div className="embed card">{embeds.card(held.found, version)}</div>;
     }
     if (held.file && embeds.download) {
         return <div className="embed card"><FileCard file={held.file} href={embeds.download(held.file)} play={embeds.play} view={embeds.view} /></div>;
@@ -1100,15 +1114,18 @@ const components: Components = {
 // `onSelect`, each place in what is shown is related to the text as written,
 // and `onSelect` is told the range of the text as written that is selected
 // when a selection is made, or nothing when it is put away.
-export default function Markdown({ text, className = 'text', embeds = true, marks, onMark, onSelect, onMarked }: {
-    text: string; className?: string; embeds?: boolean;
+//
+// `free` names the embeds the page already holds, which are shown as what
+// they are beyond EMBED_LIMIT, since showing them reads nothing.
+export default function Markdown({ text, className = 'text', embeds = true, free, marks, onMark, onSelect, onMarked }: {
+    text: string; className?: string; embeds?: boolean; free?: (address: string) => boolean;
     marks?: readonly Mark[]; onMark?: (ids: string[]) => void; onSelect?: (range: { start: number; end: number } | undefined) => void;
     // Told, after each render, the IDs of the passages that have a mark. A
     // passage that covers only what is not shown, such as a link's address
     // or the `##` of a heading, has none.
     onMarked?: (ids: string[]) => void;
 }) {
-    const plugins = useMemo(() => [remarkGfm, remarkMath, markMath, liftEmbeds(EMBED_LIMIT, embeds)], [embeds]);
+    const plugins = useMemo(() => [remarkGfm, remarkMath, markMath, liftEmbeds(EMBED_LIMIT, embeds, free)], [embeds, free]);
     const read = useMemo(() => settled(text), [text]);
     const pieces = useRef<Piece[]>([]);
     const shown = useRef<string[]>([]);

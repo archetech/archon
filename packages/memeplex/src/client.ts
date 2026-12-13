@@ -862,7 +862,7 @@ export type Labelled = Publication & { labels?: Label[]; preview?: Preview };
 // relations its own author stated about it in other publications and the
 // collections it is published in, and for a collection whose document the
 // indexer has read, its contents.
-export type Shown = Labelled & { related: Related[]; publishedIn: PublishedIn[]; walk?: PublishedIn; contents?: ContentsEntry[] };
+export type Shown = Labelled & { related: Related[]; publishedIn: PublishedIn[]; walk?: PublishedIn; contents?: ContentsEntry[]; presentation?: string };
 
 // The lists a read can name: whose word tags to give as labels, which authors to
 // leave out, and which labels to mark as hiding a publication.

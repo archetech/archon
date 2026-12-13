@@ -965,7 +965,7 @@ does not change.
 The document is a tree of entries:
 
 ```text
-{ "collection": 1, "entries": [ <entry>, ... ] }
+{ "collection": 1, "entries": [ <entry>, ... ], "text"?: <string> }
 entry = { "did"?: <DID>, "version"?: <versionId>, "title"?: <string>, "entries"?: [ <entry>, ... ] }
 ```
 
@@ -986,6 +986,14 @@ entry = { "did"?: <DID>, "version"?: <versionId>, "title"?: <string>, "entries"?
   1,000,000 bytes. The top-level `entries` may be empty.
 - A DID and a version have the shapes of the common definitions `did` and
   `versionId`. The same member may be listed more than once.
+- `text`, where present, is Markdown in which the collection's author
+  presents the collection: an introduction, notes on its members, embeds of
+  them, in whatever layout they choose. It is presentation only. What the
+  collection holds and its reading order come from `entries` alone: a
+  publication that `text` embeds is not a member unless an entry names it, and
+  a member that `text` leaves out is still one. A reader without `text` shows
+  the entries. `text` counts toward the document's 1,000,000 bytes, and any
+  value other than a string breaks the rules.
 - Members of the document or of an entry that these rules do not name are
   allowed and ignored, so that a later client can add fields.
 

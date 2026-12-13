@@ -1001,6 +1001,16 @@ export class MemeplexIndex {
         return typeof shown === 'object' && shown.state === 'published' ? shown : undefined;
     }
 
+    // The Markdown a published collection's document gives to present it
+    // (`text`), where its document has been read, follows the rules and has
+    // one. It is presentation only: `contents` and everything read from it
+    // come from the document's entries.
+    presentation(did: string, hides: Hidden = NONE): string | undefined {
+        const collection = this.publication(did, hides);
+
+        return collection && kindOf(collection) === 'collection' && collection.state === 'published' ? this.documentFor(collection)?.text : undefined;
+    }
+
     // The contents of a collection: its document's entries, each with the
     // member it names where that member is attributed and published, and
     // `confirmed` where the member's version shown states that it is part of

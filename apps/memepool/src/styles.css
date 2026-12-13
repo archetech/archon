@@ -173,6 +173,27 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
     .preview .thumb { flex: none; width: 100%; aspect-ratio: 16 / 9; }
 }
 
+/* A collection's contents: a line for each member that leads with its date,
+   its summary or excerpt under it, and headings that fold what is under them. */
+.contents-list { list-style: none; padding-left: 0; margin: 0.25rem 0; }
+.contents-list .contents-list { padding-left: 1rem; }
+.contents-member { margin: 0 0 0.75rem; }
+.contents-heading > details > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem; }
+.contents-heading > details > summary > :is(h4, h5, h6) { display: inline; margin: 0.5rem 0; }
+.contents-heading > details > summary .count { font-size: 0.85rem; }
+.member-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; overflow-wrap: anywhere; }
+.member-line .dates { display: inline-flex; flex-wrap: wrap; gap: 0 0.5rem; font-size: 0.85rem; white-space: nowrap; }
+.member-line .dates .anchored.muted { font-size: 0.8rem; }
+.contents-member .preview { margin: 0.25rem 0 0; }
+.contents-member .preview .text { margin: 0; }
+.contents-member .preview .thumb { flex-basis: 6rem; width: 6rem; }
+/* A presentation's embeds of members, each on a line of its own. */
+.presentation .embed.card:has(> .compact) { padding: 0.25rem 0.5rem; margin: 0.25rem 0; }
+.all-entries { margin-top: 1rem; }
+.all-entries > summary { cursor: pointer; }
+.presentation-field textarea { width: 100%; font-family: inherit; }
+.presentation-field .warning { margin: 0.25rem 0; }
+
 /* Markdown is laid out by its own elements, and not by the line breaks in it. */
 .post .markdown { white-space: normal; }
 .markdown > :first-child { margin-top: 0; }

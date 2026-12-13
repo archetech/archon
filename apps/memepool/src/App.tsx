@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Preview, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState, ZapInvoice } from './api';
-import Markdown, { Embeds, FileCard, MathLine, MathText, Thumbnail, ViewPdf, embedsShown, pausePlaying, sized } from './Markdown';
+import Markdown, { Embeds, FileCard, MathLine, MathText, Thumbnail, ViewPdf, embedOf, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
 import type { Passage, PassageRange } from './passage';
@@ -1602,11 +1602,7 @@ function Body({ object, preview, full, embeds = true, source, marking }: {
                 is apart from its math, and exactly as written where the source is asked for. */}
             {words && collection && <Summary text={words} source={source} />}
             {listed && (words || excerpt || image) && (
-                <div className={image ? 'preview imaged' : 'preview'}>
-                    {image && <Thumbnail image={image} otherwise={!words && !excerpt && <p className="muted">Open it to read the full text.</p>} />}
-                    {words && <Summary text={words} source={source} />}
-                    {excerpt && <p className="text opening">{excerpt}</p>}
-                </div>
+                <ListedPreview summary={words} excerpt={excerpt} image={image} source={source} otherwise={<p className="muted">Open it to read the full text.</p>} />
             )}
             {words && article && !listed && <Summary text={words} source={source} />}
             {object.text && !collection && (source ? <pre className="source">{object.text}</pre> : <Markdown text={object.text} embeds={embeds} {...markingOf(marking, object.text)} />)}
@@ -2730,61 +2726,300 @@ const relationsField = (relations: RelationEntry[]) => {
 // the collection's own title is an h3.
 const CONTENTS_HEADINGS = ['h4', 'h5', 'h6', 'h6'] as const;
 
-// A member in a collection's contents, by the entry's title or the member's,
-// as a link that opens the member at the version the entry fixes, where it
-// fixes one. A member that is not published, or that the reader's feed
-// leaves out, is a short line. One whose author has not said that it is part
-// of the collection is marked.
-function ContentsMember({ entry, within }: { entry: ContentsEntry & { did: string }; within: string }) {
+// How many members a collection may list and still show every group of its
+// contents open. Above it, only the first group starts open.
+const CONTENTS_OPEN = 100;
+
+// How many members entries list, at every depth.
+const membersCount = (entries: ContentsEntry[]): number =>
+    entries.reduce((count, entry) => count + (entry.did !== undefined ? 1 : 0) + membersCount(entry.entries ?? []), 0);
+
+// The date a member leads with in a collection's contents. Where its author
+// gives the day it was first published, that day, said as theirs, with when
+// it was anchored beside it; otherwise the day it was anchored. Contents are
+// listed in the order their author chose, never by either date.
+function MemberDates({ publication }: { publication: Publication }) {
+    const claimed = typeof publication.memeplex?.firstPublished === 'string' ? dayOf(publication.memeplex.firstPublished) : undefined;
+    const time = publication.versions[0]?.position?.time;
+    const anchored = time ? new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : undefined;
+
+    return (
+        <span className="dates">
+            {claimed && <span className="claimed" title="Date the author gives for first publication">{claimed}</span>}
+            {anchored && <span className={claimed ? 'anchored muted' : 'anchored'} title={anchoredWhen(publication)}>{claimed ? `anchored ${anchored}` : anchored}</span>}
+        </span>
+    );
+}
+
+// What a list shows of an article or paper under its title: its summary, or
+// without one the excerpt the indexer made of its body (`preview`), and the
+// first image its body embeds. `otherwise` is shown where there is none.
+function ListedPreview({ summary, excerpt, image, otherwise, source = false }: {
+    summary?: string; excerpt?: string; image?: { did?: string; version: string; words: string }; otherwise?: ReactNode; source?: boolean;
+}) {
+    if (!summary && !excerpt && !image) {
+        return <>{otherwise}</>;
+    }
+
+    return (
+        <div className={image ? 'preview imaged' : 'preview'}>
+            {image && <Thumbnail image={image} otherwise={!summary && !excerpt && otherwise} />}
+            {summary && <Summary text={summary} source={source} />}
+            {excerpt && <p className="text opening">{excerpt}</p>}
+        </div>
+    );
+}
+
+// The parts of `ListedPreview` a publication has.
+const previewOf = (object: NonNullable<Publication['memeplex']>, preview?: Preview) => {
+    const summary = typeof object.summary === 'string' && object.summary.trim() !== '' ? object.summary : undefined;
+
+    return {
+        summary,
+        excerpt: !summary && typeof preview?.excerpt === 'string' && preview.excerpt !== '' ? preview.excerpt : undefined,
+        image: preview?.image && typeof preview.image.version === 'string' ? preview.image : undefined,
+    };
+};
+
+// One publication on a line of a collection: its date, its title as a link
+// that opens it at `version`, where one is fixed, as part of `within`, and
+// its author where that is not the collection's. A member whose author has
+// not said that it is part of the collection is marked.
+function MemberLine({ publication, did, version, named, within, author, confirmed }: {
+    publication: Publication; did: string; version?: string; named?: string; within?: string; author?: string; confirmed: boolean;
+}) {
     const showVersion = useContext(ShowsVersion);
+    // What the reader withdrew is withdrawn from when they did, though the
+    // indexer shows it until that is anchored. A withdrawn member is named,
+    // as an embed of it is, and not linked.
+    const taken = useContext(Withdrawn);
+    const withdrawn = publication.state === 'withdrawn' || taken.dids.has(publication.did ?? did);
+    const by = publication.memeplex?.author;
+    const name = named || nameOf(did, publication);
+
+    return (
+        <span className="member-line">
+            <MemberDates publication={publication} />{' '}
+            {withdrawn
+                ? <span title={did}><MathLine text={name} /></span>
+                : (
+                    <a
+                        className="own"
+                        href={pathOf({ publication: did, ...(within ? { within } : {}) })}
+                        title={did}
+                        // The pages follow the link; the version to show is said first.
+                        onClick={event => { if (version && plainClick(event)) { showVersion?.(did, version); } }}
+                    >
+                        <MathLine text={name} />
+                    </a>
+                )}
+            {version && <span className="muted"> (a fixed version)</span>}
+            {typeof by === 'string' && by !== author && <>{' '}<span className="by">by <Identity did={by} /></span></>}
+            {!confirmed && <span className="muted unconfirmed"> (not confirmed: its author has not marked it part of this collection)</span>}
+            {withdrawn && <span className="muted note withdrawn"> Its author has since withdrawn this.</span>}
+        </span>
+    );
+}
+
+// A member in a collection's contents, by the entry's title or the member's,
+// with its date and, under it, its summary or excerpt and image. A member that
+// is not published, or that the reader's feed leaves out, is a short line.
+function ContentsMember({ entry, within, author }: { entry: ContentsEntry & { did: string }; within: string; author?: string }) {
     const named = entry.title?.trim();
 
     if (!entry.publication) {
         return <span className="muted absent" title={entry.did}><MathLine text={named || short(entry.did)} />: not published</span>;
     }
 
-    const name = named || nameOf(entry.did, entry.publication);
-    const version = entry.version;
+    // Labelled as any listed publication is: a label that hides collapses it to one line.
+    return (
+        <Collapsed publication={entry.publication} what={entry.publication.memeplex ? whatIs(entry.publication.memeplex) : 'Post'}>
+            <MemberLine publication={entry.publication} did={entry.did} version={entry.version} named={named} within={within} author={author} confirmed={Boolean(entry.confirmed)} />
+            <Labels publication={entry.publication} />
+            {entry.publication.memeplex && <ListedPreview {...previewOf(entry.publication.memeplex, entry.publication.preview)} />}
+        </Collapsed>
+    );
+}
+
+// A section that folds, whose content is mounted only while it is open, so
+// that nothing in a folded section, such as a thumbnail, is read before the
+// reader opens it.
+function Fold({ open: initially, className, summary, children }: { open: boolean; className?: string; summary: ReactNode; children: ReactNode }) {
+    const [open, setOpen] = useState(initially);
+
+    return (
+        <details className={className} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+            <summary>{summary}</summary>
+            {open && children}
+        </details>
+    );
+}
+
+// A list of a collection's contents. A heading folds what is under it and
+// says how many members that is. All start open in a small collection; in a
+// larger one only the first heading of each list on the way to the first
+// member does (`first`).
+function ContentsList({ entries, depth, within, author, small, first }: {
+    entries: ContentsEntry[]; depth: number; within: string; author?: string; small: boolean; first: boolean;
+}) {
+    const Level = CONTENTS_HEADINGS[Math.min(depth, CONTENTS_HEADINGS.length) - 1];
+    const firstHeading = entries.findIndex(entry => entry.did === undefined);
+
+    return (
+        <ul className="contents-list">
+            {entries.map((entry, index) => {
+                const key = `${index} ${entry.did ?? entry.title ?? ''}`;
+                const below = (opening: boolean) => entry.entries && entry.entries.length > 0
+                    && <ContentsList entries={entry.entries} depth={depth + 1} within={within} author={author} small={small} first={opening} />;
+
+                if (entry.did === undefined) {
+                    const count = membersCount(entry.entries ?? []);
+                    const open = small || (first && index === firstHeading);
+
+                    return (
+                        <li key={key} className="contents-heading">
+                            <Fold open={open} summary={<><Level><MathLine text={entry.title ?? ''} /></Level> <span className="muted count">{count === 1 ? '1 entry' : `${count} entries`}</span></>}>
+                                {below(open)}
+                            </Fold>
+                        </li>
+                    );
+                }
+
+                return (
+                    <li key={key} className="contents-member">
+                        <ContentsMember entry={entry as ContentsEntry & { did: string }} within={within} author={author} />
+                        {below(first)}
+                    </li>
+                );
+            })}
+        </ul>
+    );
+}
+
+// The contents of a collection as a tree, each heading folding what is under it.
+function ContentsTree({ contents, within, author }: { contents: ContentsEntry[]; within: string; author?: string }) {
+    return (
+        <nav className="contents" aria-label="Contents">
+            <ContentsList entries={contents} depth={1} within={within} author={author} small={membersCount(contents) <= CONTENTS_OPEN} first />
+        </nav>
+    );
+}
+
+// The Markdown a collection's author wrote to present it, rendered as an
+// article's text is. Its embeds of members are shown on one line each, from
+// the contents the indexer gave, so that showing them reads nothing; an embed
+// of anything else is read as any embed is. What it holds and the order it is
+// read in still come from the contents, listed in full under it.
+function Presentation({ text, contents, within, author }: { text: string; contents: ContentsEntry[]; within: string; author?: string }) {
+    const embeds = useContext(Embeds);
+    // The members by DID, any object of a member's chain naming it, with what
+    // the entry says of it, and by DID and version where an entry fixes one,
+    // since a collection can list one DID at several versions; and the
+    // versions of them the contents hold, which are shown without a read.
+    // Whether an embed is of a member is decided by its DID, whatever version
+    // it names.
+    const { members, fixed, held } = useMemo(() => {
+        const byDid = new Map<string, { did: string; version?: string; named?: string; confirmed: boolean }>();
+        const byFixed = new Map<string, { did: string; version?: string; named?: string; confirmed: boolean }>();
+        const byVersion = new Map<string, Publication>();
+        const owners = new Map<string, string>();
+        const walk = (entries: ContentsEntry[]) => {
+            for (const entry of entries) {
+                if (entry.did) {
+                    const member = { did: entry.did, version: entry.version, named: entry.title?.trim() || undefined, confirmed: Boolean(entry.confirmed) };
+                    const dids = new Set([entry.did, ...(entry.publication?.did ? [entry.publication.did] : []), ...(entry.publication?.chain ?? [])]);
+
+                    for (const did of dids) {
+                        if (!byDid.has(did)) {
+                            byDid.set(did, member);
+                        }
+                        if (entry.version && !byFixed.has(`${did} ${entry.version}`)) {
+                            byFixed.set(`${did} ${entry.version}`, member);
+                        }
+                    }
+
+                    const version = entry.publication ? entry.version ?? shownVersion(entry.publication) : undefined;
+
+                    if (entry.publication && version) {
+                        for (const did of dids) {
+                            byVersion.set(`${did} ${version}`, entry.publication);
+                        }
+                        owners.set(version, entry.did);
+                    }
+                }
+                walk(entry.entries ?? []);
+            }
+        };
+
+        walk(contents);
+        return { members: byDid, fixed: byFixed, held: { byVersion, owners } };
+    }, [contents]);
+    const free = useCallback((address: string) => {
+        const embed = embedOf(address);
+
+        return embed !== undefined && (embed.did === undefined ? held.owners.has(embed.version) : held.byVersion.has(`${embed.did} ${embed.version}`));
+    }, [held]);
+    const embedding = useMemo<Embedding | undefined>(() => embeds && {
+        ...embeds,
+        object: (did, version) => {
+            const publication = held.byVersion.get(`${did} ${version}`);
+
+            return publication ? Promise.resolve(publication) : embeds.object(did, version);
+        },
+        owner: version => {
+            const did = held.owners.get(version);
+
+            return did ? Promise.resolve(did) : embeds.owner ? embeds.owner(version) : Promise.resolve(undefined);
+        },
+        // Every publication embedded is moderated as any embed is: labelled,
+        // and collapsed by a label that hides. A member keeps the curator's
+        // title for it and opens as part of the collection.
+        card: (object, version) => {
+            const publication = object as Publication;
+            const dids = [publication.did, ...(publication.chain ?? [])].filter((did): did is string => Boolean(did));
+            const member = dids.map(did => fixed.get(`${did} ${version}`)).find(Boolean) ?? dids.map(did => members.get(did)).find(Boolean);
+
+            return (
+                <Collapsed publication={publication} what={publication.memeplex ? whatIs(publication.memeplex) : 'Post'}>
+                    <div className="compact">
+                        <MemberLine
+                            publication={publication}
+                            did={member?.did ?? publication.did!}
+                            version={member?.version}
+                            named={member?.named}
+                            within={member ? within : undefined}
+                            author={author}
+                            confirmed={member ? member.confirmed : true}
+                        />
+                        <Labels publication={publication} />
+                    </div>
+                </Collapsed>
+            );
+        },
+    }, [embeds, held, members, fixed, within, author]);
+    const count = membersCount(contents);
 
     return (
         <>
-            <a
-                className="own"
-                href={pathOf({ publication: entry.did, within })}
-                title={entry.did}
-                // The pages follow the link; the version to show is said first.
-                onClick={event => { if (version && plainClick(event)) { showVersion?.(entry.did, version); } }}
-            >
-                <MathLine text={name} />
-            </a>
-            {version && <span className="muted"> (a fixed version)</span>}
-            {!entry.confirmed && <span className="muted unconfirmed"> (not confirmed: its author has not marked it part of this collection)</span>}
+            <div className="presentation">
+                <Embeds.Provider value={embedding}><Markdown text={text} free={free} /></Embeds.Provider>
+            </div>
+            <Fold open={false} className="all-entries" summary={count === 1 ? 'All 1 entry' : `All ${count} entries`}>
+                <ContentsTree contents={contents} within={within} author={author} />
+            </Fold>
         </>
     );
 }
 
-function ContentsList({ entries, depth, within }: { entries: ContentsEntry[]; depth: number; within: string }) {
-    const Level = CONTENTS_HEADINGS[Math.min(depth, CONTENTS_HEADINGS.length) - 1];
-
-    return (
-        <ol>
-            {entries.map((entry, index) => (
-                <li key={`${index} ${entry.did ?? entry.title ?? ''}`} className={entry.did === undefined ? 'contents-heading' : 'contents-member'}>
-                    {entry.did === undefined ? <Level><MathLine text={entry.title ?? ''} /></Level> : <ContentsMember entry={entry as ContentsEntry & { did: string }} within={within} />}
-                    {entry.entries && entry.entries.length > 0 && <ContentsList entries={entry.entries} depth={depth + 1} within={within} />}
-                </li>
-            ))}
-        </ol>
-    );
-}
-
 // The contents of a collection as the indexer gives them, which it does for
-// the latest version only, once it has read the collection's document. Each
-// member opens as part of the collection, so that its Previous and Next walk
-// it, or as part of the collection the reader is walking, where this one was
-// opened in a walk.
+// the latest version only, once it has read the collection's document: the
+// presentation its author wrote, where there is one, and otherwise the tree
+// of its entries. Each member opens as part of the collection, so that its
+// Previous and Next walk it, or as part of the collection the reader is
+// walking, where this one was opened in a walk.
 function Contents({ publication, past = false }: { publication: Publication; past?: boolean }) {
     const within = useContext(Walking) ?? publication.did!;
+    const author = typeof publication.memeplex?.author === 'string' ? publication.memeplex.author : undefined;
 
     if (past) {
         return <p className="muted">The contents are shown with the latest version.</p>;
@@ -2792,15 +3027,14 @@ function Contents({ publication, past = false }: { publication: Publication; pas
     if (publication.contents === undefined) {
         return <p className="muted">The contents have not been read yet, or cannot be used.</p>;
     }
+    if (typeof publication.presentation === 'string' && publication.presentation.trim() !== '') {
+        return <Presentation text={publication.presentation} contents={publication.contents} within={within} author={author} />;
+    }
     if (publication.contents.length === 0) {
         return <p className="muted">Nothing is listed in this collection yet.</p>;
     }
 
-    return (
-        <nav className="contents" aria-label="Contents">
-            <ContentsList entries={publication.contents} depth={1} within={within} />
-        </nav>
-    );
+    return <ContentsTree contents={publication.contents} within={within} author={author} />;
 }
 
 // Where the reader is in the collection they are walking: the collection, as
@@ -2910,7 +3144,7 @@ const documentEntries = (list: Drafted[]): CollectionEntry[] => list.map(entry =
 
 // Why the entries could not be saved, as the service would refuse them, or
 // nothing where they can.
-export function collectionProblem(entries: CollectionEntry[]): string | undefined {
+export function collectionProblem(entries: CollectionEntry[], text?: string): string | undefined {
     let count = 0;
     const walk = (list: CollectionEntry[], depth: number): string | undefined => {
         for (const entry of list) {
@@ -2945,7 +3179,7 @@ export function collectionProblem(entries: CollectionEntry[]): string | undefine
     if (count > COLLECTION_ENTRIES) {
         return `A collection lists at most ${COLLECTION_ENTRIES} entries.`;
     }
-    if (new TextEncoder().encode(JSON.stringify({ collection: 1, entries })).length > COLLECTION_BYTES) {
+    if (new TextEncoder().encode(JSON.stringify({ collection: 1, entries, ...(text !== undefined ? { text } : {}) })).length > COLLECTION_BYTES) {
         return 'The contents are too large to store.';
     }
 
@@ -2990,6 +3224,8 @@ async function changing(api: Api, me: Me, did: string): Promise<Changing> {
 interface Adding {
     at: string;
     entries: CollectionEntry[];
+    // The collection's presentation, kept as it is.
+    text?: string;
     collection: { versionId: string; memeplex: NonNullable<Publication['memeplex']> };
     member: Extract<Changing, { target: string }>;
     title: string;
@@ -3025,13 +3261,14 @@ async function markPartOf(api: Api, me: Me, member: Extract<Changing, { target: 
     let changed: string | void;
 
     if (object.kind === 'collection') {
-        const { entries } = await api.collectionEntries(member.target);
+        const { entries, text } = await api.collectionEntries(member.target);
 
         changed = (await api.editCollection(member.target, {
             title: typeof object.title === 'string' ? object.title : '',
             ...(typeof object.subtitle === 'string' ? { subtitle: object.subtitle } : {}),
             ...(typeof object.summary === 'string' ? { summary: object.summary } : {}),
             entries,
+            ...(text !== undefined ? { text } : {}),
             relations: stated,
         })).did;
     }
@@ -3077,7 +3314,7 @@ async function markAll(api: Api, me: Me, members: Changing[], collection: string
 // collection's DID and title once it is saved, and anything that was not done.
 function CollectionEditor({ api, me, editing, continuing, onDone }: {
     api: Api; me: Me;
-    editing?: { did: string; object: NonNullable<Publication['memeplex']>; entries: CollectionEntry[]; contents?: ContentsEntry[] };
+    editing?: { did: string; object: NonNullable<Publication['memeplex']>; entries: CollectionEntry[]; text?: string; contents?: ContentsEntry[] };
     // What the reader is asked before a collection held elsewhere is continued here.
     continuing?: string;
     onDone: (saved?: { did: string; title: string; version?: string }, problem?: string) => void;
@@ -3095,6 +3332,7 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
     const [subtitle, setSubtitle] = useState(typeof object?.subtitle === 'string' ? object.subtitle : '');
     const [summary, setSummary] = useState(typeof object?.summary === 'string' ? object.summary : '');
     const [relations, setRelations] = useState<RelationEntry[]>(() => relationsIn(object));
+    const [text, setText] = useState(editing?.text ?? '');
     const [lookingUp, setLookingUp] = useState(false);
     const [list, setList] = useState<Drafted[]>(() => keyed(editing?.entries ?? []));
     // The members' publications where they are known: from the collection's contents, and as each is added.
@@ -3256,6 +3494,7 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
                 ...(subtitle.trim() ? { subtitle: subtitle.trim() } : {}),
                 ...(summary.trim() ? { summary: summary.trim() } : {}),
                 entries: documentEntries(list),
+                ...(text.trim() ? { text } : {}),
                 ...relationsField(relations),
             };
             const made = editing ? await api.editCollection(editing.did, fields) : await api.publishCollection(fields);
@@ -3282,7 +3521,7 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
     const save = async () => {
         setAsking(false);
 
-        const refused = !title.trim() ? 'A collection needs a title.' : collectionProblem(documentEntries(list));
+        const refused = !title.trim() ? 'A collection needs a title.' : collectionProblem(documentEntries(list), text.trim() ? text : undefined);
 
         if (refused) {
             setProblem(refused);
@@ -3304,6 +3543,112 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
         await write(members);
     };
     const continuingMembers = (marking ?? []).filter((each): each is Extract<Changing, { target: string }> => 'continues' in each && each.continues);
+
+    // Writes a presentation from the entries, in place of what is written:
+    // a heading for each heading, at its depth, and an embed of each member
+    // on a line of its own, at the version its entry fixes or else the one
+    // the indexer shows.
+    const [generating, setGenerating] = useState(false);
+    const startFromDefault = async () => {
+        setGenerating(true);
+        setProblem('');
+        try {
+            const unknown = [...new Set(everyEntry(list).filter(each => each.did && !each.version && !known.has(each.did)).map(each => each.did!))];
+            const found = new Map(known);
+
+            (await inTurn(unknown, did => api.publication(did).catch(() => undefined))).forEach((publication, at) => {
+                if (publication) {
+                    found.set(unknown[at], publication);
+                }
+            });
+
+            const lines: string[] = [];
+            const missed: string[] = [];
+            const write = (entries: Drafted[], depth: number) => {
+                for (const entry of entries) {
+                    if (entry.did === undefined) {
+                        lines.push('', `${'#'.repeat(Math.min(depth + 1, 6))} ${entry.title.trim()}`, '');
+                    }
+                    else {
+                        const publication = found.get(entry.did);
+                        const version = entry.version ?? (publication ? shownVersion(publication) : undefined);
+                        const words = (entry.title.trim() || nameOf(entry.did, publication)).replace(/[[\]\\\n]/g, ' ').trim();
+
+                        if (version) {
+                            lines.push(`- ![${words}](${entry.did}?versionId=${version})`);
+                        }
+                        else {
+                            missed.push(words);
+                        }
+                    }
+                    write(entry.entries, depth + 1);
+                }
+            };
+
+            write(list, 1);
+            if (here.current) {
+                setText(`${lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()}\n`);
+                if (missed.length > 0) {
+                    setProblem(`The version of ${missed.join(', ')} could not be read, so ${missed.length === 1 ? 'it was' : 'they were'} left out of the presentation.`);
+                }
+            }
+        }
+        finally {
+            if (here.current) {
+                setGenerating(false);
+            }
+        }
+    };
+    // What the presentation and the entries disagree on: members it does not
+    // embed, and what it embeds that is not a member. Neither stops a save.
+    const presentationWarnings = useMemo(() => {
+        if (!text.trim()) {
+            return [];
+        }
+
+        const members = everyEntry(list).filter(each => each.did).map(each => each.did!);
+        const memberSet = new Set(members);
+        // A short embed names a version only: the members' known versions say whose it is.
+        const byVersion = new Map<string, string>();
+
+        for (const entry of everyEntry(list)) {
+            const publication = entry.did ? known.get(entry.did) : undefined;
+            const version = entry.version ?? (publication ? shownVersion(publication) : undefined);
+
+            if (entry.did && version) {
+                byVersion.set(version, entry.did);
+            }
+        }
+
+        const embedded = new Set<string>();
+        const strangers: string[] = [];
+
+        for (const [, address] of text.matchAll(/!\[[^\]]*\]\(\s*([^)\s]+)\s*\)/g)) {
+            const embed = embedOf(address);
+
+            if (!embed) {
+                continue;
+            }
+
+            const did = embed.did ?? byVersion.get(embed.version);
+
+            if (did && memberSet.has(did)) {
+                embedded.add(did);
+            }
+            else if (embed.did) {
+                strangers.push(short(embed.did));
+            }
+        }
+
+        const left = [...new Set(members.filter(did => !embedded.has(did)))];
+        const theseMembers = left.length === 1 ? 'this member' : `these ${left.length} members`;
+        const notMembers = strangers.length === 1 ? 'something that is not a member' : `${strangers.length} things that are not members`;
+
+        return [
+            ...(left.length > 0 ? [`The presentation does not show ${theseMembers}: ${left.map(did => nameOf(did, known.get(did))).join(', ')}.`] : []),
+            ...(strangers.length > 0 ? [`The presentation embeds ${notMembers}: ${[...new Set(strangers)].join(', ')}.`] : []),
+        ];
+    }, [text, list, known]);
 
     const rows = (entries: Drafted[], parent: EntryPath): ReactNode => (
         <ol>
@@ -3403,6 +3748,13 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
                 </p>
                 {full && <p className="muted">A collection lists {COLLECTION_ENTRIES} entries at most.</p>}
             </fieldset>
+            <fieldset className="presentation-field">
+                <legend>Presentation</legend>
+                <p className="muted note">Optional. Markdown shown in place of the list of contents, with each embedded member on a line of its own. The contents above still decide what the collection holds and the order Previous and Next follow.</p>
+                <textarea aria-label="Presentation" value={text} disabled={busy} rows={8} onChange={event => setText(event.target.value)} />
+                <button type="button" className="quiet" disabled={busy || generating || list.length === 0} onClick={startFromDefault}>Start from the default view</button>
+                {presentationWarnings.map(warning => <p key={warning} className="muted warning">{warning}</p>)}
+            </fieldset>
             <RelationsField api={api} value={relations} onChange={setRelations} onAdding={setLookingUp} disabled={busy} />
             {problem && <p role="alert" className="error">{problem}</p>}
             {asking && continuing && <Ask label="Continue this collection here" onContinue={save} onCancel={() => setAsking(false)}>{continuing}</Ask>}
@@ -3431,7 +3783,7 @@ function CollectionEditor({ api, me, editing, continuing, onDone }: {
 function CollectionEdit({ api, me, publication, continuing, onDone }: {
     api: Api; me: Me; publication: Publication; continuing?: string; onDone: (saved?: boolean, changed?: string) => void;
 }) {
-    const [stored, setStored] = useState<CollectionEntry[] | undefined>(undefined);
+    const [stored, setStored] = useState<{ entries: CollectionEntry[]; text?: string } | undefined>(undefined);
     const [problem, setProblem] = useState('');
     const [after, setAfter] = useState<{ changed?: string; problem: string } | undefined>(undefined);
 
@@ -3439,7 +3791,7 @@ function CollectionEdit({ api, me, publication, continuing, onDone }: {
         let current = true;
 
         api.collectionEntries(publication.did!).then(
-            read => { if (current) setStored(read.entries); },
+            read => { if (current) setStored({ entries: read.entries, ...(typeof read.text === 'string' ? { text: read.text } : {}) }); },
             failure => { if (current) setProblem(message(failure)); },
         );
 
@@ -3470,7 +3822,7 @@ function CollectionEdit({ api, me, publication, continuing, onDone }: {
         <CollectionEditor
             api={api}
             me={me}
-            editing={{ did: publication.did!, object: publication.memeplex!, entries: stored, contents: publication.contents }}
+            editing={{ did: publication.did!, object: publication.memeplex!, entries: stored.entries, ...(stored.text !== undefined ? { text: stored.text } : {}), contents: publication.contents }}
             continuing={continuing}
             onDone={(saved, failed) => {
                 if (saved && failed) {
@@ -3546,6 +3898,7 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
                 ...(typeof object.subtitle === 'string' ? { subtitle: object.subtitle } : {}),
                 ...(typeof object.summary === 'string' ? { summary: object.summary } : {}),
                 entries: plan.entries,
+                ...(plan.text !== undefined ? { text: plan.text } : {}),
                 ...relationsField(relationsIn(object)),
             });
 
@@ -3579,7 +3932,7 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
         setProblem('');
         setSaid('');
         try {
-            const { did: at, entries } = await api.collectionEntries(chosen);
+            const { did: at, entries, text } = await api.collectionEntries(chosen);
             // The collection's fields as the node has them, which an edit that waits may have changed.
             const last = await api.unanchored(at);
 
@@ -3597,14 +3950,14 @@ function AddToCollection({ api, me, publication, onClose }: { api: Api; me: Me; 
                 return entry.did === publication.did || (entry.entries ?? []).some(within);
             });
             const added = listed ? entries : [...entries, { did: publication.did! }];
-            const refused = collectionProblem(added);
+            const refused = collectionProblem(added, text);
 
             if (refused) {
                 throw new Error(refused);
             }
 
             const plan: Adding = {
-                at, entries: added, collection: last, member, title: calledAt(chosen, last.memeplex),
+                at, entries: added, ...(text !== undefined ? { text } : {}), collection: last, member, title: calledAt(chosen, last.memeplex),
                 continuing: [
                     ...(grantsOf(me).has(String(last.memeplex.grant)) ? [] : [{ name: calledAt(chosen, last.memeplex), grant: last.memeplex.grant }]),
                     ...(member.continues ? [{ name: member.name, grant: member.last.memeplex.grant }] : []),
