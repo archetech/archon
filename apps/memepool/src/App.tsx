@@ -2786,23 +2786,34 @@ function MemberLine({ publication, did, version, named, within, author, confirme
     publication: Publication; did: string; version?: string; named?: string; within?: string; author?: string; confirmed: boolean;
 }) {
     const showVersion = useContext(ShowsVersion);
+    // What the reader withdrew is withdrawn from when they did, though the
+    // indexer shows it until that is anchored. A withdrawn member is named,
+    // as an embed of it is, and not linked.
+    const taken = useContext(Withdrawn);
+    const withdrawn = publication.state === 'withdrawn' || taken.dids.has(publication.did ?? did);
     const by = publication.memeplex?.author;
+    const name = named || nameOf(did, publication);
 
     return (
         <span className="member-line">
             <MemberDates publication={publication} />{' '}
-            <a
-                className="own"
-                href={pathOf({ publication: did, ...(within ? { within } : {}) })}
-                title={did}
-                // The pages follow the link; the version to show is said first.
-                onClick={event => { if (version && plainClick(event)) { showVersion?.(did, version); } }}
-            >
-                {named || nameOf(did, publication)}
-            </a>
+            {withdrawn
+                ? <span title={did}>{name}</span>
+                : (
+                    <a
+                        className="own"
+                        href={pathOf({ publication: did, ...(within ? { within } : {}) })}
+                        title={did}
+                        // The pages follow the link; the version to show is said first.
+                        onClick={event => { if (version && plainClick(event)) { showVersion?.(did, version); } }}
+                    >
+                        {name}
+                    </a>
+                )}
             {version && <span className="muted"> (a fixed version)</span>}
             {typeof by === 'string' && by !== author && <>{' '}<span className="by">by <Identity did={by} /></span></>}
             {!confirmed && <span className="muted unconfirmed"> (not confirmed: its author has not marked it part of this collection)</span>}
+            {withdrawn && <span className="muted note withdrawn"> Its author has since withdrawn this.</span>}
         </span>
     );
 }

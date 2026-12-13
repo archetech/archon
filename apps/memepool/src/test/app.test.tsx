@@ -15909,6 +15909,72 @@ describe('collections', () => {
         expect(api.revision).not.toHaveBeenCalledWith(TWO, 'two1');
     });
 
+    it('names a publication the presentation embeds at a withdrawn version, without a link, and says it was withdrawn', async () => {
+        const { api, state } = reading();
+        const OTHER = 'did:cid:bagaaieraotherwork';
+        const OTHER_VERSION = 'bagaaieraotherversionversion';
+
+        state.revisions[`${OTHER} ${OTHER_VERSION}`] = titled(OTHER, BOB, 'Another Work', {
+            state: 'withdrawn',
+            versions: [{ opid: OTHER_VERSION, type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } }],
+        });
+        state.known[BOOK] = book(BOB, {
+            contents: [{ did: ONE, publication: state.known[ONE], confirmed: true }],
+            presentation: `![Another](${OTHER}?versionId=${OTHER_VERSION})`,
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelector('.presentation .compact')).not.toBeNull());
+        const card = document.querySelector('.presentation .compact') as HTMLElement;
+
+        expect(within(card).getByText('Another Work')).toBeTruthy();
+        expect(within(card).queryByRole('link', { name: 'Another Work' })).toBeNull();
+        expect(card.textContent).toContain('Its author has since withdrawn this.');
+    });
+
+    it('names a member the reader withdrew, which the indexer still shows, without a link, and says it was withdrawn', async () => {
+        const { api, state } = reading();
+        const MINE_VERSION = 'bagaaieramineversionversion';
+
+        state.known[MINE] = titled(MINE, ALICE, 'My Chapter', {
+            versions: [{ opid: MINE_VERSION, type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } }],
+        });
+        localStorage.setItem(`memepool.withdrawn.${ALICE}`, JSON.stringify([MINE]));
+        state.known[BOOK] = book(BOB, {
+            contents: [{ did: MINE, publication: state.known[MINE], confirmed: true }],
+            presentation: `![Mine](${MINE}?versionId=${MINE_VERSION})`,
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelector('.presentation .compact')).not.toBeNull());
+        const card = document.querySelector('.presentation .compact') as HTMLElement;
+
+        expect(within(card).getByText('My Chapter')).toBeTruthy();
+        expect(within(card).queryByRole('link', { name: 'My Chapter' })).toBeNull();
+        expect(card.textContent).toContain('Its author has since withdrawn this.');
+    });
+
+    it('reads an entry the contents give no publication for, blocked or not published, through the reader\'s feed, and with nothing there says it cannot be shown', async () => {
+        const { api, state } = reading();
+        const HIDDEN_VERSION = 'bagaaierahiddenversionversion';
+
+        state.known[BOOK] = book(BOB, {
+            contents: [{ did: LOST, confirmed: true }],
+            presentation: `![a lost chapter](${LOST}?versionId=${HIDDEN_VERSION})`,
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(api.revision).toHaveBeenCalledWith(LOST, HIDDEN_VERSION));
+        // Tried as an image, which the service does not have.
+        const image = await waitFor(() => document.querySelector<HTMLImageElement>('.presentation .embed img')!);
+        fireEvent.error(image);
+        expect((await screen.findByText('a lost chapter')).closest('.embed')!.textContent).toBe('a lost chapter: this cannot be shown.');
+        expect(document.querySelector('.presentation .compact')).toBeNull();
+    });
+
     it('writes a presentation from the entries, says where it and the entries disagree, and saves it', async () => {
         const { api, state } = reading();
         const TWO_VERSION = 'bagaaieratwoversionversiontwo';
