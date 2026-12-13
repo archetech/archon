@@ -62,10 +62,10 @@ through a published feed.
 | `GET /objects/:did/state` | Where an object of the user's that this service holds stands, at the head the indexer reports: `{ state, registry?, continuation? }`, with `pending` while it waits to be anchored and `none` when it never will be. `continuation: 'not-successor'` says the object is a continuation that never counts because another continuation of the same version came first |
 | `GET /moves` | What the service holds for the user and where it can move it: `{ held, destinations, unlisted? }`. Each publication is listed once, by its head, and only where the service holds the head. A continuation that will never count, because another continuation of the same version came first, is in `left` as `unpublished`. `held` counts those publications. Each destination is `{ to, objects, left }` with `to` either `own` (the user's own key) or a grant's DID: another client's (`client`, its DID; `site`, the address its DID document states, which nothing has confirmed; `registry`), or this service's grant in force (`here: true`, `registry`), offered on a registry where the service holds objects under a grant of the user's that is not in force. `objects` are the DIDs that would move there and `left` those that would not, as `{ did, reason }`. `unlisted: true` says the indexer could not list the user's other grants. With `?did=`, of that one object |
 | `POST /moves` | Moves objects the service holds for the user. The body is `{ to, dids }`: `own` or the DID of a grant of the user's in force, and 1 to 20 object DIDs. Returns `{ results: [{ did, moved, reason? }] }`, one for each DID, in order. `reason` is `registry` (on another chain than the grant), `feed` (a published feed, which moves only to this service's grant), `there` (held under that grant already), `not-held`, `unpublished` (never to be published), `unattributed` (its latest version will never be attributed, so a handover on top of it would not be either), `refused` or `failed`. `GET /moves` lists an object that would be refused for `unpublished` or `unattributed` in `left`, with that reason. `400` for a destination that is not a grant of the user's in force, and nothing is moved |
-| `POST /collections` | Publishes a collection. The body is `{ title, subtitle?, summary?, entries, relations? }`; the service builds the document `{ "collection": 1, entries }`, checks it with `readCollectionOrWhy` from `@didcid/memeplex` (`400` with the rule it breaks), stores it on the node (which pins it), and publishes a `collection` object referring to it under a grant of the user's that allows `memeplex:collection` (`403` without one). Returns `{ did, version }` |
+| `POST /collections` | Publishes a collection. The body is `{ title, subtitle?, summary?, entries, relations?, text? }`; the service builds the document `{ "collection": 1, entries, text? }`, with `text` the Markdown that presents the collection, checks it with `readCollectionOrWhy` from `@didcid/memeplex` (`400` with the rule it breaks), stores it on the node (which pins it), and publishes a `collection` object referring to it under a grant of the user's that allows `memeplex:collection` (`403` without one). Returns `{ did, version }` |
 | `PUT /collections/:did` | Replaces one of the user's collections with a new document and fields, through any DID of its publication, as `PUT /objects/:did` changes a publication: under the grant it is held under, or, for one another site holds, by continuing it here. Returns `{ did, continued?, version }` |
 | `DELETE /collections/:did` | Withdraws one of the user's collections, as `DELETE /objects/:did` withdraws a publication. `400` for anything that is not a collection |
-| `GET /collections/:did/entries` | The entries of one of the user's collections as stored, read from the node by the content CID of the object a change would be made to: `{ did, entries }`. Only for the collection's author; `404` for anyone else, `502` when the document cannot be read or breaks a rule |
+| `GET /collections/:did/entries` | The entries of one of the user's collections as stored, read from the node by the content CID of the object a change would be made to: `{ did, entries, text? }`. Only for the collection's author; `404` for anyone else, `502` when the document cannot be read or breaks a rule |
 | `GET /identities/:did` | What an identity says of itself: `{ did, name?, address?, lightning? }`, with the address only when its domain confirms it, and `lightning: true` for an agent whose document has a Lightning service, on a site that offers zaps |
 | `POST /zaps` | An invoice to zap an author: the body is `{ did, amount, memo?, publication? }`, and the answer `{ bolt11, amount, memo, expires }`. Open to visitors. See [Zaps](#zaps) |
 | `GET /addresses/:address` | The DID an address (`name@domain`) belongs to, as its domain says: `{ address, did }`, or 404 when the domain gives none, does not answer, or gives a DID on the site's block lists. A name with no domain is an address at the host name of `ARCHON_MEMEPOOL_PUBLIC_URL`. Lets a user follow or mention an author by address |
@@ -882,11 +882,25 @@ and the member states that it is `part-of` the collection.
 The pages:
 
 - show an open collection's title, subtitle, summary and author, and its contents
-  as a tree: headings as headings, members as links by the entry's title or the
-  member's (or its short DID), a member fixed at a version opened at that version,
-  one whose author has not marked it part of the collection marked as not
-  confirmed, and one that is not published as a short line. Responses work as on
-  any publication;
+  as a tree: headings that fold what is under them and say how many members that
+  is (all open in a collection of up to 100 members, and only the first heading on
+  the way to the first member in a larger one), and members as unnumbered lines,
+  in the order the collection gives. Each line leads with a date: the day the
+  member's author gives for its first publication (`firstPublished`), said as
+  theirs, beside the day it was anchored, or the day it was anchored alone. Then
+  comes a link by the entry's title or the member's (or its short DID), the
+  member's author where that is not the collection's, and under it the member's
+  summary, or the excerpt and image the indexer gives for an article or paper. A
+  member fixed at a version is opened at that version, one whose author has not
+  marked it part of the collection is marked as not confirmed, and one that is not
+  published is a short line. Responses work as on any publication;
+- show, where the collection's document has `text`, that Markdown in place of the
+  tree, rendered as an article's text is, with "All N entries" under it opening
+  the tree. An embed of a member is shown as that member's line, from the
+  contents the indexer gave, so it costs no read and is shown beyond the 20
+  embeds a text otherwise shows; an embed of anything else is read as any embed
+  is. What the collection holds, "In …", Previous and Next and the walk come from
+  the entries alone;
 - show on an open publication, in every version shown, each collection it is in
   as "In <title>", with Previous and Next where it has neighbours;
 - open each member of an open collection's contents at `p/<DID>/in/<collection DID>`,
@@ -902,8 +916,14 @@ The pages:
   editor takes a title, subtitle, summary and relations, and entries: a member
   added by a link, a DID or an embed, and headings; each can be renamed, removed,
   moved up and down, indented and outdented within the depth limit, and a member
-  follows its latest version or is fixed at the version the indexer shows. The
-  document's limits are checked before anything is sent;
+  follows its latest version or is fixed at the version the indexer shows. An
+  optional Presentation field takes the Markdown `text`, with "Start from the
+  default view", which writes it from the entries (a heading for each heading,
+  at its depth, and an embed of each member at the version its entry fixes or the
+  one the indexer shows), and warnings, which do not stop a save, naming members
+  it does not embed and embeds that are not members. Every other edit of a
+  collection, marking a member collection and "Add to collection…", keeps its
+  `text`. The document's limits are checked before anything is sent;
 - offer, for each of the user's own publications added in the editor, "Also mark
   it as part of this collection", which edits that publication with a `part-of`
   relation once the collection is saved, and say of anyone else's that it shows as

@@ -240,7 +240,8 @@ type Read = (index: MemeplexIndex, params: Params, did: string) => Answer;
 // author stated about it in other publications, and `publishedIn` the
 // collections it is published in. Without `versionId`, a collection whose
 // document has been read and follows the rules has `contents`, each member
-// labelled as the publication is. A publication whose author is
+// labelled as the publication is, and `presentation`, the Markdown its
+// document gives to present it, where it has one. A publication whose author is
 // in `hides` answers 404, as a blocked one does. Any DID of a chain gives the
 // chain's publication, which names its objects (`chain`) and the one that
 // holds the version shown (`head`), and a `versionId` of any object in the
@@ -274,6 +275,7 @@ const publication: Read = (index, params, did) => {
 
     const label = labelling(index, params);
     const contents = params.versionId === undefined ? index.contents(did, hides) : undefined;
+    const presentation = contents ? index.presentation(did, hides) : undefined;
     const labelled = (entries: ContentsEntry[]): ContentsEntry[] => entries.map(entry => ({
         ...entry,
         ...(entry.publication ? { publication: label(entry.publication) } : {}),
@@ -286,6 +288,7 @@ const publication: Read = (index, params, did) => {
         publishedIn: index.publishedIn(did, hides),
         ...walking(index, params.within, did, hides),
         ...(contents ? { contents: labelled(contents) } : {}),
+        ...(presentation !== undefined ? { presentation } : {}),
     });
 };
 
