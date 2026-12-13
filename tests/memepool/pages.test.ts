@@ -358,6 +358,20 @@ describe('the page at the address of a publication', () => {
         expect(asked).toStrictEqual([REPLY]);
     });
 
+    it('describes the publication at the address of a publication read as part of a collection, with its files three levels up', async () => {
+        const BOOK = 'did:cid:bagaaierabook';
+        const answer = await request(app()).get(`/p/${POST}/in/${BOOK}`);
+
+        expect(answer.status).toBe(200);
+        expect(tag(answer.text, 'og:url')).toBe(`https://node.example/memepool/p/${POST}/in/${BOOK}`);
+        expect(answer.text).toContain('src="../../../assets/index-abc.js"');
+        expect(asked).toStrictEqual([POST]);
+
+        asked.length = 0;
+        expect((await request(app()).get(`/p/${POST}/in/not-a-did`)).text).toContain('<title>Memepool</title>');
+        expect(asked).toStrictEqual([]);
+    });
+
     it('asks for nothing at the address of a thread where either DID has not the shape of one', async () => {
         for (const path of [`/p/not-a-did/r/${REPLY}`, `/p/${POST}/r/not-a-did`]) {
             const answer = await request(app()).get(path);

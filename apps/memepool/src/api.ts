@@ -483,6 +483,10 @@ export interface Api {
     // many there are in all.
     relations(did: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
     publication(did: string): Promise<Publication | undefined>;
+    // A publication's neighbours when the collection `within` and the
+    // collections in it are read depth first, or undefined where that walk
+    // does not reach it.
+    walk(did: string, within: string): Promise<PublishedIn | undefined>;
     // A publication as it was at one of its versions, which is what a response
     // to it cites. 'no-revision' when that version is not in its history: no
     // other version stands in for it.
@@ -1025,6 +1029,11 @@ export function createApi(
             const response = await call(reader, `/publications/${encodeURIComponent(did)}${querying(reading(new URLSearchParams()))}`);
 
             return response.status === 404 ? undefined : json(response);
+        },
+        async walk(did, within) {
+            const response = await call(reader, `/publications/${encodeURIComponent(did)}?${reading(new URLSearchParams({ in: within }))}`);
+
+            return response.status === 404 ? undefined : (await json(response) as { walk?: PublishedIn }).walk;
         },
         async revision(did, versionId) {
             const response = await call(reader, `/publications/${encodeURIComponent(did)}?${reading(new URLSearchParams({ versionId }))}`);

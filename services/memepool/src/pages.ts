@@ -389,6 +389,8 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
     router.get(['/p/:did/boosts', '/p/:did/related'], serve('../../', (did, known) => publicationAt(did, site, known)));
     // The thread of a publication opened at one of its replies. The link is about the reply, so the head describes the reply.
     router.get('/p/:root/r/:did', serve('../../../', (did, known) => publicationAt(did, site, known), 'root'));
+    // A publication read as part of a collection. The link is about the publication, so the head describes it.
+    router.get('/p/:did/in/:within', serve('../../../', (did, known) => publicationAt(did, site, known), 'within'));
     router.get('/a/:did', serve('../', (did, known) => authorAt(did, site, known, blocked(did))));
     // An author's articles, papers, replies, published feeds and collections are each listed at an address of their own.
     router.get(['/a/:did/articles', '/a/:did/papers', '/a/:did/replies', '/a/:did/feeds', '/a/:did/collections'], serve('../../', (did, known) => authorAt(did, site, known, blocked(did))));

@@ -442,3 +442,128 @@ describe('the indexer', () => {
         expect(fresh.contents(d.book)).toStrictEqual(index.contents(d.book));
     }, 60_000);
 });
+
+describe('walking a collection and the collections in it', () => {
+    // Alice's series lists an introduction, a volume and an ending. The volume
+    // is a collection that lists two chapters, a post that does not state it
+    // is part of the volume, and the series itself, which states it is part of
+    // the volume. A post that states it is part of the series is not listed.
+    const w = new Map<string, ResolvedVersion[]>();
+    const n: Record<string, string> = {};
+    const at = (name: string, version = 0) => w.get(n[name])!.at(version)!.didDocumentMetadata!.versionId!;
+    const part = (name: string) => ({ relation: 'part-of', target: n[name], targetVersion: at(name) });
+    const keep = async (name: string, history: History) => {
+        w.set(history.did, (await exported(agents, history.steps)).history);
+        n[name] = history.did;
+        return history;
+    };
+    const object = (fields: Record<string, unknown>) => ({ memeplex: { ...by(alice, aliceGrant), ...fields } });
+    const posted = (name: string, block: number, relations: unknown[] = []) =>
+        History.create(web, object({ kind: 'post', title: name, text: name, ...(relations.length ? { relations } : {}) }), block).then(made => keep(name, made));
+    let index: MemeplexIndex;
+
+    beforeAll(async () => {
+        const series = await keep('series', await History.create(web, object({ kind: 'collection', title: 'The Series', content: await stored({ collection: 1, entries: [] }) }), 500));
+        const volume = await keep('volume', await History.create(web, object({
+            kind: 'collection', title: 'The Volume', relations: [part('series')], content: await stored({ collection: 1, entries: [] }),
+        }), 510));
+
+        await posted('first', 520, [part('volume')]);
+        await posted('second', 530, [part('volume')]);
+        await posted('intro', 540, [part('series')]);
+        await posted('ending', 550, [part('series')]);
+        await posted('stray', 560, [part('series')]);
+        await posted('unclaimed', 570);
+        await keep('volume', await volume.update(web, { didDocumentData: object({
+            kind: 'collection', title: 'The Volume', relations: [part('series')],
+            content: await stored({ collection: 1, entries: [{ did: n.first }, { title: 'Aside', entries: [{ did: n.series }, { did: n.unclaimed }] }, { did: n.second }] }),
+        }) }, 580));
+        await keep('series', await series.update(web, { didDocumentData: object({
+            kind: 'collection', title: 'The Series', relations: [part('volume')],
+            content: await stored({ collection: 1, entries: [{ did: n.intro }, { did: n.volume }, { did: n.ending, version: at('ending') }] }),
+        }) }, 590));
+
+        index = new MemeplexIndex();
+        for (const [did, history] of evidence) index.put(did, history);
+        for (const [did, history] of w) index.put(did, history);
+        for (const key of [...index.wantedDocuments()]) index.setDocument(key, documents.get(key));
+    }, 120_000);
+
+    it('reads each confirmed member in order, and a member that is a collection followed by its own members', () => {
+        // The series reads intro, volume, first, second, ending.
+        expect(index.walk(n.series, n.intro)).toStrictEqual({ did: n.series, title: 'The Series', next: n.volume });
+        expect(index.walk(n.series, n.volume)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.intro, next: n.first });
+        expect(index.walk(n.series, n.first)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.volume, next: n.second });
+        // The ending's entry fixes its version, which is given with it.
+        expect(index.walk(n.series, n.second)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.first, next: n.ending, nextVersion: at('ending') });
+        expect(index.walk(n.series, n.ending)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.second });
+    });
+
+    it('takes each publication once, so that collections that list each other end', () => {
+        // From the volume: first, the series and its members, whose volume is
+        // the one walked, then second.
+        expect(index.walk(n.volume, n.first)).toStrictEqual({ did: n.volume, title: 'The Volume', next: n.series });
+        expect(index.walk(n.volume, n.series)).toStrictEqual({ did: n.volume, title: 'The Volume', previous: n.first, next: n.intro });
+        expect(index.walk(n.volume, n.ending)).toStrictEqual({ did: n.volume, title: 'The Volume', previous: n.intro, next: n.second });
+        expect(index.walk(n.volume, n.second)).toStrictEqual({ did: n.volume, title: 'The Volume', previous: n.ending, previousVersion: at('ending') });
+    });
+
+    it('does not reach a member that is not confirmed or not listed, the collection walked, or anything in what is not a collection', () => {
+        expect(index.walk(n.series, n.unclaimed)).toBeUndefined();
+        expect(index.walk(n.series, n.stray)).toBeUndefined();
+        expect(index.walk(n.series, n.series)).toBeUndefined();
+        expect(index.walk(n.first, n.second)).toBeUndefined();
+        expect(index.walk('did:cid:bagaaieranothing', n.first)).toBeUndefined();
+    });
+
+    it('leaves out what is blocked or hidden, with the members of a collection left out', () => {
+        index.setBlocked([n.volume]);
+        try {
+            expect(index.walk(n.series, n.intro)).toStrictEqual({ did: n.series, title: 'The Series', next: n.ending, nextVersion: at('ending') });
+            expect(index.walk(n.series, n.first)).toBeUndefined();
+        }
+        finally {
+            index.setBlocked([]);
+        }
+        index.setBlocked([n.first]);
+        try {
+            expect(index.walk(n.series, n.volume)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.intro, next: n.second });
+        }
+        finally {
+            index.setBlocked([]);
+        }
+        expect(index.walk(n.series, n.first, new Set([alice.did]))).toBeUndefined();
+    });
+
+    it('is given by the indexer with `in`, alike by GET and POST, and an `in` that is not a DID is refused', async () => {
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size, documents: index.documents }), version: { version: 'test', commit: 'test' } });
+        const got = await request(app).get(`/api/v1/publications/${n.first}`).query({ in: n.series });
+        const posted = await request(app).post(`/api/v1/publications/${n.first}`).send({ in: n.series });
+
+        expect(got.status).toBe(200);
+        expect(got.body.walk).toStrictEqual({ did: n.series, title: 'The Series', previous: n.volume, next: n.second });
+        expect(posted.body).toStrictEqual(got.body);
+        // Where the walk does not reach the publication, there is none.
+        expect((await request(app).get(`/api/v1/publications/${n.stray}`).query({ in: n.series })).body.walk).toBeUndefined();
+        expect((await request(app).get(`/api/v1/publications/${n.first}`)).body.walk).toBeUndefined();
+
+        for (const refused of [request(app).get(`/api/v1/publications/${n.first}`).query({ in: 'series' }),
+            request(app).get(`/api/v1/publications/${n.first}`).query({ in: [n.series, n.volume] }),
+            request(app).post(`/api/v1/publications/${n.first}`).send({ in: 7 })]) {
+            expect((await refused).status).toBe(400);
+        }
+
+        const server = app.listen(0);
+
+        try {
+            const client = new IndexerClient(`http://127.0.0.1:${(server.address() as { port: number }).port}/`);
+            const viaPost = new IndexerClient(`http://127.0.0.1:${(server.address() as { port: number }).port}/`, undefined, { post: true });
+
+            expect((await client.publication(n.second, { in: n.volume }))!.walk).toEqual({ did: n.volume, title: 'The Volume', previous: n.ending, previousVersion: at('ending') });
+            expect((await viaPost.publication(n.second, { in: n.volume }))!.walk).toEqual({ did: n.volume, title: 'The Volume', previous: n.ending, previousVersion: at('ending') });
+        }
+        finally {
+            await new Promise(resolve => server.close(resolve));
+        }
+    });
+});

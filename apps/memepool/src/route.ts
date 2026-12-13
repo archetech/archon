@@ -8,7 +8,9 @@
 // The thread of a publication can also be opened at one of its replies, which
 // is marked and scrolled to: `p/<DID>/r/<reply DID>`. Its boosts are listed at
 // `p/<DID>/boosts`, and the publications that state a relation to it at
-// `p/<DID>/related`.
+// `p/<DID>/related`. A publication read as part of a collection, whose
+// Previous and Next walk that collection and the collections in it, is
+// `p/<DID>/in/<collection DID>`.
 //
 // The search page is `search`, with what is searched for as `?q=`, and the
 // publications with one tag are at `t/<tag>`.
@@ -31,7 +33,7 @@ export type Tab = typeof TABS[number];
 export type Route =
     // A publication, the list of its boosts with `boosts`, the list of what
     // states a relation to it with `related`, or its thread with a reply in it marked.
-    | { publication: string; boosts?: true; related?: true; reply?: string }
+    | { publication: string; boosts?: true; related?: true; reply?: string; within?: string }
     | { author: string; list?: Listing }
     // The articles or papers of the reader's timeline, or of what a visitor is shown first.
     | { timeline: Tab }
@@ -87,7 +89,7 @@ const named = (parts: (string | undefined)[]): Route => {
     if ((kind === 'articles' || kind === 'papers') && parts.length === 1) {
         return { timeline: kind };
     }
-    if (more.length > (kind === 'p' && rest === 'r' ? 1 : 0) || !DID.test(did ?? '')) {
+    if (more.length > (kind === 'p' && (rest === 'r' || rest === 'in') ? 1 : 0) || !DID.test(did ?? '')) {
         return null;
     }
     if (kind === 'feeds' && rest === undefined) {
@@ -110,6 +112,9 @@ const named = (parts: (string | undefined)[]): Route => {
     }
     if (kind === 'p' && rest === 'r' && more.length === 1 && DID.test(more[0] ?? '')) {
         return { publication: did as string, reply: more[0] };
+    }
+    if (kind === 'p' && rest === 'in' && more.length === 1 && DID.test(more[0] ?? '')) {
+        return { publication: did as string, within: more[0] };
     }
     if (kind === 'a' && (rest === undefined || (rest !== 'posts' && (LISTS as readonly string[]).includes(rest)))) {
         return { author: did as string, list: (rest ?? 'posts') as Listing };
@@ -186,7 +191,7 @@ export function pathOf(route: Route): string {
     }
 
     if ('publication' in route) {
-        const at = route.reply ? `/r/${route.reply}` : route.boosts ? '/boosts' : route.related ? '/related' : '';
+        const at = route.reply ? `/r/${route.reply}` : route.within ? `/in/${route.within}` : route.boosts ? '/boosts' : route.related ? '/related' : '';
 
         return `${root}p/${route.publication}${at}`;
     }

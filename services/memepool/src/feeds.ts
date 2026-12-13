@@ -1633,14 +1633,22 @@ export function feedRoutes(
     }));
 
     router.get('/publications/:did', through(async (feed, req, res) => {
-        const { versionId } = req.query;
+        const { versionId, in: within } = req.query;
 
         if (versionId !== undefined && typeof versionId !== 'string') {
             res.status(400).json({ error: 'expected versionId as a string' });
             return undefined;
         }
+        if (within !== undefined && typeof within !== 'string') {
+            res.status(400).json({ error: 'expected in as the DID of a collection' });
+            return undefined;
+        }
 
-        const found = await indexer!.publication(String(req.params.did), { ...lists(feed), ...(versionId === undefined ? {} : { versionId }) });
+        const found = await indexer!.publication(String(req.params.did), {
+            ...lists(feed),
+            ...(versionId === undefined ? {} : { versionId }),
+            ...(within === undefined ? {} : { in: within }),
+        });
 
         if (!found) {
             res.status(404).json(NO_PUBLICATION);
