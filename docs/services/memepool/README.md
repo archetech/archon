@@ -894,7 +894,8 @@ The pages:
   collection itself was opened in a walk. There a publication shows "Reading
   <title>" above its collections, with Previous and Next from the indexer's
   `walk`: the walk goes into a collection listed in the one walked and out at its
-  end, and both links keep to it;
+  end, and both links keep to it. The collection walked is not listed again
+  under "In";
 - list an author's collections on their Collections tab, `a/<DID>/collections`;
 - offer the user, where their grant allows `memeplex:collection`, "New collection"
   on their own Collections tab, and Edit and Withdraw on their own collection. The
