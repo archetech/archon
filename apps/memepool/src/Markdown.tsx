@@ -838,44 +838,14 @@ const InCard = createContext(false);
 function Embed({ did: named, version, words }: { did?: string; version: string; words: string }) {
     const embeds = useContext(Embeds);
     const inCard = useContext(InCard);
-    // What was found for the embed named: the DID, where one is known, and an
-    // object, a version that is not in an object's history, or no object,
-    // which may be an image.
-    const [held, setHeld] = useState<{ of: string; did?: string; found: unknown; file?: EmbeddedFile } | undefined>(undefined);
-    const [imageless, setImageless] = useState(false);
-    const of = `${named ?? ''} ${version}`;
-    const read = embeds?.read;
-    const object = embeds?.object;
-    const owner = embeds?.owner;
-    const fileAt = embeds?.file;
-
-    useEffect(() => {
-        let current = true;
-        const finding = named !== undefined ? Promise.resolve(named) : owner ? owner(version) : Promise.resolve(undefined);
-        // What is no object may be a file asset. What cannot be asked is
-        // taken for an image, as it is without a way to ask.
-        const fileOf = (did: string) => (fileAt ? fileAt(did, version).catch(() => undefined) : Promise.resolve(undefined));
-
-        setImageless(false);
-        finding
-            .then((did): { did?: string; found: unknown } | Promise<{ did?: string; found: unknown }> => (did === undefined || !object
-                ? { did, found: undefined }
-                : object(did, version).then(found => ({ did, found }), () => ({ did, found: undefined }))))
-            .then(({ did, found }) => (did !== undefined && found === undefined ? fileOf(did).then(file => ({ did, found, file })) : { did, found }))
-            .then(
-                ({ did, found, file }: { did?: string; found: unknown; file?: EmbeddedFile }) => { if (current) setHeld({ of, did, found, file }); },
-                () => { if (current) setHeld({ of, did: undefined, found: undefined }); },
-            );
-
-        return () => { current = false; };
-    }, [object, owner, fileAt, read, named, version, of]);
+    const { held, of, imageless, setImageless } = useEmbedded(named, version);
 
     const address = named !== undefined ? `${named}?versionId=${version}` : `v:${version}`;
     const byWords = <span className="muted" title={address}>{words}</span>;
 
     if (inCard) {
-        return embeds && held?.of === of && held.found === undefined && !held.file && held.did !== undefined && !imageless
-            ? <span className="embed"><img src={embeds.image(held.did, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={() => setImageless(true)} /></span>
+        return embeds && isImage(held, of, imageless)
+            ? <span className="embed"><img src={embeds.image(held!.did!, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={() => setImageless(true)} /></span>
             : byWords;
     }
     if (!embeds) {
@@ -906,6 +876,81 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
             <img src={embeds.image(held.did, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={() => setImageless(true)} />
         </p>
     );
+}
+
+// What an embed was found to be: the DID, where one is known, and an object,
+// a version that is not in an object's history, or no object, which may be a
+// file asset or an image.
+interface Held {
+    of: string;
+    did?: string;
+    found: unknown;
+    file?: EmbeddedFile;
+}
+
+// Whether an embed was found to be an image: no object and no file asset, at a
+// DID that is known, and its image did not fail to load.
+function isImage(held: Held | undefined, of: string, imageless: boolean): boolean {
+    return held?.of === of && held.found === undefined && !held.file && held.did !== undefined && !imageless;
+}
+
+// The image an article or paper shows in a list, which its body embeds first
+// (`preview.image` from the indexer). It is shown only once the embed is found
+// to be an image asset, through the pages' own way to images. An embed still
+// being read shows nothing, and one that is no image shows `otherwise`.
+export function Thumbnail({ image, otherwise }: { image: { did?: string; version: string; words: string }; otherwise?: ReactNode }) {
+    const embeds = useContext(Embeds);
+    const { held, of, imageless, setImageless } = useEmbedded(image.did, image.version);
+
+    if (!embeds || !isImage(held, of, imageless)) {
+        return embeds && held?.of !== of && !imageless ? null : <>{otherwise}</>;
+    }
+
+    return (
+        <img
+            className="thumb"
+            src={embeds.image(held!.did!, image.version)}
+            alt={image.words === 'image' ? '' : image.words}
+            loading="lazy"
+            onError={() => setImageless(true)}
+        />
+    );
+}
+
+// Finds what an embed is: the DID of a short-form embed from the node, then an
+// object at that version, and where there is none, a file asset.
+function useEmbedded(named: string | undefined, version: string) {
+    const embeds = useContext(Embeds);
+    const [held, setHeld] = useState<Held | undefined>(undefined);
+    const [imageless, setImageless] = useState(false);
+    const of = `${named ?? ''} ${version}`;
+    const read = embeds?.read;
+    const object = embeds?.object;
+    const owner = embeds?.owner;
+    const fileAt = embeds?.file;
+
+    useEffect(() => {
+        let current = true;
+        const finding = named !== undefined ? Promise.resolve(named) : owner ? owner(version) : Promise.resolve(undefined);
+        // What is no object may be a file asset. What cannot be asked is
+        // taken for an image, as it is without a way to ask.
+        const fileOf = (did: string) => (fileAt ? fileAt(did, version).catch(() => undefined) : Promise.resolve(undefined));
+
+        setImageless(false);
+        finding
+            .then((did): { did?: string; found: unknown } | Promise<{ did?: string; found: unknown }> => (did === undefined || !object
+                ? { did, found: undefined }
+                : object(did, version).then(found => ({ did, found }), () => ({ did, found: undefined }))))
+            .then(({ did, found }) => (did !== undefined && found === undefined ? fileOf(did).then(file => ({ did, found, file })) : { did, found }))
+            .then(
+                ({ did, found, file }: { did?: string; found: unknown; file?: EmbeddedFile }) => { if (current) setHeld({ of, did, found, file }); },
+                () => { if (current) setHeld({ of, did: undefined, found: undefined }); },
+            );
+
+        return () => { current = false; };
+    }, [object, owner, fileAt, read, named, version, of]);
+
+    return { held, of, imageless, setImageless };
 }
 
 // Whether what is being rendered is the words of a link. An image there is the

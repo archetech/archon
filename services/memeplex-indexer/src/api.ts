@@ -214,12 +214,17 @@ function listsError(params: Params): Answer | undefined {
     return hidesError(params);
 }
 
-// With `labellers`, a copy of a publication with its `labels`, each marked when
-// its tag is in `hideLabels`; without, the publication as it is.
+// A publication as a read gives it: with `labellers`, a copy with its
+// `labels`, each marked when its tag is in `hideLabels`; and for an article or
+// paper whose body has been read, a copy with its `preview`, which a list
+// shows in place of a summary.
 function labelling(index: MemeplexIndex, { labellers, hides, hideLabels }: Params) {
-    return <T extends Publication>(publication: T): T => (labellers
-        ? index.labelled(publication, labellers, hides ?? NONE, hideLabels ?? NONE)
-        : publication);
+    return <T extends Publication>(publication: T): T => {
+        const labelled = labellers ? index.labelled(publication, labellers, hides ?? NONE, hideLabels ?? NONE) : publication;
+        const preview = index.previewOf(publication);
+
+        return preview ? { ...labelled, preview } : labelled;
+    };
 }
 
 // A page of a list: its total, and the publications from `offset` on.
@@ -280,7 +285,7 @@ const publication: Read = (index, params, did) => {
         related: index.related(did, hides),
         publishedIn: index.publishedIn(did, hides),
         ...walking(index, params.within, did, hides),
-        ...(contents ? { contents: params.labellers ? labelled(contents) : contents } : {}),
+        ...(contents ? { contents: labelled(contents) } : {}),
     });
 };
 
@@ -329,7 +334,7 @@ const activity: Read = (index, params) => {
 const thread: Read = (index, params, did) => {
     const label = labelling(index, params);
 
-    return listsError(params) ?? ok(index.thread(did, params.hides ?? NONE).map(reply => (params.labellers ? { ...reply, publication: label(reply.publication) } : reply)));
+    return listsError(params) ?? ok(index.thread(did, params.hides ?? NONE).map(reply => ({ ...reply, publication: label(reply.publication) })));
 };
 
 const boosts: Read = (index, params, did) => hidesError(params) ?? ok(index.boosts(did, params.hides ?? NONE));

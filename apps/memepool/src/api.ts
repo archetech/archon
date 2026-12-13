@@ -5,6 +5,13 @@ import { mentioning } from './mentions';
 // which signs the user in and publishes for them, and the Memeplex indexer,
 // which is where everything read comes from.
 
+// What a list shows of an article or paper: an excerpt from the top of its
+// body, and the first embed in its body, which is shown only where it is an image.
+export interface Preview {
+    excerpt?: string;
+    image?: { did?: string; version: string; words: string };
+}
+
 export interface Publication {
     state: 'published' | 'withdrawn' | 'pending' | 'none' | 'unsupported';
     did?: string;
@@ -22,6 +29,10 @@ export interface Publication {
     // The word tags the labellers in effect applied to the version shown, when
     // the indexer was asked with labellers.
     labels?: Label[];
+    // For an article or paper whose body the indexer has read: an excerpt from
+    // the top of the body as plain text, and the first embed in it, which a
+    // list shows in place of a summary and as its image.
+    preview?: Preview;
     // On a publication read by itself: the relations its own author stated
     // about it in other publications, newest first.
     related?: Related[];
