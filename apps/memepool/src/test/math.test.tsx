@@ -30,6 +30,39 @@ describe('the KaTeX that renders math', () => {
         expect(renders).toBe(version(join(modules, 'katex')));
     });
 
+    it('lays out by its own rules, which no rule of the pages reaches', () => {
+        // KaTeX gives some of its elements class names the pages also use, such
+        // as `text` on the span of a \text{…}. A rule of the pages for such a
+        // class applies inside a formula unless it excludes KaTeX, and lets the
+        // formula wrap and break inside words. So every rule naming a class
+        // that KaTeX uses mentions KaTeX.
+        const formulas = String.raw`$$
+\frac{S_n}{m} \longrightarrow b \qquad\text{and}\qquad \boxed{V_b \text{ is transcendental}} \tag{3}
+$$
+
+$$
+\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \begin{cases} a & b \\ c & d \end{cases} \sqrt[3]{x} \overline{x} \hat{x} \xrightarrow{a} \sum_{i}^{n} \int_0^1 \left( \frac{a}{b} \right) \textbf{t} \mathrm{r}
+$$`;
+        const page = shown(formulas);
+        const classes = new Set([...page.querySelectorAll('.katex *')].flatMap(each => [...each.classList]));
+        const styles = readFileSync(join(process.cwd(), 'src', 'styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+        const selectors = [...styles.matchAll(/([^{}]+)\{/g)].flatMap(([, list]) => list.split(',').map(each => each.trim()));
+
+        expect(classes.has('text')).toBe(true);
+        for (const selector of selectors) {
+            for (const name of classes) {
+                if (new RegExp(`\\.${name}(?![\\w-])`).test(selector)) {
+                    expect(selector).toContain('katex');
+                }
+                // The exclusion adds no specificity, or it would outrank later
+                // rules for the same element, such as Markdown's `white-space: normal`.
+                if (/:not\(\s*\.katex/.test(selector)) {
+                    expect(selector).toMatch(/:not\(:where\(\.katex/);
+                }
+            }
+        }
+    });
+
     it('lays out with classes that stylesheet has', () => {
         const page = shown(String.raw`$x_0^2 + \sqrt{y}$`.replace(String.fromCharCode(92, 92), String.fromCharCode(92)));
         const styles = readFileSync(join(modules, 'katex', 'dist', 'katex.min.css'), 'utf8');
