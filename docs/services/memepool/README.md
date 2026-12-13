@@ -330,9 +330,10 @@ service stores the content of what it publishes and takes none on trust.
   paper: `{ "kind": "post", "title": "…", "summary": "…", "body": "# …" }`. The
   service adds the text to its node's IPFS, which pins it, and publishes the entry
   with `content: { cid, type: "text/markdown", bytes }` in place of the body. A body
-  may be 200,000 bytes. The pages show a `summary` and a `subtitle` as plain text
-  with their math rendered: dollars are math by the same rule as in a body, and
-  any other Markdown or HTML in them is shown as written.
+  may be 200,000 bytes. The pages show a `title`, a `subtitle` and a `summary` as
+  plain text with their math rendered: dollars are math by the same rule as in a
+  body, and any other Markdown or HTML in them is shown as written. The page's
+  title in its head, tooltips and accessible names keep the text as written.
 - **It takes no reference to content it has not stored.** A request that carries
   `content` is refused, and so is a `pdf` or `source` other than one the service
   stored for the same user with `POST /files` within the hour, since those would

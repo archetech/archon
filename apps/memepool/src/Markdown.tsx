@@ -404,7 +404,7 @@ const markMath = () => (tree: Node, file: unknown) => {
     walk(tree);
 };
 
-// A line of plain text with its math rendered, for a summary or a subtitle:
+// A line of plain text with its math rendered, for a title, a subtitle or a summary:
 // what is between dollars is math by the same rule as in a text, rendered by
 // the same KaTeX, and everything else is shown exactly as written, with no
 // Markdown read in it. The math is found in the text with its dollars
@@ -464,16 +464,19 @@ function mathIn(written: string): Node[] {
 // The one paragraph `mathIn` makes is the `p` MathText draws.
 const INLINE: Components = { p: ({ children }) => <>{children}</> };
 
-export function MathText({ text, className }: { text: string; className?: string }) {
+// The line as it is shown inside an element that holds it, such as a heading
+// or a link. A line with no dollar in it is the text alone.
+export function MathLine({ text }: { text: string }) {
     const plugins = useMemo(() => [() => () => ({ type: 'root', children: [{ type: 'paragraph', children: mathIn(text) }] })], [text]);
 
-    return (
-        <p className={className}>
-            {text.includes(DOLLAR)
-                ? <ReactMarkdown remarkPlugins={plugins as never} rehypePlugins={MATH as never} urlTransform={safeUrl} components={INLINE}>{text}</ReactMarkdown>
-                : text}
-        </p>
-    );
+    return text.includes(DOLLAR)
+        ? <ReactMarkdown remarkPlugins={plugins as never} rehypePlugins={MATH as never} urlTransform={safeUrl} components={INLINE}>{text}</ReactMarkdown>
+        : <>{text}</>;
+}
+
+// The line as a paragraph of its own.
+export function MathText({ text, className }: { text: string; className?: string }) {
+    return <p className={className}><MathLine text={text} /></p>;
 }
 
 // How KaTeX is asked to render: what is written is a stranger's, so no command

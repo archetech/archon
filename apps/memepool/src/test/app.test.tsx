@@ -1522,6 +1522,45 @@ describe('reading and publishing', () => {
         await waitFor(() => expect(document.querySelectorAll('.text.summary .katex')).toHaveLength(2));
     });
 
+    it('renders the math in a paper\'s title in a list row, where it is open and in a card that embeds it', async () => {
+        const title = String.raw`Irrationality of $V_b$ for $b \geq 2$`;
+        const PAPER = 'did:cid:bagaaierapaperpaperpaperpaperpaperpaperpaperpaperpaperpaper';
+        const paper = {
+            ...post(PAPER, ALICE, ''),
+            memeplex: { kind: 'paper', author: ALICE, title, summary: 'About it.', content: { cid: 'bafy' } },
+            versions: [{ opid: 'bafypaper', type: 'create' as const, outcome: 'attributed' as const }],
+        };
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, `See:\n\n![it](${PAPER}?versionId=bafypaper)`), paper] });
+        const titled = (root: ParentNode) => [...root.querySelectorAll('h3')].filter(each => each.querySelector('.katex'));
+        const latexIn = (heading: Element) => [...heading.querySelectorAll('.katex annotation')].map(each => each.textContent);
+        const tab = document.title;
+
+        state.known[PAPER] = paper;
+        state.revisions[`${PAPER} bafypaper`] = paper;
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        // In a card that embeds it, on the Posts tab.
+        await waitFor(() => expect(document.querySelector('.quoted h3 .katex')).not.toBeNull());
+        expect(latexIn(document.querySelector('.quoted h3')!)).toStrictEqual(['V_b', String.raw`b \geq 2`]);
+
+        // In a list row, on the Papers tab.
+        await user.click(screen.getByRole('tab', { name: 'Papers' }));
+        await waitFor(() => expect(titled(document).filter(each => !each.closest('.quoted'))).toHaveLength(1));
+        const row = titled(document).find(each => !each.closest('.quoted'))!;
+
+        expect(latexIn(row)).toStrictEqual(['V_b', String.raw`b \geq 2`]);
+        expect(row.textContent).toContain('Irrationality of ');
+
+        // Where it is open.
+        await user.click(row);
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${PAPER}`));
+        await waitFor(() => expect(titled(document).length).toBeGreaterThan(0));
+        expect(latexIn(titled(document)[0])).toStrictEqual(['V_b', String.raw`b \geq 2`]);
+        // The browser's tab title is the page's, which the service writes from the title as written.
+        expect(document.title).toBe(tab);
+    });
+
     it('shows a listed article\'s summary, or the excerpt the indexer gives, beside the first image its body embeds', async () => {
         const image = { did: 'did:cid:bagaaierafigure', version: 'bagaaierafigureversion', words: 'A figure' };
         const titled = (did: string, more: Record<string, unknown>, preview?: Record<string, unknown>) => ({
