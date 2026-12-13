@@ -1493,7 +1493,53 @@ describe('reading and publishing', () => {
         await user.click(screen.getByRole('tab', { name: 'Papers' }));
         expect(await screen.findByText('On DIDs')).toBeTruthy();
         expect(screen.getByText('A summary.')).toBeTruthy();
-        expect(screen.getAllByText('Open it to read the full text.')).toHaveLength(1);
+        expect(screen.queryByText('Open it to read the full text.')).toBeNull();
+        expect(api.body).not.toHaveBeenCalled();
+    });
+
+    it('shows a listed article\'s summary, or the excerpt the indexer gives, beside the first image its body embeds', async () => {
+        const image = { did: 'did:cid:bagaaierafigure', version: 'bagaaierafigureversion', words: 'A figure' };
+        const titled = (did: string, more: Record<string, unknown>, preview?: Record<string, unknown>) => ({
+            ...post(did, ALICE, ''),
+            memeplex: { kind: 'post', author: ALICE, title: `Title ${did}`, content: { cid: 'bafy' }, ...more },
+            ...(preview ? { preview } : {}),
+        });
+        const { api, state } = services({
+            me: granted,
+            timeline: [
+                titled('did:cid:1', { summary: 'Its own summary.' }, { excerpt: 'Not shown over a summary.', image }),
+                titled('did:cid:2', {}, { excerpt: 'An excerpt of *plain* text <b>as given</b>.' }),
+                titled('did:cid:3', {}, { image: { version: 'bagaaierashortversion', words: 'Short' } }),
+                titled('did:cid:4', {}, { image: { did: 'did:cid:bagaaierafile', version: 'bagaaierafileversion', words: 'A file' } }),
+            ],
+        });
+        state.fileAssets['did:cid:bagaaierafile bagaaierafileversion'] = { cid: 'bafyfile', filename: 'data.csv', type: 'text/csv', bytes: 10 };
+        state.owners.bagaaierashortversion = 'did:cid:bagaaierashort';
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await screen.findByRole('tab', { name: 'Articles' }));
+        const entry = async (did: string) => (await screen.findByText(`Title ${did}`)).closest('.post') as HTMLElement;
+
+        // A summary is shown when there is one, and the image beside it.
+        const first = await entry('did:cid:1');
+        expect(within(first).getByText('Its own summary.')).toBeTruthy();
+        expect(within(first).queryByText('Not shown over a summary.')).toBeNull();
+        const thumb = await within(first).findByRole('img', { name: 'A figure' });
+        expect(thumb.getAttribute('src')).toBe(`/memepool/api/v1/images/${encodeURIComponent(image.did)}?versionId=${image.version}`);
+        expect(thumb.getAttribute('loading')).toBe('lazy');
+        // An excerpt is plain text, shown as it is.
+        const second = await entry('did:cid:2');
+        expect(within(second).getByText('An excerpt of *plain* text <b>as given</b>.')).toBeTruthy();
+        expect(within(second).queryByText('Open it to read the full text.')).toBeNull();
+        // A short-form embed is found through the node.
+        const third = await entry('did:cid:3');
+        expect((await within(third).findByRole('img', { name: 'Short' })).getAttribute('src')).toContain(encodeURIComponent('did:cid:bagaaierashort'));
+        // An embed that is no image shows nothing, and with nothing else to show the entry says so.
+        const fourth = await entry('did:cid:4');
+        await waitFor(() => expect(api.fileAsset).toHaveBeenCalledWith('did:cid:bagaaierafile', 'bagaaierafileversion'));
+        expect(await within(fourth).findByText('Open it to read the full text.')).toBeTruthy();
+        expect(within(fourth).queryByRole('img')).toBeNull();
         expect(api.body).not.toHaveBeenCalled();
     });
 

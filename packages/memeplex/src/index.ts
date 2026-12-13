@@ -17,6 +17,8 @@ export { passageAgain, passageIn } from './passage.js';
 export type { Passage, PassageRange } from './passage.js';
 export type { AuthorResult } from './index-core.js';
 export { BODY_LIMIT, FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, queryWords } from './find.js';
+export { EXCERPT_LENGTH, excerptOf, leadOf, previewOf } from './excerpt.js';
+export type { EmbeddedImage, Lead, Preview } from './excerpt.js';
 export { Blocklists, blocklistSetting, groupMembers } from './blocklists.js';
 export type { BlocklistOptions } from './blocklists.js';
 export { GRANT_LINK_PREFIX, grantLink, parseGrantLink, readGrantRequest } from './grant-link.js';

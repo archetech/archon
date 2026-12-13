@@ -23,9 +23,10 @@ publishes for the user under their grant. Everything they read comes from the
    anchors it and the indexer has it: it is not a publication before then.
    **An article** is a post with a title, a subtitle if the writer gives one, and a
    body. A writer is asked for no summary: that is a paper's, its abstract. The body is sent to
-   the service, which stores it; a timeline shows the title and subtitle, and the
-   body is read when the article is opened, from the node, by the CID its entry
-   gives. A writer who brings an article or a paper here from somewhere else may
+   the service, which stores it; a list shows the title and subtitle, the summary
+   if there is one and otherwise an excerpt from the top of the body, and the first
+   image the body embeds, all as the indexer gives them, and the body is read when
+   the article is opened, from the node, by the CID its entry gives. A writer who brings an article or a paper here from somewhere else may
    say when it was first published and where the original is. Both are shown as the
    author's claim, under the title, apart from the time the version was anchored.
 

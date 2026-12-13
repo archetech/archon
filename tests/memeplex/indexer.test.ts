@@ -988,6 +988,33 @@ describe('the HTTP views', () => {
         expect((await request(app).get('/api/v1/timeline').query({ author: userDid, kind: 'post', titled: true })).body.total).toBe(1);
     }, 60_000);
 
+    it('gives an article its preview once its body is read, on a GET and its POST twin alike', async () => {
+        const index = new MemeplexIndex();
+        const image = `b${'a'.repeat(40)}`;
+        const body = `# Which Way Is Up\n\nThe *first* paragraph.\n\n![A figure](v:${image})`;
+        const cid = await gatekeeper.addText(body);
+        const article = await client.createAsset({
+            memeplex: { v: 1, kind: 'post', author: userDid, grant, title: 'Which Way Is Up', content: { cid, type: 'text/markdown', bytes: body.length } },
+        }, { registry: REGISTRY });
+
+        await anchor(200);
+        await syncing(index).rebuild();
+
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version });
+        const listed = async () => (await request(app).get('/api/v1/timeline').query({ author: userDid })).body.publications[0];
+
+        // Nothing until the body is read.
+        expect(await listed()).not.toHaveProperty('preview');
+        index.setBody(cid, body);
+
+        const preview = { excerpt: 'The first paragraph.', image: { version: image, words: 'A figure' } };
+
+        expect(await listed()).toMatchObject({ did: article, preview });
+        expect((await request(app).post('/api/v1/timeline').send({ authors: [userDid] })).body.publications[0]).toMatchObject({ preview });
+        expect((await request(app).get(`/api/v1/publications/${article}`)).body).toMatchObject({ preview });
+        expect((await request(app).get('/api/v1/search').query({ q: 'paragraph' })).body.publications[0]).toMatchObject({ preview });
+    }, 60_000);
+
     it.each([
         ['no author', {}],
         ['a limit of zero', { author: 'did:cid:a', limit: 0 }],
