@@ -36,14 +36,97 @@ const LEAD_LENGTH = 2 * EXCERPT_LENGTH + 200;
 // nothing more, or `v:` and a version ID and nothing more.
 const EMBED = /^(?:(did:[a-z0-9]+:[A-Za-z0-9._:%-]+)\?versionId=([A-Za-z0-9]+)|v:(b[a-z2-7]{20,}))$/;
 
-// An image, `![words](address)`, with an optional title after the address.
-// An escaped `\![` is no image.
-const IMAGE = /(?<!\\)!\[([^\]]*)\]\(\s*<?([^)\s>]*)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g;
+// What follows an image's `]`: `(address)`, with an optional title after the
+// address. Each part is bounded, so that a match is tried in constant time.
+const IMAGE_END = /\(\s{0,32}<?([^)\s>]{0,512})>?(?:\s{1,32}(?:"[^"\n]{0,512}"|'[^'\n]{0,512}'))?\s{0,32}\)/y;
+
+// The images in a text, `![words](address)`, in order, each with where it
+// starts and ends. An escaped `\![` is no image. The words hold no `]`, so
+// every opener before a `]` has the same words' end and the same address
+// after it: the scan tries the first unescaped one and goes on after the
+// `]`, and stops at an opener with no `]` after it. That keeps it linear in
+// the length of the text, however many openers it holds.
+function* images(text: string): Generator<{ start: number; end: number; words: string; address: string }> {
+    let from = 0;
+
+    for (;;) {
+        let start = text.indexOf('![', from);
+
+        while (start > 0 && text[start - 1] === '\\') {
+            start = text.indexOf('![', start + 2);
+        }
+        if (start === -1) {
+            return;
+        }
+
+        const close = text.indexOf(']', start + 2);
+
+        if (close === -1) {
+            return;
+        }
+        IMAGE_END.lastIndex = close + 1;
+
+        const after = IMAGE_END.exec(text);
+
+        if (after) {
+            yield { start, end: IMAGE_END.lastIndex, words: text.slice(start + 2, close), address: after[1] };
+            from = IMAGE_END.lastIndex;
+        }
+        else {
+            from = close + 1;
+        }
+    }
+}
+
+// A text without its code spans, each replaced by a space. A run of
+// backticks opens a span that the next run of the same length closes, and a
+// run with none after it is text. Each length's runs are walked once, so the
+// time is linear in the length of the text.
+function withoutCode(text: string): string {
+    const runs = [...text.matchAll(/`+/g)].map(run => ({ at: run.index, length: run[0].length }));
+    const byLength = new Map<number, number[]>();
+    const next = new Map<number, number>();
+    let out = '';
+    let from = 0;
+
+    runs.forEach((run, index) => {
+        const same = byLength.get(run.length);
+
+        if (same) {
+            same.push(index);
+        }
+        else {
+            byLength.set(run.length, [index]);
+        }
+    });
+    for (let index = 0; index < runs.length;) {
+        const run = runs[index];
+        const same = byLength.get(run.length)!;
+        let at = next.get(run.length) ?? 0;
+
+        while (at < same.length && same[at] <= index) {
+            at += 1;
+        }
+        next.set(run.length, at);
+        if (at === same.length) {
+            index += 1;
+            continue;
+        }
+
+        const closing = runs[same[at]];
+
+        out += `${text.slice(from, run.at)} `;
+        from = closing.at + closing.length;
+        index = same[at] + 1;
+    }
+
+    return out + text.slice(from);
+}
 
 // The first embed in a line of text, leaving out inline code spans.
 function imageIn(line: string): EmbeddedImage | undefined {
-    for (const found of line.replace(/(`+)[^`].*?\1/g, ' ').matchAll(IMAGE)) {
-        const image = embedded(found[1], found[2]);
+    for (const found of images(withoutCode(line))) {
+        const image = embedded(found.words, found.address);
 
         if (image) {
             return image;
@@ -53,11 +136,37 @@ function imageIn(line: string): EmbeddedImage | undefined {
     return undefined;
 }
 
-// How an HTML block that opens on a line ends, as CommonMark has it: at a
-// line holding its closing (`<script>`, `<pre>`, `<style>` and `<textarea>`,
-// a comment, a processing instruction, a declaration and CDATA), or at a
-// blank line for any other tag. Nothing for a line that opens no HTML block.
-function htmlEnd(line: string): RegExp | 'blank' | undefined {
+// A text without its images, each replaced by a space.
+function withoutImages(text: string): string {
+    let out = '';
+    let from = 0;
+
+    for (const found of images(text)) {
+        out += `${text.slice(from, found.start)} `;
+        from = found.end;
+    }
+
+    return out + text.slice(from);
+}
+
+// The tag names that start an HTML block that ends at a blank line, and that
+// can interrupt a paragraph (CommonMark, HTML blocks, condition 6).
+const BLOCK_TAGS = new Set([
+    'address', 'article', 'aside', 'base', 'basefont', 'blockquote', 'body', 'caption', 'center', 'col', 'colgroup',
+    'dd', 'details', 'dialog', 'dir', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'frame',
+    'frameset', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hr', 'html', 'iframe', 'legend', 'li', 'link',
+    'main', 'menu', 'menuitem', 'nav', 'noframes', 'ol', 'optgroup', 'option', 'p', 'param', 'search', 'section',
+    'summary', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'title', 'tr', 'track', 'ul',
+]);
+
+// How an HTML block that opens on a line ends, by CommonMark's start
+// conditions: at a line holding its closing (1 to 5: `<script>`, `<pre>`,
+// `<style>` and `<textarea>`, a comment, a processing instruction, a
+// declaration and CDATA), or at a blank line (6: a block-level tag; 7: a line
+// that is a single tag and nothing else, which cannot interrupt a paragraph).
+// Nothing for a line that opens no HTML block, such as one that begins with
+// an inline tag followed by text.
+function htmlEnd(line: string, open: boolean): RegExp | 'blank' | undefined {
     const opens = /^ {0,3}<(.*)$/.exec(line);
 
     if (!opens) {
@@ -82,7 +191,16 @@ function htmlEnd(line: string): RegExp | 'blank' | undefined {
         return />/;
     }
 
-    return /^\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)/.test(rest) ? 'blank' : undefined;
+    const named = /^\/?([A-Za-z][A-Za-z0-9-]*)(?:[\s>]|\/>|$)/.exec(rest);
+
+    if (named && BLOCK_TAGS.has(named[1].toLowerCase())) {
+        return 'blank';
+    }
+    if (!open && /^\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>\s*$/.test(rest)) {
+        return 'blank';
+    }
+
+    return undefined;
 }
 
 function embedded(words: string, address: string): EmbeddedImage | undefined {
@@ -105,8 +223,7 @@ function plainWords(words: string): string {
 // their words, inline code keeps its text, and math, HTML tags and the marks
 // of emphasis are removed.
 function inline(line: string): string {
-    return line
-        .replace(IMAGE, ' ')
+    return withoutImages(line)
         // Links, written inline or by reference, keep their words.
         .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
         .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
@@ -143,6 +260,8 @@ export function leadOf(markdown: string): Lead {
     let fence = '';
     let math = false;
     let html: RegExp | 'blank' | undefined;
+    // How many characters the paragraph's kept lines hold.
+    let held = 0;
 
     const keep = (heading: boolean, text: string) => {
         if (text === '' || kept >= LEAD_LENGTH) {
@@ -159,14 +278,18 @@ export function leadOf(markdown: string): Lead {
     const end = () => {
         keep(false, inline(paragraph.join(' ')));
         paragraph = [];
+        held = 0;
         open = false;
     };
     // Adds a line to the paragraph, while what the paragraph holds is not
     // already more than the lead could keep.
     const add = (line: string) => {
         open = true;
-        if (kept < LEAD_LENGTH && paragraph.reduce((length, each) => length + each.length, 0) < 2 * LEAD_LENGTH) {
-            paragraph.push(line);
+        if (kept < LEAD_LENGTH && held < 2 * LEAD_LENGTH) {
+            const part = line.slice(0, 2 * LEAD_LENGTH - held);
+
+            paragraph.push(part);
+            held += part.length;
         }
     };
 
@@ -216,11 +339,9 @@ export function leadOf(markdown: string): Lead {
         if (!open && /^ {4}/.test(line)) {
             continue;
         }
-        // An HTML block, which a paragraph's line does not start, except one
-        // that ends at a closing other than a blank line.
-        const ends = htmlEnd(line);
+        const ends = htmlEnd(line, open);
 
-        if (ends !== undefined && (!open || ends !== 'blank')) {
+        if (ends !== undefined) {
             end();
             // A block whose closing is on its first line is that line alone.
             if (ends === 'blank' || !ends.test(line.replace(/^ {0,3}<(?:!--|\?|!\[CDATA\[|!)?/, ''))) {
@@ -235,7 +356,7 @@ export function leadOf(markdown: string): Lead {
 
         if (heading) {
             end();
-            keep(true, inline(heading[1] ?? ''));
+            keep(true, inline((heading[1] ?? '').slice(0, 2 * LEAD_LENGTH)));
             continue;
         }
         // A line under a paragraph that makes it a heading.
@@ -243,6 +364,7 @@ export function leadOf(markdown: string): Lead {
             const text = inline(paragraph.join(' '));
 
             paragraph = [];
+            held = 0;
             open = false;
             keep(true, text);
             continue;
@@ -254,8 +376,9 @@ export function leadOf(markdown: string): Lead {
             continue;
         }
 
-        // A block quote's and a list item's marks, and a table's bars.
-        add(line
+        // A block quote's and a list item's marks, and a table's bars, in
+        // what of the line a paragraph could keep.
+        add(line.slice(0, 2 * LEAD_LENGTH)
             .replace(/^ {0,3}(>\s?)+/, '')
             .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+(\[[ xX]\]\s+)?/, '')
             .replace(/\s*\|\s*/g, ' '));

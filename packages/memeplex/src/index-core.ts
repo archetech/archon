@@ -128,7 +128,9 @@ export interface ContentsEntry {
     did?: string;
     version?: string;
     title?: string;
-    publication?: Publication;
+    // As the indexer serves it, with `labels` when asked with labellers, and
+    // `preview` for an article or paper whose body it has read.
+    publication?: Publication & { labels?: Label[]; preview?: Preview };
     confirmed?: true;
     entries?: ContentsEntry[];
 }

@@ -88,6 +88,23 @@ describe('an excerpt of a body', () => {
         expect(excerpt('<script>x</script>\nText.')).toBe('Text.');
     });
 
+    it('keeps the text of a paragraph that begins with an inline tag, without its tags', () => {
+        expect(excerpt('<span>Opening words</span> continue here.')).toBe('Opening words continue here.');
+        expect(excerpt('<em>Stressed</em> words.\n\n<div>\nhidden\n</div>')).toBe('Stressed words.');
+        // A line that is a single tag starts a block, but not inside a paragraph.
+        expect(excerpt('<span>\nhidden\n\nShown.')).toBe('Shown.');
+        expect(excerpt('Text\n<span>\nmore text.')).toBe('Text more text.');
+    });
+
+    it('reads a body of many unclosed openers in linear time', () => {
+        const started = Date.now();
+
+        for (const body of ['![a'.repeat(100_000), `${'![a]'.repeat(100_000)}`, `${'\\![a'.repeat(100_000)}`, '`'.repeat(1) + ' `x'.repeat(100_000), `# ${'[a'.repeat(100_000)}`, `a${' '.repeat(100_000)}b`]) {
+            leadOf(body);
+        }
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
+
     it('keeps a bounded lead of a long body, across paragraphs and headings', () => {
         const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
         const length = (markdown: string) => leadOf(markdown).blocks.reduce((sum, block) => sum + block.text.length, 0);

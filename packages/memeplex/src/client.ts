@@ -10,6 +10,7 @@ import { validateGrantRequest } from './validate.js';
 import { validateObject } from './validate.js';
 import type { Relation } from './validate.js';
 import type { Passage } from './passage.js';
+import type { Preview } from './excerpt.js';
 
 // What a Memeplex client does with a Keymaster that holds its identity and a
 // Gatekeeper it reads from: ask a user for a grant, find the grant, and publish
@@ -852,8 +853,10 @@ export function usable(found: FoundGrant[], now: Date = new Date()): UsableGrant
     return live.length === 1 ? live[0] : undefined;
 }
 
-// A publication as an indexer returns it when asked with `labellers`.
-export type Labelled = Publication & { labels?: Label[] };
+// A publication as an indexer returns it: with `labels` when asked with
+// `labellers`, and for an article or paper whose body it has read, with the
+// `preview` a list shows in place of the body.
+export type Labelled = Publication & { labels?: Label[]; preview?: Preview };
 
 // A publication as the indexer's `/publications` view returns it, with the
 // relations its own author stated about it in other publications and the
