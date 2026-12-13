@@ -148,7 +148,10 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }
 .avatar img.loaded { opacity: 1; background: var(--line); }
 
-.post .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.5rem 0; }
+/* KaTeX gives the span of a \text{…} in math the class `text` too. These rules
+   are for the pages' own text, and must not reach inside a formula, where
+   they would let the formula wrap and break inside words. */
+.post .text:not(.katex .text) { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.5rem 0; }
 /* When and where a work first appeared, as its author says. */
 .post .first { margin: 0 0 0.5rem; font-size: 0.85rem; }
 .first-fields { border: 1px solid var(--line); border-radius: 0.5rem; margin: 0.75rem 0; padding: 0.5rem 0.75rem; }
@@ -163,7 +166,7 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 /* An article or paper in a list: its summary, or an excerpt from the top of
    its body, beside the first image its body embeds, and above it on a phone. */
 .preview.imaged { display: flex; gap: 0.75rem; align-items: flex-start; }
-.preview.imaged > .text { flex: 1; min-width: 0; margin-top: 0; }
+.preview.imaged > .text:not(.katex .text) { flex: 1; min-width: 0; margin-top: 0; }
 .preview .thumb {
     flex: 0 0 9rem; width: 9rem; aspect-ratio: 4 / 3; object-fit: cover;
     border: 1px solid var(--line); border-radius: 6px; background: var(--ground);
@@ -185,7 +188,7 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .member-line .dates { display: inline-flex; flex-wrap: wrap; gap: 0 0.5rem; font-size: 0.85rem; white-space: nowrap; }
 .member-line .dates .anchored.muted { font-size: 0.8rem; }
 .contents-member .preview { margin: 0.25rem 0 0; }
-.contents-member .preview .text { margin: 0; }
+.contents-member .preview .text:not(.katex .text) { margin: 0; }
 .contents-member .preview .thumb { flex-basis: 6rem; width: 6rem; }
 /* A presentation's embeds of members, each on a line of its own. */
 .presentation .embed.card:has(> .compact) { padding: 0.25rem 0.5rem; margin: 0.25rem 0; }
