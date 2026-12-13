@@ -136,7 +136,7 @@ specialised to how operations group.
   ones.
 - A new node falls back to the full export, which it needs anyway.
 - A DID's head is already known wherever its accepted history is written, so the
-  index costs one CID per DID and one bucket update when a head changes.
+  index costs one CID per DID, and a head change costs recomputing one bucket.
 
 ## Recommended design
 
@@ -151,9 +151,10 @@ specialised to how operations group.
 - **Bucket:** the first 4 bytes of SHA-256 of the DID string, as an unsigned
   integer, modulo the bucket count. The count is a power of two that the
   requester chooses (default 1024, at most 65,536).
-- **Bucket digest:** the XOR of SHA-256(`did` + `\n` + head CID) over the DIDs in
-  the bucket. XOR lets a head change update its bucket without reading the
-  others. Each DID appears once, so entries cannot cancel.
+- **Bucket digest:** SHA-256 of the bucket's entries, each `did` + `\n` + head
+  CID, sorted in ASCII order and joined with `\n`. An XOR of entry hashes would
+  update in constant time, but a peer that crafts a few hundred entries in one
+  bucket can find two different subsets with the same XOR, so it is not used.
 - **Root:** SHA-256 of the bucket digests in bucket order, and the number of DIDs
   with a head.
 
@@ -204,10 +205,14 @@ Both ports keep each exportable DID's head CID in their event index
 (`packages/gatekeeper/src/event-index.ts:33`, `rust/services/gatekeeper/src/event_index.rs`),
 which every accepted-history write already goes through (`set`, `add`,
 `delete`), built from the accepted replay snapshot at startup along with the
-other views. A write updates the entry only when the head changes, and XORs the
-old and new entries out of and into their bucket. For each bucket count asked
-for, the bucket digests are cached until the next head change. At 65,000 DIDs
-the index holds about 7 MB.
+other views. At 65,000 DIDs the index holds about 7 MB.
+
+The index also keeps, for the bucket count in use, which DIDs are in each bucket
+and each bucket's digest. A head change marks only its own bucket dirty, and the
+next summary recomputes the dirty buckets, each about 64 entries at 65,000 DIDs
+and 1,024 buckets. A request for another bucket count builds that layout once
+and keeps it too; at most four layouts are kept, and the least recently used is
+dropped beyond that.
 
 New routes, protected with the admin key like `/batch/export`
 (`services/gatekeeper/server/src/v1-sync-router.ts:79`):
@@ -234,8 +239,7 @@ fields they do not know, and answer with a full export as today.
    - Without `reconcile`, or if B's Gatekeeper lacks the summary route: a full
      export, as today.
    - Roots equal: B sends `sync-done` and nothing else.
-   - A's `count` is 0, or more than half the buckets differ: a full export,
-     which costs less than listing every DID.
+   - A's `count` is 0 (a new node, or one with no index): a full export.
    - Otherwise B sends `digests`: its `[did, head]` pairs for the buckets that
      differ, split into messages under `MAX_MESSAGE_LENGTH`.
 3. **A compares** each listed DID's head with its own, and sends `want` with the
@@ -244,6 +248,15 @@ fields they do not know, and answer with a full export as today.
 4. **B answers each `want`** with ordinary `batch` messages for those DIDs,
    through the same `sendOperations` and drain handling as `shareDb`. A imports
    them through the path it uses today.
+
+Reconciling is used whenever both sides support it and A has an index, however
+many buckets differ. Listing a differing bucket costs about 64 × (DID + CID)
+bytes, roughly 8 KB, so listing all 1,024 buckets is about 8 MB, against a full
+export of every operation at about 945 bytes each (about 250 MB at 262,000
+operations). Changes scattered across the DIDs touch many buckets quickly
+(1,000 changed DIDs touch about 640 of 1,024 buckets), so a threshold on the
+share of differing buckets would fall back to the full export after a small
+backlog.
 
 Each node runs its own exchange when it connects, so A and B each fetch what they
 lack. `digests`, `want` and `sync-done` go to one peer and are never relayed. A
@@ -269,6 +282,7 @@ suppress these DIDs.
 | Reconnection, nothing changed | every operation (about 262,000) | one summary each way, about 24 KB, and `sync-done` |
 | Reconnection, k DIDs changed | every operation | the summary, the listed buckets (about 64 DIDs each at 65,000 DIDs and 1024 buckets), and k DIDs' operations |
 | New node | every operation | every operation (the full-export fallback) |
+| Reconnection after a scattered backlog (1,000 DIDs changed) | every operation | the summary, about 640 listed buckets (about 5 MB of heads), and 1,000 DIDs' operations |
 | DIDs whose histories stay different | every operation | those DIDs' operations, on every reconnection |
 
 The mediator holds, for one exchange, the summary and the listed buckets' pairs.
@@ -316,7 +330,8 @@ Each step is its own PR.
    experiments C and D). With a preloaded history of about 65,000 DIDs across
    five nodes, before and after:
    - operations and bytes sent per reconnection (`mediator_operations_exported_total`
-     and the new metrics);
+     and the new metrics), with nothing changed and after a scattered backlog of
+     about 1,000 changed DIDs;
    - peak resident memory of the mediator and the Gatekeeper on restart;
    - time for a new node to reach every operation, which should not change;
    - time until every node agrees after restarting one node, then a quarter of them.
