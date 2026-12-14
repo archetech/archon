@@ -463,6 +463,16 @@ impl JsonDb {
         Ok(())
     }
 
+    /// A page of exportable heads, by storage key, after the key `after`.
+    pub(crate) fn list_heads(&mut self, after: Option<&str>, limit: usize) -> crate::event_index::HeadPage {
+        self.event_index.heads_after(after, limit)
+    }
+
+    /// The exportable head of the DID with this storage key.
+    pub(crate) fn lookup_head(&self, key: &str) -> Option<String> {
+        self.event_index.head_of_key(key)
+    }
+
     /// The DIDs whose accepted histories have changed after a sequence, by
     /// storage key, oldest first.
     pub(crate) fn list_changes(&self, since: Option<u64>, limit: usize) -> crate::event_index::ChangePage {
