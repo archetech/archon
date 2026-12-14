@@ -248,9 +248,12 @@ fields they do not know, and answer with a full export as today.
      carries `last: true`.
 3. **A compares** each listed DID's head with its own, and sends `want` with the
    DIDs whose head differs or that it does not hold, at most 1,000 to a
-   message. When the message with `last: true` has been handled, A discards
-   the exchange's state; B keeps none, since each `want` stands alone. A DID
-   that A holds and B lacks is fetched by B in B's own exchange.
+   message. A handles each `digests` message on its own: it reads its own
+   heads for the DIDs listed (`POST /api/v1/sync/digests` for those buckets) and
+   answers with `want`. So neither side keeps any state between messages, a
+   peer that goes quiet leaves nothing waiting, and `last: true` only marks the
+   end of the exchange for logs and metrics. A DID that A holds and B lacks is
+   fetched by B in B's own exchange.
 4. **B answers each `want`** with ordinary `batch` messages for those DIDs,
    through the same `sendOperations` and drain handling as `shareDb`. A imports
    them through the path it uses today.
@@ -291,8 +294,8 @@ suppress these DIDs.
 | Reconnection after a scattered backlog (1,000 DIDs changed) | every operation | the summary, about 640 listed buckets (about 5 MB of heads), and 1,000 DIDs' operations |
 | DIDs whose histories stay different | every operation | those DIDs' operations, on every reconnection |
 
-The mediator holds, for one exchange, the summary and the listed buckets' pairs,
-and discards them when the exchange ends. The Gatekeeper's index and its bucket
+The mediator holds a `digests` message's pairs only while it handles that
+message. The Gatekeeper's index and its bucket
 layouts last for the life of the process and are shared by every connection;
 nothing is kept per peer.
 
@@ -300,8 +303,8 @@ nothing is kept per peer.
 
 - **A connection that drops mid-exchange** leaves nothing to clean up. The next
   connection starts again from the summary.
-- **A peer that never answers** costs nothing beyond today's drain timeout on
-  writes. Gossip carries new operations, and the next connection compares again.
+- **A peer that never answers,** or answers with a legacy full export, leaves
+  nothing to clean up, since no state waits for a reply. Gossip carries new operations, and the next connection compares again.
 - **State that changes during the exchange** can make A fetch a DID it no longer
   needs, or miss one that changed after B listed its bucket. Gossip carries the
   change, as it does today for anything written after a full export has passed
@@ -327,7 +330,8 @@ Each step is its own PR.
 3. **The mediator exchange.** The `reconcile` fields, the three new messages, and
    the fallbacks. Unit tests with fake connections cover: equal roots; a few
    differing DIDs; divergent branches; a new node; a peer that sends a plain
-   `sync`; a peer that ignores `reconcile`; a Gatekeeper without the routes;
+   `sync`; a peer that ignores `reconcile` and answers with a full export; a peer that
+   goes quiet after `sync`; a Gatekeeper without the routes;
    and a dropped connection. A signed-fixture test checks that two nodes reach
    the same accepted histories through the exchange as through a full export,
    including restamped receipts.
