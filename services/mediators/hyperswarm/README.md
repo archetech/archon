@@ -19,6 +19,7 @@ When a node receives a `queue` message it will import the operations like during
 | `ARCHON_PROTOCOL`        | set in code | Archon network topic to join |
 | `ARCHON_HYPR_EXPORT_INTERVAL` |  2                     | Seconds between export cycles |
 | `ARCHON_HYPR_MAX_PEERS`       |  8                     | Peers held before the mediator stops opening connections |
+| `ARCHON_HYPR_DATA_DIR`        |  data                  | Where the operations it relayed are kept until their own receipts are processed |
 
 ## Two nodes behind one public address
 

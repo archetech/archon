@@ -22,6 +22,7 @@ const config = {
     protocol: process.env.ARCHON_PROTOCOL || '/ARCHON/v0.13-beta',
     exportInterval: process.env.ARCHON_HYPR_EXPORT_INTERVAL ? parseInt(process.env.ARCHON_HYPR_EXPORT_INTERVAL) : 2,
     maxPeers: positiveInt('ARCHON_HYPR_MAX_PEERS', process.env.ARCHON_HYPR_MAX_PEERS, 8),
+    dataDir: process.env.ARCHON_HYPR_DATA_DIR || 'data',
     metricsPort: process.env.ARCHON_HYPR_METRICS_PORT ? parseInt(process.env.ARCHON_HYPR_METRICS_PORT) : 4232,
 };
 
