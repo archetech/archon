@@ -566,20 +566,56 @@ describe('parsing peer messages', () => {
         expect(parseAsk({ ...ask, digests: [...ask.digests.slice(1), 42] })).toBeUndefined();
     });
 
-    it('reports a failed task and goes on with the next', async () => {
+    it('closes the connection of a failed task, and goes on with other peers', async () => {
         const errors: unknown[] = [];
         const b = new Node('b', {}, error => errors.push(error));
         common(10, b);
         b.failLookups = true;
-        const conn = new Connection();
+        const failing = new Connection();
+        const other = new Connection();
 
-        b.reconciler.receive(conn, 'a', { type: 'digests', heads: [[did(1), 'abc']] }, 50);
-        b.reconciler.receive(conn, 'a', { type: 'want', dids: [did(2)] }, 50);
+        b.reconciler.receive(failing, 'a', { type: 'digests', heads: [[did(1), 'abc']] }, 50);
+        b.reconciler.receive(failing, 'a', { type: 'want', dids: [did(2)] }, 50);
+        b.reconciler.receive(other, 'c', { type: 'want', dids: [did(3)] }, 50);
         await b.reconciler.idle();
 
         expect(errors).toHaveLength(1);
-        expect(conn.sent('want')).toHaveLength(0);
-        expect(conn.sent('batch')).toHaveLength(1);
+        expect(failing.destroyed).toBe(true);
+        expect(failing.written).toHaveLength(0);
+        expect(b.reconciler.queuedBytes(failing)).toStrictEqual({ outbound: 0, inbound: 0 });
+        expect(other.destroyed).toBe(false);
+        expect(other.sent('batch')).toHaveLength(1);
+    });
+
+    it('answers one sync per connection', async () => {
+        const a = new Node('a', { headsPage: 10 });
+        const b = new Node('b', { headsPage: 10 });
+        common(100, a, b);
+        for (let n = 0; n < 100; n++) b.add(did(n), `update ${n}`);
+        const ask = await a.syncMessage();
+        const conn = new Connection();
+
+        for (let n = 0; n < 5; n++) b.reconciler.receive(conn, 'a', JSON.parse(ask), ask.length);
+        await b.reconciler.idle();
+
+        expect(b.synced).toStrictEqual(['reconciled']);
+        expect(conn.sent('digests').filter(message => message.last)).toHaveLength(1);
+        expect(conn.sent('digests').flatMap(message => message.heads as Head[])).toHaveLength(100);
+
+        // A new connection from the same peer is answered again.
+        const again = new Connection();
+        b.reconciler.receive(again, 'a', JSON.parse(ask), ask.length);
+        await b.reconciler.idle();
+        expect(b.synced).toStrictEqual(['reconciled', 'reconciled']);
+    });
+
+    it('keeps no heads once a read of them has finished', async () => {
+        const b = new Node('b');
+        common(10, b);
+
+        expect((await b.reconciler.summary())?.count).toBe(10);
+
+        await expect((b.reconciler as unknown as { headRead: Promise<unknown> }).headRead).resolves.toBeUndefined();
     });
 
     it('ignores a malformed digests or want message without failing', async () => {

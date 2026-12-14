@@ -447,6 +447,11 @@ lost, since neither side keeps state between messages: the next connection
 compares again. Memory therefore grows with the number of connected peers, up to
 that bound each.
 
+A task that fails (a Gatekeeper error while reading heads or exporting) also
+closes its connection, since an exchange cannot resume without a new `sync`, and
+the peers start a new exchange when they reconnect. Only the first `sync` on a
+connection is answered; a repeated one is ignored.
+
 Implementations MAY use any concurrency primitive; the contract is that
 no two `mergeBatch` or `shareDb` calls overlap, and that `sync` messages
 don't go out while the mediator is still draining its own inbox.

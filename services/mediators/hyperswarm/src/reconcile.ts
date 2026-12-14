@@ -61,7 +61,7 @@ export interface ReconcileDeps<Op> {
     onRequested(dids: number): void;
     /** This node answered a peer's request for this many DIDs with this many operations. */
     onAnswered(dids: number, operations: number): void;
-    /** A task for a peer failed; it is logged and the queue goes on. */
+    /** A task for a peer failed; it is logged, and the peer's connection is closed. */
     onError?(error: unknown): void;
     log(message: string): void;
 }
@@ -87,7 +87,7 @@ class SerialQueue {
     private idleWaiters: (() => void)[] = [];
     private readonly queued = new Map<WritableConnection, number>();
 
-    constructor(private readonly failed: (error: unknown) => void) { }
+    constructor(private readonly failed: (error: unknown, conn: WritableConnection) => void) { }
 
     get length(): number {
         return this.tasks.length;
@@ -134,7 +134,7 @@ class SerialQueue {
                 await task.run();
             }
             catch (error) {
-                this.failed(error);
+                this.failed(error, task.conn);
             }
         }
 
@@ -218,7 +218,11 @@ export function askFor(summary: Summary): Ask & { reconcile: 1 } {
 export class Reconciler<Op> {
     private readonly outbound: SerialQueue;
     private readonly inbound: SerialQueue;
-    private headRead: Promise<unknown> = Promise.resolve();
+    private headRead: Promise<void> = Promise.resolve();
+    // Connections whose `sync` has been answered or is being answered. A node
+    // sends `sync` once per connection, so a second one is ignored; otherwise a
+    // peer could start listings that hold state outside the per-connection limit.
+    private readonly synced = new WeakSet<WritableConnection>();
     private readonly maxQueuedBytes: number;
     private readonly maxMessageLength: number;
     private readonly headsPage: number;
@@ -230,9 +234,14 @@ export class Reconciler<Op> {
         this.headsPage = options.headsPage ?? HEADS_PAGE;
         this.timeoutMs = options.timeoutMs;
 
-        const failed = (error: unknown) => {
+        // A failed exchange cannot resume, since `sync` is sent only when a
+        // connection opens. Closing the connection lets the peers reconnect and
+        // start a new one.
+        const failed = (error: unknown, conn: WritableConnection) => {
             deps.onError?.(error);
-            deps.log(`reconcile error: ${error}`);
+            deps.log(`reconcile error, closing the connection: ${error}`);
+            this.drop(conn);
+            conn.destroy();
         };
         this.outbound = new SerialQueue(failed);
         this.inbound = new SerialQueue(failed);
@@ -295,6 +304,11 @@ export class Reconciler<Op> {
     receive(conn: WritableConnection, peer: string, msg: Record<string, unknown>, bytes: number): boolean {
         switch (msg.type) {
         case 'sync':
+            if (this.synced.has(conn)) {
+                this.deps.log(`reconcile: ignoring a repeated sync from ${peer}`);
+                return true;
+            }
+            this.synced.add(conn);
             this.enqueue(this.outbound, { conn, bytes, run: () => this.answerSync(conn, peer, msg) });
             return true;
 
@@ -345,7 +359,8 @@ export class Reconciler<Op> {
     // One read of heads runs at a time, whatever it is for.
     private withHeadRead<T>(read: () => Promise<T>): Promise<T> {
         const result = this.headRead.then(read);
-        this.headRead = result.catch(() => undefined);
+        // The barrier holds no result, so a summary's heads are not kept while idle.
+        this.headRead = result.then(() => undefined, () => undefined);
         return result;
     }
 
