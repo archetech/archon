@@ -119,3 +119,44 @@ describe('write_torrc', () => {
             .toBe('DataDirectory /data\nSocksPort 0.0.0.0:9050\n');
     });
 });
+
+describe('keep_served', () => {
+    const keep = (served: string, now: string) =>
+        run(`printf '%s' "$NOW" | keep_served "$SERVED"`, { SERVED: served, NOW: now });
+
+    it('keeps a served service that does not resolve now at its last address', () => {
+        expect(keep('cln 9736 172.18.0.9\ndrawbridge 4222 172.18.0.5\n', 'drawbridge 4222 172.18.0.5\n'))
+            .toBe('cln 9736 172.18.0.9\ndrawbridge 4222 172.18.0.5\n');
+    });
+
+    it('takes the address a service resolves to now', () => {
+        expect(keep('cln 9736 172.18.0.9\n', 'cln 9736 172.18.0.4\n')).toBe('cln 9736 172.18.0.4\n');
+    });
+
+    it('lists the same services the same way whatever order they resolve in', () => {
+        expect(keep('', 'drawbridge 4222 172.18.0.5\ncln 9736 172.18.0.9\n'))
+            .toBe(keep('cln 9736 172.18.0.9\n', 'drawbridge 4222 172.18.0.5\n'));
+    });
+
+    it('lists nothing when nothing is served or resolves', () => {
+        expect(keep('', '')).toBe('');
+    });
+});
+
+describe('adds_service', () => {
+    const adds = (served: string, next: string) =>
+        run(`if adds_service "$SERVED" "$NEXT"; then echo restart; else echo reload; fi`, { SERVED: served, NEXT: next }).trim();
+
+    it('restarts Tor when a service is added, including the first', () => {
+        expect(adds('', 'drawbridge 4222 172.18.0.5')).toBe('restart');
+        expect(adds('drawbridge 4222 172.18.0.5', 'cln 9736 172.18.0.9\ndrawbridge 4222 172.18.0.5')).toBe('restart');
+    });
+
+    it('reloads Tor when only an address changes', () => {
+        expect(adds('cln 9736 172.18.0.9\ndrawbridge 4222 172.18.0.5', 'cln 9736 172.18.0.4\ndrawbridge 4222 172.18.0.5')).toBe('reload');
+    });
+
+    it('does not take one service name for the start of another', () => {
+        expect(adds('cln-2 9736 172.18.0.9', 'cln 9736 172.18.0.9')).toBe('restart');
+    });
+});
