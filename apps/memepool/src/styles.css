@@ -125,6 +125,8 @@ h1 a.home { color: inherit; text-decoration: none; }
 
 a.when { color: inherit; text-decoration: none; }
 a.when:hover, a.when:focus-visible { text-decoration: underline; }
+button.when { all: unset; cursor: pointer; }
+button.when:hover, button.when:focus-visible { text-decoration: underline; }
 
 .identity { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }
 button.identity.visit { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -165,6 +167,10 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .post .did-document { margin: 0.75rem 0; }
 .post .did-document h4 { margin: 0 0 0.25rem; font-size: 0.9rem; }
 .post .did-document .source { white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.post .anchor { margin: 0.75rem 0; }
+.post .anchor h4 { margin: 0 0 0.25rem; font-size: 0.9rem; }
+.post .anchor dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.15rem 0.75rem; margin: 0; }
+.post .anchor dd { margin: 0; overflow-wrap: anywhere; }
 .post .subtitle { margin: 0 0 0.5rem; color: var(--soft); font-size: 1.05rem; overflow-wrap: anywhere; }
 .post .summary { font-style: italic; }
 /* An article or paper in a list: its summary, or an excerpt from the top of

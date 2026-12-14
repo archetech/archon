@@ -3849,8 +3849,9 @@ describe('a reply opened in its thread', () => {
         await waitFor(() => expect(markedText()).toBe('Bob answers Alice.'));
         await user.type(await screen.findByLabelText('Reply'), 'A draft.');
 
-        // The root's time link opens the same thread at no reply.
-        await user.click(screen.getByText('Where it starts.').closest('article')!.querySelector('a.when')!);
+        // Going to the same thread at no reply keeps the draft.
+        window.history.pushState(null, '', `/p/${ROOT}`);
+        fireEvent(window, new PopStateEvent('popstate'));
         await waitFor(() => expect(window.location.pathname).toBe(`/p/${ROOT}`));
         await waitFor(() => expect(document.querySelector('.marked')).toBeNull());
         expect((screen.getByLabelText('Reply') as HTMLTextAreaElement).value).toBe('A draft.');
@@ -4242,6 +4243,78 @@ describe('a post that is listed, and what an open one offers', () => {
         await choose(user, 'View DID');
         expect(await screen.findByText('Could not read this DID from the node.')).toBeTruthy();
         expect(api.resolution).toHaveBeenCalledWith('op-did:cid:1');
+    });
+
+    it('shows where the version shown is anchored when the time of an open post is pressed', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'From Bob.')] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        state.resolutions['op-did:cid:1'] = {
+            didDocument: { id: 'did:cid:1' },
+            didDocumentMetadata: {
+                versionId: 'op-did:cid:1',
+                timestamp: {
+                    chain: 'BTC:mainnet',
+                    upperBound: { time: 1795000000, timeISO: '2026-11-18T08:26:40Z', blockid: '0000abcd', height: 925000, txid: 'f00dfeed' },
+                },
+            },
+            didDocumentRegistration: { registry: 'BTC:mainnet' },
+        };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        // In a list, the time is a link to the post.
+        const listedTime = (await screen.findByText('From Bob.')).closest('article')!.querySelector('.when')!;
+        expect(listedTime.tagName).toBe('A');
+        expect(listedTime.getAttribute('href')).toContain('p/did:cid:1');
+
+        await user.click(await toOpen());
+        const time = document.querySelector('article.post header button.when') as HTMLButtonElement;
+        expect(time).not.toBeNull();
+        expect(time.getAttribute('aria-expanded')).toBe('false');
+        expect(api.resolution).not.toHaveBeenCalled();
+
+        await user.click(time);
+        const shown = await screen.findByRole('region', { name: 'Anchor' });
+        expect(time.getAttribute('aria-expanded')).toBe('true');
+        expect(api.resolution).toHaveBeenCalledWith('op-did:cid:1');
+        await waitFor(() => expect([...shown.querySelectorAll('dt')].map(each => each.textContent)).toStrictEqual(['Registry', 'Anchored', 'Block', 'Block hash', 'Transaction']));
+        expect([...shown.querySelectorAll('dd')].map(each => each.textContent)).toStrictEqual(['BTC:mainnet', new Date('2026-11-18T08:26:40Z').toLocaleString(), '925000', '0000abcd', 'f00dfeed']);
+        // Nothing in it is a link.
+        expect(shown.querySelector('a')).toBeNull();
+
+        await user.click(time);
+        expect(screen.queryByRole('region', { name: 'Anchor' })).toBeNull();
+    });
+
+    it('says when the version shown is not anchored yet, and reads it again on Refresh', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'From Bob.')] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        state.resolutions['op-did:cid:1'] = {
+            didDocument: { id: 'did:cid:1' },
+            didDocumentMetadata: { versionId: 'op-did:cid:1' },
+            didDocumentRegistration: { registry: 'BTC:mainnet' },
+        };
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click(await toOpen());
+        await user.click(document.querySelector('article.post header button.when')!);
+        const shown = await screen.findByRole('region', { name: 'Anchor' });
+        expect(await within(shown).findByText('Not anchored yet.')).toBeTruthy();
+        expect([...shown.querySelectorAll('dd')].map(each => each.textContent)).toStrictEqual(['BTC:mainnet']);
+
+        // Anchored since, with the same version ID, by an update that moves the
+        // DID to another registry: it is anchored on the registry it moves from.
+        state.resolutions['op-did:cid:1'] = {
+            didDocument: { id: 'did:cid:1' },
+            didDocumentMetadata: {
+                versionId: 'op-did:cid:1',
+                timestamp: { chain: 'BTC:mainnet', upperBound: { height: 925000, txid: 'f00dfeed' } },
+            },
+            didDocumentRegistration: { registry: 'ETH:mainnet' },
+        };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect([...screen.getByRole('region', { name: 'Anchor' }).querySelectorAll('dd')].map(each => each.textContent)).toStrictEqual(['BTC:mainnet', '925000', 'f00dfeed']));
     });
 
     it('leaves the reader where they went while a post was being withdrawn', async () => {
