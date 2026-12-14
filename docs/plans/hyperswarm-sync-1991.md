@@ -12,8 +12,9 @@ On a node holding about 65,000 DIDs with four peers, a restart exchanges about
 262,000 operations in each direction across the four peers, about 65,500 with
 each (the whole database), nearly all of which both sides already have. The exchange peaks at about 755 MB resident, with the JS heap at about
 475 MB while the incoming operations are imported; the steady state afterwards
-is about 245 MB. Every received operation is verified and queued by the
-Gatekeeper, which then finds it already has it. The cost grows with the size of
+is about 245 MB. Every received operation is sent, parsed and has its
+signature verified by the Gatekeeper, which then finds it already has it;
+after a restart, each is also queued and checked against the candidate journal. The cost grows with the size of
 the database and the number of peers, not with what has changed, and a
 connection that drops and comes back pays it again.
 
@@ -35,10 +36,14 @@ connection that drops and comes back pays it again.
 - **On receiving `batch`,** the mediator wraps each operation in a new
   `hyperswarm` event with `time` set to `proof.created` and a fresh receipt
   ordinal (`events.ts:247-254`), imports them through `POST /batch/import`, and
-  calls `processEvents`. The Gatekeeper verifies every event before
-  deduplicating it (`gatekeeper.ts:2628-2660`); the queue key includes the
-  ordinal, so a restamped duplicate is only found to be known when it is
-  processed against the candidate journal.
+  calls `processEvents`. The Gatekeeper verifies every event's signature before
+  deduplicating it (`gatekeeper.ts:2628-2660`). A `hyperswarm` event carries no
+  registration metadata, so its queue key is the registry and operation CID
+  alone (`event-policy.ts:58-61`), and a duplicate that the process has already
+  seen is dropped at import, after verification. One it has not seen since its
+  last start, or since a reset or reorganization cleared the seen set
+  (`gatekeeper.ts:644`, `:2822`), is queued and found to be known against the
+  candidate journal when it is processed.
 - **Message types** are `batch`, `queue`, `sync` and `ping`
   (`hyperswarm-mediator.ts:27-32`). An unknown type is logged and ignored
   (`:587`), and so is an unknown field.
