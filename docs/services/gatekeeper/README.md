@@ -95,6 +95,8 @@ unhandled paths.
 | `POST` | `/api/v1/dids/import` | yes | Body: `GatekeeperEvent[][]`. Flattens into a batch and queues for processing. Returns `ImportBatchResult`. |
 | `GET` | `/api/v1/versions/:versionId` | no | Resolve the version an operation CID names: what `GET /api/v1/did/:did?versionId=` returns for the DID the operation targets. Takes no query params. See [§9.6](#96-get-apiv1versionsversionid). |
 | `POST` | `/api/v1/batch/export` | yes | Body: `{ "dids": string[] | undefined }`. Returns a single `GatekeeperEvent[]`, sorted by `proof.created`, holding the full history of every chosen DID that is gossip-eligible. Eligibility is per DID, not per event, and an eligible DID exports its `local` operations too — see [§8.7](#87-batch-export-eligibility). |
+| `GET` | `/api/v1/sync/heads` | yes | Query `after`, `limit`. Returns `{ "heads": [[did, head]], "next"?: string }`, one page of the head of each exportable DID's accepted history, in ascending DID order. See [§9.7](#97-apiv1syncheads). |
+| `POST` | `/api/v1/sync/heads` | yes | Body: `{ "dids": string[] }`, at most 10,000. Returns `{ "heads": [[did, head]] }` for the listed DIDs that have a head. See [§9.7](#97-apiv1syncheads). |
 | `POST` | `/api/v1/batch/import` | yes | Body: `GatekeeperEvent[]`. Returns `ImportBatchResult`. Empty arrays MUST be rejected with HTTP 500 `Error: Invalid parameter: batch`. |
 | `POST` | `/api/v1/batch/import/cids` | yes | Body: `{ "cids": string[], "metadata": BatchMetadata }`. Hydrates each CID via the operation store or IPFS, then imports. Empty `cids` MUST 500 with `Error: Invalid parameter: cids`; missing `metadata.registry`/`time`/`ordinal` MUST 500 with `Error: Invalid parameter: metadata`. |
 | `GET` | `/api/v1/queue/:registry` | yes | Returns queued outbound `Operation[]` for the registry. |
@@ -1541,6 +1543,41 @@ while it resolves, as `/api/v1/did/:did` does.
 
 This is an API route and not part of the did:cid method: the DID it resolves is
 the operation's, and the resolution is the method's resolution with `versionId`.
+
+### 9.7 `/api/v1/sync/heads`
+
+The head of each exportable DID, for a Hyperswarm mediator that compares what
+it holds with a peer instead of exchanging every operation (#1991). A DID is
+exportable when `POST /api/v1/batch/export` would export it
+([§8.7](#87-batch-export-eligibility)). Its **head** is the canonical CID of the
+last operation in its accepted history, which is the `versionId` that
+resolution with no options returns. A write that leaves the last operation as
+it is, such as a new receipt or anchor of that operation, does not change the
+head. Both routes require the admin key.
+
+The node keeps the heads in its event index, so neither route reads the
+database. The index is rebuilt with the accepted histories at startup.
+
+`GET /api/v1/sync/heads` returns one page, in ascending DID order:
+
+| Parameter | Meaning |
+| --- | --- |
+| `after` | Only DIDs greater than this one; the previous page's `next`. A value that is no DID on the node starts at the next DID that is. |
+| `limit` | Page size, at least `1`. Default `10000`; a larger value returns at most `10000`. |
+
+`limit` MUST be plain decimal digits, and `after` MUST NOT be empty. A
+parameter given more than once, or any other invalid value, MUST return HTTP
+400 `{"error":"Invalid parameter: <name>"}`, checking `after` then `limit`.
+
+The response is `{ "heads": [[did, head], ...], "next": string }`, with `next`
+the last DID of the page, to pass as `after`, and absent on the last page.
+
+`POST /api/v1/sync/heads` with `{ "dids": [...] }` returns
+`{ "heads": [[did, head], ...] }` for each listed DID that has a head, in the
+order listed and once each. A DID that is not exportable, or that the node does
+not hold, is left out. `dids` that is missing, is not an array of strings or
+lists more than 10,000 DIDs MUST return HTTP 400
+`{"error":"Invalid parameter: dids"}`.
 
 ## 10. Storage contract
 
