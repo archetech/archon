@@ -71,6 +71,33 @@ resolve_services() {
     done
 }
 
+# Reads the "name port address" lines of this pass and prints them with each
+# service in $1 (the lines served so far) that does not resolve now, at its last
+# address, sorted so that the same services compare equal. A service stays
+# served while its container restarts, so its return is an address change, not
+# a new service.
+keep_served() {
+    current=$(cat)
+    {
+        printf '%s\n' "$current"
+        printf '%s\n' "$1" | while read -r name port address; do
+            [ -n "$name" ] || continue
+            printf '%s\n' "$current" | grep -q "^$name " || echo "$name $port $address"
+        done
+    } | sed '/^$/d' | sort
+}
+
+# Whether the "name port address" lines in $2 name a service that $1 does not.
+# A new service is served by restarting Tor, because an onion service added by
+# a reload has stayed unreachable for many minutes; a changed address is
+# reloaded.
+adds_service() {
+    printf '%s\n' "$2" | while read -r name _; do
+        [ -n "$name" ] || continue
+        printf '%s\n' "$1" | grep -q "^$name " || { echo yes; break; }
+    done | grep -q yes
+}
+
 # Reads "name port address" lines. The SOCKS proxy is always on, whatever the
 # onion services are doing: the profile also serves stacks without them.
 write_torrc() {
