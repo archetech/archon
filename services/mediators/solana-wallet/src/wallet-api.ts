@@ -19,6 +19,7 @@ import {
 } from '@solana/web3.js';
 import config from './config.js';
 import { deriveKeypair } from './derivation.js';
+import { WalletKeys } from './wallet-keys.js';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';
@@ -152,11 +153,6 @@ async function defaultRegistryKeypair(): Promise<Keypair> {
     return Keypair.fromSeed(seed);
 }
 
-async function getKeypair(): Promise<Keypair> {
-    const mnemonic = await fetchMnemonic();
-    return deriveKeypair(mnemonic, config.derivationPath);
-}
-
 async function main() {
     const app = express();
     const v1router = express.Router();
@@ -164,6 +160,7 @@ async function main() {
     const memoProgramId = new PublicKey(config.memoProgramId);
     const registryAddress = new PublicKey(config.registryAddress);
     const registrySigner = await defaultRegistryKeypair();
+    const keys = new WalletKeys(fetchMnemonic, mnemonic => deriveKeypair(mnemonic, config.derivationPath));
 
     app.use(cors());
     if (process.env.NODE_ENV === 'production') {
@@ -190,7 +187,7 @@ async function main() {
     let metricsStarted = false;
     for (let attempt = 1; attempt <= 12; attempt++) {
         try {
-            const keypair = await getKeypair();
+            const keypair = await keys.get();
             await connection.getVersion();
             logger.info({ address: keypair.publicKey.toBase58(), network: config.network }, 'Solana wallet ready');
             walletReady = true;
@@ -221,7 +218,7 @@ async function main() {
             retrying = true;
 
             try {
-                const keypair = await getKeypair();
+                const keypair = await keys.get();
                 await connection.getVersion();
                 logger.info({ address: keypair.publicKey.toBase58(), network: config.network }, 'Solana wallet ready');
                 walletReady = true;
@@ -243,7 +240,7 @@ async function main() {
 
     async function updateMetrics() {
         try {
-            const keypair = await getKeypair();
+            const keypair = await keys.get();
             const [balance, slot] = await Promise.all([
                 connection.getBalance(keypair.publicKey, config.commitment),
                 connection.getSlot(config.commitment),
@@ -275,7 +272,7 @@ async function main() {
 
     v1router.post('/wallet/setup', requireAdminKey, async (_req, res) => {
         try {
-            const keypair = await getKeypair();
+            const keypair = await keys.load();
             walletSetupStatus.set(1);
             // An operator repairing the wallet by hand reaches readiness through
             // this route, so it carries the same transition as the other two:
@@ -292,7 +289,7 @@ async function main() {
 
     v1router.get('/wallet/balance', requireAdminKey, async (_req, res) => {
         try {
-            const keypair = await getKeypair();
+            const keypair = await keys.get();
             const balanceLamports = await connection.getBalance(keypair.publicKey, config.commitment);
             res.json({
                 balance: lamportsToSol(balanceLamports),
@@ -307,7 +304,7 @@ async function main() {
 
     v1router.get('/wallet/address', requireAdminKey, async (_req, res) => {
         try {
-            const keypair = await getKeypair();
+            const keypair = await keys.get();
             res.json({ address: keypair.publicKey.toBase58(), network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get address');
@@ -317,7 +314,7 @@ async function main() {
 
     v1router.get('/wallet/info', requireAdminKey, async (_req, res) => {
         try {
-            const keypair = await getKeypair();
+            const keypair = await keys.get();
             const [balanceLamports, slot] = await Promise.all([
                 connection.getBalance(keypair.publicKey, config.commitment),
                 connection.getSlot(config.commitment),
@@ -343,7 +340,7 @@ async function main() {
                 return;
             }
 
-            const keypair = await getKeypair();
+            const keypair = await keys.get();
             const sol = Number(req.body?.amount ?? 1);
             if (!Number.isFinite(sol) || sol <= 0) {
                 res.status(400).json({ error: 'Missing or invalid "amount" (SOL)' });
@@ -373,7 +370,7 @@ async function main() {
                 return;
             }
 
-            const keypair = await getKeypair();
+            const keypair = await keys.get();
             const transaction = new Transaction().add(SystemProgram.transfer({
                 fromPubkey: keypair.publicKey,
                 toPubkey,
@@ -406,7 +403,7 @@ async function main() {
                 return;
             }
 
-            const keypair = await getKeypair();
+            const keypair = await keys.get();
             const transaction = new Transaction().add(new TransactionInstruction({
                 keys: [{ pubkey: registryAddress, isSigner: true, isWritable: false }],
                 programId: memoProgramId,

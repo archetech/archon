@@ -15,11 +15,12 @@ import {
     validateOpReturnData,
     zecToZats,
 } from '../../services/mediators/zcash-wallet/src/zcash-wallet.ts';
-import { deriveTransparentAddress } from '../../services/mediators/zcash-wallet/src/derivation.ts';
+import { deriveAccountKey, deriveTransparentAddress } from '../../services/mediators/zcash-wallet/src/derivation.ts';
 import type { RpcClient } from '../../services/mediators/zcash-wallet/src/zcash-rpc.ts';
 
 const TEST_MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-const FIRST_ADDRESS = deriveTransparentAddress(TEST_MNEMONIC, 'mainnet', 0, 0);
+const ACCOUNT = deriveAccountKey(TEST_MNEMONIC, 'mainnet');
+const FIRST_ADDRESS = deriveTransparentAddress(ACCOUNT, 'mainnet', 0, 0);
 
 function createRpcMock(overrides?: Partial<Record<string, any>>): RpcClient & { command: jest.Mock<any> } {
     const command = jest.fn(async (method: string, params?: any[]) => {
@@ -69,7 +70,7 @@ describe('zcash-wallet RPC-backed behavior', () => {
 
     it('sets up idempotently when Zebra address-index RPCs are available', async () => {
         const rpc = createRpcMock();
-        const result = await setupTransparentWallet(rpc, TEST_MNEMONIC, 'mainnet');
+        const result = await setupTransparentWallet(rpc, ACCOUNT, 'mainnet');
 
         expect(result.walletName).toMatch(/^archon-zec-/);
         expect(result.descriptors[0]).toContain("transparent-p2pkh:m/44'/133'/0'/0/");
@@ -79,13 +80,13 @@ describe('zcash-wallet RPC-backed behavior', () => {
     it('fails setup clearly when Zebra address-index RPCs are missing', async () => {
         const rpc = createRpcMock({ getaddressutxos: new Error('Method not found') });
 
-        await expect(setupTransparentWallet(rpc, TEST_MNEMONIC, 'mainnet')).rejects.toThrow('Method not found');
+        await expect(setupTransparentWallet(rpc, ACCOUNT, 'mainnet')).rejects.toThrow('Method not found');
     });
 
     it('returns the first unused receive address', async () => {
         const rpc = createRpcMock();
 
-        await expect(getReceiveAddress(rpc, TEST_MNEMONIC, 'mainnet')).resolves.toBe(FIRST_ADDRESS);
+        await expect(getReceiveAddress(rpc, ACCOUNT, 'mainnet')).resolves.toBe(FIRST_ADDRESS);
     });
 
     it('falls back to the last receive address when the gap range is used', async () => {
@@ -93,8 +94,8 @@ describe('zcash-wallet RPC-backed behavior', () => {
             getaddresstxids: ['used-txid'],
         });
 
-        await expect(getReceiveAddress(rpc, TEST_MNEMONIC, 'mainnet')).resolves.toBe(
-            deriveTransparentAddress(TEST_MNEMONIC, 'mainnet', 0, 19)
+        await expect(getReceiveAddress(rpc, ACCOUNT, 'mainnet')).resolves.toBe(
+            deriveTransparentAddress(ACCOUNT, 'mainnet', 0, 19)
         );
     });
 
@@ -103,7 +104,7 @@ describe('zcash-wallet RPC-backed behavior', () => {
             getaddressbalance: { balance: 123_456_789, received: 123_466_789 },
         });
 
-        await expect(getBalance(rpc, TEST_MNEMONIC, 'mainnet')).resolves.toEqual({
+        await expect(getBalance(rpc, ACCOUNT, 'mainnet')).resolves.toEqual({
             balance: 1.23456789,
             unconfirmed_balance: 0,
         });
@@ -124,13 +125,13 @@ describe('zcash-wallet RPC-backed behavior', () => {
         const readyRpc = createRpcMock();
         const missingRpc = createRpcMock({ getaddressbalance: new Error('Method not found') });
 
-        await expect(getWalletStatus(readyRpc, TEST_MNEMONIC, 'mainnet')).resolves.toMatchObject({
+        await expect(getWalletStatus(readyRpc, ACCOUNT, 'mainnet')).resolves.toMatchObject({
             network: 'mainnet',
             ready: true,
             descriptorCount: 2,
             addressCount: 40,
         });
-        await expect(getWalletStatus(missingRpc, TEST_MNEMONIC, 'mainnet')).resolves.toMatchObject({
+        await expect(getWalletStatus(missingRpc, ACCOUNT, 'mainnet')).resolves.toMatchObject({
             network: 'mainnet',
             ready: false,
             descriptorCount: 0,
@@ -176,7 +177,7 @@ describe('zcash-wallet RPC-backed behavior', () => {
                 vout: 0,
             }],
         });
-        await expect(getTransactions(rpc, TEST_MNEMONIC, 'mainnet', 2, 0)).resolves.toHaveLength(1);
+        await expect(getTransactions(rpc, ACCOUNT, 'mainnet', 2, 0)).resolves.toHaveLength(1);
     });
 
     it('normalizes UTXOs and confirmations', async () => {
@@ -191,7 +192,7 @@ describe('zcash-wallet RPC-backed behavior', () => {
             }],
         });
 
-        const utxos = await getUtxos(rpc, TEST_MNEMONIC, 'mainnet', 1);
+        const utxos = await getUtxos(rpc, ACCOUNT, 'mainnet', 1);
 
         expect(utxos).toMatchObject([{
             txid: '01'.repeat(32),
@@ -218,7 +219,7 @@ describe('zcash-wallet RPC-backed behavior', () => {
             },
         });
 
-        await expect(anchorData(rpc, TEST_MNEMONIC, 'mainnet', `did:cid:${'a'.repeat(54)}`)).resolves.toEqual({
+        await expect(anchorData(rpc, ACCOUNT, 'mainnet', `did:cid:${'a'.repeat(54)}`)).resolves.toEqual({
             txid: 'broadcast-txid',
             fee: 0.0002,
         });
@@ -228,8 +229,8 @@ describe('zcash-wallet RPC-backed behavior', () => {
         const rpc = createRpcMock();
 
         expect(validateOpReturnData('hello')).toStrictEqual(Buffer.from('hello'));
-        await expect(anchorData(rpc, TEST_MNEMONIC, 'mainnet', 'x'.repeat(81))).rejects.toThrow('OP_RETURN data exceeds 80 byte limit');
-        await expect(sendZec(rpc, TEST_MNEMONIC, 'mainnet', 'not-an-address', 1)).rejects.toThrow('Invalid address for mainnet');
+        await expect(anchorData(rpc, ACCOUNT, 'mainnet', 'x'.repeat(81))).rejects.toThrow('OP_RETURN data exceeds 80 byte limit');
+        await expect(sendZec(rpc, ACCOUNT, 'mainnet', 'not-an-address', 1)).rejects.toThrow('Invalid address for mainnet');
         expect(() => zecToZats(Number.POSITIVE_INFINITY)).toThrow('Amount must be a finite number');
         await expect(bumpTransactionFee()).rejects.toThrow('not supported');
     });

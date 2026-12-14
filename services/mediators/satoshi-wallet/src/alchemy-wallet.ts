@@ -6,7 +6,8 @@ import * as ecc from 'tiny-secp256k1';
 import { ECPairFactory } from 'ecpair';
 import config from './config.js';
 import type { WalletNetwork } from './config.js';
-import { deriveAccountKey, deriveAddress, getBtcNetwork } from './derivation.js';
+import { deriveAddress, getBtcNetwork } from './derivation.js';
+import type { BtcKeys } from './derivation.js';
 import { normalizeHostedUtxos, type NormalizedRawUtxo } from './utxo-normalizer.js';
 import { redactUrl } from './url-redaction.js';
 import type { EstimateSmartFeeResult, ListTransactionsEntry, UnspentOutput } from 'bitcoin-core';
@@ -52,7 +53,7 @@ interface FundedPsbt {
 }
 
 let cachedRefresh: {
-    mnemonic: string;
+    keys: BtcKeys;
     network: WalletNetwork;
     refreshedAt: number;
     state: AlchemyWalletState;
@@ -191,7 +192,7 @@ function advanceNextIndex(addresses: AlchemyAddressState[], chain: Chain): numbe
     return Math.max(...used.map(address => address.index)) + 1;
 }
 
-async function refreshState(mnemonic: string, network: WalletNetwork): Promise<AlchemyWalletState> {
+async function refreshState(keys: BtcKeys, network: WalletNetwork): Promise<AlchemyWalletState> {
     const state = await loadState();
     const known = getKnownAddressMap(state);
     const scanMaxExternal = Math.max(state.externalNext + config.gapLimit, config.gapLimit);
@@ -206,7 +207,7 @@ async function refreshState(mnemonic: string, network: WalletNetwork): Promise<A
                 addresses.push(existing);
                 continue;
             }
-            const derived = deriveAddress(mnemonic, network, chain, index);
+            const derived = deriveAddress(keys, network, chain, index);
             addresses.push({
                 address: derived.address,
                 chain,
@@ -233,7 +234,7 @@ async function refreshState(mnemonic: string, network: WalletNetwork): Promise<A
     state.internalNext = advanceNextIndex(addresses, 1);
     await saveState(state);
     cachedRefresh = {
-        mnemonic,
+        keys,
         network,
         refreshedAt: Date.now(),
         state,
@@ -242,17 +243,17 @@ async function refreshState(mnemonic: string, network: WalletNetwork): Promise<A
 }
 
 async function getFreshState(
-    mnemonic?: string,
+    keys?: BtcKeys,
     network: WalletNetwork = config.network,
     forceRefresh = false,
 ): Promise<AlchemyWalletState> {
-    if (!mnemonic) {
+    if (!keys) {
         return loadState();
     }
 
     if (!forceRefresh
         && cachedRefresh
-        && cachedRefresh.mnemonic === mnemonic
+        && cachedRefresh.keys === keys
         && cachedRefresh.network === network
         && Date.now() - cachedRefresh.refreshedAt <= config.refreshTtlMs) {
         return cachedRefresh.state;
@@ -262,7 +263,7 @@ async function getFreshState(
         return refreshInFlight;
     }
 
-    refreshInFlight = refreshState(mnemonic, network);
+    refreshInFlight = refreshState(keys, network);
     try {
         return await refreshInFlight;
     } finally {
@@ -282,8 +283,8 @@ function estimateVsize(inputs: number, p2wpkhOutputs: number, opReturnBytes: num
     return 10 + (inputs * 68) + (p2wpkhOutputs * 31) + opReturnOutput;
 }
 
-function deriveKeyPair(mnemonic: string, network: WalletNetwork, utxo: AlchemyWalletUtxo) {
-    const account = deriveAccountKey(mnemonic, network);
+function deriveKeyPair(keys: BtcKeys, network: WalletNetwork, utxo: AlchemyWalletUtxo) {
+    const account = keys.account;
     const child = account.deriveChild(utxo.chain).deriveChild(utxo.index);
     if (!child.privateKey) {
         throw new Error(`Could not derive private key at ${utxo.path}`);
@@ -300,13 +301,13 @@ function sortUtxos(utxos: AlchemyWalletUtxo[]): AlchemyWalletUtxo[] {
     });
 }
 
-function getInternalAddress(state: AlchemyWalletState, mnemonic: string, network: WalletNetwork): AlchemyAddressState {
+function getInternalAddress(state: AlchemyWalletState, keys: BtcKeys, network: WalletNetwork): AlchemyAddressState {
     const existing = state.addresses.find(address => address.chain === 1 && address.index === state.internalNext);
     if (existing) {
         return existing;
     }
 
-    const derived = deriveAddress(mnemonic, network, 1, state.internalNext);
+    const derived = deriveAddress(keys, network, 1, state.internalNext);
     return {
         address: derived.address,
         chain: 1,
@@ -329,16 +330,16 @@ function addInputs(psbt: bitcoin.Psbt, selected: AlchemyWalletUtxo[]): void {
     }
 }
 
-function signInputs(psbt: bitcoin.Psbt, mnemonic: string, network: WalletNetwork, selected: AlchemyWalletUtxo[]): void {
+function signInputs(psbt: bitcoin.Psbt, keys: BtcKeys, network: WalletNetwork, selected: AlchemyWalletUtxo[]): void {
     selected.forEach((utxo, index) => {
-        psbt.signInput(index, deriveKeyPair(mnemonic, network, utxo));
+        psbt.signInput(index, deriveKeyPair(keys, network, utxo));
     });
     psbt.finalizeAllInputs();
 }
 
 function fundAnchor(
     state: AlchemyWalletState,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     data: Buffer,
     feeRate?: number,
@@ -382,7 +383,7 @@ function fundAnchor(
     psbt.addOutput({ script: embed.output, value: 0 });
 
     if (changeSats > DUST_SATS) {
-        const change = getInternalAddress(state, mnemonic, network);
+        const change = getInternalAddress(state, keys, network);
         psbt.addOutput({ address: change.address, value: changeSats });
         change.used = true;
         if (!state.addresses.some(address => address.chain === change.chain && address.index === change.index)) {
@@ -396,7 +397,7 @@ function fundAnchor(
 
 function fundSend(
     state: AlchemyWalletState,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     to: string,
     amountBtc: number,
@@ -458,7 +459,7 @@ function fundSend(
     psbt.addOutput({ address: to, value: recipientSats });
 
     if (changeSats > DUST_SATS) {
-        const change = getInternalAddress(state, mnemonic, network);
+        const change = getInternalAddress(state, keys, network);
         psbt.addOutput({ address: change.address, value: changeSats });
         change.used = true;
         if (!state.addresses.some(address => address.chain === change.chain && address.index === change.index)) {
@@ -473,11 +474,11 @@ function fundSend(
 async function broadcastFunded(
     btcClient: BtcClient,
     state: AlchemyWalletState,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     funded: FundedPsbt,
 ): Promise<{ txid: string; fee: number }> {
-    signInputs(funded.psbt, mnemonic, network, funded.selected);
+    signInputs(funded.psbt, keys, network, funded.selected);
     const tx = funded.psbt.extractTransaction();
     const txid = await btcClient.sendRawTransaction(tx.toHex());
     const spent = new Set(funded.selected.map(utxo => `${utxo.txid}:${utxo.vout}`));
@@ -488,18 +489,18 @@ async function broadcastFunded(
 
 export async function setupAlchemyWallet(
     _btcClient: BtcClient,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
 ): Promise<{ walletName: string; descriptors: string[] }> {
-    const state = await getFreshState(mnemonic, network);
+    const state = await getFreshState(keys, network);
     return {
         walletName: config.walletName,
         descriptors: state.addresses.map(address => address.path),
     };
 }
 
-export async function getAlchemyBalance(mnemonic?: string): Promise<{ balance: number; unconfirmed_balance: number }> {
-    const state = await getFreshState(mnemonic);
+export async function getAlchemyBalance(keys?: BtcKeys): Promise<{ balance: number; unconfirmed_balance: number }> {
+    const state = await getFreshState(keys);
     const confirmedSats = state.utxos
         .filter(utxo => utxo.confirmations > 0)
         .reduce((sum, utxo) => sum + utxo.valueSats, 0);
@@ -513,24 +514,24 @@ export async function getAlchemyBalance(mnemonic?: string): Promise<{ balance: n
     };
 }
 
-export async function getAlchemyReceiveAddress(mnemonic: string, network: WalletNetwork): Promise<string> {
-    const state = await getFreshState(mnemonic, network);
+export async function getAlchemyReceiveAddress(keys: BtcKeys, network: WalletNetwork): Promise<string> {
+    const state = await getFreshState(keys, network);
     const existing = state.addresses.find(address => address.chain === 0 && address.index === state.externalNext);
     if (existing) {
         return existing.address;
     }
 
-    const derived = deriveAddress(mnemonic, network, 0, state.externalNext);
+    const derived = deriveAddress(keys, network, 0, state.externalNext);
     return derived.address;
 }
 
-export async function getAlchemyTransactions(count = 10, skip = 0, mnemonic?: string): Promise<ListTransactionsEntry[]> {
-    const state = await getFreshState(mnemonic);
+export async function getAlchemyTransactions(count = 10, skip = 0, keys?: BtcKeys): Promise<ListTransactionsEntry[]> {
+    const state = await getFreshState(keys);
     return state.transactions.slice(skip, skip + count);
 }
 
-export async function getAlchemyUtxos(minconf = 1, mnemonic?: string): Promise<UnspentOutput[]> {
-    const state = await getFreshState(mnemonic);
+export async function getAlchemyUtxos(minconf = 1, keys?: BtcKeys): Promise<UnspentOutput[]> {
+    const state = await getFreshState(keys);
     return state.utxos.filter(utxo => utxo.confirmations >= minconf);
 }
 
@@ -597,21 +598,21 @@ export async function getAlchemyTransaction(txid: string): Promise<{
 
 export async function sendAlchemyBtc(
     btcClient: BtcClient,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     to: string,
     amountBtc: number,
     feeRate?: number,
     subtractFee?: boolean,
 ): Promise<{ txid: string; fee: number }> {
-    const state = await refreshState(mnemonic, network);
-    const funded = fundSend(state, mnemonic, network, to, amountBtc, feeRate, subtractFee);
-    return broadcastFunded(btcClient, state, mnemonic, network, funded);
+    const state = await refreshState(keys, network);
+    const funded = fundSend(state, keys, network, to, amountBtc, feeRate, subtractFee);
+    return broadcastFunded(btcClient, state, keys, network, funded);
 }
 
 export async function anchorAlchemyData(
     btcClient: BtcClient,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     data: string,
     feeRate?: number,
@@ -621,9 +622,9 @@ export async function anchorAlchemyData(
         throw new Error('OP_RETURN data must be 80 bytes or less');
     }
 
-    const state = await refreshState(mnemonic, network);
-    const funded = fundAnchor(state, mnemonic, network, bytes, feeRate);
-    return broadcastFunded(btcClient, state, mnemonic, network, funded);
+    const state = await refreshState(keys, network);
+    const funded = fundAnchor(state, keys, network, bytes, feeRate);
+    return broadcastFunded(btcClient, state, keys, network, funded);
 }
 
 export async function bumpAlchemyTransactionFee(): Promise<{ txid: string; fee: number }> {

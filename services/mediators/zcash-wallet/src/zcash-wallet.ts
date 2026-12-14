@@ -1,6 +1,7 @@
 import { ECPair, Transaction, address, bitgo, opcodes, script } from '@bitgo/utxo-lib';
 import config from './config.js';
 import type { WalletNetwork } from './config.js';
+import type { HDKey } from '@scure/bip32';
 import type { RpcClient } from './zcash-rpc.js';
 import {
     deriveAddressRange,
@@ -92,12 +93,12 @@ export function validateOpReturnData(data: string): Buffer {
 
 export async function setupTransparentWallet(
     zecClient: RpcClient,
-    mnemonic: string,
+    account: HDKey,
     network: WalletNetwork,
 ): Promise<{ walletName: string; descriptors: string[] }> {
     await assertRequiredRpc(zecClient);
-    const external = deriveAddressRange(mnemonic, network, 0, config.gapLimit);
-    const internal = deriveAddressRange(mnemonic, network, 1, config.gapLimit);
+    const external = deriveAddressRange(account, network, 0, config.gapLimit);
+    const internal = deriveAddressRange(account, network, 1, config.gapLimit);
 
     return {
         walletName: config.walletName,
@@ -112,10 +113,10 @@ export async function setupTransparentWallet(
 
 export async function getBalance(
     zecClient: RpcClient,
-    mnemonic: string,
+    account: HDKey,
     network: WalletNetwork,
 ): Promise<{ balance: number; unconfirmed_balance: number }> {
-    const addresses = await getTrackedAddresses(mnemonic, network);
+    const addresses = await getTrackedAddresses(account, network);
     const balance = await getAddressBalance(zecClient, addresses.map(item => item.address));
     return {
         balance: zatsToZec(balance.balance),
@@ -125,28 +126,28 @@ export async function getBalance(
 
 export async function getReceiveAddress(
     zecClient: RpcClient,
-    mnemonic: string,
+    account: HDKey,
     network: WalletNetwork,
 ): Promise<string> {
     for (let index = 0; index < config.gapLimit; index++) {
-        const addressValue = deriveTransparentAddress(mnemonic, network, 0, index);
+        const addressValue = deriveTransparentAddress(account, network, 0, index);
         const txids = await zecClient.command<string[]>('getaddresstxids', [{ addresses: [addressValue] }]);
         if (txids.length === 0) {
             return addressValue;
         }
     }
 
-    return deriveTransparentAddress(mnemonic, network, 0, config.gapLimit - 1);
+    return deriveTransparentAddress(account, network, 0, config.gapLimit - 1);
 }
 
 export async function getTransactions(
     zecClient: RpcClient,
-    mnemonic: string,
+    account: HDKey,
     network: WalletNetwork,
     count: number = 10,
     skip: number = 0,
 ): Promise<ZcashTransactionEntry[]> {
-    const addresses = await getTrackedAddresses(mnemonic, network);
+    const addresses = await getTrackedAddresses(account, network);
     const txids = await zecClient.command<string[]>('getaddresstxids', [{ addresses: addresses.map(item => item.address) }]);
     const unique = Array.from(new Set(txids)).reverse().slice(skip, skip + count);
 
@@ -156,11 +157,11 @@ export async function getTransactions(
 
 export async function getUtxos(
     zecClient: RpcClient,
-    mnemonic: string,
+    account: HDKey,
     network: WalletNetwork,
     minconf: number = 1,
 ): Promise<ZcashUtxo[]> {
-    const addresses = await getTrackedAddresses(mnemonic, network);
+    const addresses = await getTrackedAddresses(account, network);
     const height = await zecClient.command<number>('getblockcount');
     const rawUtxos = await zecClient.command<RawAddressUtxo[]>('getaddressutxos', [{ addresses: addresses.map(item => item.address) }]);
 
@@ -182,7 +183,7 @@ export async function estimateFee(
 
 export async function getWalletStatus(
     zecClient: RpcClient,
-    mnemonic: string,
+    account: HDKey,
     network: WalletNetwork,
 ): Promise<{
     network: WalletNetwork;
@@ -199,7 +200,7 @@ export async function getWalletStatus(
             walletName: config.walletName,
             ready: true,
             descriptorCount: 2,
-            xpub: getXpub(mnemonic, network),
+            xpub: getXpub(account),
             addressCount: config.gapLimit * 2,
         };
     } catch {
@@ -208,7 +209,7 @@ export async function getWalletStatus(
             walletName: config.walletName,
             ready: false,
             descriptorCount: 0,
-            xpub: getXpub(mnemonic, network),
+            xpub: getXpub(account),
             addressCount: 0,
         };
     }
@@ -239,19 +240,19 @@ export async function getTransaction(
 
 export async function anchorData(
     zecClient: RpcClient,
-    mnemonic: string,
+    account: HDKey,
     network: WalletNetwork,
     data: string,
     feeRate?: number,
 ): Promise<{ txid: string; fee: number }> {
     const opReturnBytes = validateOpReturnData(data);
     const opReturnScript = script.compile([opcodes.OP_RETURN, opReturnBytes]);
-    return buildSignAndBroadcast(zecClient, mnemonic, network, [{ zats: 0, script: opReturnScript }], feeRate);
+    return buildSignAndBroadcast(zecClient, account, network, [{ zats: 0, script: opReturnScript }], feeRate);
 }
 
 export async function sendZec(
     zecClient: RpcClient,
-    mnemonic: string,
+    account: HDKey,
     network: WalletNetwork,
     to: string,
     amountZec: number,
@@ -269,7 +270,7 @@ export async function sendZec(
         throw new Error('Amount must be greater than zero');
     }
 
-    return buildSignAndBroadcast(zecClient, mnemonic, network, [{ address: to, zats: amountZats }], feeRate, subtractFee);
+    return buildSignAndBroadcast(zecClient, account, network, [{ address: to, zats: amountZats }], feeRate, subtractFee);
 }
 
 export async function bumpTransactionFee(): Promise<{ txid: string; fee: number }> {
@@ -284,14 +285,14 @@ async function assertRequiredRpc(zecClient: RpcClient) {
     await zecClient.command('getaddressbalance', [{ addresses: [probeAddress] }]);
 }
 
-async function getTrackedAddresses(mnemonic: string, network: WalletNetwork): Promise<WalletAddress[]> {
+async function getTrackedAddresses(account: HDKey, network: WalletNetwork): Promise<WalletAddress[]> {
     const external = Array.from({ length: config.gapLimit }, (_, index) => ({
-        address: deriveTransparentAddress(mnemonic, network, 0, index),
+        address: deriveTransparentAddress(account, network, 0, index),
         chain: 0 as const,
         index,
     }));
     const internal = Array.from({ length: config.gapLimit }, (_, index) => ({
-        address: deriveTransparentAddress(mnemonic, network, 1, index),
+        address: deriveTransparentAddress(account, network, 1, index),
         chain: 1 as const,
         index,
     }));
@@ -352,15 +353,15 @@ export async function consensusBranchIdFor(zecClient: RpcClient): Promise<number
 
 async function buildSignAndBroadcast(
     zecClient: RpcClient,
-    mnemonic: string,
+    account: HDKey,
     network: WalletNetwork,
     outputs: BuildOutput[],
     feeRate?: number,
     subtractFee?: boolean,
 ): Promise<{ txid: string; fee: number }> {
-    const walletAddresses = await getTrackedAddresses(mnemonic, network);
+    const walletAddresses = await getTrackedAddresses(account, network);
     const addressInfo = new Map(walletAddresses.map(item => [item.address, item]));
-    const utxos = await getUtxos(zecClient, mnemonic, network, 1);
+    const utxos = await getUtxos(zecClient, account, network, 1);
     if (utxos.length === 0) {
         throw new Error('No confirmed transparent Zcash UTXOs available');
     }
@@ -409,7 +410,7 @@ async function buildSignAndBroadcast(
     const outputTotal = outputs.reduce((total, output) => total + output.zats, 0);
     const change = inputTotal - outputTotal - feeZats;
     if (change >= CHANGE_DUST_ZAT) {
-        txb.addOutput(await getChangeAddress(zecClient, mnemonic, network), change);
+        txb.addOutput(await getChangeAddress(zecClient, account, network), change);
     } else {
         feeZats += change;
     }
@@ -420,7 +421,7 @@ async function buildSignAndBroadcast(
             throw new Error(`UTXO address ${utxo.address} is not in the tracked wallet range`);
         }
 
-        const child = deriveChildKey(mnemonic, network, owner.chain, owner.index);
+        const child = deriveChildKey(account, owner.chain, owner.index);
         if (!child.privateKey) {
             throw new Error(`Could not derive private key for ${utxo.address}`);
         }
@@ -439,16 +440,16 @@ async function buildSignAndBroadcast(
     return { txid, fee: zatsToZec(feeZats) };
 }
 
-async function getChangeAddress(zecClient: RpcClient, mnemonic: string, network: WalletNetwork): Promise<string> {
+async function getChangeAddress(zecClient: RpcClient, account: HDKey, network: WalletNetwork): Promise<string> {
     for (let index = 0; index < config.gapLimit; index++) {
-        const change = deriveTransparentAddress(mnemonic, network, 1, index);
+        const change = deriveTransparentAddress(account, network, 1, index);
         const txids = await zecClient.command<string[]>('getaddresstxids', [{ addresses: [change] }]);
         if (txids.length === 0) {
             return change;
         }
     }
 
-    return deriveTransparentAddress(mnemonic, network, 1, config.gapLimit - 1);
+    return deriveTransparentAddress(account, network, 1, config.gapLimit - 1);
 }
 
 export function estimateZip317TransparentFeeZats(

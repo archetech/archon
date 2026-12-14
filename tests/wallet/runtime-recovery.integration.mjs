@@ -8,7 +8,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDescriptors } from '../../services/mediators/satoshi-wallet/dist/derivation.js';
+import { buildDescriptors, deriveKeys } from '../../services/mediators/satoshi-wallet/dist/derivation.js';
 
 const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const other = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
@@ -48,7 +48,7 @@ test('running wallet recovers from Core unloads via requests and metrics, preser
         else if (!loaded) error = { code: -18, message: 'Requested wallet does not exist or is not loaded' };
         else if (rpcFailure) error = rpcFailure;
         else if (method === 'listdescriptors') {
-            const desc = buildDescriptors(mismatch ? other : mnemonic, 'signet');
+            const desc = buildDescriptors(deriveKeys(mismatch ? other : mnemonic, 'signet'), 'signet');
             result = { descriptors: [desc.external, desc.internal].map(d => ({ desc: d, active: true, range: [0, 20], next: 0 })) };
         } else if (method === 'getwalletinfo') result = { balance: 1, unconfirmed_balance: 0 };
         else if (method === 'listunspent') result = [];

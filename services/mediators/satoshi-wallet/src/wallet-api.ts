@@ -24,6 +24,8 @@ import {
     anchorData,
     bumpTransactionFee,
 } from './btc-wallet.js';
+import { deriveKeys } from './derivation.js';
+import { WalletKeys } from './wallet-keys.js';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 
@@ -174,6 +176,7 @@ async function main() {
     });
 
     const btcClient = createBtcClient();
+    const keys = new WalletKeys(fetchMnemonic, mnemonic => deriveKeys(mnemonic, config.network));
 
     // Auto-setup: create watch-only wallet on startup
     const maxRetries = 12;
@@ -181,8 +184,8 @@ async function main() {
     let metricsStarted = false;
     const recovery = new WalletRecovery({
         setup: async () => {
-            const mnemonic = await fetchMnemonic();
-            const result = await setupWatchOnlyWallet(btcClient, mnemonic, config.network);
+            const walletKeys = await keys.get();
+            const result = await setupWatchOnlyWallet(btcClient, walletKeys, config.network);
             logger.info({ ...result }, 'Watch-only wallet ready');
             return result;
         },
@@ -247,12 +250,12 @@ async function main() {
     // Periodic metrics collection (every 60s)
     async function updateMetrics() {
         try {
-            const mnemonic = config.backend === 'alchemy' ? await fetchMnemonic() : undefined;
-            const balance = await getBalance(btcClient, mnemonic);
+            const walletKeys = config.backend === 'alchemy' ? await keys.get() : undefined;
+            const balance = await getBalance(btcClient, walletKeys);
             walletBalanceConfirmed.set(balance.balance);
             walletBalanceUnconfirmed.set(balance.unconfirmed_balance);
 
-            const utxos = await getUtxos(btcClient, 0, mnemonic);
+            const utxos = await getUtxos(btcClient, 0, walletKeys);
             walletUtxoCount.set(utxos.length);
 
             const fee = await estimateFee(btcClient);
@@ -289,6 +292,7 @@ async function main() {
     // Setup: create watch-only wallet and import descriptors
     v1router.post('/wallet/setup', requireAdminKey, async (_req, res) => {
         try {
+            await keys.load();
             const result = await recovery.setup();
             res.json({ ok: true, network: config.network, ...result });
         } catch (error: any) {
@@ -300,8 +304,8 @@ async function main() {
     // Balance
     v1router.get('/wallet/balance', requireAdminKey, async (_req, res) => {
         try {
-            const mnemonic = config.backend === 'alchemy' ? await fetchMnemonic() : undefined;
-            const balance = await getBalance(btcClient, mnemonic);
+            const walletKeys = config.backend === 'alchemy' ? await keys.get() : undefined;
+            const balance = await getBalance(btcClient, walletKeys);
             res.json({ ...balance, network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get balance');
@@ -323,8 +327,8 @@ async function main() {
         }
 
         try {
-            const mnemonic = config.backend === 'alchemy' ? await fetchMnemonic() : undefined;
-            const address = await getReceiveAddress(btcClient, mnemonic, config.network);
+            const walletKeys = config.backend === 'alchemy' ? await keys.get() : undefined;
+            const address = await getReceiveAddress(btcClient, walletKeys, config.network);
             res.json({ address, network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get address');
@@ -347,8 +351,8 @@ async function main() {
                 return;
             }
 
-            const mnemonic = config.backend === 'alchemy' ? await fetchMnemonic() : undefined;
-            const transactions = await getTransactions(btcClient, count, skip, mnemonic);
+            const walletKeys = config.backend === 'alchemy' ? await keys.get() : undefined;
+            const transactions = await getTransactions(btcClient, count, skip, walletKeys);
             res.json({ transactions, network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get transactions');
@@ -366,8 +370,8 @@ async function main() {
                 return;
             }
 
-            const mnemonic = config.backend === 'alchemy' ? await fetchMnemonic() : undefined;
-            const utxos = await getUtxos(btcClient, minconf, mnemonic);
+            const walletKeys = config.backend === 'alchemy' ? await keys.get() : undefined;
+            const utxos = await getUtxos(btcClient, minconf, walletKeys);
             res.json({ utxos, network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get UTXOs');
@@ -396,8 +400,8 @@ async function main() {
     // Wallet info / status
     v1router.get('/wallet/info', requireAdminKey, async (_req, res) => {
         try {
-            const mnemonic = config.backend === 'alchemy' ? undefined : await fetchMnemonic();
-            const status = await getWalletStatus(btcClient, mnemonic);
+            const walletKeys = config.backend === 'alchemy' ? undefined : await keys.get();
+            const status = await getWalletStatus(btcClient, walletKeys);
             res.json(status);
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get wallet info');
@@ -420,8 +424,8 @@ async function main() {
                 return;
             }
 
-            const mnemonic = await fetchMnemonic();
-            const result = await sendBtc(btcClient, mnemonic, config.network, to, amount, feeRate, subtractFee);
+            const walletKeys = await keys.get();
+            const result = await sendBtc(btcClient, walletKeys, config.network, to, amount, feeRate, subtractFee);
             walletSendsTotal.inc({ status: 'success' });
             res.json({ ...result, network: config.network });
         } catch (error: any) {
@@ -446,8 +450,8 @@ async function main() {
                 return;
             }
 
-            const mnemonic = await fetchMnemonic();
-            const result = await anchorData(btcClient, mnemonic, config.network, data, feeRate);
+            const walletKeys = await keys.get();
+            const result = await anchorData(btcClient, walletKeys, config.network, data, feeRate);
             walletSendsTotal.inc({ status: 'success' });
             res.json({ ...result, network: config.network });
         } catch (error: any) {
@@ -494,8 +498,8 @@ async function main() {
                 return;
             }
 
-            const mnemonic = await fetchMnemonic();
-            const result = await bumpTransactionFee(btcClient, mnemonic, config.network, txid, feeRate);
+            const walletKeys = await keys.get();
+            const result = await bumpTransactionFee(btcClient, walletKeys, config.network, txid, feeRate);
             res.json({ ...result, network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to bump fee');

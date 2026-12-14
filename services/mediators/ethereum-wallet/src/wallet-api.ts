@@ -10,6 +10,7 @@ import axios from 'axios';
 import { Contract, JsonRpcProvider, formatEther, parseEther, isAddress } from 'ethers';
 import config from './config.js';
 import { deriveWallet } from './derivation.js';
+import { WalletKeys } from './wallet-keys.js';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';
@@ -133,9 +134,10 @@ function bumpWei(previous?: bigint | null, current?: bigint | null): bigint | un
     return bumpedPrevious ?? bumpedCurrent;
 }
 
+const keys = new WalletKeys(fetchMnemonic, mnemonic => deriveWallet(mnemonic, config.derivationPath));
+
 async function getConnectedWallet(provider: JsonRpcProvider) {
-    const mnemonic = await fetchMnemonic();
-    return deriveWallet(mnemonic, config.derivationPath).connect(provider);
+    return (await keys.get()).connect(provider);
 }
 
 async function main() {
@@ -263,7 +265,7 @@ async function main() {
 
     v1router.post('/wallet/setup', requireAdminKey, async (_req, res) => {
         try {
-            const wallet = await getConnectedWallet(provider);
+            const wallet = (await keys.load()).connect(provider);
             walletSetupStatus.set(1);
             // An operator repairing the wallet by hand reaches readiness through
             // this route, so it carries the same transition as the other two:

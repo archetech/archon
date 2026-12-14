@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import express from 'express';
 import request from 'supertest';
 import ts from 'typescript';
+import { WalletKeys } from '../../services/mediators/solana-wallet/src/wallet-keys.ts';
 
 const walletRequire = createRequire(new URL('../../services/mediators/solana-wallet/package.json', import.meta.url));
 const sdk = walletRequire('@solana/web3.js');
@@ -58,6 +59,8 @@ async function wallet() {
     let statusAvailable = true;
     let blockTime: number | null = 1700000000;
     let transactionError: unknown = null;
+    let keymasterMnemonic = mnemonic;
+    let mnemonicFetches = 0;
     const signature = '1'.repeat(64);
     const config = {
         network: 'devnet', chain: 'SOL:devnet', commitment: 'confirmed',
@@ -128,8 +131,8 @@ async function wallet() {
     const code = file.statements.filter(ts.isFunctionDeclaration).map(node => node.getText(file).replace('export ', '')).join('\n');
     await evaluate(code + '\nmain()', {
         ...sdk, Connection, config, createHash,
-        deriveKeypair: deriveKeypair(),
-        axios: { get: async () => ({ data: { mnemonic } }) },
+        deriveKeypair: deriveKeypair(), WalletKeys,
+        axios: { get: async () => { mnemonicFetches++; return { data: { mnemonic: keymasterMnemonic } }; } },
         express: makeApp, cors: () => (_req: unknown, _res: unknown, next: () => void) => next(),
         morgan: () => (_req: unknown, _res: unknown, next: () => void) => next(),
         process: { ...process, on() {} }, setInterval: () => ({ unref() {} }),
@@ -146,6 +149,8 @@ async function wallet() {
         wireTransactions, calls, signature, setSlot: (value: number) => { slot = value; },
         setTransaction: (time: number | null) => { transactionAvailable = true; statusAvailable = false; blockTime = time; },
         setError: (error: unknown) => { transactionError = error; },
+        setMnemonic: (value: string) => { keymasterMnemonic = value; },
+        fetches: () => mnemonicFetches,
     };
 }
 
@@ -193,4 +198,20 @@ it('signs and submits transfers and registry-attested memos through the real v3 
     );
     expect(h.calls.filter(call => call.method === 'sendTransaction').every(call =>
         call.params[1].preflightCommitment === 'confirmed')).toBe(true);
+});
+
+it('fetches the mnemonic once, and again only on /wallet/setup', async () => {
+    const h = await wallet();
+    for (let n = 0; n < 5; n++) {
+        await h.get('balance').expect(200);
+        expect((await h.get('info').expect(200)).body.address).toBe(walletAddress);
+    }
+    expect(h.fetches()).toBe(1);
+
+    h.setMnemonic('legal winner thank year wave sausage worth useful legal winner thank yellow');
+    const setup = await h.post('setup', {}).expect(200);
+    expect(h.fetches()).toBe(2);
+    expect(setup.body.address).not.toBe(walletAddress);
+    expect((await h.get('info').expect(200)).body.address).toBe(setup.body.address);
+    expect(h.fetches()).toBe(2);
 });

@@ -22,6 +22,8 @@ import {
     getTransaction,
     bumpTransactionFee,
 } from './zcash-wallet.js';
+import { deriveAccountKey } from './derivation.js';
+import { WalletKeys } from './wallet-keys.js';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 
@@ -141,6 +143,7 @@ async function main() {
     const app = express();
     const v1router = express.Router();
     const zecClient = createZcashClient();
+    const keys = new WalletKeys(fetchMnemonic, mnemonic => deriveAccountKey(mnemonic, config.network));
 
     app.use(cors());
     if (process.env.NODE_ENV === 'production') {
@@ -166,8 +169,8 @@ async function main() {
     let metricsStarted = false;
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-            const mnemonic = await fetchMnemonic();
-            const result = await setupTransparentWallet(zecClient, mnemonic, config.network);
+            const account = await keys.get();
+            const result = await setupTransparentWallet(zecClient, account, config.network);
             logger.info({ ...result }, 'Transparent Zcash wallet ready');
             walletReady = true;
             break;
@@ -200,8 +203,8 @@ async function main() {
             retrying = true;
 
             try {
-                const mnemonic = await fetchMnemonic();
-                const result = await setupTransparentWallet(zecClient, mnemonic, config.network);
+                const account = await keys.get();
+                const result = await setupTransparentWallet(zecClient, account, config.network);
                 logger.info({ ...result }, 'Transparent Zcash wallet ready');
                 walletReady = true;
                 walletSetupStatus.set(1);
@@ -222,12 +225,12 @@ async function main() {
 
     async function updateMetrics() {
         try {
-            const mnemonic = await fetchMnemonic();
-            const balance = await getBalance(zecClient, mnemonic, config.network);
+            const account = await keys.get();
+            const balance = await getBalance(zecClient, account, config.network);
             walletBalanceConfirmed.set(balance.balance);
             walletBalanceUnconfirmed.set(balance.unconfirmed_balance);
 
-            const utxos = await getUtxos(zecClient, mnemonic, config.network, 0);
+            const utxos = await getUtxos(zecClient, account, config.network, 0);
             walletUtxoCount.set(utxos.length);
 
             const fee = await estimateFee(zecClient);
@@ -262,8 +265,8 @@ async function main() {
 
     v1router.post('/wallet/setup', requireAdminKey, async (_req, res) => {
         try {
-            const mnemonic = await fetchMnemonic();
-            const result = await setupTransparentWallet(zecClient, mnemonic, config.network);
+            const account = await keys.load();
+            const result = await setupTransparentWallet(zecClient, account, config.network);
             walletSetupStatus.set(1);
             // An operator repairing the wallet by hand reaches readiness through
             // this route, so it carries the same transition as the other two:
@@ -280,8 +283,8 @@ async function main() {
 
     v1router.get('/wallet/balance', requireAdminKey, async (_req, res) => {
         try {
-            const mnemonic = await fetchMnemonic();
-            const balance = await getBalance(zecClient, mnemonic, config.network);
+            const account = await keys.get();
+            const balance = await getBalance(zecClient, account, config.network);
             res.json({ ...balance, network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get balance');
@@ -291,8 +294,8 @@ async function main() {
 
     v1router.get('/wallet/address', requireAdminKey, async (_req, res) => {
         try {
-            const mnemonic = await fetchMnemonic();
-            const receiveAddress = await getReceiveAddress(zecClient, mnemonic, config.network);
+            const account = await keys.get();
+            const receiveAddress = await getReceiveAddress(zecClient, account, config.network);
             res.json({ address: receiveAddress, network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get address');
@@ -313,8 +316,8 @@ async function main() {
                 return;
             }
 
-            const mnemonic = await fetchMnemonic();
-            const transactions = await getTransactions(zecClient, mnemonic, config.network, count, skip);
+            const account = await keys.get();
+            const transactions = await getTransactions(zecClient, account, config.network, count, skip);
             res.json({ transactions, network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get transactions');
@@ -330,8 +333,8 @@ async function main() {
                 return;
             }
 
-            const mnemonic = await fetchMnemonic();
-            const utxos = await getUtxos(zecClient, mnemonic, config.network, minconf);
+            const account = await keys.get();
+            const utxos = await getUtxos(zecClient, account, config.network, minconf);
             res.json({ utxos, network: config.network });
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get UTXOs');
@@ -357,8 +360,8 @@ async function main() {
 
     v1router.get('/wallet/info', requireAdminKey, async (_req, res) => {
         try {
-            const mnemonic = await fetchMnemonic();
-            const status = await getWalletStatus(zecClient, mnemonic, config.network);
+            const account = await keys.get();
+            const status = await getWalletStatus(zecClient, account, config.network);
             res.json(status);
         } catch (error: any) {
             logger.error({ err: error }, 'Failed to get wallet info');
@@ -378,8 +381,8 @@ async function main() {
                 return;
             }
 
-            const mnemonic = await fetchMnemonic();
-            const result = await sendZec(zecClient, mnemonic, config.network, to, amount, feeRate, subtractFee);
+            const account = await keys.get();
+            const result = await sendZec(zecClient, account, config.network, to, amount, feeRate, subtractFee);
             walletSendsTotal.inc({ status: 'success' });
             res.json({ ...result, network: config.network });
         } catch (error: any) {
@@ -401,8 +404,8 @@ async function main() {
                 return;
             }
 
-            const mnemonic = await fetchMnemonic();
-            const result = await anchorData(zecClient, mnemonic, config.network, data, feeRate);
+            const account = await keys.get();
+            const result = await anchorData(zecClient, account, config.network, data, feeRate);
             walletSendsTotal.inc({ status: 'success' });
             res.json({ ...result, network: config.network });
         } catch (error: any) {

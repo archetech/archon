@@ -7,10 +7,12 @@ implementation is
 [services/mediators/satoshi-wallet/](../../../../services/mediators/satoshi-wallet/).
 
 This is the only Archon component that builds and signs Bitcoin
-transactions. It does not hold its own mnemonic on disk: at signing time
-it fetches the wallet's BIP39 mnemonic from the local
+transactions. It does not hold its own mnemonic on disk: it fetches the
+wallet's BIP39 mnemonic from the local
 [Keymaster](../../keymaster/README.md) (via the admin-keyed
-`GET /api/v1/wallet/mnemonic`) and discards it after the signing pass.
+`GET /api/v1/wallet/mnemonic`) when it first needs keys and again on
+`POST /wallet/setup`, and keeps the master and account keys it derives
+from it in memory, not the mnemonic.
 
 > **Related specs.** Paired with the
 > [satoshi-mediator](../satoshi/README.md) (which calls its HTTP

@@ -14,26 +14,28 @@ export function getHDKeyVersions(network: WalletNetwork) {
     return network === 'mainnet' ? MAINNET_VERSIONS : TESTNET_VERSIONS;
 }
 
-export function deriveAccountKey(mnemonic: string, network: WalletNetwork): HDKey {
-    const seed = bip39.mnemonicToSeedSync(mnemonic);
-    const versions = getHDKeyVersions(network);
-    const root = HDKey.fromMasterSeed(seed, versions);
-    const coinType = getCoinType(network);
-    return root.derive(`m/84'/${coinType}'/0'`);
+// The keys a wallet derives from its mnemonic: the master key, which signs a
+// PSBT input at the full path bitcoind gives, and the account key
+// m/84'/<coin>'/0', from which addresses are derived. Deriving them stretches
+// the mnemonic (BIP-39 runs PBKDF2), so a wallet derives them once.
+export interface BtcKeys {
+    root: HDKey;
+    account: HDKey;
 }
 
-export function getMasterFingerprint(mnemonic: string, network: WalletNetwork): string {
-    const seed = bip39.mnemonicToSeedSync(mnemonic);
-    const versions = getHDKeyVersions(network);
-    const root = HDKey.fromMasterSeed(seed, versions);
+export function deriveKeys(mnemonic: string, network: WalletNetwork): BtcKeys {
+    const root = HDKey.fromMasterSeed(bip39.mnemonicToSeedSync(mnemonic), getHDKeyVersions(network));
+    return { root, account: root.derive(`m/84'/${getCoinType(network)}'/0'`) };
+}
+
+export function getMasterFingerprint(keys: BtcKeys): string {
     const buf = Buffer.alloc(4);
-    buf.writeUInt32BE(root.fingerprint);
+    buf.writeUInt32BE(keys.root.fingerprint);
     return buf.toString('hex');
 }
 
-export function getXpub(mnemonic: string, network: WalletNetwork): string {
-    const account = deriveAccountKey(mnemonic, network);
-    return account.publicExtendedKey;
+export function getXpub(keys: BtcKeys): string {
+    return keys.account.publicExtendedKey;
 }
 
 export function getBtcNetwork(network: WalletNetwork): bitcoin.Network {
@@ -45,13 +47,12 @@ export function derivePath(network: WalletNetwork, chain: 0 | 1, index: number):
 }
 
 export function deriveAddress(
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     chain: 0 | 1,
     index: number,
 ): { address: string; output: Buffer; path: string; publicKey: Buffer } {
-    const account = deriveAccountKey(mnemonic, network);
-    const child = account.deriveChild(chain).deriveChild(index);
+    const child = keys.account.deriveChild(chain).deriveChild(index);
 
     if (!child.publicKey) {
         throw new Error(`Could not derive public key at ${chain}/${index}`);
@@ -75,11 +76,11 @@ export function deriveAddress(
 }
 
 export function buildDescriptors(
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
 ): { external: string; internal: string } {
-    const xpub = getXpub(mnemonic, network);
-    const fingerprint = getMasterFingerprint(mnemonic, network);
+    const xpub = getXpub(keys);
+    const fingerprint = getMasterFingerprint(keys);
     const coinType = getCoinType(network);
     const origin = `${fingerprint}/84h/${coinType}h/0h`;
 
