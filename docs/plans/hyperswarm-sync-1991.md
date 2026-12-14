@@ -328,9 +328,15 @@ Each step is its own PR.
    the operations are relayed, and then merged. If that merge fails, the receipt
    is lost, and today only a later full export from a peer happens to supply it.
    Reconciliation compares operations, not receipts, so it will not. The mediator
-   keeps the operations of a failed merge and retries it until it succeeds, with a
-   test that a failed merge is retried after a restart of the Gatekeeper. This is
-   needed whether or not the rest of the plan lands.
+   writes the operations it is about to relay to a durable pending-merge list
+   before it clears them from the Gatekeeper's queue, removes them only after
+   they are merged and processed, and retries what is left at startup and on
+   the next pass. `importBatch` must also pass on a failed chunk import
+   (`hyperswarm-mediator.ts:434-437` logs and continues), so that `mergeBatch`
+   cannot report success for a chunk that was not imported. Tests cover a
+   mediator stopped between relay and merge, and a chunk import that fails and
+   then succeeds on retry. This is needed whether or not the rest of the plan
+   lands.
 1. **Bucket rules and the TypeScript index.** The bucket and root definition,
    the vector file, the head index in `EventIndex`, and both routes. Tests check
    that each head equals the `versionId` resolution returns after imports,
