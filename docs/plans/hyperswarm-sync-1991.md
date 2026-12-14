@@ -263,9 +263,12 @@ fields they do not know, and answer with a full export as today.
      A's bucket count, and compares. An incoming `sync` goes on the outbound
      queue (see "Queues" below). Roots equal: B sends `sync-done` and nothing
      else.
-   - Roots different: B sends `digests`, its `[did, head]` pairs for the buckets
-     that differ, split into messages under `MAX_MESSAGE_LENGTH`. The last of
-     them carries `last: true`.
+   - Roots different: B keeps only the numbers of the buckets that differ (at
+     most 65,536) and discards the head read. It then pages through its heads a
+     second time and sends `digests`, its `[did, head]` pairs in those buckets,
+     one page at a time in messages under `MAX_MESSAGE_LENGTH`; the cursor for
+     the next page is all a listing in progress holds. The last message carries
+     `last: true`.
 3. **A compares** each listed DID's head with its own, and sends `want` with the
    DIDs whose head differs or that it does not hold, at most 1,000 to a
    message. A handles each `digests` message on its own: it looks up its own
@@ -288,10 +291,11 @@ mediator puts the work into two serial queues, each handling one item at a
 time:
 
 - **Outbound** (the existing export queue): answering a `sync` (a full head
-  read, then the listing or a full export) and answering a `want`. One head read
+  read for the summary, then the listing as a second paged read, or a full
+  export) and answering a `want`. One head read
   or export runs at a time however many peers connect. A listing is not one
-  item: after each `digests` message is written and drained, the next part is
-  put back at the end of the queue, so a `want` that arrived meanwhile is
+  item: after each `digests` message is written and drained, the next page is
+  put back at the end of the queue as its cursor, so a `want` that arrived meanwhile is
   answered before the listing continues. Requests therefore wait behind at most
   one listing message, not the whole listing.
 - **Inbound:** handling a `digests` message, which is a lookup of the DIDs it
@@ -352,9 +356,12 @@ Per peer, at 65,000 DIDs and 1,024 buckets unless stated:
 
 Each exchange also costs each side one local read of every head (about 8 MB at
 65,000 DIDs) and the hashing of the buckets, for the summary only. Each
-`digests` message costs A a lookup of just the DIDs it lists. The mediator holds
-the head read only while it builds the summary, and a `digests` message's pairs
-only while it handles the message. The Gatekeeper's head index lasts for the
+`digests` message costs A a lookup of just the DIDs it lists. A listing costs B a second paged read of its heads. The mediator
+holds a full head read only while it builds a summary, one at a time on the
+outbound queue, and otherwise at most one page of heads per listing in progress
+(about 1.3 MB at 10,000 heads) and one `digests` message per message it
+handles, so memory does not grow with the size of a listing or with the number
+of peers listing at once. The Gatekeeper's head index lasts for the
 life of the process and is shared by every connection; nothing is kept per peer.
 
 ### Failures
@@ -425,7 +432,9 @@ Each step is its own PR.
    limit, checking that the connection is closed and nothing more is held; and two
    peers sending each other listings with every head different and larger than
    the limit at the same time, checking that both finish and that queued `want`
-   bytes stay within one listing message's worth of requests. A
+   bytes stay within one listing message's worth of requests; and several peers
+   receiving listings at once, checking that the mediator's memory stays within
+   one head read plus a page per listing. A
    signed-fixture test checks that two nodes reach the same accepted histories
    as through a full export, including restamped receipts.
 4. **Metrics,** in the same PR: `mediator_sync_total{mode="full|reconciled|equal"}`,
