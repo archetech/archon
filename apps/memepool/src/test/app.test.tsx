@@ -4162,10 +4162,23 @@ describe('a post that is listed, and what an open one offers', () => {
         // Nothing in it is made into an element.
         expect(shown.querySelector('pre')!.children).toHaveLength(0);
         expect(shown.querySelector('b')).toBeNull();
+        // It is shown in place of the post's text, as the source is.
+        expect(screen.queryByText('now')).toBeNull();
+        expect(shown.closest('article.post')).toBeTruthy();
 
-        expect(await offered(user)).toContain('Hide DID');
+        // The source and the DID are shown one at a time.
+        expect(await offered(user)).toStrictEqual(expect.arrayContaining(['View source', 'Hide DID']));
+        await choose(user, 'View source');
+        await waitFor(() => expect(document.querySelector('article.post pre.source')?.textContent).toBe('As it is <b>now</b>.'));
+        expect(screen.queryByRole('region', { name: 'DID document' })).toBeNull();
+        expect(await offered(user)).toStrictEqual(expect.arrayContaining(['Hide source', 'View DID']));
+        await choose(user, 'View DID');
+        await screen.findByRole('region', { name: 'DID document' });
+        expect(document.querySelector('article.post > pre.source')).toBeNull();
+
         await choose(user, 'Hide DID');
         expect(screen.queryByRole('region', { name: 'DID document' })).toBeNull();
+        await screen.findByText('now');
 
         // An earlier version's view resolves that version.
         await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
@@ -4193,7 +4206,6 @@ describe('a post that is listed, and what an open one offers', () => {
         // Another edit, made here or in another browser, is read when the thread is.
         state.unanchored['did:cid:1'] = { versionId: 'bafyfour', memeplex: { ...mine.memeplex!, text: 'As I left it later.' } };
         await user.click(screen.getByRole('button', { name: 'Refresh' }));
-        await screen.findByText('As I left it later.');
         await waitFor(() => expect(document.querySelector('.did-document pre')?.textContent).toBe(JSON.stringify(state.resolutions.bafyfour, null, 4)));
         expect(api.resolution).toHaveBeenCalledWith('bafyfour');
     });

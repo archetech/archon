@@ -1,6 +1,17 @@
 import express from 'express';
+import { InvalidParameterError } from '@didcid/common/errors';
 import type { CreateV1RouterOptions } from './v1-router-types.js';
 import { createRequireAdminKey } from './v1-admin.js';
+
+// An absent parameter uses the gatekeeper's default. A repeated value, or a
+// count that is not plain digits, is passed on as invalid.
+function queryString(value: unknown): string | undefined {
+    return value === undefined ? undefined : typeof value === 'string' ? value : '';
+}
+
+function queryInteger(value: unknown): number | undefined {
+    return value === undefined ? undefined : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
+}
 
 export function createSyncRouter(options: CreateV1RouterOptions): express.Router {
     const { gatekeeper } = options;
@@ -87,6 +98,127 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
         }
     });
     
+    /**
+     * @swagger
+     * /api/v1/sync/heads:
+     *   get:
+     *     summary: List the head of each exportable DID's accepted history
+     *     description: >
+     *       Returns a page of `[did, head]` pairs in ascending DID order, one for
+     *       each DID with at least one operation on a registry other than
+     *       `local`. The head is the canonical CID of the last operation in the
+     *       DID's accepted history, the `versionId` that resolution returns with
+     *       no options. Requires the admin key.
+     *     parameters:
+     *       - in: query
+     *         name: after
+     *         schema:
+     *           type: string
+     *         description: Only DIDs after this one; the previous page's `next`.
+     *       - in: query
+     *         name: limit
+     *         schema:
+     *           type: integer
+     *           minimum: 1
+     *           default: 10000
+     *         description: Page size. A value above 10,000 returns at most 10,000.
+     *     responses:
+     *       200:
+     *         description: One page of heads.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 heads:
+     *                   type: array
+     *                   items:
+     *                     type: array
+     *                     minItems: 2
+     *                     maxItems: 2
+     *                     items:
+     *                       type: string
+     *                 next:
+     *                   type: string
+     *                   description: The DID to pass as `after` for the next page; absent on the last page.
+     *       400:
+     *         description: Invalid after or limit.
+     *       401:
+     *         description: Missing or wrong admin key.
+     *       500:
+     *         description: Internal Server Error.
+     *   post:
+     *     summary: Look up the heads of the listed DIDs
+     *     description: >
+     *       Returns `[did, head]` for each listed DID that has a head, as the GET
+     *       route defines it. Requires the admin key.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [ dids ]
+     *             properties:
+     *               dids:
+     *                 type: array
+     *                 maxItems: 10000
+     *                 items:
+     *                   type: string
+     *     responses:
+     *       200:
+     *         description: The heads of the listed DIDs that have one.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               properties:
+     *                 heads:
+     *                   type: array
+     *                   items:
+     *                     type: array
+     *                     minItems: 2
+     *                     maxItems: 2
+     *                     items:
+     *                       type: string
+     *       400:
+     *         description: dids is missing, is not a list of strings, or lists more than 10,000.
+     *       401:
+     *         description: Missing or wrong admin key.
+     *       500:
+     *         description: Internal Server Error.
+     */
+    router.get('/sync/heads', requireAdminKey, async (req, res) => {
+        try {
+            const result = await gatekeeper.listHeads({
+                after: queryString(req.query.after),
+                limit: queryInteger(req.query.limit),
+            });
+            res.json(result);
+        } catch (error: any) {
+            if (error?.type === InvalidParameterError.type) {
+                res.status(400).json({ error: error.message });
+                return;
+            }
+            console.error('/api/v1/sync/heads error:', error);
+            res.status(500).json({ error: error.toString() });
+        }
+    });
+
+    router.post('/sync/heads', requireAdminKey, async (req, res) => {
+        try {
+            const result = await gatekeeper.lookupHeads(req.body?.dids);
+            res.json(result);
+        } catch (error: any) {
+            if (error?.type === InvalidParameterError.type) {
+                res.status(400).json({ error: error.message });
+                return;
+            }
+            console.error('/api/v1/sync/heads error:', error);
+            res.status(500).json({ error: error.toString() });
+        }
+    });
+
     /**
      * @swagger
      * /api/v1/batch/import:
