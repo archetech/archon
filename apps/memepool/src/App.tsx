@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { linkTo, pathOf, routeOf, TABS } from './route';
 import type { Listing, Tab } from './route';
 import type { MouseEvent, ReactNode } from 'react';
@@ -2106,6 +2106,8 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
     const [source, setSource] = useState(false);
     // Whether the DID is shown as the node resolves it.
     const [resolved, setResolved] = useState(false);
+    // Whether the open post shows where the version shown is anchored.
+    const [anchor, setAnchor] = useState(false);
     const blocking = useContext(Blocks);
     const siteBlocking = useContext(SiteBlocks);
     const view = useContext(Passages);
@@ -2165,7 +2167,13 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                         && <span className="muted">edited</span>}
                     {/* The time is the link to this publication alone, as it is elsewhere. A plain
                         click on a listed reply's time opens its thread, as a click on the reply does. */}
-                    {publication.did
+                    {/* On an open post the time shows where the version shown is anchored, since a link would lead to this page. */}
+                    {more && full && (
+                        <button className="when" aria-expanded={anchor} onClick={() => setAnchor(!anchor)}>
+                            <time title={at}>{when(publication)}</time>
+                        </button>
+                    )}
+                    {!(more && full) && (publication.did
                         ? (
                             <a
                                 className="when"
@@ -2178,7 +2186,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                                 <time title={at}>{when(publication)}</time>
                             </a>
                         )
-                        : <time title={at}>{when(publication)}</time>}
+                        : <time title={at}>{when(publication)}</time>)}
                     {more && <Menu items={more} />}
                 </header>
                 <Labels publication={publication} />
@@ -2195,6 +2203,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                 )}
                 <Body object={object} preview={publication.preview} full={full} source={source && Boolean(more)} marking={source ? undefined : marking} />
                 {/* Where an edit of the reader's waits, what is shown is that version. */}
+                {anchor && more && full && <Anchor api={full} version={waiting ? pending : shownVersion(publication)} />}
                 {resolved && more && full && <DidDocument api={full} version={waiting ? pending : shownVersion(publication)} />}
                 {/* A quote post: what it quotes, under what its author says of it. */}
                 {object.kind === 'post' && typeof object.target === 'string' && written && !under && (
@@ -2242,6 +2251,87 @@ function DidDocument({ api, version }: { api: Api; version?: string }) {
                     : read.text === undefined
                         ? <p className="muted">Could not read this DID from the node.</p>
                         : <pre className="source">{read.text}</pre>}
+        </section>
+    );
+}
+
+// Registries that record an operation without a blockchain.
+const UNCHAINED = ['local', 'hyperswarm', 'pin'];
+
+// Where a version is anchored, as the node resolves it: the registry, and the
+// block and transaction that anchored it where the node knows them. Every
+// value is shown as text, and none is a link.
+function Anchor({ api, version }: { api: Api; version?: string }) {
+    const [read, setRead] = useState<{ version: string; document?: unknown }>();
+
+    useEffect(() => {
+        if (version === undefined) {
+            return;
+        }
+
+        let live = true;
+
+        api.resolution(version).then(
+            document => { if (live) setRead({ version, document }); },
+            () => { if (live) setRead({ version }); },
+        );
+
+        return () => { live = false; };
+    }, [api, version]);
+
+    const field = (value: unknown, ...path: string[]): unknown => {
+        let at = value;
+
+        for (const key of path) {
+            at = at && typeof at === 'object' ? (at as Record<string, unknown>)[key] : undefined;
+        }
+
+        return at;
+    };
+    const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value : typeof value === 'number' ? String(value) : undefined);
+
+    let shown: ReactNode;
+
+    if (version === undefined) {
+        shown = <p className="muted">The version you saved has not been read from the node yet.</p>;
+    } else if (read?.version !== version) {
+        shown = <p className="muted">Reading…</p>;
+    } else if (read.document === undefined) {
+        shown = <p className="muted">Could not read this version from the node.</p>;
+    } else {
+        const document = read.document;
+        const registry = text(field(document, 'didDocumentRegistration', 'registry')) ?? text(field(document, 'didDocumentMetadata', 'timestamp', 'chain'));
+        const upper = field(document, 'didDocumentMetadata', 'timestamp', 'upperBound');
+        const time = text(field(upper, 'timeISO'));
+        const date = time ? new Date(time) : undefined;
+        const lines = upper === undefined ? [] : [
+            ['Anchored', date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : undefined],
+            ['Block', text(field(upper, 'height'))],
+            ['Block hash', text(field(upper, 'blockid'))],
+            ['Transaction', text(field(upper, 'txid'))],
+        ].filter((line): line is [string, string] => line[1] !== undefined);
+
+        shown = (
+            <>
+                <dl>
+                    {registry && <><dt>Registry</dt><dd className="mono">{registry}</dd></>}
+                    {lines.map(([name, value]) => <Fragment key={name}><dt>{name}</dt><dd className="mono">{value}</dd></Fragment>)}
+                </dl>
+                {lines.length === 0 && (
+                    <p className="muted">
+                        {registry === undefined || UNCHAINED.includes(registry)
+                            ? 'This version is not anchored on a blockchain.'
+                            : 'The node does not know the block that anchored this version.'}
+                    </p>
+                )}
+            </>
+        );
+    }
+
+    return (
+        <section className="anchor" aria-label="Anchor">
+            <h4>Anchor</h4>
+            {shown}
         </section>
     );
 }
