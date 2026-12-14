@@ -7249,6 +7249,51 @@ describe('the sites of a publication', () => {
         expect(document.querySelector('.sites')).toBeNull();
     });
 
+    it('asks again on Refresh where a site was not confirmed', async () => {
+        const { api, state, user } = await opened(under(handed(ALICE), 'did:cid:grant'));
+
+        state.clients['op-made'] = MAKER;
+        vi.mocked(api.site).mockRejectedValueOnce(new Error('the service did not answer'));
+        await user.click(await toOpen());
+        await waitFor(() => expect(api.site).toHaveBeenCalledWith(MAKER));
+        expect(document.querySelector('.sites')).toBeNull();
+
+        state.sites[MAKER] = { site: 'https://maker.example', here: false };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+        await waitFor(() => expect(document.querySelector('.sites')?.textContent).toBe('Published at maker.example'));
+    });
+
+    it('names the site that made an earlier version, while that version is shown', async () => {
+        const publication = under(post('did:cid:1', ALICE, 'As it is now.', {
+            current: 2,
+            versions: [
+                { opid: 'op-made', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'op-held', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+                { opid: 'op-last', type: 'update', outcome: 'attributed', position: { block: 3, time: '2026-11-23T12:00:00Z' } },
+            ],
+        }), 'did:cid:grant');
+        const { state, user } = await opened(publication);
+
+        // The last version was made under the author's own key.
+        state.clients['op-made'] = MAKER;
+        state.clients['op-held'] = HOLDER;
+        state.sites[MAKER] = { site: 'https://maker.example', here: false };
+        state.sites[HOLDER] = { site: 'https://holder.example', here: false };
+        state.revisions['did:cid:1 op-held'] = { ...publication, current: 1, memeplex: { ...publication.memeplex!, text: 'As another site left it.' } };
+        const shownSites = () => [...document.querySelectorAll('.sites')].filter(each => !each.closest('[hidden]')).map(each => each.textContent);
+
+        await user.click(await toOpen());
+        await waitFor(() => expect(shownSites()).toStrictEqual(['Published at maker.example']));
+
+        await user.selectOptions(screen.getByLabelText('Version'), 'op-held');
+        await screen.findByText('As another site left it.');
+        await waitFor(() => expect(shownSites()).toStrictEqual(['Published at maker.example · Held at holder.example']));
+
+        await user.click(screen.getByRole('button', { name: 'Latest version' }));
+        await waitFor(() => expect(shownSites()).toStrictEqual(['Published at maker.example']));
+    });
+
     it('says a publication of the reader\'s is held at the other site, where that site confirms it', async () => {
         const { state, user } = await opened(under(post('did:cid:1', ALICE, 'Held elsewhere.'), 'did:cid:elsewhere'));
 

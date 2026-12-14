@@ -1102,12 +1102,13 @@ const hostOf = (site: string): string => {
     }
 };
 
-// The sites that published an open publication and that hold it now, where
-// each has confirmed that it is the client: the client is the controller of
-// the creation, and of the version shown, where that version names a grant. A
-// version without one is held under its author's own key, by no site. Nothing
-// is read until the publication is open, and a site that is not confirmed is
-// not named.
+// The sites that published an open publication and that made the version
+// shown, where each has confirmed that it is the client: the client is the
+// controller of the creation, and of that version, where the version names a
+// grant. A version without one was made under its author's own key, by no
+// site. Nothing is read until the publication is open, or for no version, and
+// a site that is not confirmed is not named. They are read again each time
+// the thread is (`reads`), so a lookup that failed is tried again.
 interface Sites {
     published?: { site: string; here: boolean };
     held?: { site: string; here: boolean };
@@ -1115,17 +1116,23 @@ interface Sites {
     moved?: boolean;
 }
 
-function useSites(api: Api, publication: Publication): Sites {
+function useSites(api: Api, publication: Publication, shown: string | undefined, reads: number): Sites {
     const created = publication.versions[0]?.opid;
-    const shown = publication.current === undefined ? undefined : publication.versions[publication.current]?.opid;
-    const [sites, setSites] = useState<Sites>({});
+    // What was found, with the versions it was found for, so that what was
+    // found for another version is not shown while this one is read.
+    const [found, setFound] = useState<{ of: string; sites: Sites } | undefined>(undefined);
 
     useEffect(() => {
         let live = true;
+
+        // Nothing is asked before the thread's first read.
+        if (shown === undefined || reads === 0) {
+            return undefined;
+        }
+
         const clientAt = (version: string | undefined) => (version ? api.clientAt(version).catch(() => undefined) : Promise.resolve(undefined));
         const siteOf = (did: string | undefined) => (did ? api.site(did).catch(() => undefined) : Promise.resolve(undefined));
 
-        setSites({});
         void (async () => {
             const [creator, holder] = await Promise.all([clientAt(created), clientAt(shown)]);
             const moved = holder !== undefined && holder !== creator;
@@ -1133,14 +1140,14 @@ function useSites(api: Api, publication: Publication): Sites {
             const held = moved ? await siteOf(holder) : holder === undefined ? undefined : published;
 
             if (live) {
-                setSites({ ...(published ? { published } : {}), ...(held ? { held } : {}), moved });
+                setFound({ of: `${created} ${shown}`, sites: { ...(published ? { published } : {}), ...(held ? { held } : {}), moved } });
             }
         })();
 
         return () => { live = false; };
-    }, [api, created, shown]);
+    }, [api, created, shown, reads]);
 
-    return sites;
+    return found && shown !== undefined && found.of === `${created} ${shown}` ? found.sites : {};
 }
 
 // A link to a site that has confirmed its address, by its host.
@@ -6975,6 +6982,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // not in the history, that is said, and the latest is not shown in its place.
     const looking = at !== null && at !== latest ? at : null;
     const then = looking && earlier?.of === looking ? earlier.found : undefined;
+    // The sites of an earlier version shown: the one that made that version.
+    const sitesThen = useSites(api, root, looking ?? undefined, loads);
 
     // The latest version is hidden while an earlier one is shown, so a recording in it stops.
     useEffect(() => {
@@ -7065,7 +7074,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // One the service has continued already, and whose continuation waits, is
     // changed there.
     const elsewhere = mine && !grants.has(String(root.memeplex?.grant)) && readContinued(me.did)[root.did!] === undefined;
-    const sites = useSites(api, root);
+    // The latest version's holder, which the edit and withdrawal dialogs name.
+    const sites = useSites(api, root, root.current === undefined ? undefined : root.versions[root.current]?.opid, loads);
     // The other site that holds it, where it has confirmed its address; this
     // site, holding it under a grant that ended, is not named as another.
     const holderHost = sites.held && !sites.held.here ? hostOf(sites.held.site) : undefined;
@@ -7462,6 +7472,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         <Post publication={asGone(then)} full={api} past opened onRetract={retracting && (() => retracting(then))} />
                     </Passages.Provider>
                     <div aria-live="polite">{onPassage}</div>
+                    <SitesLine sites={sitesThen} />
                     {/* What the author stated about the publication is of the publication, whichever version is shown. */}
                     {(then.related ?? root.related) && <AuthorRelated related={(then.related ?? root.related)!} />}
                     <WalkLine walk={walk} />
