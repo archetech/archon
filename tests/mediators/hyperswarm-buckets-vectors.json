@@ -1,0 +1,175 @@
+{
+    "description": "Hyperswarm head reconciliation (#1991): for each set of [did, head] pairs, the bucket count, the bucket of each DID, the entries and SHA-256 digest of each non-empty bucket, the digest as sent in sync (base64 of its first 16 bytes), and the root (SHA-256 of every bucket digest in order followed by the number of DIDs as an unsigned 64-bit big-endian integer). Strings are hashed as UTF-8; digests and the root are base64.",
+    "bucketCounts": [
+        [
+            0,
+            256
+        ],
+        [
+            1,
+            256
+        ],
+        [
+            16384,
+            256
+        ],
+        [
+            16385,
+            512
+        ],
+        [
+            65000,
+            1024
+        ],
+        [
+            4000000,
+            65536
+        ],
+        [
+            10000000,
+            65536
+        ]
+    ],
+    "cases": [
+        {
+            "name": "no DIDs",
+            "heads": [],
+            "buckets": 256,
+            "count": 0,
+            "bucketOf": {},
+            "nonEmptyBuckets": {},
+            "emptyBucketDigest": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+            "root": "/MRI4LurbznWBCDVPzmuY0WKWDzYeiTpQEFxNJddseI="
+        },
+        {
+            "name": "three DIDs",
+            "heads": [
+                [
+                    "did:cid:bagaaiera21008f66caa8206f1927e22c81974eb783f4c6e3",
+                    "bagaaieraf8e4ff547304769d68140857a6b7b35c367cf14e99c"
+                ],
+                [
+                    "did:cid:bagaaieraa0c67abdfc89705ec253af4d81059eaac06fc0c2",
+                    "bagaaiera3dcb6c7e23ef4de336838ac96953d9a552c197e7cf2"
+                ],
+                [
+                    "did:cid:bagaaiera2f9b5f74436868d8233ae78a3be03a22e7cdf24d",
+                    "bagaaieraf22968b3dfe02c9f8fd586db1df6c814ef7c7d2acb8"
+                ]
+            ],
+            "buckets": 256,
+            "count": 3,
+            "bucketOf": {
+                "did:cid:bagaaiera21008f66caa8206f1927e22c81974eb783f4c6e3": 110,
+                "did:cid:bagaaieraa0c67abdfc89705ec253af4d81059eaac06fc0c2": 216,
+                "did:cid:bagaaiera2f9b5f74436868d8233ae78a3be03a22e7cdf24d": 103
+            },
+            "nonEmptyBuckets": {
+                "103": {
+                    "entries": [
+                        "did:cid:bagaaiera2f9b5f74436868d8233ae78a3be03a22e7cdf24d\nbagaaieraf22968b3dfe02c9f8fd586db1df6c814ef7c7d2acb8"
+                    ],
+                    "digest": "5gdypjqDqhzlvo9D8RaWSOVkSfhycWl1DnlGnvR/5lM=",
+                    "sent": "5gdypjqDqhzlvo9D8RaWSA=="
+                },
+                "110": {
+                    "entries": [
+                        "did:cid:bagaaiera21008f66caa8206f1927e22c81974eb783f4c6e3\nbagaaieraf8e4ff547304769d68140857a6b7b35c367cf14e99c"
+                    ],
+                    "digest": "PWKMxyAAImNaXNy3JwB52dpHJ1EQcYpad8484kHPrvI=",
+                    "sent": "PWKMxyAAImNaXNy3JwB52Q=="
+                },
+                "216": {
+                    "entries": [
+                        "did:cid:bagaaieraa0c67abdfc89705ec253af4d81059eaac06fc0c2\nbagaaiera3dcb6c7e23ef4de336838ac96953d9a552c197e7cf2"
+                    ],
+                    "digest": "O+RIWCDTd3wAnLAsAQh2OaZMdwRxB+AkdnQXqZnYtAo=",
+                    "sent": "O+RIWCDTd3wAnLAsAQh2OQ=="
+                }
+            },
+            "emptyBucketDigest": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+            "root": "NNjlyIEUtPVvVa/5TFqX3tS8J1QcwgxqYxv4fAyRk7I="
+        },
+        {
+            "name": "three DIDs with a peer's bucket count",
+            "heads": [
+                [
+                    "did:cid:bagaaiera21008f66caa8206f1927e22c81974eb783f4c6e3",
+                    "bagaaieraf8e4ff547304769d68140857a6b7b35c367cf14e99c"
+                ],
+                [
+                    "did:cid:bagaaieraa0c67abdfc89705ec253af4d81059eaac06fc0c2",
+                    "bagaaiera3dcb6c7e23ef4de336838ac96953d9a552c197e7cf2"
+                ],
+                [
+                    "did:cid:bagaaiera2f9b5f74436868d8233ae78a3be03a22e7cdf24d",
+                    "bagaaieraf22968b3dfe02c9f8fd586db1df6c814ef7c7d2acb8"
+                ]
+            ],
+            "bucketsGiven": 1024,
+            "buckets": 1024,
+            "count": 3,
+            "bucketOf": {
+                "did:cid:bagaaiera21008f66caa8206f1927e22c81974eb783f4c6e3": 878,
+                "did:cid:bagaaieraa0c67abdfc89705ec253af4d81059eaac06fc0c2": 984,
+                "did:cid:bagaaiera2f9b5f74436868d8233ae78a3be03a22e7cdf24d": 359
+            },
+            "nonEmptyBuckets": {
+                "359": {
+                    "entries": [
+                        "did:cid:bagaaiera2f9b5f74436868d8233ae78a3be03a22e7cdf24d\nbagaaieraf22968b3dfe02c9f8fd586db1df6c814ef7c7d2acb8"
+                    ],
+                    "digest": "5gdypjqDqhzlvo9D8RaWSOVkSfhycWl1DnlGnvR/5lM=",
+                    "sent": "5gdypjqDqhzlvo9D8RaWSA=="
+                },
+                "878": {
+                    "entries": [
+                        "did:cid:bagaaiera21008f66caa8206f1927e22c81974eb783f4c6e3\nbagaaieraf8e4ff547304769d68140857a6b7b35c367cf14e99c"
+                    ],
+                    "digest": "PWKMxyAAImNaXNy3JwB52dpHJ1EQcYpad8484kHPrvI=",
+                    "sent": "PWKMxyAAImNaXNy3JwB52Q=="
+                },
+                "984": {
+                    "entries": [
+                        "did:cid:bagaaieraa0c67abdfc89705ec253af4d81059eaac06fc0c2\nbagaaiera3dcb6c7e23ef4de336838ac96953d9a552c197e7cf2"
+                    ],
+                    "digest": "O+RIWCDTd3wAnLAsAQh2OaZMdwRxB+AkdnQXqZnYtAo=",
+                    "sent": "O+RIWCDTd3wAnLAsAQh2OQ=="
+                }
+            },
+            "emptyBucketDigest": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+            "root": "aWSypPCOy0DiZQQfaBtUipp0BqUAh2a1Z/Y/iPAvJLo="
+        },
+        {
+            "name": "two DIDs in one bucket",
+            "heads": [
+                [
+                    "did:cid:bagaaiera8e9acc547177e8dae6b138427ca397eb5b5d242b",
+                    "bagaaiera9f8297016d110fa335fc31a3526c6673bcbfd250324"
+                ],
+                [
+                    "did:cid:bagaaiera5c0e59c3d06e6ac67719dcc36ae23555e2c552d9",
+                    "bagaaieraa5e530ed84286dc2c41dc9b779e839ce2d2f5aa96f8"
+                ]
+            ],
+            "buckets": 256,
+            "count": 2,
+            "bucketOf": {
+                "did:cid:bagaaiera8e9acc547177e8dae6b138427ca397eb5b5d242b": 183,
+                "did:cid:bagaaiera5c0e59c3d06e6ac67719dcc36ae23555e2c552d9": 183
+            },
+            "nonEmptyBuckets": {
+                "183": {
+                    "entries": [
+                        "did:cid:bagaaiera5c0e59c3d06e6ac67719dcc36ae23555e2c552d9\nbagaaieraa5e530ed84286dc2c41dc9b779e839ce2d2f5aa96f8",
+                        "did:cid:bagaaiera8e9acc547177e8dae6b138427ca397eb5b5d242b\nbagaaiera9f8297016d110fa335fc31a3526c6673bcbfd250324"
+                    ],
+                    "digest": "ry8AM3KgGQX1ZwAL7voS8T7Jj17gMX/5MoC+N+bcLCo=",
+                    "sent": "ry8AM3KgGQX1ZwAL7voS8Q=="
+                }
+            },
+            "emptyBucketDigest": "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+            "root": "RdbWCG1SmaXXnLrlBc8Y5XqXdWKZg2gcPDeISW1brdQ="
+        }
+    ]
+}

@@ -33,10 +33,11 @@ startup it:
    - **Connection loop** — announces itself with `ping` and walks known
      peer DIDs to maintain IPFS peering.
    - **Sync queue** — on every new peer connection, once the import queue
-     is idle, asks the peer to share its DB via a `sync` message.
-5. Accepts inbound messages (`batch`, `queue`, `sync`, `ping`) from peers
-   and feeds them into the import queue → Gatekeeper `importBatch` /
-   `processEvents`.
+     is idle, sends the peer `sync` with a summary of this node's heads, so
+     that the two can exchange only the DIDs whose histories differ (§3.4).
+5. Accepts inbound messages (`batch`, `queue`, `sync`, `ping`, `digests`,
+   `want`, `sync-done`) from peers and feeds operations into the import
+   queue → Gatekeeper `importBatch` / `processEvents`.
 
 It is **not** responsible for:
 
@@ -139,7 +140,7 @@ Every message shares:
 
 ```jsonc
 {
-  "type":   "batch" | "queue" | "sync" | "ping",
+  "type":   "batch" | "queue" | "sync" | "ping" | "digests" | "want" | "sync-done",
   "time":   "<RFC 3339>",                // producer clock; informational
   "node":   "<free-form node name>",      // e.g. "gondor" — matches ARCHON_NODE_NAME
   "relays": ["<hexkey>", ...]             // peer keys this message has already passed through
@@ -181,8 +182,45 @@ queue) rather than from its DB. The receiver MUST:
 
 ### 3.4 `sync` message
 
-Zero-payload request. When a peer sends `sync`, the receiver responds by
-streaming `batch` messages that together cover its entire Gatekeeper DB:
+Sent once on each new connection. Senders SHOULD wait until their own import
+queue is idle before emitting `sync` to avoid echoing in-flight batches back.
+
+A `sync` that carries a summary of the sender's heads asks the receiver to
+reconcile (#1991):
+
+```jsonc
+{
+  "type": "sync",
+  "time": "...",
+  "node": "...",
+  "relays": [],
+  "reconcile": 1,
+  "buckets": 1024,                        // the bucket count (§3.11)
+  "count": 65000,                         // DIDs with a head
+  "root": "<base64 of 32 bytes>",         // §3.11
+  "digests": ["<base64 of 16 bytes>", ...] // each bucket digest's first 16 bytes, in bucket order
+}
+```
+
+A node sends a summary only after its one-time receipt recovery (§4.5) has
+finished, and only when its Gatekeeper serves `/api/v1/sync/heads` and it holds
+at least one DID. Otherwise it sends a plain `sync` with none of these fields.
+
+The receiver answers with a full export (below) when the `sync` has no
+`reconcile: 1`, when `count` is 0, when `buckets` is not a power of two from 256
+to 65,536, when `digests` does not hold exactly `buckets` entries of the shape
+shown, when `root` is not base64 of 32 bytes, or when its own Gatekeeper cannot
+list heads. Otherwise it reads its own heads, computes its buckets with the
+sender's bucket count, and compares:
+
+- **Roots equal:** it sends `sync-done` and nothing else.
+- **Roots differ:** it keeps only the numbers of the buckets whose digests
+  differ, then pages through its heads again and sends `digests` messages
+  listing its `[did, head]` pairs in those buckets, one page of heads at a time.
+  The last message carries `last: true`.
+
+The full export streams `batch` messages that together cover the receiver's
+entire Gatekeeper DB, as every `sync` was answered before reconciliation:
 
 ```
 for did_batch in chunks(getDIDs(), 1000):
@@ -192,9 +230,9 @@ for did_batch in chunks(getDIDs(), 1000):
     wait until conn has drained                         // see §4.3
 ```
 
-Used at connection time to catch up a new peer with historical state.
-Senders SHOULD wait until their own import queue is idle before emitting
-`sync` to avoid echoing in-flight batches back.
+Each node runs its own exchange when it connects, so each fetches what it
+lacks. A mediator that does not know `reconcile` ignores the extra fields and
+answers with a full export.
 
 ### 3.5 `ping` message
 
@@ -236,6 +274,79 @@ batchesSeen[hash(data)] = true      // in-memory, ephemeral
 ```
 
 The `mediator_duplicate_batches_total` counter tracks these drops.
+
+### 3.8 `digests` message
+
+A page of the sender's heads in the buckets that differ, in answer to a `sync`
+with a summary.
+
+```jsonc
+{
+  "type": "digests",
+  "time": "...",
+  "node": "...",
+  "relays": [],
+  "heads": [["<DID>", "<head CID>"], ...],
+  "last": true                            // only on the last message of the listing
+}
+```
+
+The receiver looks up its own heads of the listed DIDs
+(`POST /api/v1/sync/heads`) and sends `want` for each DID whose head differs or
+that it does not hold. A message whose `heads` is not a list of
+`[DID, CID]` string pairs is ignored. `last` only marks the end of the listing for
+logs; nothing waits for it.
+
+### 3.9 `want` message
+
+Asks for the operations of up to 1,000 DIDs.
+
+```jsonc
+{
+  "type": "want",
+  "time": "...",
+  "node": "...",
+  "relays": [],
+  "dids": ["<DID>", ...]
+}
+```
+
+The receiver answers with ordinary `batch` messages carrying those DIDs'
+operations (`exportBatch`), with the same splitting and drain handling as a full
+export. A `want` with no DIDs, more than 1,000, or anything that is not a DID is
+ignored.
+
+### 3.10 `sync-done` message
+
+Sent in answer to a `sync` with a summary whose root equals the receiver's. It
+carries only the envelope.
+
+`digests`, `want` and `sync-done` go to one peer and are never relayed.
+
+### 3.11 Heads and buckets
+
+The bucket rules are in `services/mediators/hyperswarm/src/buckets.ts`, with
+vectors in `tests/mediators/hyperswarm-buckets-vectors.json`.
+
+- **Head:** for each DID that `exportBatch` would export, the canonical CID of
+  the last operation in its accepted history, as `GET /api/v1/sync/heads` lists
+  it. It equals the `versionId` resolution returns.
+- **Bucket count:** the number of DIDs with a head divided by 64, rounded up to a
+  power of two, and kept between 256 and 65,536. The sender of `sync` sets it,
+  and the receiver uses the sender's.
+- **Bucket:** the first 4 bytes, big-endian, of SHA-256 of the DID's UTF-8 bytes,
+  as an unsigned integer, modulo the bucket count.
+- **Bucket digest:** SHA-256 of the bucket's entries, each `did` + `\n` + head,
+  sorted in ASCII order and joined with `\n`. An empty bucket's digest is
+  SHA-256 of the empty string.
+- **Root:** SHA-256 of the 32-byte bucket digests concatenated in bucket order,
+  followed by the number of DIDs with a head as an unsigned 64-bit big-endian
+  integer.
+
+Two nodes with the same root hold the same accepted operations, since a head's
+CID commits to its whole history through each operation's `previd`. Receipt
+metadata is not part of a head, so an operation received again with a new receipt
+is the same operation.
 
 ---
 
@@ -313,13 +424,33 @@ relying on mediator-side filtering.
 
 ### 4.4 Concurrency
 
-Three async queues, all `concurrency: 1`:
+Four serial queues, each handling one task at a time:
 
 | Queue | Task | Gate |
 | --- | --- | --- |
 | `syncQueue` | Send `sync` to a new connection | Waits for `importQueue` to drain (10s polling) before sending |
 | `importQueue` | Call `mergeBatch` for inbound `batch` / `queue` | Gated on `gatekeeper.isReady()` |
-| `exportQueue` | Call `shareDb` in response to `sync` | Gated on `gatekeeper.isReady()` |
+| Outbound (`Reconciler`) | Answer `sync` (full export, `sync-done`, or the start of a listing), answer `want`, and send one page of a listing | Answering `sync` is gated on `gatekeeper.isReady()` |
+| Inbound (`Reconciler`) | Compare a `digests` message with this node's heads and send `want` | (none) |
+
+A listing does not hold the outbound queue: after each page is written and
+drained, the next page is put back at the end of the queue, so a `want` that
+arrived meanwhile is answered first. A `digests` message never waits behind an
+outbound listing, so two peers listing to each other at once both make progress.
+One read of heads from the Gatekeeper runs at a time, whether for a summary or a
+page of a listing.
+
+What waits on the outbound and inbound queues for one connection is bounded at
+64 MB of messages. Past that, the connection is destroyed, as a write blocked past
+the drain timeout is (§4.3), and what was queued for it is dropped. Nothing is
+lost, since neither side keeps state between messages: the next connection
+compares again. Memory therefore grows with the number of connected peers, up to
+that bound each.
+
+A task that fails (a Gatekeeper error while reading heads or exporting) also
+closes its connection, since an exchange cannot resume without a new `sync`, and
+the peers start a new exchange when they reconnect. Only the first `sync` on a
+connection is answered; a repeated one is ignored.
 
 Implementations MAY use any concurrency primitive; the contract is that
 no two `mergeBatch` or `shareDb` calls overlap, and that `sync` messages
@@ -443,17 +574,22 @@ Gatekeeper / Keymaster cleanup — those are HTTP clients.
 | --- | --- | --- |
 | `mediator_active_connections` | gauge | (none) |
 | `mediator_import_queue_depth` | gauge | (none) |
-| `mediator_export_queue_depth` | gauge | (none) |
+| `mediator_export_queue_depth` | gauge | (none) — tasks waiting on the outbound queue |
+| `mediator_inbound_queue_depth` | gauge | (none) — `digests` messages waiting to be compared |
 | `mediator_sync_queue_depth` | gauge | (none) |
 | `mediator_known_nodes` | gauge | (none) — DIDs with resolved `node.ipfs` info |
 | `mediator_known_peers` | gauge | (none) — distinct IPFS peer IDs |
 | `mediator_peer_candidates` | gauge | `state` (`pending`/`peered`/`retry`/`ignored`) — announced node DIDs by peering state |
-| `mediator_messages_received_total` | counter | `type` (`batch`/`queue`/`sync`/`ping`) |
+| `mediator_messages_received_total` | counter | `type` (`batch`/`queue`/`sync`/`ping`/`digests`/`want`/`sync-done`, or `unknown`) |
 | `mediator_messages_relayed_total` | counter | (none) |
 | `mediator_operations_imported_total` | counter | (none) |
 | `mediator_operations_exported_total` | counter | (none) |
 | `mediator_connections_total` | counter | `event` (`established`/`closed`) |
 | `mediator_duplicate_batches_total` | counter | (none) |
+| `mediator_sync_total` | counter | `mode` (`full`/`reconciled`/`equal`) — how peers' `sync` was answered |
+| `mediator_sync_dids_requested_total` | counter | (none) — DIDs asked for with `want` |
+| `mediator_sync_dids_answered_total` | counter | (none) — DIDs peers asked for |
+| `mediator_sync_operations_answered_total` | counter | (none) — operations sent in answer to `want` |
 | `mediator_errors_total` | counter | `operation` (`sync`/`import`/`export`/`peer`/`parse`) |
 | `mediator_import_batch_duration_seconds` | histogram | buckets: `[0.01, 0.05, 0.1, 0.5, 1, 2, 5, 10, 30, 60]` |
 | `mediator_export_db_duration_seconds` | histogram | buckets: `[0.1, 0.5, 1, 2, 5, 10, 30, 60, 120]` |
@@ -499,13 +635,15 @@ dashboards/log aggregators are parsing them.
 - Image: `ghcr.io/archetech/hyperswarm-mediator`
 - Grafana dashboard:
   [observability/grafana/provisioning/dashboards/hyperswarm-mediator.json](../../../../observability/grafana/provisioning/dashboards/hyperswarm-mediator.json)
-- No dedicated integration tests — validation is end-to-end via the CLI
-  test suite and real peers on the hyperswarm.
+- Tests in `tests/mediators/hyperswarm-*.test.ts`; the bucket vectors in
+  `tests/mediators/hyperswarm-buckets-vectors.json`. Validation beyond them is
+  end-to-end via the CLI test suite and real peers on the hyperswarm.
 
 A conformant third implementation MUST:
 
-- Exchange `batch` / `queue` / `sync` / `ping` messages byte-compatible
-  with the reference above.
+- Exchange `batch` / `queue` / `sync` / `ping` / `digests` / `want` /
+  `sync-done` messages byte-compatible with the reference above, and compute
+  heads and buckets by §3.11.
 - Join the same topic derived from the same `ARCHON_PROTOCOL`.
 - Call Gatekeeper's `importBatch` / `processEvents` / `getQueue` /
   `clearQueue` / `exportBatch` endpoints (all documented in
