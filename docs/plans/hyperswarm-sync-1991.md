@@ -225,6 +225,9 @@ A new route, protected with the admin key like `/batch/export`
   `{ heads: [[did, head], ...], next }`, ordered by DID in ASCII order, with
   `next` the DID to pass as `after` for the following page and absent on the
   last page. `head` is the canonical CID.
+- `POST /api/v1/sync/heads` with `{ dids: [...] }` (at most 10,000) returns
+  `{ heads: [[did, head], ...] }` for those DIDs that have one, so a lookup
+  costs what it is asked for, not a scan of every head.
 
 Operations are still read through `POST /batch/export` with a list of DIDs.
 
@@ -261,12 +264,14 @@ fields they do not know, and answer with a full export as today.
      them carries `last: true`.
 3. **A compares** each listed DID's head with its own, and sends `want` with the
    DIDs whose head differs or that it does not hold, at most 1,000 to a
-   message. A handles each `digests` message on its own: it reads its heads
-   again through `/sync/heads` for that message and answers with `want`.
-   Reading once per message rather than once per exchange keeps the exchange
-   stateless; there are only a few `digests` messages even when every bucket
-   differs (about 8 MB at 1,024 buckets). So neither side keeps any state
-   between messages, a peer that goes quiet leaves nothing waiting, and
+   message. A handles each `digests` message on its own: it looks up its own
+   heads for just the DIDs listed (`POST /api/v1/sync/heads`, in chunks of
+   10,000) and answers with `want`, so the work is proportional to what the
+   peer listed. Receive handlers are not awaited, so `digests` messages go on
+   the same serial queue as exports and are handled one at a time; a long
+   listing (about 500 MB in some 60 messages if every bucket differs at four
+   million DIDs) holds one message in memory at a time. So neither side keeps
+   any state between messages, a peer that goes quiet leaves nothing waiting, and
    `last: true` only marks the end of the exchange for logs and metrics. A DID
    that A holds and B lacks is fetched by B in B's own exchange.
 4. **B answers each `want`** with ordinary `batch` messages for those DIDs.
@@ -361,10 +366,10 @@ Each step is its own PR.
    then succeeds on retry. This is needed whether or not the rest of the plan
    lands.
 1. **The TypeScript head index and route.** The head index in `EventIndex` and
-   `GET /api/v1/sync/heads`. Tests check that each head equals the `versionId`
+   both `/api/v1/sync/heads` routes (paged listing and lookup by DID). Tests check that each head equals the `versionId`
    resolution returns after imports, preferred-sibling replacement, replay,
    deletion and garbage collection, that a restamped receipt changes no head,
-   that `local`-only DIDs are left out, and that paging returns every DID once.
+   that `local`-only DIDs are left out, and that paging returns every DID once, and that a lookup returns only the DIDs asked for.
 2. **The Rust head index and route,** with the same tests, plus parity flows
    comparing `/sync/heads` after the same imports.
 3. **The mediator exchange.** The bucket rules with their unit tests and vector
@@ -373,7 +378,8 @@ Each step is its own PR.
    scattered backlog; divergent branches; a new node; a peer that sends a plain
    `sync`; a peer that ignores `reconcile` and answers with a full export; a peer
    that goes quiet after `sync`; a Gatekeeper without the heads route; a dropped
-   connection; and several `want` messages against a blocked connection. A
+   connection; several `want` messages against a blocked connection; and a
+   listing split over many `digests` messages, handled one at a time. A
    signed-fixture test checks that two nodes reach the same accepted histories
    as through a full export, including restamped receipts.
 4. **Metrics,** in the same PR: `mediator_sync_total{mode="full|reconciled|equal"}`,
