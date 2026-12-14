@@ -259,6 +259,8 @@ fields they do not know, and answer with a full export as today.
    - Without `reconcile`, or if B's Gatekeeper lacks the heads route: a full
      export, as today.
    - A's `count` is 0 (a new node, or one with no index): a full export.
+   - A's `buckets` is not a power of two from 256 to 65,536, or the number of
+     digests is not `buckets`: a full export, as for an old peer.
    - Otherwise B reads its own heads page by page, computes its buckets with
      A's bucket count, and compares. An incoming `sync` goes on the outbound
      queue (see "Queues" below). Roots equal: B sends `sync-done` and nothing
@@ -309,8 +311,11 @@ Inbound work is a local lookup and drains quickly. What waits on either queue is
 bounded per connection at 64 MB of messages; past that, the connection is
 destroyed, as a write blocked past the drain timeout is today, and the next
 connection compares again. Nothing is lost, since the exchange keeps no state.
-The limit is reached only if the local Gatekeeper stalls, not because of the
-size of the other side's listing.
+This is bounded buffering with disconnect and retry on overflow: a mediator
+that keeps up with its peers never reaches the limit, but one that is slower
+than its senders for long enough can reach it without stalling, and then
+makes progress one connection at a time. The scale rig measures that case
+(step 5).
 
 Reconciling is used whenever both sides support it and A has an index, however
 many buckets differ. Listing a differing bucket costs about 64 × (DID + CID)
@@ -358,10 +363,10 @@ Each exchange also costs each side one local read of every head (about 8 MB at
 65,000 DIDs) and the hashing of the buckets, for the summary only. Each
 `digests` message costs A a lookup of just the DIDs it lists. A listing costs B a second paged read of its heads. The mediator
 holds a full head read only while it builds a summary, one at a time on the
-outbound queue, and otherwise at most one page of heads per listing in progress
-(about 1.3 MB at 10,000 heads) and one `digests` message per message it
-handles, so memory does not grow with the size of a listing or with the number
-of peers listing at once. The Gatekeeper's head index lasts for the
+outbound queue, and otherwise one page of heads (about 1.3 MB at 10,000 heads)
+and one `digests` message at a time. So memory does not grow with the size of
+a listing. It still grows with the number of connected peers, each of which
+can have up to 64 MB of messages waiting before it is disconnected. The Gatekeeper's head index lasts for the
 life of the process and is shared by every connection; nothing is kept per peer.
 
 ### Failures
@@ -394,24 +399,42 @@ Each step is its own PR.
    writes the operations it is about to relay to a durable pending-merge list
    before it clears them from the Gatekeeper's queue, removes them only after
    they are merged and processed, and retries what is left at startup and on
-   the next pass. `importBatch` must also pass on a failed chunk import
+   the next pass. An HTTP success is not completion: `processEvents` can answer
+   `{ busy: true }`, or leave events pending, without throwing, and
+   `mergeBatch` today only logs the answer. An operation leaves the list when
+   its import rejected it, or when, after `processEvents` answers without
+   `busy`, the mediator reads the DID's events from its Gatekeeper
+   (`exportDIDs`) and finds that operation with a `hyperswarm` receipt. A busy
+   answer, or an operation still pending, leaves it on the list for the next
+   pass, so unrelated pending imports delay nothing but their own operations.
+   `importBatch` must also pass on a failed chunk import
    (`hyperswarm-mediator.ts:434-437` logs and continues), so that `mergeBatch`
    cannot report success for a chunk that was not imported. Tests cover a
-   mediator stopped between relay and merge, and a chunk import that fails and
-   then succeeds on retry. This is needed whether or not the rest of the plan
+   mediator stopped between relay and merge, a chunk import that fails and
+   then succeeds on retry, a `busy` answer, an operation left pending, and a
+   restart with operations on the list. This is needed whether or not the rest of the plan
    lands.
 
    **One-time recovery of receipts already lost.** Before a mediator first
-   advertises `reconcile`, it merges once every operation of every exportable
-   history whose expected registry is `hyperswarm`, read from its own
+   advertises `reconcile`, it merges once every operation whose expected
+   registry is `hyperswarm`, chosen operation by operation: the creation's own
+   registry for a creation, and for an update or delete the registry of the
+   state it follows. A DID can migrate, so a whole history is never selected or
+   skipped by its current registry: the old registry confirms a migration, and
+   the new one governs what follows it. The operations are read from its own
    Gatekeeper with `exportBatch` as `shareDb` reads them today, exactly as it
-   merges what it relays. A receipt the node already holds is found known and
+   merges what it relays, through the pending-merge list and with the same
+   rule for completion. A receipt the node already holds is found known and
    changes nothing; one lost to an earlier failed merge is restored. It costs one
    local pass, about what one peer's full export costs today, once. A durable
-   marker records that it finished, and an interrupted pass runs again at the
-   next start, so `reconcile` is never advertised before it completes. Tests
-   cover a node with an equal head but a missing `hyperswarm` receipt through
-   the upgrade and a restart, and a pass interrupted part way.
+   marker is written once every selected operation has completed or is on the
+   pending-merge list, and an interrupted pass runs again at the next start, so
+   `reconcile` is never advertised before the pass completes, while an
+   operation that stays pending is retried from the list instead of holding the
+   marker back. Tests cover a node with an equal head but a missing
+   `hyperswarm` receipt through the upgrade and a restart, a pass interrupted
+   part way, a `busy` answer during the pass, and DIDs that migrated into and
+   out of `hyperswarm` with receipts missing before each migration.
 1. **The TypeScript head index and route.** The head index in `EventIndex` and
    both `/api/v1/sync/heads` routes (paged listing and lookup by DID). Tests check that each head equals the `versionId`
    resolution returns after imports, preferred-sibling replacement, replay,
@@ -424,7 +447,8 @@ Each step is its own PR.
    tests with fake connections cover: equal roots; a few differing DIDs; a
    scattered backlog; divergent branches; a new node; a peer that sends a plain
    `sync`; a peer that ignores `reconcile` and answers with a full export; a peer
-   that goes quiet after `sync`; a Gatekeeper without the heads route; a dropped
+   that goes quiet after `sync`; a `sync` with an invalid bucket count or the
+   wrong number of digests; a Gatekeeper without the heads route; a dropped
    connection; several `want` messages against a blocked connection; and a
    listing split over many `digests` messages, handled one at a time; and a burst
    of `sync` and `digests` messages against a delayed heads route, checking that
@@ -433,8 +457,8 @@ Each step is its own PR.
    peers sending each other listings with every head different and larger than
    the limit at the same time, checking that both finish and that queued `want`
    bytes stay within one listing message's worth of requests; and several peers
-   receiving listings at once, checking that the mediator's memory stays within
-   one head read plus a page per listing. A
+   receiving listings at once, checking that the mediator holds one head read
+   or one page at a time besides what waits on each connection. A
    signed-fixture test checks that two nodes reach the same accepted histories
    as through a full export, including restamped receipts.
 4. **Metrics,** in the same PR: `mediator_sync_total{mode="full|reconciled|equal"}`,
@@ -449,7 +473,10 @@ Each step is its own PR.
    - peak resident memory of the mediator and the Gatekeeper on restart, and the
      time the mediator spends reading heads and hashing buckets per exchange;
    - time for a new node to reach every operation, which should not change;
-   - time until every node agrees after restarting one node, then a quarter of them.
+   - time until every node agrees after restarting one node, then a quarter of them;
+   - progress when one node is held slower than its peers (an iptables `limit`
+     rule) for a sustained period: how often it reaches the 64 MB limit, and
+     that it still reaches every operation.
 
 ## Decisions
 
