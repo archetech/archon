@@ -247,6 +247,65 @@
     "compareMode": "jsonLoose"
   },
   {
+    "name": "sync-heads-list",
+    "method": "GET",
+    "path": "/api/v1/sync/heads",
+    "requiresAdminKey": true,
+    "expectedStatus": 200,
+    "compareMode": "json"
+  },
+  {
+    "name": "sync-heads-list-page",
+    "method": "GET",
+    "path": "/api/v1/sync/heads?limit=1",
+    "requiresAdminKey": true,
+    "expectedStatus": 200,
+    "compareMode": "json"
+  },
+  {
+    "name": "sync-heads-lookup",
+    "method": "POST",
+    "path": "/api/v1/sync/heads",
+    "requiresAdminKey": true,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "bodyTemplate": {
+      "dids": [
+        "{{hyperswarmDid}}",
+        "did:cid:mock",
+        "{{createdDid}}",
+        "{{hyperswarmDid}}"
+      ]
+    },
+    "expectedStatus": 200,
+    "compareMode": "json"
+  },
+  {
+    "name": "sync-heads-invalid-limit",
+    "method": "GET",
+    "path": "/api/v1/sync/heads?limit=0",
+    "requiresAdminKey": true,
+    "expectedStatus": 400,
+    "compareMode": "json"
+  },
+  {
+    "name": "sync-heads-invalid-dids",
+    "method": "POST",
+    "path": "/api/v1/sync/heads",
+    "requiresAdminKey": true,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "bodyTemplate": {
+      "dids": [
+        1
+      ]
+    },
+    "expectedStatus": 400,
+    "compareMode": "json"
+  },
+  {
     "name": "events-list-all",
     "method": "GET",
     "path": "/api/v1/events",

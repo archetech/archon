@@ -29,7 +29,7 @@ use crate::{
         db_verify, export_batch, export_dids, generate_did, get_block_by_id, get_latest_block,
         get_metrics, get_genesis, get_queue, import_batch, import_batch_by_cids, import_dids, ipfs_add_data,
         ipfs_add_json, ipfs_add_stream, ipfs_add_text, ipfs_get_data, ipfs_get_json,
-        ipfs_get_stream, ipfs_get_text, list_changes, list_dids, list_events, not_found, process_events_route, query_docs, resolve_versions,
+        ipfs_get_stream, ipfs_get_text, list_changes, list_dids, list_events, list_heads, lookup_heads, not_found, process_events_route, query_docs, resolve_versions,
         ready, registries, remove_dids, resolve_did, resolve_version_id, search_docs, status, version,
     },
     current_status, log_status_snapshot, start_background_tasks, CheckDidsResult, Config,
@@ -254,6 +254,7 @@ fn build_router(state: AppState) -> Router {
         .route("/dids/import", post(import_dids))
         .route("/versions/:versionId", get(resolve_version_id))
         .route("/batch/export", post(export_batch))
+        .route("/sync/heads", get(list_heads).post(lookup_heads))
         .route("/batch/import", post(import_batch))
         .route("/batch/import/cids", post(import_batch_by_cids))
         .route("/queue/:registry", get(get_queue))

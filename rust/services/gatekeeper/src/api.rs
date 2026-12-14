@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env, fs,
     sync::atomic::Ordering,
     time::{Duration, Instant},
@@ -530,24 +530,7 @@ pub(crate) async fn export_batch(
         // but a non-local update; keying only on the create op left it un-exportable, so the
         // promotion never reached peers. The whole history is extended below, so a peer receives
         // the `local` create op too and can reconstruct the DID.
-        let exportable = did_events.iter().any(|event| {
-            // create ops carry the registry at `registration.registry`; update ops (including a
-            // change-registry promotion) carry it at `doc.didDocumentRegistration.registry`.
-            let registry = event
-                .operation
-                .get("registration")
-                .and_then(|value| value.get("registry"))
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    event
-                        .operation
-                        .get("doc")
-                        .and_then(|value| value.get("didDocumentRegistration"))
-                        .and_then(|value| value.get("registry"))
-                        .and_then(Value::as_str)
-                });
-            matches!(registry, Some(registry) if !registry.is_empty() && registry != "local")
-        });
+        let exportable = did_events.iter().any(crate::event_index::is_exportable);
 
         if exportable {
             events.extend(did_events);
@@ -578,6 +561,117 @@ pub(crate) async fn export_batch(
         start.elapsed().as_secs_f64(),
     );
     Json(json!(events)).into_response()
+}
+
+// The most heads one page of `GET /sync/heads`, or one lookup, returns.
+const MAX_HEADS: usize = 10_000;
+
+/// A page of the head of each exportable DID's accepted history, in ascending
+/// DID order: the version ID of its last operation, as resolution reports it.
+/// `next` is absent on the last page.
+pub(crate) async fn list_heads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(pairs): Query<Vec<(String, String)>>,
+) -> Response {
+    let start = Instant::now();
+    if let Some(response) = require_admin_key(&state, &headers) {
+        return response;
+    }
+    let invalid = |field: &str| {
+        record_metrics(&state, "GET", "/sync/heads", 400, start.elapsed().as_secs_f64());
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("Invalid parameter: {field}") })),
+        )
+            .into_response()
+    };
+    let after = match single_query_value(&pairs, "after") {
+        Ok(Some("")) | Err(()) => return invalid("after"),
+        Ok(after) => after,
+    };
+    let Ok(limit) = query_count(&pairs, "limit", MAX_HEADS as u64, 1, 9_007_199_254_740_991) else {
+        return invalid("limit");
+    };
+    let limit = (limit as usize).min(MAX_HEADS);
+
+    if let Err(error) = crate::history::ensure_history_ready(&state).await {
+        return text_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    // Every DID listed shares the node's prefix, so a cursor with another
+    // prefix comes before all of them or after all of them.
+    let prefix = &state.config.did_prefix;
+    let with_colon = format!("{prefix}:");
+    if after.is_some_and(|after| !after.starts_with(&with_colon) && after > with_colon.as_str()) {
+        record_metrics(&state, "GET", "/sync/heads", 200, start.elapsed().as_secs_f64());
+        return Json(json!({ "heads": [] })).into_response();
+    }
+    let after_key = after.and_then(|after| after.strip_prefix(&with_colon));
+    let _history_guard = state.history_lock.lock().await;
+    let page = state.store.lock().await.list_heads(after_key, limit);
+    let heads: Vec<(String, String)> = page
+        .heads
+        .into_iter()
+        .map(|(key, head)| (format!("{prefix}:{key}"), head))
+        .collect();
+    let body = match (page.more, heads.last()) {
+        (true, Some((next, _))) => json!({ "heads": heads, "next": next }),
+        _ => json!({ "heads": heads }),
+    };
+    record_metrics(&state, "GET", "/sync/heads", 200, start.elapsed().as_secs_f64());
+    Json(body).into_response()
+}
+
+/// The heads of the listed DIDs that have one, in the order asked for, once each.
+pub(crate) async fn lookup_heads(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let start = Instant::now();
+    if let Some(response) = require_admin_key(&state, &headers) {
+        return response;
+    }
+    let invalid = || {
+        record_metrics(&state, "POST", "/sync/heads", 400, start.elapsed().as_secs_f64());
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Invalid parameter: dids" })),
+        )
+            .into_response()
+    };
+    let Ok(payload) = parse_optional_json_body(body) else { return invalid() };
+    let Some(dids) = payload.get("dids").and_then(Value::as_array) else { return invalid() };
+    if dids.len() > MAX_HEADS {
+        return invalid();
+    }
+    let Some(dids) = dids.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
+        return invalid();
+    };
+
+    if let Err(error) = crate::history::ensure_history_ready(&state).await {
+        return text_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let _history_guard = state.history_lock.lock().await;
+    let store = state.store.lock().await;
+    let prefix = &state.config.did_prefix;
+    let mut seen = HashSet::new();
+    let mut heads = Vec::new();
+    for did in dids {
+        if !seen.insert(did) {
+            continue;
+        }
+        let key = did.rsplit(':').next().unwrap_or(did);
+        if did != format!("{prefix}:{key}") {
+            continue;
+        }
+        if let Some(head) = store.lookup_head(key) {
+            heads.push((did.to_string(), head));
+        }
+    }
+    drop(store);
+    record_metrics(&state, "POST", "/sync/heads", 200, start.elapsed().as_secs_f64());
+    Json(json!({ "heads": heads })).into_response()
 }
 
 pub(crate) async fn import_batch(
