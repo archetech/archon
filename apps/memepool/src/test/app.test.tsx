@@ -4274,7 +4274,7 @@ describe('a post that is listed, and what an open one offers', () => {
         expect(screen.queryByRole('region', { name: 'Anchor' })).toBeNull();
     });
 
-    it('says when the version shown is not anchored yet', async () => {
+    it('says when the version shown is not anchored yet, and reads it again on Refresh', async () => {
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'From Bob.')] });
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         state.resolutions['op-did:cid:1'] = {
@@ -4290,6 +4290,19 @@ describe('a post that is listed, and what an open one offers', () => {
         const shown = await screen.findByRole('region', { name: 'Anchor' });
         expect(await within(shown).findByText('Not anchored yet.')).toBeTruthy();
         expect([...shown.querySelectorAll('dd')].map(each => each.textContent)).toStrictEqual(['BTC:mainnet']);
+
+        // Anchored since, with the same version ID, by an update that moves the
+        // DID to another registry: it is anchored on the registry it moves from.
+        state.resolutions['op-did:cid:1'] = {
+            didDocument: { id: 'did:cid:1' },
+            didDocumentMetadata: {
+                versionId: 'op-did:cid:1',
+                timestamp: { chain: 'BTC:mainnet', upperBound: { height: 925000, txid: 'f00dfeed' } },
+            },
+            didDocumentRegistration: { registry: 'ETH:mainnet' },
+        };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect([...screen.getByRole('region', { name: 'Anchor' }).querySelectorAll('dd')].map(each => each.textContent)).toStrictEqual(['BTC:mainnet', '925000', 'f00dfeed']));
     });
 
     it('leaves the reader where they went while a post was being withdrawn', async () => {

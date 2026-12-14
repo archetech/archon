@@ -2260,6 +2260,8 @@ function DidDocument({ api, version }: { api: Api; version?: string }) {
 // value is shown as text, and none is a link.
 function Anchor({ api, version }: { api: Api; version?: string }) {
     const [read, setRead] = useState<{ version: string; document?: unknown }>();
+    // A version keeps its ID when its chain anchors it, so Refresh reads it again.
+    const reads = useContext(Reads);
 
     useEffect(() => {
         if (version === undefined) {
@@ -2274,7 +2276,7 @@ function Anchor({ api, version }: { api: Api; version?: string }) {
         );
 
         return () => { live = false; };
-    }, [api, version]);
+    }, [api, version, reads]);
 
     const field = (value: unknown, ...path: string[]): unknown => {
         let at = value;
@@ -2297,7 +2299,9 @@ function Anchor({ api, version }: { api: Api; version?: string }) {
         shown = <p className="muted">Could not read this version from the node.</p>;
     } else {
         const document = read.document;
-        const registry = text(field(document, 'didDocumentRegistration', 'registry')) ?? text(field(document, 'didDocumentMetadata', 'timestamp', 'chain'));
+        // The chain that anchored the version: a version that moves the DID to
+        // another registry is anchored on the one it moves from.
+        const registry = text(field(document, 'didDocumentMetadata', 'timestamp', 'chain')) ?? text(field(document, 'didDocumentRegistration', 'registry'));
         const upper = field(document, 'didDocumentMetadata', 'timestamp', 'upperBound');
         const time = text(field(upper, 'timeISO'));
         const date = time ? new Date(time) : undefined;
