@@ -465,7 +465,8 @@ Each step is its own PR.
    limit, checking that the connection is closed and nothing more is held; and two
    peers sending each other listings with every head different and larger than
    the limit at the same time, checking that both finish and that queued `want`
-   bytes stay within one listing message's worth of requests; and several peers
+   bytes stay within two listing messages' worth of requests (the wants for the
+   page just sent can still wait while the next page is read); and several peers
    receiving listings at once, checking that the mediator holds one head read
    or one page at a time besides what waits on each connection. A
    signed-fixture test checks that two nodes reach the same accepted histories

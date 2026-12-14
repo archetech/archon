@@ -21,13 +21,14 @@ import { createEvents } from './events.js';
 import { ExportDeps, flushQueue } from './export.js';
 import { NodeInfo, PeerTracker } from './peers.js';
 import { TopicSwarm } from './swarm.js';
-import { send, shareDb } from './share.js';
+import { WritableConnection, send, shareDb } from './share.js';
+import { Reconciler } from './reconcile.js';
 import { dropStale, trackConnection } from './connections.js';
 import { SelfMerge, fileStore } from './self-merge.js';
 import { exit } from 'process';
 
 interface HyperMessage {
-    type: 'batch' | 'queue' | 'sync' | 'ping';
+    type: 'batch' | 'queue' | 'sync' | 'ping' | 'digests' | 'want' | 'sync-done';
     time: string;
     node: string;
     relays: string[];
@@ -44,10 +45,6 @@ interface BatchMessage extends HyperMessage {
 interface ImportQueueTask {
     name: string;
     msg: BatchMessage;
-}
-
-interface ExportQueueTask extends ImportQueueTask {
-    conn: HyperswarmConnection;
 }
 
 interface ConnectionInfo {
@@ -97,6 +94,32 @@ const mediatorExportQueueDepth = new promClient.Gauge({
 const mediatorSyncQueueDepth = new promClient.Gauge({
     name: 'mediator_sync_queue_depth',
     help: 'Number of tasks in the sync queue',
+});
+
+const mediatorInboundQueueDepth = new promClient.Gauge({
+    name: 'mediator_inbound_queue_depth',
+    help: 'Number of digests messages waiting to be compared with this node\'s heads',
+});
+
+const mediatorSyncTotal = new promClient.Counter({
+    name: 'mediator_sync_total',
+    help: 'Peer sync requests answered, by how: a full export, a reconciliation of differing heads, or equal heads',
+    labelNames: ['mode'],
+});
+
+const mediatorSyncDidsRequested = new promClient.Counter({
+    name: 'mediator_sync_dids_requested_total',
+    help: 'DIDs this node asked peers for because their heads differed or were missing here',
+});
+
+const mediatorSyncDidsAnswered = new promClient.Counter({
+    name: 'mediator_sync_dids_answered_total',
+    help: 'DIDs peers asked this node for',
+});
+
+const mediatorSyncOperationsAnswered = new promClient.Counter({
+    name: 'mediator_sync_operations_answered_total',
+    help: 'Operations sent to peers in answer to their requests for DIDs',
 });
 
 const mediatorKnownNodes = new promClient.Gauge({
@@ -195,7 +218,8 @@ readFile(new URL('../package.json', import.meta.url), 'utf-8').then(data => {
 function updateGauges(): void {
     mediatorActiveConnections.set(Object.keys(connectionInfo).length);
     mediatorImportQueueDepth.set(importQueue.length());
-    mediatorExportQueueDepth.set(exportQueue.length());
+    mediatorExportQueueDepth.set(reconciler.waiting.outbound);
+    mediatorInboundQueueDepth.set(reconciler.waiting.inbound);
     mediatorSyncQueueDepth.set(syncQueue.length());
     if (peers) {
         const counts = peers.counts();
@@ -293,7 +317,9 @@ let syncQueue = asyncLib.queue<HyperswarmConnection, asyncLib.ErrorCallback>(
                 relays: [],
             };
 
-            const json = JSON.stringify(msg);
+            // A summary of this node's heads asks the peer to reconcile; without
+            // one the peer answers with a full export.
+            const json = JSON.stringify({ ...msg, ...await reconciler.offer(selfMerge.recovered) });
             conn.write(json);
         }
         catch (error) {
@@ -327,6 +353,7 @@ function addConnection(conn: HyperswarmConnection): void {
             console.log(`connection error with: ${info.peerName} (${info.nodeName}): ${error}`);
         },
         onClose: info => {
+            reconciler.drop(info.connection);
             console.log(`* connection closed with: ${info.peerName} (${info.nodeName}) *`);
             mediatorConnectionsTotal.inc({ event: 'closed' });
         },
@@ -341,7 +368,7 @@ function shortName(peerKey: string): string {
     return peerKey.slice(0, 4) + '-' + peerKey.slice(-4);
 }
 
-async function shareDbWith(conn: HyperswarmConnection, peerName: string): Promise<void> {
+async function shareDbWith(conn: WritableConnection, peerName: string): Promise<void> {
     const end = mediatorExportDbDuration.startTimer();
     console.time('shareDb');
     try {
@@ -553,24 +580,38 @@ let importQueue = asyncLib.queue<ImportQueueTask, asyncLib.ErrorCallback>(
         callback();
     }, 1); // concurrency is 1
 
-let exportQueue = asyncLib.queue<ExportQueueTask, asyncLib.ErrorCallback>(
-    async function (task, callback) {
-        const { name, msg, conn } = task;
-        try {
-            const ready = await gatekeeper.isReady();
+function message(type: HyperMessage['type'], fields: Record<string, unknown> = {}): string {
+    return JSON.stringify({ type, time: new Date().toISOString(), node: nodeInfo.name, relays: [], ...fields });
+}
 
-            if (ready) {
-                console.log(`* sharing db with: ${shortName(name)} (${msg.node || 'anon'}) *`);
-                await shareDbWith(conn, shortName(name));
-            }
-        }
-        catch (error) {
-            mediatorErrors.inc({ operation: 'export' });
-            console.log('shareDb error:', error);
-        }
-        callback();
-    }, 1); // concurrency is 1
+// Answers peers' `sync` and `want`, and compares their `digests`.
+const reconciler = new Reconciler<Operation>({
+    ready: () => gatekeeper.isReady(),
+    listHeads: (after, limit) => gatekeeper.listHeads({ after, limit }),
+    lookupHeads: async dids => (await gatekeeper.lookupHeads(dids)).heads,
+    // hyperswarm distributes only operations
+    exportOperations: async dids => (await gatekeeper.exportBatch(dids)).map(event => event.operation),
+    fullExport: async (conn, peer) => {
+        console.log(`* sharing db with: ${peer} *`);
+        await shareDbWith(conn, peer);
+    },
+    message: (type, fields) => message(type as HyperMessage['type'], fields),
+    encodeBatch: operations => message('batch', { data: operations }),
+    onBatch: (count, length) => {
+        mediatorOperationsExported.inc(count);
+        console.log(` * sent ${count} ops in ${length} bytes`);
+    },
+    onSync: mode => mediatorSyncTotal.inc({ mode }),
+    onRequested: dids => mediatorSyncDidsRequested.inc(dids),
+    onAnswered: (dids, operations) => {
+        mediatorSyncDidsAnswered.inc(dids);
+        mediatorSyncOperationsAnswered.inc(operations);
+    },
+    onError: () => mediatorErrors.inc({ operation: 'export' }),
+    log: line => console.log(line),
+});
 
+const MESSAGE_TYPES = new Set(['batch', 'queue', 'sync', 'ping', 'digests', 'want', 'sync-done']);
 
 const batchesSeen: Record<string, boolean> = {};
 
@@ -605,7 +646,8 @@ async function receiveMsg(peerKey: string, json: string): Promise<void> {
     }
 
     const nodeName = msg.node || 'anon';
-    mediatorMessagesReceived.inc({ type: msg.type });
+    // The type is the peer's to choose, so only known types become labels.
+    mediatorMessagesReceived.inc({ type: MESSAGE_TYPES.has(msg.type) ? msg.type : 'unknown' });
 
     console.log(`received ${msg.type} from: ${shortName(peerKey)} (${nodeName})`);
     connectionInfo[peerKey].lastSeen = new Date().getTime();
@@ -630,8 +672,7 @@ async function receiveMsg(peerKey: string, json: string): Promise<void> {
         return;
     }
 
-    if (msg.type === 'sync') {
-        exportQueue.push({ name: peerKey, msg, conn: conn.connection });
+    if (reconciler.receive(conn.connection, shortName(peerKey), msg, json.length)) {
         return;
     }
 
