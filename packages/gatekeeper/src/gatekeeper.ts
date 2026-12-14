@@ -31,13 +31,15 @@ import {
     ListEventsResult,
     ListChangesOptions,
     ListChangesResult,
+    ListHeadsOptions,
+    ListHeadsResult,
     CheckDIDsResult,
     ImportBatchResult,
     ProcessEventsResult,
     VerifyDbResult,
 } from './types.js';
 import SearchIndex from './search-index.js';
-import EventIndex from './event-index.js';
+import EventIndex, { isExportable } from './event-index.js';
 import ProgressLogger from './progress.js';
 
 // A well-formed secp256k1 public key, matching the Rust port's
@@ -130,6 +132,8 @@ const LEGACY_PROOF_TYPE = 'EcdsaSecp256k1Signature2019';
 
 const OPERATION_PROOF_PURPOSES = ['capabilityInvocation', 'authentication', 'assertionMethod'];
 const ValidVersions = [1];
+// The most heads one page of `listHeads`, or one `lookupHeads`, returns.
+const MAX_HEADS = 10_000;
 const ValidTypes = ['agent', 'asset'];
 
 // RFC 3339 proofs may contain :60, which Date does not parse. Match chrono's
@@ -357,6 +361,9 @@ export default class Gatekeeper implements GatekeeperInterface {
     // follows those writes rather than each caller that makes one.
     private trackEventWrites(db: GatekeeperDb): GatekeeperDb {
         const index = this.eventIndex;
+        // The head is computed only once the index is built: before that the
+        // index ignores writes, and a replay's own index is never built.
+        const head = async (operation: Operation) => (index.isBuilt ? this.generateCID(operation) : '');
         // Replay reads through this on every lookup, so wrap each method once,
         // and again only if the method itself is replaced (as test spies do).
         const methods = new Map<PropertyKey, { source: unknown; wrapped: unknown }>();
@@ -365,13 +372,13 @@ export default class Gatekeeper implements GatekeeperInterface {
             case 'addEvent':
                 return async (did: string, event: GatekeeperEvent) => {
                     const result = await value.call(target, did, event);
-                    index.add(did, event);
+                    index.add(did, event, await head(event.operation));
                     return result;
                 };
             case 'setEvents':
                 return async (did: string, events: GatekeeperEvent[]) => {
                     const result = await value.call(target, did, events);
-                    index.set(did, events);
+                    index.set(did, events, events.length ? await head(events[events.length - 1].operation) : undefined);
                     return result;
                 };
             case 'deleteEvents':
@@ -2257,7 +2264,14 @@ export default class Gatekeeper implements GatekeeperInterface {
             const index = new SearchIndex();
             const status = await replay.checkDIDsOnce({ dids: accepted }, index);
             this.searchIndex = index;
-            this.eventIndex.build(accepted.map(target => [target, staged.get(target)!]));
+            // Staged rows share their operations with the normalized journal, so
+            // the replay's cache already holds each head's canonical CID.
+            const heads = new Map<string, string>();
+            for (const target of accepted) {
+                const events = staged.get(target)!;
+                heads.set(target, await replay.generateCID(events[events.length - 1].operation));
+            }
+            this.eventIndex.build(accepted.map(target => [target, staged.get(target)!, heads.get(target)!]));
             console.log(`Search index initialized with ${index.size} DIDs`);
             return { changed, status };
         }
@@ -2726,15 +2740,7 @@ export default class Gatekeeper implements GatekeeperInterface {
         // non-local update; keying only on the create op left it un-exportable, so the promotion
         // never reached peers. `.flat()` below still carries the create op along, so a peer receives
         // the full history and reconstructs the DID.
-        const nonlocalDIDs = allDIDs.filter(events =>
-            events.some(event => {
-                // create ops carry the registry at `operation.registration.registry`; update ops
-                // (including a change-registry promotion) carry it at `doc.didDocumentRegistration.registry`.
-                const registry = event.operation?.registration?.registry
-                    ?? event.operation?.doc?.didDocumentRegistration?.registry;
-                return registry && registry !== 'local';
-            })
-        );
+        const nonlocalDIDs = allDIDs.filter(events => events.some(isExportable));
 
         const events = nonlocalDIDs.flat();
         return events.sort((a, b) => new Date(a.operation.proof?.created ?? 0).getTime() - new Date(b.operation.proof?.created ?? 0).getTime());
@@ -2914,6 +2920,40 @@ export default class Gatekeeper implements GatekeeperInterface {
                 sequence,
                 changes: changes.map(change => ({ did: `${this.didPrefix}:${change.key}`, sequence: change.sequence })),
             };
+        });
+    }
+
+    // A page of the head of each exportable DID's accepted history, in ascending
+    // DID order: the canonical CID of its last operation, which is the
+    // `versionId` resolution returns. `next` is absent on the last page.
+    async listHeads(options: ListHeadsOptions = {}): Promise<ListHeadsResult> {
+        const { after, limit = MAX_HEADS } = options;
+        if (after !== undefined && (typeof after !== 'string' || !after)) throw new InvalidParameterError('after');
+        if (!Number.isSafeInteger(limit) || limit < 1) throw new InvalidParameterError('limit');
+
+        await this.ensureHistoryReady();
+        return this.withHistoryLock(async () => {
+            const page = this.eventIndex.headsAfter(after === undefined ? undefined : after.split(':').pop(), Math.min(limit, MAX_HEADS));
+            const heads = page.heads.map(([key, cid]): [string, string] => [`${this.didPrefix}:${key}`, cid]);
+            return page.more ? { heads, next: heads[heads.length - 1][0] } : { heads };
+        });
+    }
+
+    // The heads of the listed DIDs that have one, in the order asked for.
+    async lookupHeads(dids: string[]): Promise<ListHeadsResult> {
+        if (!Array.isArray(dids) || dids.length > MAX_HEADS || dids.some(did => typeof did !== 'string')) {
+            throw new InvalidParameterError('dids');
+        }
+
+        await this.ensureHistoryReady();
+        return this.withHistoryLock(async () => {
+            const heads: [string, string][] = [];
+            for (const did of new Set(dids)) {
+                const key = did.split(':').pop()!;
+                const head = did === `${this.didPrefix}:${key}` ? this.eventIndex.headOf(key) : undefined;
+                if (head !== undefined) heads.push([did, head]);
+            }
+            return { heads };
         });
     }
 

@@ -14,6 +14,8 @@ import {
     ListEventsResult,
     ListChangesOptions,
     ListChangesResult,
+    ListHeadsOptions,
+    ListHeadsResult,
     GetStatusResult,
     Operation,
     DidCidDocument,
@@ -349,6 +351,26 @@ export default class GatekeeperClient implements GatekeeperInterface {
     async listChanges(options: ListChangesOptions = {}): Promise<ListChangesResult> {
         try {
             const response = await this.axios.get(`${this.API}/changes`, { params: options });
+            return response.data;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async listHeads(options: ListHeadsOptions = {}): Promise<ListHeadsResult> {
+        try {
+            const response = await this.axios.get(`${this.API}/sync/heads`, { params: options });
+            return response.data;
+        }
+        catch (error) {
+            throwError(error);
+        }
+    }
+
+    async lookupHeads(dids: string[]): Promise<ListHeadsResult> {
+        try {
+            const response = await this.axios.post(`${this.API}/sync/heads`, { dids });
             return response.data;
         }
         catch (error) {

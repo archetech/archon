@@ -127,6 +127,24 @@ export interface ListChangesResult {
     changes: { did: string; sequence: number }[];
 }
 
+export interface ListHeadsOptions {
+    /** Only DIDs after this one, in ascending order: the previous page's `next`. */
+    after?: string;
+    /** Page size; defaults to 10,000, and a larger value returns at most 10,000. */
+    limit?: number;
+}
+
+export interface ListHeadsResult {
+    /**
+     * `[did, head]` for each exportable DID, in ascending DID order. The head
+     * is the canonical CID of the last operation in the DID's accepted history,
+     * the `versionId` resolution returns with no options.
+     */
+    heads: [string, string][];
+    /** The DID to pass as `after` for the next page; absent on the last page. */
+    next?: string;
+}
+
 export interface GatekeeperEvent {
     registry: string;
     time: string;
@@ -231,6 +249,10 @@ export interface GatekeeperInterface {
     resolveVersionId(versionId: string): Promise<DidCidDocument>;
     listEvents(options?: ListEventsOptions): Promise<ListEventsResult>;
     listChanges(options?: ListChangesOptions): Promise<ListChangesResult>;
+    /** A page of the heads of every exportable DID. Requires the admin key. */
+    listHeads(options?: ListHeadsOptions): Promise<ListHeadsResult>;
+    /** The heads of the listed DIDs (at most 10,000) that have one. Requires the admin key. */
+    lookupHeads(dids: string[]): Promise<ListHeadsResult>;
     importDIDs(dids: GatekeeperEvent[][]): Promise<ImportBatchResult>;
     removeDIDs(dids: string[]): Promise<boolean>;
     exportBatch(dids?: string[]): Promise<GatekeeperEvent[]>;
