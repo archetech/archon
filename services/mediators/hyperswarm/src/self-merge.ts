@@ -19,6 +19,9 @@ export const MERGE_CHUNK = 100;
 export const MERGE_BYTES = 1024 * 1024;
 // DIDs read with one `exportDIDs` request.
 export const EXPORT_CHUNK = 100;
+// The journal is rewritten once it holds more than twice as many entries as
+// are pending, plus this many.
+export const COMPACT_FLOOR = 1000;
 
 export interface Held {
     key: string;
@@ -48,7 +51,8 @@ export interface SelfMergeDeps {
     processEvents(): Promise<ProcessEventsResult>;
     exportDIDs(dids: string[]): Promise<GatekeeperEvent[][]>;
     getDIDs(): Promise<string[]>;
-    // The DID of a create, which the operation does not name.
+    // The DID of a create, which the operation does not name. An update or
+    // delete names its DID.
     generateDID(operation: Operation): Promise<string>;
     // Identifies an operation by its content.
     key(operation: Operation): string;
@@ -143,6 +147,8 @@ export function expectedRegistries(events: GatekeeperEvent[]): (string | undefin
 export class SelfMerge {
     private pendingByKey = new Map<string, Held>();
     private recoveredAt?: string;
+    // Operations added and removed in the journal since it was last rewritten.
+    private journaled = 0;
     private turn: Promise<unknown> = Promise.resolve();
 
     constructor(private store: SelfMergeStore, private deps: SelfMergeDeps) {}
@@ -151,7 +157,12 @@ export class SelfMerge {
         const state = await this.store.load();
         this.pendingByKey = new Map(state.pending.map(held => [held.key, held]));
         this.recoveredAt = state.recovered;
+        await this.compact();
+    }
+
+    private async compact(): Promise<void> {
         await this.store.compact(this.state());
+        this.journaled = this.pendingByKey.size;
     }
 
     get pending(): number {
@@ -184,6 +195,7 @@ export class SelfMerge {
             if (added.length === 0) return;
             await this.store.add(added);
             for (const each of added) this.pendingByKey.set(each.key, each);
+            this.journaled += added.length;
         });
     }
 
@@ -218,7 +230,7 @@ export class SelfMerge {
             const byDid = new Map<string, Held[]>();
             for (const each of held) {
                 if (done.has(each.key)) continue;
-                each.did ??= await this.deps.generateDID(each.operation);
+                each.did ??= each.operation.did ?? await this.deps.generateDID(each.operation);
                 byDid.set(each.did, [...(byDid.get(each.did) ?? []), each]);
             }
 
@@ -259,8 +271,13 @@ export class SelfMerge {
     private async release(keys: string[]): Promise<void> {
         if (keys.length === 0) return;
         for (const key of keys) this.pendingByKey.delete(key);
-        if (this.pendingByKey.size === 0) await this.store.compact(this.state());
-        else await this.store.remove(keys);
+        this.journaled += keys.length;
+        if (this.journaled > 2 * this.pendingByKey.size + COMPACT_FLOOR || this.pendingByKey.size === 0) {
+            await this.compact();
+        }
+        else {
+            await this.store.remove(keys);
+        }
     }
 
     /**

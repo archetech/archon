@@ -297,6 +297,61 @@ describe('SelfMerge storage and imports', () => {
     });
 });
 
+describe('SelfMerge with updates and a long-held operation', () => {
+    it('keeps an update whose receipt is still waiting, looked up by the DID it names', async () => {
+        const { did, keypair } = await agent();
+        await gatekeeper.clearQueue('hyperswarm', await gatekeeper.getQueue('hyperswarm'));
+        await update(did, keypair);
+        let process = false;
+        let asked = 0;
+        const merge = await selfMerge({
+            processEvents: async () => process ? gatekeeper.processEvents() : { added: 0, merged: 0, rejected: 0, pending: 1 },
+            generateDID: operation => { asked++; return gatekeeper.generateDID(operation); },
+        });
+        await relay(merge);
+
+        expect(await merge.retry()).toEqual({ busy: false, completed: 0, pending: 1 });
+        expect(asked).toBe(0);
+
+        process = true;
+        expect(await merge.retry()).toEqual({ busy: false, completed: 1, pending: 0 });
+        expect(await receipts(did)).toEqual(['local', 'hyperswarm']);
+    });
+
+    it('rewrites the journal while an operation stays held, so it does not grow with the traffic', async () => {
+        const path = join(dir, 'self-merge.json');
+        const store = fileStore(path);
+        let compactions = 0;
+        let removals = 0;
+        const counted = { ...store, compact: (state: SelfMergeState) => { compactions++; return store.compact(state); }, remove: (keys: string[]) => { removals++; return store.remove(keys); } };
+        const op = (n: number) => ({ type: 'create', created: `${n}` } as unknown as Operation);
+        const stuck = op(-1);
+        const merge = new SelfMerge(counted, deps({
+            importOperations: async operations => ({ queued: operations.length, processed: 0, rejected: 0, total: 0 }),
+            processEvents: async () => ({ added: 0, merged: 0, rejected: 0, pending: 0 }),
+            generateDID: async () => 'did:cid:x',
+            // The stuck operation is in the history awaiting its receipt; the
+            // others are displaced, so they complete.
+            exportDIDs: async dids => dids.map(() => [{ registry: 'local', time: '', ordinal: [0], operation: { ...stuck, registration: { registry: 'hyperswarm' } } as Operation }]),
+            key: operation => JSON.stringify(operation),
+        }));
+        await merge.load();
+        compactions = 0;
+        await merge.hold([{ ...stuck, registration: { registry: 'hyperswarm' } } as Operation]);
+
+        for (let n = 0; n < 3000; n++) {
+            await merge.hold([op(n)]);
+            await merge.retry();
+        }
+
+        expect(merge.pending).toBe(1);
+        expect(removals).toBeGreaterThan(0);
+        expect(compactions).toBeGreaterThan(0);
+        expect(compactions).toBeLessThan(10);
+        expect((await store.load()).pending).toHaveLength(1);
+    });
+});
+
 describe('SelfMerge.recover', () => {
     it('restores a lost hyperswarm receipt once, and remembers that it did through a restart', async () => {
         const { did, keypair } = await agent();
