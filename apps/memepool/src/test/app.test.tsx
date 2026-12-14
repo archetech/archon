@@ -7022,6 +7022,28 @@ describe('a publication another site holds', () => {
         expect(await api.withdraw('did:cid:1')).toBeUndefined();
     });
 
+    it('reads the client of a version from the node: its controller, where the version names a grant', async () => {
+        const answers: [number, unknown][] = [
+            [200, { didDocument: { controller: 'did:cid:client' }, didDocumentData: { memeplex: { kind: 'post', grant: 'did:cid:grant' } } }],
+            // Published under the author's own key: no grant, so no client.
+            [200, { didDocument: { controller: ALICE }, didDocumentData: { memeplex: { kind: 'post' } } }],
+            [200, { didResolutionMetadata: { error: 'notFound' } }],
+            [404, { error: 'notFound' }],
+        ];
+        const asked: string[] = [];
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, (async (url: string) => {
+            asked.push(url);
+            const [status, body] = answers.shift()!;
+            return new Response(JSON.stringify(body), { status });
+        }) as unknown as typeof fetch);
+
+        expect(await api.clientAt('op-1')).toBe('did:cid:client');
+        expect(await api.clientAt('op-2')).toBeUndefined();
+        expect(await api.clientAt('op-3')).toBeUndefined();
+        expect(await api.clientAt('op-4')).toBeUndefined();
+        expect(asked[0]).toBe('/api/v1/versions/op-1');
+    });
+
     it('learns from the service of a continuation that waits, made in another browser, and edits from it', async () => {
         const publication = theirs();
         const made = services({ me: granted, timeline: [publication] });
