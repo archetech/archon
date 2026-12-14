@@ -2932,8 +2932,16 @@ export default class Gatekeeper implements GatekeeperInterface {
         if (!Number.isSafeInteger(limit) || limit < 1) throw new InvalidParameterError('limit');
 
         await this.ensureHistoryReady();
+        // Every DID listed shares the node's prefix, so a cursor with another
+        // prefix comes before all of them or after all of them.
+        const prefix = `${this.didPrefix}:`;
+        if (after !== undefined && !after.startsWith(prefix) && after > prefix) {
+            return { heads: [] };
+        }
+        const key = after !== undefined && after.startsWith(prefix) ? after.slice(prefix.length) : undefined;
+
         return this.withHistoryLock(async () => {
-            const page = this.eventIndex.headsAfter(after === undefined ? undefined : after.split(':').pop(), Math.min(limit, MAX_HEADS));
+            const page = this.eventIndex.headsAfter(key, Math.min(limit, MAX_HEADS));
             const heads = page.heads.map(([key, cid]): [string, string] => [`${this.didPrefix}:${key}`, cid]);
             return page.more ? { heads, next: heads[heads.length - 1][0] } : { heads };
         });

@@ -235,6 +235,9 @@ describe('listHeads', () => {
         // A DID between two listed ones, or past the last, starts at the next one.
         expect((await gatekeeper.listHeads({ after: `${dids[2]}0` })).heads.map(([did]) => did)).toStrictEqual(dids.slice(3));
         expect(await gatekeeper.listHeads({ after: `${dids[6]}0` })).toStrictEqual({ heads: [] });
+        // A cursor with another prefix comes before or after every DID listed.
+        expect((await gatekeeper.listHeads({ after: 'did:a:zzz' })).heads.map(([did]) => did)).toStrictEqual(dids);
+        expect(await gatekeeper.listHeads({ after: 'did:other:aaa' })).toStrictEqual({ heads: [] });
         expect((await gatekeeper.listHeads({ limit: 7 })).next).toBeUndefined();
     });
 
