@@ -289,7 +289,11 @@ time:
 
 - **Outbound** (the existing export queue): answering a `sync` (a full head
   read, then the listing or a full export) and answering a `want`. One head read
-  or export runs at a time however many peers connect.
+  or export runs at a time however many peers connect. A listing is not one
+  item: after each `digests` message is written and drained, the next part is
+  put back at the end of the queue, so a `want` that arrived meanwhile is
+  answered before the listing continues. Requests therefore wait behind at most
+  one listing message, not the whole listing.
 - **Inbound:** handling a `digests` message, which is a lookup of the DIDs it
   lists and a small `want`. It never waits behind an outbound listing, so when
   two peers send each other long listings at the same time (about 500 MB in
@@ -419,8 +423,9 @@ Each step is its own PR.
    of `sync` and `digests` messages against a delayed heads route, checking that
    one head read runs at a time, and a stalled queue that reaches the per-connection
    limit, checking that the connection is closed and nothing more is held; and two
-   peers sending each other listings larger than the limit at the same time,
-   checking that both finish. A
+   peers sending each other listings with every head different and larger than
+   the limit at the same time, checking that both finish and that queued `want`
+   bytes stay within one listing message's worth of requests. A
    signed-fixture test checks that two nodes reach the same accepted histories
    as through a full export, including restamped receipts.
 4. **Metrics,** in the same PR: `mediator_sync_total{mode="full|reconciled|equal"}`,
