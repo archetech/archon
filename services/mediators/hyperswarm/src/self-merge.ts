@@ -231,7 +231,9 @@ export class SelfMerge {
             for (const each of held) {
                 if (done.has(each.key)) continue;
                 each.did ??= each.operation.did ?? await this.deps.generateDID(each.operation);
-                byDid.set(each.did, [...(byDid.get(each.did) ?? []), each]);
+                const group = byDid.get(each.did);
+                if (group) group.push(each);
+                else byDid.set(each.did, [each]);
             }
 
             const dids = [...byDid.keys()];
