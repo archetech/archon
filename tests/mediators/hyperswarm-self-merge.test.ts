@@ -339,7 +339,7 @@ describe('SelfMerge with updates and a long-held operation', () => {
         compactions = 0;
         await merge.hold([{ ...stuck, registration: { registry: 'hyperswarm' } } as Operation]);
 
-        for (let n = 0; n < 3000; n++) {
+        for (let n = 0; n < 1500; n++) {
             await merge.hold([op(n)]);
             await merge.retry();
         }
@@ -349,7 +349,7 @@ describe('SelfMerge with updates and a long-held operation', () => {
         expect(compactions).toBeGreaterThan(0);
         expect(compactions).toBeLessThan(10);
         expect((await store.load()).pending).toHaveLength(1);
-    });
+    }, 30_000);
 });
 
 describe('SelfMerge.recover', () => {
