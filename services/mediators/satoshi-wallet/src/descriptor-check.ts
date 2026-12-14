@@ -1,4 +1,5 @@
 import { buildDescriptors } from './derivation.js';
+import type { BtcKeys } from './derivation.js';
 import type { WalletNetwork } from './config.js';
 
 // Deterministic: retrying cannot resolve a seed mismatch, so the caller treats
@@ -29,11 +30,11 @@ export function descriptorKey(descriptor: string): string | undefined {
 // rejected rather than skipped: it cannot be shown to belong to this seed.
 export function assertDescriptorsMatch(
     existingDescriptors: string[],
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     walletName: string,
 ): void {
-    const expected = buildDescriptors(mnemonic, network);
+    const expected = buildDescriptors(keys, network);
     const expectedKeys = new Set([expected.external, expected.internal].map(descriptorKey));
 
     for (const descriptor of existingDescriptors) {

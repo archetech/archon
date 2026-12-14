@@ -1,4 +1,4 @@
-import { deriveTransparentAddress, getCoinType, getXpub } from '../../services/mediators/zcash-wallet/src/derivation.ts';
+import { deriveAccountKey, deriveTransparentAddress, getCoinType, getXpub } from '../../services/mediators/zcash-wallet/src/derivation.ts';
 import { validateOpReturnData, zatsToZec, zecToZats } from '../../services/mediators/zcash-wallet/src/zcash-wallet.ts';
 
 const TEST_MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -13,16 +13,16 @@ describe('Zcash transparent wallet derivation', () => {
     });
 
     it('derives deterministic transparent mainnet addresses', () => {
-        expect(deriveTransparentAddress(TEST_MNEMONIC, 'mainnet', 0, 0)).toBe('t1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F');
+        expect(deriveTransparentAddress(deriveAccountKey(TEST_MNEMONIC, 'mainnet'), 'mainnet', 0, 0)).toBe('t1XVXWCvpMgBvUaed4XDqWtgQgJSu1Ghz7F');
     });
 
     it('derives deterministic transparent testnet addresses', () => {
-        expect(deriveTransparentAddress(TEST_MNEMONIC, 'testnet', 0, 0)).toBe('tmF1xjfhsSzhy55dmhorzTnKjtHhZmPKzts');
+        expect(deriveTransparentAddress(deriveAccountKey(TEST_MNEMONIC, 'testnet'), 'testnet', 0, 0)).toBe('tmF1xjfhsSzhy55dmhorzTnKjtHhZmPKzts');
     });
 
     it('derives account xpubs consistently', () => {
-        expect(getXpub(TEST_MNEMONIC, 'mainnet')).toMatch(/^xpub/);
-        expect(getXpub(TEST_MNEMONIC, 'testnet')).toMatch(/^tpub/);
+        expect(getXpub(deriveAccountKey(TEST_MNEMONIC, 'mainnet'))).toMatch(/^xpub/);
+        expect(getXpub(deriveAccountKey(TEST_MNEMONIC, 'testnet'))).toMatch(/^tpub/);
     });
 
     it('converts ZEC to zats without floating point drift', () => {

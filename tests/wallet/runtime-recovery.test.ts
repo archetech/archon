@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals';
 import { WalletRecovery } from '../../services/mediators/satoshi-wallet/src/wallet-recovery.ts';
 import { assertDescriptorsMatch } from '../../services/mediators/satoshi-wallet/src/descriptor-check.ts';
-import { buildDescriptors } from '../../services/mediators/satoshi-wallet/src/derivation.ts';
+import { buildDescriptors, deriveKeys } from '../../services/mediators/satoshi-wallet/src/derivation.ts';
 
 const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const otherMnemonic = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
@@ -75,9 +75,9 @@ test('startup failure uses the same retry loop', async () => {
 
 test('descriptor mismatch during recovery stays refused until explicit setup succeeds', async () => {
     await recovery.setup();
-    const descriptors = buildDescriptors(otherMnemonic, 'mainnet');
+    const descriptors = buildDescriptors(deriveKeys(otherMnemonic, 'mainnet'), 'mainnet');
     setup.mockImplementationOnce(async () => {
-        assertDescriptorsMatch([descriptors.external, descriptors.internal], mnemonic, 'mainnet', 'watch');
+        assertDescriptorsMatch([descriptors.external, descriptors.internal], deriveKeys(mnemonic, 'mainnet'), 'mainnet', 'watch');
         return 'unreachable';
     });
     recovery.walletUnloaded(unloaded);

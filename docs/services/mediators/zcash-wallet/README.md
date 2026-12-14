@@ -5,8 +5,9 @@ contract as `satoshi-wallet`.
 
 The service is designed for Zebra nodes that expose chain and
 address-index RPCs but not wallet RPCs. It fetches the Keymaster
-mnemonic for each signing request, derives transparent Zcash keys
-locally, scans a deterministic address window, builds transparent
+mnemonic when it first needs keys and again on `POST /wallet/setup`,
+derives the transparent account key once and keeps it, derives
+transparent Zcash keys from it locally, scans a deterministic address window, builds transparent
 transactions, signs them locally, and broadcasts through Zebra.
 
 ## Scope

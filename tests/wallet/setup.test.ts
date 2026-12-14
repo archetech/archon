@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import { buildDescriptors } from '../../services/mediators/satoshi-wallet/src/derivation.ts';
+import { buildDescriptors, deriveKeys } from '../../services/mediators/satoshi-wallet/src/derivation.ts';
 
 const TEST_MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
@@ -71,7 +71,7 @@ async function setupWatchOnlyWallet(
         return { walletName, descriptors: existingDescs };
     }
 
-    const descs = buildDescriptors(mnemonic, network);
+    const descs = buildDescriptors(deriveKeys(mnemonic, network), network);
 
     const extInfo = await btcClient.getDescriptorInfo(descs.external);
     const intInfo = await btcClient.getDescriptorInfo(descs.internal);
@@ -243,7 +243,7 @@ describe('setupWatchOnlyWallet', () => {
 
         await setupWatchOnlyWallet(btcClient, TEST_MNEMONIC, 'mainnet', 'test-wallet', 20);
 
-        const descs = buildDescriptors(TEST_MNEMONIC, 'mainnet');
+        const descs = buildDescriptors(deriveKeys(TEST_MNEMONIC, 'mainnet'), 'mainnet');
         expect(btcClient.getDescriptorInfo).toHaveBeenCalledWith(descs.external);
         expect(btcClient.getDescriptorInfo).toHaveBeenCalledWith(descs.internal);
     });

@@ -1,5 +1,3 @@
-import * as bip39 from 'bip39';
-import { HDKey } from '@scure/bip32';
 import * as ecc from 'tiny-secp256k1';
 import { ECPairFactory } from 'ecpair';
 import * as bitcoin from 'bitcoinjs-lib';
@@ -18,6 +16,7 @@ import BtcClient, {
 import config from './config.js';
 import type { WalletNetwork } from './config.js';
 import { buildDescriptors, getBtcNetwork } from './derivation.js';
+import type { BtcKeys } from './derivation.js';
 import { assertDescriptorsMatch } from './descriptor-check.js';
 import { toFeeRate } from './fee.js';
 import {
@@ -65,11 +64,11 @@ export function createBtcClient(): BtcClient {
 
 export async function setupWatchOnlyWallet(
     btcClient: BtcClient,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
 ): Promise<{ walletName: string; descriptors: string[] }> {
     if (config.backend === 'alchemy') {
-        return setupAlchemyWallet(btcClient, mnemonic, network);
+        return setupAlchemyWallet(btcClient, keys, network);
     }
 
     // Create a blank watch-only descriptor wallet
@@ -114,7 +113,7 @@ export async function setupWatchOnlyWallet(
     // mnemonic at PSBT time. Descriptors built from a different seed therefore
     // watch addresses this node can never spend from, while still handing them
     // out for funding. Compare before trusting what is already imported.
-    assertDescriptorsMatch(existingDescs, mnemonic, network, config.walletName);
+    assertDescriptorsMatch(existingDescs, keys, network, config.walletName);
 
     if (!needsExternalImport && !needsInternalImport) {
         return {
@@ -124,7 +123,7 @@ export async function setupWatchOnlyWallet(
     }
 
     // Build descriptors with key origin info so PSBTs include full derivation paths
-    const descs = buildDescriptors(mnemonic, network);
+    const descs = buildDescriptors(keys, network);
 
     const extInfo: DescriptorInfoResult = await btcClient.getDescriptorInfo(descs.external);
     const intInfo: DescriptorInfoResult = await btcClient.getDescriptorInfo(descs.internal);
@@ -188,12 +187,12 @@ export async function setupWatchOnlyWallet(
     };
 }
 
-export async function getBalance(btcClient: BtcClient, mnemonic?: string): Promise<{
+export async function getBalance(btcClient: BtcClient, keys?: BtcKeys): Promise<{
     balance: number;
     unconfirmed_balance: number;
 }> {
     if (config.backend === 'alchemy') {
-        return getAlchemyBalance(mnemonic);
+        return getAlchemyBalance(keys);
     }
 
     const info: WalletInfo = await btcClient.getWalletInfo();
@@ -207,14 +206,14 @@ let cachedReceiveAddress: string | null = null;
 
 export async function getReceiveAddress(
     btcClient: BtcClient,
-    mnemonic?: string,
+    keys?: BtcKeys,
     network: WalletNetwork = config.network,
 ): Promise<string> {
     if (config.backend === 'alchemy') {
-        if (!mnemonic) {
+        if (!keys) {
             throw new Error('Mnemonic is required for ARCHON_WALLET_BACKEND=alchemy');
         }
-        return getAlchemyReceiveAddress(mnemonic, network);
+        return getAlchemyReceiveAddress(keys, network);
     }
 
     if (cachedReceiveAddress) {
@@ -232,10 +231,10 @@ export async function getTransactions(
     btcClient: BtcClient,
     count: number = 10,
     skip: number = 0,
-    mnemonic?: string,
+    keys?: BtcKeys,
 ): Promise<ListTransactionsEntry[]> {
     if (config.backend === 'alchemy') {
-        return getAlchemyTransactions(count, skip, mnemonic);
+        return getAlchemyTransactions(count, skip, keys);
     }
 
     return btcClient.command('listtransactions', '*', count, skip, true);
@@ -244,10 +243,10 @@ export async function getTransactions(
 export async function getUtxos(
     btcClient: BtcClient,
     minconf: number = 1,
-    mnemonic?: string,
+    keys?: BtcKeys,
 ): Promise<UnspentOutput[]> {
     if (config.backend === 'alchemy') {
-        return getAlchemyUtxos(minconf, mnemonic);
+        return getAlchemyUtxos(minconf, keys);
     }
 
     return btcClient.listUnspent(minconf);
@@ -264,7 +263,7 @@ export async function estimateFee(
     return btcClient.estimateSmartFee(blocks || config.feeTarget, 'ECONOMICAL');
 }
 
-export async function getWalletStatus(btcClient: BtcClient, mnemonic?: string): Promise<{
+export async function getWalletStatus(btcClient: BtcClient, keys?: BtcKeys): Promise<{
     network: WalletNetwork;
     walletName: string;
     ready: boolean;
@@ -281,9 +280,9 @@ export async function getWalletStatus(btcClient: BtcClient, mnemonic?: string): 
         // Descriptors being present is not readiness: a wallet built on another
         // seed has them and can still sign nothing. Reporting ready here while
         // /wallet/address answers 503 would give operators two answers.
-        if (mnemonic) {
+        if (keys) {
             try {
-                assertDescriptorsMatch(info.descriptors.map(d => d.desc), mnemonic, config.network, config.walletName);
+                assertDescriptorsMatch(info.descriptors.map(d => d.desc), keys, config.network, config.walletName);
             } catch (error: any) {
                 return {
                     network: config.network,
@@ -345,13 +344,13 @@ export async function getTransaction(
 
 export async function anchorData(
     btcClient: BtcClient,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     data: string,
     feeRate?: number,
 ): Promise<{ txid: string; fee: number }> {
     if (config.backend === 'alchemy') {
-        return anchorAlchemyData(btcClient, mnemonic, network, data, feeRate);
+        return anchorAlchemyData(btcClient, keys, network, data, feeRate);
     }
 
     const opReturnHex = Buffer.from(data, 'utf8').toString('hex');
@@ -373,12 +372,12 @@ export async function anchorData(
     );
 
     // Sign and broadcast
-    return signAndBroadcast(btcClient, mnemonic, network, psbtResult);
+    return signAndBroadcast(btcClient, keys, network, psbtResult);
 }
 
 export async function bumpTransactionFee(
     btcClient: BtcClient,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     txid: string,
     feeRate?: number,
@@ -396,8 +395,7 @@ export async function bumpTransactionFee(
     const psbt = bitcoin.Psbt.fromBase64(bumpResult.psbt, { network: btcNetwork });
 
     // Sign all inputs
-    const seed = bip39.mnemonicToSeedSync(mnemonic);
-    const root = HDKey.fromMasterSeed(seed);
+    const root = keys.root;
 
     for (let i = 0; i < psbt.inputCount; i++) {
         const input = psbt.data.inputs[i];
@@ -426,7 +424,7 @@ export async function bumpTransactionFee(
 
 async function signAndBroadcast(
     btcClient: BtcClient,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     psbtResult: WalletCreateFundedPsbtResult,
 ): Promise<{ txid: string; fee: number }> {
@@ -434,8 +432,7 @@ async function signAndBroadcast(
     const psbt = bitcoin.Psbt.fromBase64(psbtResult.psbt, { network: btcNetwork });
 
     // Derive keys and sign each input
-    const seed = bip39.mnemonicToSeedSync(mnemonic);
-    const root = HDKey.fromMasterSeed(seed);
+    const root = keys.root;
 
     for (let i = 0; i < psbt.inputCount; i++) {
         const input = psbt.data.inputs[i];
@@ -465,7 +462,7 @@ async function signAndBroadcast(
 
 export async function sendBtc(
     btcClient: BtcClient,
-    mnemonic: string,
+    keys: BtcKeys,
     network: WalletNetwork,
     to: string,
     amountBtc: number,
@@ -473,7 +470,7 @@ export async function sendBtc(
     subtractFee?: boolean,
 ): Promise<{ txid: string; fee: number }> {
     if (config.backend === 'alchemy') {
-        return sendAlchemyBtc(btcClient, mnemonic, network, to, amountBtc, feeRate, subtractFee);
+        return sendAlchemyBtc(btcClient, keys, network, to, amountBtc, feeRate, subtractFee);
     }
 
     const btcNetwork = getBtcNetwork(network);
@@ -502,5 +499,5 @@ export async function sendBtc(
     );
 
     // Sign and broadcast
-    return signAndBroadcast(btcClient, mnemonic, network, psbtResult);
+    return signAndBroadcast(btcClient, keys, network, psbtResult);
 }

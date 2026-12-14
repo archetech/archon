@@ -73,7 +73,7 @@ The cost is that the mnemonic is a **funds-bearing** secret, not only an identit
 Two operational consequences follow from the mediators fetching rather than holding the seed:
 
 - **`GET /api/v1/wallet/mnemonic` returns the decrypted mnemonic.** It sits behind the admin-key middleware, which fails closed: both Keymaster ports refuse to start without `ARCHON_ADMIN_API_KEY`, and answer 403 if no key is configured. That makes the admin key equivalent to the mnemonic itself — anyone holding it can read the seed — so generate a long random key (`openssl rand -hex 32`) and keep it out of anything you would not put the seed phrase in.
-- **The plaintext mnemonic crosses the service boundary** on each fetch — at startup, and again on the metrics interval for backends that need it. Within a Docker network that is contained, but it means Keymaster's port is as sensitive as the wallet file itself, and exposing it beyond the compose network changes the threat model entirely.
+- **The plaintext mnemonic crosses the service boundary** when a wallet first needs its keys and again on each `POST /wallet/setup`. The bitcoin, Ethereum, Solana and Zcash wallets keep the keys they derive from it in memory for the life of the process (`wallet-keys.ts`), not the mnemonic itself, so the spending keys are in each wallet's memory from then on. Within a Docker network that is contained, but it means Keymaster's port is as sensitive as the wallet file itself, and exposing it beyond the compose network changes the threat model entirely.
 
 ### Nostr keys are the DID key in another format
 
