@@ -7294,6 +7294,26 @@ describe('the sites of a publication', () => {
         await waitFor(() => expect(shownSites()).toStrictEqual(['Published at maker.example']));
     });
 
+    it('names the holder of the reader\'s edit that waits, where that edit is shown', async () => {
+        const SERVICE = 'did:cid:bagaaieraservice';
+        const publication = under(handed(ALICE), 'did:cid:elsewhere');
+        const { api, state, user } = await opened(publication);
+
+        state.clients['op-made'] = MAKER;
+        state.clients['op-held'] = HOLDER;
+        state.clients['op-mine'] = SERVICE;
+        state.sites[MAKER] = { site: 'https://maker.example', here: false };
+        state.sites[HOLDER] = { site: 'https://holder.example', here: false };
+        state.sites[SERVICE] = { site: 'https://here.example', here: true };
+        state.unanchored['did:cid:1'] = { versionId: 'op-mine', memeplex: { ...publication.memeplex!, text: 'As I left it.', grant: 'did:cid:grant' } };
+
+        await user.click(await toOpen());
+        await screen.findByText('As I left it.');
+
+        await waitFor(() => expect(document.querySelector('.sites')?.textContent).toBe('Published at maker.example · Held at here.example'));
+        expect(api.clientAt).toHaveBeenCalledWith('op-mine');
+    });
+
     it('says a publication of the reader\'s is held at the other site, where that site confirms it', async () => {
         const { state, user } = await opened(under(post('did:cid:1', ALICE, 'Held elsewhere.'), 'did:cid:elsewhere'));
 

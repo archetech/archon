@@ -7074,8 +7074,12 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // One the service has continued already, and whose continuation waits, is
     // changed there.
     const elsewhere = mine && !grants.has(String(root.memeplex?.grant)) && readContinued(me.did)[root.did!] === undefined;
-    // The latest version's holder, which the edit and withdrawal dialogs name.
-    const sites = useSites(api, root, root.current === undefined ? undefined : root.versions[root.current]?.opid, loads);
+    // The holder of the latest version shown, which the edit and withdrawal
+    // dialogs name: the reader's edit that waits where it is shown, as `Post`
+    // shows it, and otherwise the last attributed version.
+    const sites = useSites(api, root, waits && edited === undefined && lastId !== undefined
+        ? lastId
+        : root.current === undefined ? undefined : root.versions[root.current]?.opid, loads);
     // The other site that holds it, where it has confirmed its address; this
     // site, holding it under a grant that ended, is not named as another.
     const holderHost = sites.held && !sites.held.here ? hostOf(sites.held.site) : undefined;
