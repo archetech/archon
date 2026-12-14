@@ -131,6 +131,6 @@
     "url": "git+https://github.com/archetech/archon.git"
   },
   "devDependencies": {
-    "@rollup/plugin-json": "^6.1.0"
+    "@rollup/plugin-json": "^6.2.0"
   }
 }
