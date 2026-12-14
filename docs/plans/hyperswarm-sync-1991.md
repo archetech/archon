@@ -404,14 +404,19 @@ Each step is its own PR.
    `mergeBatch` today only logs the answer. An operation leaves the list when
    its import rejected it, or when, after `processEvents` answers without
    `busy`, the mediator reads the DID's events from its Gatekeeper
-   (`exportDIDs`) and finds that operation with a `hyperswarm` receipt. A busy
+   (`exportDIDs`) and finds that operation in the accepted history: with a
+   `hyperswarm` receipt where its expected registry is `hyperswarm`, and with
+   any receipt otherwise, since every operation is queued for Hyperswarm
+   (`gatekeeper.ts:1147`) and a chain-confirmed one keeps its chain receipt
+   after the merge. A busy
    answer, or an operation still pending, leaves it on the list for the next
    pass, so unrelated pending imports delay nothing but their own operations.
    `importBatch` must also pass on a failed chunk import
    (`hyperswarm-mediator.ts:434-437` logs and continues), so that `mergeBatch`
    cannot report success for a chunk that was not imported. Tests cover a
    mediator stopped between relay and merge, a chunk import that fails and
-   then succeeds on retry, a `busy` answer, an operation left pending, and a
+   then succeeds on retry, a `busy` answer, an operation left pending, a
+   chain-confirmed operation that leaves the list after its merge, and a
    restart with operations on the list. This is needed whether or not the rest of the plan
    lands.
 
