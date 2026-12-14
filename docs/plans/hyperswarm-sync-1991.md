@@ -9,8 +9,8 @@ with every operation in its database. This happens on every connection,
 including a reconnection to a peer that was in step a minute earlier.
 
 On a node holding about 65,000 DIDs with four peers, a restart exchanges about
-262,000 operations in each direction, nearly all of which both sides already
-have. The exchange peaks at about 755 MB resident, with the JS heap at about
+262,000 operations in each direction across the four peers, about 65,500 with
+each (the whole database), nearly all of which both sides already have. The exchange peaks at about 755 MB resident, with the JS heap at about
 475 MB while the incoming operations are imported; the steady state afterwards
 is about 245 MB. Every received operation is verified and queued by the
 Gatekeeper, which then finds it already has it. The cost grows with the size of
@@ -96,7 +96,7 @@ Cheap when it applies, but it does not apply to the cases that cost most.
 The receiver sends a filter of the CIDs it holds, and the sender sends the
 operations not in it.
 
-- A Bloom filter of 262,000 CIDs at a 1% false-positive rate is about 315 KB.
+- A Bloom filter of 65,500 CIDs at a 1% false-positive rate is about 80 KB.
   About 1% of what the receiver lacks would be skipped, with nothing to show
   which. Completeness would need a second pass with another salt, and still
   would not be certain.
@@ -113,7 +113,7 @@ ranges that differ until the differing items are found. It handles any two sets
 in a number of rounds that grows with the logarithm of the set size, and keeps
 no state between connections.
 
-- The items would be the 262,000 operations, so each side needs the sorted list
+- The items would be the database's 65,500 or so operations, so each side needs the sorted list
   of every operation CID, either in the mediator (read from the Gatekeeper each
   time, which is much of today's cost) or as a range-fingerprint index in both
   Gatekeeper ports.
@@ -252,8 +252,8 @@ fields they do not know, and answer with a full export as today.
 Reconciling is used whenever both sides support it and A has an index, however
 many buckets differ. Listing a differing bucket costs about 64 × (DID + CID)
 bytes, roughly 8 KB, so listing all 1,024 buckets is about 8 MB, against a full
-export of every operation at about 945 bytes each (about 250 MB at 262,000
-operations). Changes scattered across the DIDs touch many buckets quickly
+export of every operation at about 945 bytes each (about 62 MB at 65,500
+operations, per peer). Changes scattered across the DIDs touch many buckets quickly
 (1,000 changed DIDs touch about 640 of 1,024 buckets), so a threshold on the
 share of differing buckets would fall back to the full export after a small
 backlog.
@@ -279,15 +279,16 @@ suppress these DIDs.
 
 | Case | Today | With this design |
 |---|---|---|
-| Reconnection, nothing changed | every operation (about 262,000) | one summary each way, about 24 KB, and `sync-done` |
+| Reconnection, nothing changed | every operation (about 65,500 per peer, 62 MB) | one summary each way, about 24 KB, and `sync-done` |
 | Reconnection, k DIDs changed | every operation | the summary, the listed buckets (about 64 DIDs each at 65,000 DIDs and 1024 buckets), and k DIDs' operations |
 | New node | every operation | every operation (the full-export fallback) |
 | Reconnection after a scattered backlog (1,000 DIDs changed) | every operation | the summary, about 640 listed buckets (about 5 MB of heads), and 1,000 DIDs' operations |
 | DIDs whose histories stay different | every operation | those DIDs' operations, on every reconnection |
 
-The mediator holds, for one exchange, the summary and the listed buckets' pairs.
-The Gatekeeper holds the index described above. Neither keeps anything between
-connections.
+The mediator holds, for one exchange, the summary and the listed buckets' pairs,
+and discards them when the exchange ends. The Gatekeeper's index and its bucket
+layouts last for the life of the process and are shared by every connection;
+nothing is kept per peer.
 
 ### Failures
 
