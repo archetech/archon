@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'fs/promises';
+import { appendFile, mkdtemp, rm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import CipherNode from '@didcid/cipher/node';
@@ -11,8 +11,10 @@ import type { EcdsaJwkPair } from '@didcid/cipher/types';
 import TestHelper, { anchorEvent } from '../gatekeeper/helper.ts';
 import { createEvents } from '../../services/mediators/hyperswarm/src/events.ts';
 import {
+    MERGE_BYTES,
     SelfMerge,
     SelfMergeDeps,
+    SelfMergeState,
     expectedRegistries,
     fileStore,
 } from '../../services/mediators/hyperswarm/src/self-merge.ts';
@@ -72,8 +74,8 @@ async function selfMerge(overrides: Partial<SelfMergeDeps> = {}): Promise<SelfMe
     return merge;
 }
 
-async function stored(): Promise<{ pending: Operation[]; recovered?: string }> {
-    return JSON.parse(await readFile(join(dir, 'self-merge.json'), 'utf-8'));
+function stored(): Promise<SelfMergeState> {
+    return fileStore(join(dir, 'self-merge.json')).load();
 }
 
 const receipts = async (did: string) => (await gatekeeper.exportDID(did)).map(event => event.registry);
@@ -235,6 +237,63 @@ describe('SelfMerge', () => {
 
         expect(await merge.retry()).toEqual({ busy: false, completed: 2, pending: 0 });
         expect(await receipts(did)).toEqual(['hyperswarm']);
+    });
+});
+
+describe('SelfMerge storage and imports', () => {
+    it('splits an import by size as well as by count', async () => {
+        const sizes: number[] = [];
+        const big = (n: number) => ({ type: 'create', created: '2026-01-01T00:00:00Z', data: `${n}`.padEnd(64 * 1024, 'x') } as unknown as Operation);
+        const merge = await selfMerge({
+            importOperations: async operations => {
+                sizes.push(Buffer.byteLength(JSON.stringify(operations)));
+                return { queued: operations.length, processed: 0, rejected: 0, total: 0 };
+            },
+            processEvents: async () => ({ busy: true }),
+        });
+        await merge.hold(Array.from({ length: 100 }, (_, n) => big(n)));
+
+        await merge.retry();
+        expect(sizes.length).toBeGreaterThan(1);
+        expect(Math.max(...sizes)).toBeLessThanOrEqual(MERGE_BYTES);
+    });
+
+    it('appends what it holds and completes, and reads it back after a restart', async () => {
+        const store = fileStore(join(dir, 'self-merge.json'));
+        await store.add([{ key: 'a', operation: { type: 'create' } as Operation }]);
+        await store.add([{ key: 'b', operation: { type: 'create' } as Operation }]);
+        await store.remove(['a']);
+        // A line cut short by a crash.
+        await appendFile(join(dir, 'self-merge.json'), '{"add":[{"key":"c"');
+
+        expect((await store.load()).pending.map(held => held.key)).toEqual(['b']);
+        const merge = await selfMerge();
+        expect(merge.pending).toBe(1);
+    });
+
+    it('asks the Gatekeeper for the DID of a relayed create once, and never for one read from a history', async () => {
+        const { did } = await agent();
+        await gatekeeper.clearQueue('hyperswarm', await gatekeeper.getQueue('hyperswarm'));
+        let asked = 0;
+        const merge = await selfMerge({
+            generateDID: operation => { asked++; return gatekeeper.generateDID(operation); },
+        });
+        await merge.recover();
+        expect(asked).toBe(0);
+        expect(await receipts(did)).toEqual(['hyperswarm']);
+
+        await agent();
+        let busy = true;
+        const relayed = await selfMerge({
+            generateDID: operation => { asked++; return gatekeeper.generateDID(operation); },
+            processEvents: async () => busy ? { added: 0, merged: 0, rejected: 0, pending: 1 } : gatekeeper.processEvents(),
+        });
+        await relay(relayed);
+        await relayed.retry();
+        busy = false;
+        await relayed.retry();
+        expect(asked).toBe(1);
+        expect(relayed.pending).toBe(0);
     });
 });
 

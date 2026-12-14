@@ -2,7 +2,7 @@
 // relays. The relayed operations are removed from the Gatekeeper's queue first,
 // so the mediator keeps them in a file until the import has been processed.
 
-import { mkdir, readFile, rename, writeFile } from 'fs/promises';
+import { appendFile, mkdir, readFile, rename, writeFile } from 'fs/promises';
 import { dirname } from 'path';
 import type {
     GatekeeperEvent,
@@ -10,20 +10,36 @@ import type {
     Operation,
     ProcessEventsResult,
 } from '@didcid/clients/gatekeeper-types';
+import { exportParts } from './export.js';
 
+// An import holds at most this many operations and this many bytes of them,
+// which keeps it far below a Gatekeeper's request limit with the receipt
+// envelopes added.
 export const MERGE_CHUNK = 100;
+export const MERGE_BYTES = 1024 * 1024;
 // DIDs read with one `exportDIDs` request.
 export const EXPORT_CHUNK = 100;
 
+export interface Held {
+    key: string;
+    operation: Operation;
+    // Known for an update or delete, and for anything read from a history.
+    did?: string;
+}
+
 export interface SelfMergeState {
-    pending: Operation[];
+    pending: Held[];
     // When the recovery pass finished.
     recovered?: string;
 }
 
 export interface SelfMergeStore {
     load(): Promise<SelfMergeState>;
-    save(state: SelfMergeState): Promise<void>;
+    add(held: Held[]): Promise<void>;
+    remove(keys: string[]): Promise<void>;
+    markRecovered(time: string): Promise<void>;
+    // Replaces what is stored with this state.
+    compact(state: SelfMergeState): Promise<void>;
 }
 
 export interface SelfMergeDeps {
@@ -45,8 +61,19 @@ export interface RetryResult {
     pending: number;
 }
 
-/** Keeps the state in a JSON file, replaced whole on each write. */
+type Entry = { add: Held[] } | { remove: string[] } | { recovered: string };
+
+/**
+ * Keeps the state as a journal of JSON lines, appended to as operations are
+ * held and completed, and rewritten whole only when it is compacted. A last line
+ * cut short by a crash is ignored.
+ */
 export function fileStore(path: string): SelfMergeStore {
+    const append = async (entry: Entry) => {
+        await mkdir(dirname(path), { recursive: true });
+        await appendFile(path, `${JSON.stringify(entry)}\n`);
+    };
+
     return {
         async load() {
             let text: string;
@@ -57,16 +84,41 @@ export function fileStore(path: string): SelfMergeStore {
                 if (error?.code === 'ENOENT') return { pending: [] };
                 throw error;
             }
-            const state = JSON.parse(text);
-            return {
-                pending: Array.isArray(state?.pending) ? state.pending : [],
-                ...(typeof state?.recovered === 'string' ? { recovered: state.recovered } : {}),
-            };
+
+            const pending = new Map<string, Held>();
+            let recovered: string | undefined;
+            const lines = text.split('\n').filter(line => line.length > 0);
+            lines.forEach((line, index) => {
+                let entry: any;
+                try {
+                    entry = JSON.parse(line);
+                }
+                catch (error) {
+                    if (index === lines.length - 1) return;
+                    throw error;
+                }
+                if (Array.isArray(entry?.add)) {
+                    for (const held of entry.add) pending.set(held.key, held);
+                }
+                else if (Array.isArray(entry?.remove)) {
+                    for (const key of entry.remove) pending.delete(key);
+                }
+                else if (typeof entry?.recovered === 'string') {
+                    recovered = entry.recovered;
+                }
+            });
+            return { pending: [...pending.values()], ...(recovered ? { recovered } : {}) };
         },
-        async save(state) {
+        add: held => append({ add: held }),
+        remove: keys => append({ remove: keys }),
+        markRecovered: time => append({ recovered: time }),
+        async compact(state) {
             await mkdir(dirname(path), { recursive: true });
+            const lines: Entry[] = [];
+            if (state.pending.length) lines.push({ add: state.pending });
+            if (state.recovered) lines.push({ recovered: state.recovered });
             const temporary = `${path}.tmp`;
-            await writeFile(temporary, JSON.stringify(state));
+            await writeFile(temporary, lines.map(line => `${JSON.stringify(line)}\n`).join(''));
             await rename(temporary, path);
         },
     };
@@ -89,21 +141,29 @@ export function expectedRegistries(events: GatekeeperEvent[]): (string | undefin
 }
 
 export class SelfMerge {
-    private state: SelfMergeState = { pending: [] };
+    private pendingByKey = new Map<string, Held>();
+    private recoveredAt?: string;
     private turn: Promise<unknown> = Promise.resolve();
 
     constructor(private store: SelfMergeStore, private deps: SelfMergeDeps) {}
 
     async load(): Promise<void> {
-        this.state = await this.store.load();
+        const state = await this.store.load();
+        this.pendingByKey = new Map(state.pending.map(held => [held.key, held]));
+        this.recoveredAt = state.recovered;
+        await this.store.compact(this.state());
     }
 
     get pending(): number {
-        return this.state.pending.length;
+        return this.pendingByKey.size;
     }
 
     get recovered(): boolean {
-        return this.state.recovered !== undefined;
+        return this.recoveredAt !== undefined;
+    }
+
+    private state(): SelfMergeState {
+        return { pending: [...this.pendingByKey.values()], ...(this.recoveredAt ? { recovered: this.recoveredAt } : {}) };
     }
 
     // Runs one change of the state at a time.
@@ -115,12 +175,15 @@ export class SelfMerge {
 
     /** Records operations before they are removed from the Gatekeeper's queue. */
     hold(operations: Operation[]): Promise<void> {
+        return this.holdKnown(operations.map(operation => ({ key: this.deps.key(operation), operation })));
+    }
+
+    private holdKnown(held: Held[]): Promise<void> {
         return this.inTurn(async () => {
-            const keys = new Set(this.state.pending.map(operation => this.deps.key(operation)));
-            const added = operations.filter(operation => !keys.has(this.deps.key(operation)));
+            const added = held.filter(each => !this.pendingByKey.has(each.key));
             if (added.length === 0) return;
-            await this.store.save({ ...this.state, pending: [...this.state.pending, ...added] });
-            this.state = { ...this.state, pending: [...this.state.pending, ...added] };
+            await this.store.add(added);
+            for (const each of added) this.pendingByKey.set(each.key, each);
         });
     }
 
@@ -133,53 +196,47 @@ export class SelfMerge {
     }
 
     private async mergeHeld(): Promise<RetryResult> {
-        const held = this.state.pending;
+        const held = [...this.pendingByKey.values()];
         if (held.length === 0) return { busy: false, completed: 0, pending: 0 };
 
-        const rejected = new Set<string>();
-        for (let start = 0; start < held.length; start += MERGE_CHUNK) {
-            const chunk = held.slice(start, start + MERGE_CHUNK);
-            const result = await this.deps.importOperations(chunk);
+        const done = new Set<string>();
+        for (const chunk of exportParts(held, MERGE_CHUNK, MERGE_BYTES)) {
+            const result = await this.deps.importOperations(chunk.map(each => each.operation));
             if (result.rejected > 0) {
                 // The counts do not say which were rejected, so ask one at a
                 // time. One already queued counts as known, not as queued again.
-                for (const operation of chunk) {
-                    if ((await this.deps.importOperations([operation])).rejected > 0) {
-                        rejected.add(this.deps.key(operation));
+                for (const each of chunk) {
+                    if ((await this.deps.importOperations([each.operation])).rejected > 0) {
+                        done.add(each.key);
                     }
                 }
             }
         }
 
         const processed = await this.deps.processEvents();
-        if (processed.busy) {
-            await this.keep(held.filter(operation => !rejected.has(this.deps.key(operation))));
-            return { busy: true, completed: held.length - this.state.pending.length, pending: this.state.pending.length };
-        }
+        if (!processed.busy) {
+            const byDid = new Map<string, Held[]>();
+            for (const each of held) {
+                if (done.has(each.key)) continue;
+                each.did ??= await this.deps.generateDID(each.operation);
+                byDid.set(each.did, [...(byDid.get(each.did) ?? []), each]);
+            }
 
-        const done = new Set(rejected);
-        const byDid = new Map<string, Operation[]>();
-        for (const operation of held) {
-            if (done.has(this.deps.key(operation))) continue;
-            const did = operation.did ?? await this.deps.generateDID(operation);
-            byDid.set(did, [...(byDid.get(did) ?? []), operation]);
-        }
-
-        const dids = [...byDid.keys()];
-        for (let start = 0; start < dids.length; start += EXPORT_CHUNK) {
-            const group = dids.slice(start, start + EXPORT_CHUNK);
-            const histories = await this.deps.exportDIDs(group);
-            group.forEach((did, index) => {
-                for (const operation of byDid.get(did)!) {
-                    if (this.completed(operation, histories[index] ?? [])) {
-                        done.add(this.deps.key(operation));
+            const dids = [...byDid.keys()];
+            for (let start = 0; start < dids.length; start += EXPORT_CHUNK) {
+                const group = dids.slice(start, start + EXPORT_CHUNK);
+                const histories = await this.deps.exportDIDs(group);
+                group.forEach((did, index) => {
+                    const complete = this.completedIn(histories[index] ?? []);
+                    for (const each of byDid.get(did)!) {
+                        if (complete(each.key)) done.add(each.key);
                     }
-                }
-            });
+                });
+            }
         }
 
-        await this.keep(held.filter(operation => !done.has(this.deps.key(operation))));
-        return { busy: false, completed: held.length - this.state.pending.length, pending: this.state.pending.length };
+        await this.release([...done]);
+        return { busy: Boolean(processed.busy), completed: done.size, pending: this.pendingByKey.size };
     }
 
     // An operation has completed when the accepted history holds it, with a
@@ -187,18 +244,23 @@ export class SelfMerge {
     // receipt otherwise, or no longer holds it: a node that relays an operation
     // has accepted it, so it is missing only where a preferred sibling of it or
     // of an earlier operation displaced it.
-    private completed(operation: Operation, events: GatekeeperEvent[]): boolean {
-        const key = this.deps.key(operation);
-        const index = events.findIndex(event => this.deps.key(event.operation) === key);
-        if (index < 0) return true;
-        const expected = expectedRegistries(events)[index];
-        return expected !== 'hyperswarm' || events[index].registry === 'hyperswarm';
+    private completedIn(events: GatekeeperEvent[]): (key: string) => boolean {
+        const expected = expectedRegistries(events);
+        const awaiting = new Set<string>();
+        const present = new Set<string>();
+        events.forEach((event, index) => {
+            const key = this.deps.key(event.operation);
+            present.add(key);
+            if (expected[index] === 'hyperswarm' && event.registry !== 'hyperswarm') awaiting.add(key);
+        });
+        return key => !present.has(key) || !awaiting.has(key);
     }
 
-    private async keep(pending: Operation[]): Promise<void> {
-        if (pending.length === this.state.pending.length) return;
-        await this.store.save({ ...this.state, pending });
-        this.state = { ...this.state, pending };
+    private async release(keys: string[]): Promise<void> {
+        if (keys.length === 0) return;
+        for (const key of keys) this.pendingByKey.delete(key);
+        if (this.pendingByKey.size === 0) await this.store.compact(this.state());
+        else await this.store.remove(keys);
     }
 
     /**
@@ -206,8 +268,8 @@ export class SelfMerge {
      * `hyperswarm` and whose receipt is not a `hyperswarm` one, through the same
      * list, so that a receipt an earlier failed import lost is restored. The
      * marker lets a later exchange rely on receipts matching wherever the
-     * accepted operations match. Writes the marker when every
-     * such operation has completed or is held; an interrupted pass runs again.
+     * accepted operations match. Writes the marker when every such operation
+     * has completed or is held; an interrupted pass runs again.
      */
     async recover(): Promise<boolean> {
         if (this.recovered) return false;
@@ -215,19 +277,20 @@ export class SelfMerge {
 
         const dids = await this.deps.getDIDs();
         for (let start = 0; start < dids.length; start += EXPORT_CHUNK) {
-            const histories = await this.deps.exportDIDs(dids.slice(start, start + EXPORT_CHUNK));
-            const selected: Operation[] = [];
-            for (const events of histories) {
+            const group = dids.slice(start, start + EXPORT_CHUNK);
+            const histories = await this.deps.exportDIDs(group);
+            const selected: Held[] = [];
+            histories.forEach((events, index) => {
                 const expected = expectedRegistries(events);
-                events.forEach((event, index) => {
-                    if (expected[index] === 'hyperswarm' && event.registry !== 'hyperswarm') {
-                        selected.push(event.operation);
+                events.forEach((event, at) => {
+                    if (expected[at] === 'hyperswarm' && event.registry !== 'hyperswarm') {
+                        selected.push({ key: this.deps.key(event.operation), operation: event.operation, did: group[index] });
                     }
                 });
-            }
+            });
             if (selected.length === 0) continue;
 
-            await this.hold(selected);
+            await this.holdKnown(selected);
             // A busy Gatekeeper is processing other imports: wait a little for
             // it rather than holding the whole database at once.
             for (let attempt = 0; attempt < RECOVERY_BUSY_ATTEMPTS; attempt++) {
@@ -237,9 +300,9 @@ export class SelfMerge {
         }
 
         await this.inTurn(async () => {
-            const state = { ...this.state, recovered: new Date().toISOString() };
-            await this.store.save(state);
-            this.state = state;
+            const time = new Date().toISOString();
+            await this.store.markRecovered(time);
+            this.recoveredAt = time;
         });
         return true;
     }
