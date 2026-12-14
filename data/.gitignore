@@ -16,3 +16,5 @@ node-runner/*
 !node-runner/.gitkeep
 memepool/*
 !memepool/.gitkeep
+hyperswarm/*
+!hyperswarm/.gitkeep

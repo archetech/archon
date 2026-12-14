@@ -18,6 +18,8 @@ services:
       - ARCHON_HYPR_EXPORT_INTERVAL=${ARCHON_HYPR_EXPORT_INTERVAL:-2}
       - ARCHON_HYPR_MAX_PEERS=${ARCHON_HYPR_MAX_PEERS:-8}
       - ARCHON_HYPR_METRICS_PORT=4232
+    volumes:
+      - ../../data/hyperswarm:/app/hyperswarm/data
     user: "${ARCHON_UID}:${ARCHON_GID}"
     ports:
       - "127.0.0.1:4232:4232"

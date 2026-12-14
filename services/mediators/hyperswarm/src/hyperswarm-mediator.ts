@@ -7,6 +7,7 @@ import asyncLib from 'async';
 import { EventEmitter } from 'events';
 import express from 'express';
 import { readFile } from 'fs/promises';
+import { join } from 'path';
 import promClient from 'prom-client';
 
 import GatekeeperClient from '@didcid/clients/gatekeeper';
@@ -22,6 +23,7 @@ import { NodeInfo, PeerTracker } from './peers.js';
 import { TopicSwarm } from './swarm.js';
 import { send, shareDb } from './share.js';
 import { dropStale, trackConnection } from './connections.js';
+import { SelfMerge, fileStore } from './self-merge.js';
 import { exit } from 'process';
 
 interface HyperMessage {
@@ -416,6 +418,7 @@ async function relayMsg(msg: HyperMessage, { wait = false } = {}): Promise<void>
     await Promise.all(writes);
 }
 
+// Throws when the Gatekeeper does not take the batch.
 async function importBatch(batch: Operation[]): Promise<void> {
     // The batch we receive from other hyperswarm nodes includes just operations.
     // We have to wrap the operations in new events before submitting to our gatekeeper for importing
@@ -434,6 +437,7 @@ async function importBatch(batch: Operation[]): Promise<void> {
     catch (error) {
         mediatorErrors.inc({ operation: 'import' });
         console.error(`importBatch error: ${error}`);
+        throw error;
     }
     finally {
         end();
@@ -446,24 +450,82 @@ async function mergeBatch(batch: Operation[]): Promise<void> {
         return;
     }
 
+    // A chunk that fails does not stop the others; the failure is reported
+    // once they have all been tried.
+    let failed: unknown;
+    const tryImport = async (chunk: Operation[]) => {
+        try {
+            await importBatch(chunk);
+        }
+        catch (error) {
+            failed = failed ?? error;
+        }
+    };
+
     let chunk = [];
     for (const operation of batch) {
         chunk.push(operation);
 
         if (chunk.length >= BATCH_SIZE) {
-            await importBatch(chunk);
+            await tryImport(chunk);
             chunk = [];
         }
     }
 
     if (chunk.length > 0) {
-        await importBatch(chunk);
+        await tryImport(chunk);
     }
 
     console.time('processEvents');
     const response = await gatekeeper.processEvents();
     console.timeEnd('processEvents');
     console.log(`mergeBatch: ${JSON.stringify(response)}`);
+
+    if (failed !== undefined) {
+        throw failed;
+    }
+}
+
+// What this node relays, kept until its own `hyperswarm` receipts are processed.
+const selfMerge = new SelfMerge(fileStore(join(config.dataDir, 'self-merge.json')), {
+    importOperations: async operations => {
+        const response = await gatekeeper.importBatch(createEvents(operations));
+        mediatorOperationsImported.inc(operations.length);
+        return response;
+    },
+    processEvents: () => gatekeeper.processEvents(),
+    exportDIDs: dids => gatekeeper.exportDIDs(dids),
+    getDIDs: async () => await gatekeeper.getDIDs() as string[],
+    generateDID: operation => gatekeeper.generateDID(operation),
+    key: operation => cipher.hashJSON(operation),
+});
+
+// Held operations are tried again on each pass that sent something, and
+// otherwise at most this often.
+const SELF_MERGE_RETRY_MS = 60 * 1000;
+let lastSelfMerge = 0;
+
+async function mergeHeld(): Promise<void> {
+    lastSelfMerge = Date.now();
+    const result = await selfMerge.retry();
+    if (result.completed || result.pending || result.busy) {
+        console.log(`self-merge: ${JSON.stringify(result)}`);
+    }
+}
+
+async function recoverReceipts(): Promise<void> {
+    try {
+        if (selfMerge.recovered) return;
+        console.log('self-merge: restoring hyperswarm receipts...');
+        console.time('recoverReceipts');
+        await selfMerge.recover();
+        console.timeEnd('recoverReceipts');
+        console.log(`self-merge: receipts restored, ${selfMerge.pending} operations held`);
+    }
+    catch (error) {
+        mediatorErrors.inc({ operation: 'recover' });
+        console.error(`self-merge recovery stopped, it runs again at the next start: ${error}`);
+    }
 }
 
 let importQueue = asyncLib.queue<ImportQueueTask, asyncLib.ErrorCallback>(
@@ -600,13 +662,15 @@ const exportDeps: ExportDeps<Operation> = {
         };
         return relayMsg(msg, { wait: true });
     },
-    merge: mergeBatch,
+    hold: operations => selfMerge.hold(operations),
+    merge: mergeHeld,
 };
 
 async function exportLoop(): Promise<void> {
     try {
         const sent = await flushQueue(exportDeps);
         if (sent) console.log(`${REGISTRY} queue: sent ${sent} operations`);
+        else if (selfMerge.pending && Date.now() - lastSelfMerge >= SELF_MERGE_RETRY_MS) await mergeHeld();
     } catch (error) {
         mediatorErrors.inc({ operation: 'export' });
         console.error(`Error in exportLoop: ${error}`);
@@ -771,7 +835,12 @@ async function main(): Promise<void> {
 
     startMetricsServer();
 
+    await selfMerge.load();
+    if (selfMerge.pending) {
+        console.log(`self-merge: ${selfMerge.pending} operations held from before the restart`);
+    }
     await exportLoop();
+    void recoverReceipts();
     await keymaster.mergeData(nodeDID, { node: nodeInfo });
     await connectionLoop();
 }

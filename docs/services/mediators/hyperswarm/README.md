@@ -18,7 +18,9 @@ on the hyperswarm topic will exchange operations with it without modification.
 
 ## 1. Service responsibilities
 
-The hyperswarm mediator is a stateless relay. On startup it:
+The hyperswarm mediator is a relay. The only state it keeps is the list of
+operations it relayed whose own receipts are not yet processed (§4.5). On
+startup it:
 
 1. Reads its own node DID from `ARCHON_NODE_ID` (must already exist in the
    associated Keymaster).
@@ -247,15 +249,16 @@ Interval: `ARCHON_HYPR_EXPORT_INTERVAL` seconds (default `2`). On each tick:
 2. Split it, in order, into parts of at most 1,000 operations and 1 MB of
    serialized operations; an operation larger than that is a part by itself.
    For each part in turn:
-   a. `gatekeeper.clearQueue("hyperswarm", part)` — remove those operations
-      from the server queue.
+   a. Add the part to the held list (§4.5), then
+      `gatekeeper.clearQueue("hyperswarm", part)` — remove those operations
+      from the server queue. A part that cannot be added is not cleared.
    b. Build a `queue` message (`{ type: "queue", data: part, ... }`) and relay
       it to every connected peer (`relays: []`). The next part waits until every
       peer whose connection reported its buffer full has drained, as in §4.3.
    If a part cannot be cleared the tick stops there: that part and the ones
    after it stay queued for the next tick.
-   c. `mergeBatch` the operations of every part that was sent (re-submits to
-      own Gatekeeper; idempotent).
+   c. Merge what is held (§4.5). On a tick that sent nothing, held operations
+      are merged again at most once a minute.
 3. If the import queue is non-empty, re-schedule 60s later; otherwise
    schedule at `exportInterval`.
 
@@ -277,8 +280,9 @@ for chunk in chunks(batch, BATCH_SIZE):          # BATCH_SIZE = 100
 gatekeeper.processEvents()                        # drain the queue
 ```
 
-`mergeBatch` is called after every received `batch`/`queue` message and
-after every export-loop `flushQueue` (to re-import the sender's own ops).
+`mergeBatch` is called after every received `batch`/`queue` message. A chunk
+whose import fails does not stop the others, and the failure is reported once
+they have all been tried.
 
 ### 4.3 `shareDb(conn)`
 
@@ -322,6 +326,36 @@ no two `mergeBatch` or `shareDb` calls overlap, and that `sync` messages
 don't go out while the mediator is still draining its own inbox.
 
 ---
+
+### 4.5 Held operations
+
+A node gets its own `hyperswarm` receipt for an operation by importing what it
+relays, as in `mergeBatch`. The operation has already been removed from the
+Gatekeeper's queue by then, so the mediator keeps it in
+`<ARCHON_HYPR_DATA_DIR>/self-merge.json` from before `clearQueue` until the
+import has been processed, and merges what is left at startup and on later
+ticks. An operation leaves the list when:
+
+- its import is rejected; or
+- `processEvents` answers without `busy`, and the DID's accepted history
+  (`exportDIDs`) holds the operation with a `hyperswarm` receipt where its
+  expected registry is `hyperswarm`, or with any receipt otherwise (every
+  operation is queued for `hyperswarm`, and a chain operation keeps its chain
+  receipt); or
+- the accepted history no longer holds it. A node accepts an operation before
+  it relays it, so it is missing only where a preferred sibling of it, or of an
+  operation before it, displaced it.
+
+The expected registry is a create's own registry, and for an update or delete
+the registry of the state it follows: a migration is confirmed on the registry
+it leaves.
+
+Once, before anything else relies on receipts, the mediator imports every
+accepted operation whose expected registry is `hyperswarm` and whose receipt is
+not a `hyperswarm` one, through the same list, so that a receipt lost before the
+list existed is restored. When every such operation has completed or is held, it
+writes `recovered` to the same file; an interrupted pass runs again at the next
+start.
 
 ## 5. HTTP API contract
 
@@ -395,6 +429,7 @@ Gatekeeper / Keymaster cleanup — those are HTTP clients.
 | `ARCHON_HYPR_EXPORT_INTERVAL` | `2` | Export loop interval, seconds. |
 | `ARCHON_HYPR_MAX_PEERS` | `8` | The mediator opens no more connections once it holds this many peers. It still accepts them. |
 | `ARCHON_HYPR_METRICS_PORT` | `4232` | Metrics HTTP port. |
+| `ARCHON_HYPR_DATA_DIR` | `data` | Directory of `self-merge.json` (§4.5). Compose mounts `data/hyperswarm` there; it must be writable by `ARCHON_UID`, or the mediator relays nothing. |
 | `ARCHON_DEBUG` | `false` | Reserved; currently ignored. |
 | `GIT_COMMIT` | `unknown` | Build commit (truncated to 7 chars). |
 

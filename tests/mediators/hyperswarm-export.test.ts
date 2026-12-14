@@ -22,9 +22,10 @@ function setup(queue: Op[], overrides: Partial<ExportDeps<Op>> = {}) {
     const log: string[] = [];
     const deps: ExportDeps<Op> = {
         getQueue: jest.fn(async () => queue),
+        hold: jest.fn(async (operations: Op[]) => { log.push(`hold ${ids(operations)}`); }),
         clearQueue: jest.fn(async (operations: Op[]) => { log.push(`clear ${ids(operations)}`); return true; }),
         relay: jest.fn(async (operations: Op[]) => { log.push(`relay ${ids(operations)}`); }),
-        merge: jest.fn(async (operations: Op[]) => { log.push(`merge ${ids(operations)}`); }),
+        merge: jest.fn(async () => { log.push('merge'); }),
         ...overrides,
     };
     return { deps, log };
@@ -72,15 +73,18 @@ describe('flushQueue', () => {
         expect(log).toEqual([]);
     });
 
-    it('clears each part before sending it, and merges everything once', async () => {
+    it('records and clears each part before sending it, and merges once', async () => {
         const queue = Array.from({ length: 2100 }, (_, id) => op(id));
         const { deps, log } = setup(queue);
 
         expect(await flushQueue(deps)).toBe(2100);
 
-        expect(log.map(line => line.split(' ')[0])).toEqual(['clear', 'relay', 'clear', 'relay', 'clear', 'relay', 'merge']);
+        expect(log.map(line => line.split(' ')[0])).toEqual([
+            'hold', 'clear', 'relay', 'hold', 'clear', 'relay', 'hold', 'clear', 'relay', 'merge',
+        ]);
         expect((deps.clearQueue as jest.Mock).mock.calls.map(([part]) => (part as Op[]).length)).toEqual([1000, 1000, 100]);
-        expect(deps.merge).toHaveBeenCalledWith(queue);
+        expect((deps.hold as jest.Mock).mock.calls.flatMap(([part]) => part as Op[])).toEqual(queue);
+        expect(deps.merge).toHaveBeenCalledTimes(1);
     });
 
     it('never asks a Gatekeeper to clear more than one request holds, however long the queue', async () => {
@@ -112,7 +116,7 @@ describe('flushQueue', () => {
         // was not cleared and is not sent; the third is never reached.
         expect(deps.relay).toHaveBeenCalledTimes(1);
         expect(ids((deps.relay as jest.Mock).mock.calls[0][0] as Op[])).toEqual(ids(queue.slice(0, 1000)));
-        expect(deps.merge).toHaveBeenCalledWith(queue.slice(0, 1000));
+        expect(deps.hold).toHaveBeenCalledTimes(2);
         expect(log.filter(line => line.startsWith('merge'))).toHaveLength(1);
     });
 
@@ -126,7 +130,7 @@ describe('flushQueue', () => {
 
         expect(deps.clearQueue).toHaveBeenCalledTimes(2);
         expect(deps.relay).toHaveBeenCalledTimes(1);
-        expect(deps.merge).toHaveBeenCalledWith(queue.slice(0, 1000));
+        expect(deps.merge).toHaveBeenCalledTimes(1);
     });
 
     it('merges nothing when the first part cannot be cleared', async () => {
@@ -134,5 +138,12 @@ describe('flushQueue', () => {
         await expect(flushQueue(deps)).rejects.toThrow('refused');
         expect(deps.relay).not.toHaveBeenCalled();
         expect(deps.merge).not.toHaveBeenCalled();
+    });
+
+    it('clears and sends nothing when a part cannot be recorded', async () => {
+        const { deps } = setup([op(1)], { hold: jest.fn(async () => { throw new Error('read-only'); }) });
+        await expect(flushQueue(deps)).rejects.toThrow('read-only');
+        expect(deps.clearQueue).not.toHaveBeenCalled();
+        expect(deps.relay).not.toHaveBeenCalled();
     });
 });
