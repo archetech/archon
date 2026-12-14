@@ -13,7 +13,7 @@ import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
 import { COLLECTION_LIMIT, PERMITTED_REGISTRIES, actionFor, attribute, namedGrants, readCollectionOrWhy, readGrant } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
-import { siteOf } from '@didcid/keymaster/grant';
+import { siteAddress, siteOf } from '@didcid/keymaster/grant';
 import { MemeplexClientError, allows, holderOf, liveGrants } from '@didcid/memeplex/client';
 import type { FoundGrant, MemeplexClient, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
 
@@ -90,6 +90,12 @@ export interface AddressBook {
     owner(address: string, signal: AbortSignal): Promise<string | null>;
 }
 
+// Who is asked which DID the Memepool at a site's address is: the site
+// itself, at `GET /api/v1/config` under that address.
+export interface SiteBook {
+    did(site: string, signal: AbortSignal): Promise<string | null>;
+}
+
 // How the service gets an invoice to pay an author: from the node's Lightning
 // mediator, which fetches it from the Lightning service the author's DID
 // publishes and pays nothing. `invoice` gives a BOLT11 invoice for `amount`
@@ -149,6 +155,9 @@ export interface MemepoolOptions {
     // Who is asked whose an address is. Without it the service confirms no
     // address, and names no author by one.
     addresses?: AddressBook;
+    // Who is asked whether the site a client's DID states is that client.
+    // Without it the service confirms no site but its own.
+    sites?: SiteBook;
     // How many images one user may have the service store in an hour, and the
     // registry their assets are made on. An image is an Archon asset and not a
     // Memeplex object, so it is on no grant's registry: it is made where it
@@ -807,13 +816,13 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     };
 
     // What a publication is shown with is read by anyone, as the publication
-    // itself is from the indexer: who its author says they are, their avatar,
+    // itself is from the indexer: who its author says they are, their avatar, the site that published it,
     // and the images and files its text embeds. So are a published feed and the reads
     // through one, which answer a visitor only for a published feed, and
     // finding publications and authors through one.
     // Everything else is for a user who has signed in.
     const open = (req: Request): boolean => (req.method === 'GET' || req.method === 'HEAD')
-        && (/^\/(identities|avatars|images|file-assets|published|publications|threads|boosts|tags|relations)\/[^/]+$/.test(req.path) || /^\/(timeline|activity|responses)$/.test(req.path)
+        && (/^\/(identities|sites|avatars|images|file-assets|published|publications|threads|boosts|tags|relations)\/[^/]+$/.test(req.path) || /^\/(timeline|activity|responses)$/.test(req.path)
             || /^\/(search|tagged|recent|authors)$/.test(req.path));
 
     // The DID signed in with a request's session cookie, which marks the
@@ -2142,6 +2151,75 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
         res.setHeader('Cache-Control', 'private, max-age=60');
         res.json({ address, did });
+    });
+
+    // The site a client states on its DID, where the site confirms that it is
+    // that client: the Memepool at the address says, at `/api/v1/config`, that
+    // its DID is the client's. Anyone can write any address on their own DID,
+    // so an address the site does not confirm is not passed on. The service's
+    // own site is its public address, and needs no asking.
+    //
+    // Open to visitors, as an identity is, since a publication is read without
+    // signing in. Each lookup asks a host the client's owner chose, so answers,
+    // found or not, are cached as an identity's are, and a host is given as long
+    // to answer as an address's domain is.
+    const sitesFound = new Expiring<Promise<string | null>>(IDENTITY_KEPT, now);
+    const ownSite = options.publicURL ? siteAddress(options.publicURL) ?? null : null;
+    const siteSays = async (site: string): Promise<string | null> => {
+        if (!options.sites) {
+            return null;
+        }
+
+        const asking = new AbortController();
+        let giveUp: ReturnType<typeof setTimeout> | undefined;
+        const did = await Promise.race([
+            options.sites.did(site, asking.signal).catch(() => null),
+            new Promise<null>(resolve => { giveUp = setTimeout(() => resolve(null), ADDRESS_TIMEOUT); }),
+        ]);
+
+        clearTimeout(giveUp);
+        asking.abort();
+
+        return did;
+    };
+    const confirmedSite = async (did: string): Promise<string | null> => {
+        if (did === await client.did()) {
+            return ownSite;
+        }
+
+        const doc = await keymaster.resolveDID(did);
+        const site = doc.didDocumentMetadata?.deactivated ? undefined : siteOf(doc as never);
+
+        return site && await siteSays(site) === did ? site : null;
+    };
+
+    router.get('/sites/:did', async (req, res) => {
+        const did = String(req.params.did);
+        const none = () => { res.status(404).json({ error: 'no confirmed site' }); };
+
+        if (!isDid(did) || blocked(did)) {
+            none();
+            return;
+        }
+
+        let asked = sitesFound.get(did);
+
+        if (!asked) {
+            asked = confirmedSite(did).catch(() => null);
+            sitesFound.set(did, asked);
+        }
+
+        const site = await asked;
+
+        if (!site) {
+            none();
+            return;
+        }
+
+        // `here` marks this service's own site, which the pages do not name as
+        // another site holding a publication.
+        res.setHeader('Cache-Control', 'private, max-age=60');
+        res.json({ did, site, ...(did === await client.did() ? { here: true } : {}) });
     });
 
     // The bytes of an image asset, where it is an image the service serves: of

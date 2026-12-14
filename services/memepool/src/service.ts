@@ -47,31 +47,21 @@ export interface MemepoolSettings {
 // Starts the service: reaches the Gatekeeper, opens the wallet that holds the
 // service's key (making the wallet and the identity on a first start), and
 // listens. Resolves once it is listening.
-// The most the service reads of a domain's answer about a name, in bytes. The
-// answer is a DID and little else.
+// The most the service reads of a domain's answer about a name, or of a site's
+// answer about its DID, in bytes. Each is a DID and little else.
 const NAME_ANSWER_LIMIT = 16_384;
 
-// The DID an address's domain says the address belongs to, or nothing when it
-// says none. A domain gives out its names at `/.well-known/names/<name>`, which
-// is where Keymaster asks as well.
-//
-// The domain is one a stranger chose. The request reaches no address inside
-// this network, ends when `signal` says to, and its answer is read no further
-// than the limit, so a domain that never finishes answering is not waited on
-// or held in memory.
-export async function addressOwner(address: string, signal: AbortSignal, fetcher: typeof fetchPublicHttps = fetchPublicHttps): Promise<string | null> {
-    const [name, domain, ...more] = address.split('@');
-
-    if (!name || !domain || more.length > 0) {
-        return null;
-    }
-
+// The JSON a host a stranger chose answers at `url`, or nothing. The request
+// reaches no address inside this network, ends when `signal` says to, and its
+// answer is read no further than the limit, so a host that never finishes
+// answering is not waited on or held in memory.
+async function askHost(url: string, signal: AbortSignal, fetcher: typeof fetchPublicHttps): Promise<unknown> {
     try {
-        const response = await fetcher(`https://${domain}/.well-known/names/${encodeURIComponent(name)}`, { signal });
+        const response = await fetcher(url, { signal });
 
         if (!response.ok || !response.body) {
             await response.body?.cancel();
-            return null;
+            return undefined;
         }
 
         const parts: Uint8Array[] = [];
@@ -90,7 +80,7 @@ export async function addressOwner(address: string, signal: AbortSignal, fetcher
                 read += value.length;
                 if (read > NAME_ANSWER_LIMIT || signal.aborted) {
                     await reader.cancel();
-                    return null;
+                    return undefined;
                 }
                 parts.push(value);
             }
@@ -99,17 +89,40 @@ export async function addressOwner(address: string, signal: AbortSignal, fetcher
             signal.removeEventListener('abort', stop);
         }
 
-        if (signal.aborted) {
-            return null;
-        }
-
-        const answer = JSON.parse(Buffer.concat(parts).toString('utf8')) as { did?: unknown } | null;
-
-        return typeof answer?.did === 'string' ? answer.did : null;
+        return signal.aborted ? undefined : JSON.parse(Buffer.concat(parts).toString('utf8'));
     }
     catch {
+        return undefined;
+    }
+}
+
+// The DID an address's domain says the address belongs to, or nothing when it
+// says none. A domain gives out its names at `/.well-known/names/<name>`, which
+// is where Keymaster asks as well.
+export async function addressOwner(address: string, signal: AbortSignal, fetcher: typeof fetchPublicHttps = fetchPublicHttps): Promise<string | null> {
+    const [name, domain, ...more] = address.split('@');
+
+    if (!name || !domain || more.length > 0) {
         return null;
     }
+
+    const answer = await askHost(`https://${domain}/.well-known/names/${encodeURIComponent(name)}`, signal, fetcher) as { did?: unknown } | null | undefined;
+
+    return typeof answer?.did === 'string' ? answer.did : null;
+}
+
+// The DID the Memepool at a site's address says it is, at `GET /api/v1/config`
+// under that address, or nothing. A site address is where its pages are
+// served, so its API is under it. An address with a query or a fragment names
+// no place the API is under, and is not asked.
+export async function siteDid(site: string, signal: AbortSignal, fetcher: typeof fetchPublicHttps = fetchPublicHttps): Promise<string | null> {
+    if (!site.startsWith('https://') || /[?#]/.test(site)) {
+        return null;
+    }
+
+    const answer = await askHost(`${site.replace(/\/+$/, '')}/api/v1/config`, signal, fetcher) as { did?: unknown } | null | undefined;
+
+    return typeof answer?.did === 'string' ? answer.did : null;
 }
 
 // Milliseconds the Lightning mediator is given to answer for an invoice. It
@@ -288,6 +301,7 @@ export async function startMemepool(
         // only where it has the shape of one.
         images: { get: (cid, limit) => (/^[A-Za-z0-9]{1,128}$/.test(cid) ? gatekeeper.getData(cid, limit).catch(() => null) : Promise.resolve(null)) },
         addresses: { owner: (address, signal) => addressOwner(address, signal) },
+        sites: { did: (site, signal) => siteDid(site, signal) },
         previews: indexer && {
             publication: did => indexer.publication(did),
             // No more of a body than a line about it and its first image need.

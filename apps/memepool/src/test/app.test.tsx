@@ -217,6 +217,10 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         resolutions: {} as Record<string, unknown>,
         // What the service says of each identity, by its DID.
         people: {} as Record<string, { name?: string; address?: string; lightning?: true }>,
+        // The site the service confirms for each client's DID.
+        sites: {} as Record<string, { site: string; here: boolean }>,
+        // The client that made each version, where it names a grant.
+        clients: {} as Record<string, string>,
         // Each zap invoice asked for, in order, and why the service gives none where a test says so.
         zaps: [] as { did: string; amount: number; note: string; publication?: string }[],
         zapRefused: '',
@@ -395,6 +399,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         resolution: vi.fn(async (versionId: string) => state.resolutions[versionId]),
         avatar: (did: string) => `/memepool/api/v1/avatars/${encodeURIComponent(did)}`,
         identity: vi.fn(async (did: string) => state.people[did] ?? {}),
+        site: vi.fn(async (did: string) => state.sites[did]),
+        clientAt: vi.fn(async (version: string) => state.clients[version]),
         addressOwner: vi.fn(async (_address: string): Promise<string | undefined> => undefined),
         zap: vi.fn(async (did: string, amount: number, note: string, publication?: string) => {
             state.zaps.push({ did, amount, note, ...(publication ? { publication } : {}) });
@@ -7016,6 +7022,28 @@ describe('a publication another site holds', () => {
         expect(await api.withdraw('did:cid:1')).toBeUndefined();
     });
 
+    it('reads the client of a version from the node: its controller, where the version names a grant', async () => {
+        const answers: [number, unknown][] = [
+            [200, { didDocument: { controller: 'did:cid:client' }, didDocumentData: { memeplex: { kind: 'post', grant: 'did:cid:grant' } } }],
+            // Published under the author's own key: no grant, so no client.
+            [200, { didDocument: { controller: ALICE }, didDocumentData: { memeplex: { kind: 'post' } } }],
+            [200, { didResolutionMetadata: { error: 'notFound' } }],
+            [404, { error: 'notFound' }],
+        ];
+        const asked: string[] = [];
+        const api = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, (async (url: string) => {
+            asked.push(url);
+            const [status, body] = answers.shift()!;
+            return new Response(JSON.stringify(body), { status });
+        }) as unknown as typeof fetch);
+
+        expect(await api.clientAt('op-1')).toBe('did:cid:client');
+        expect(await api.clientAt('op-2')).toBeUndefined();
+        expect(await api.clientAt('op-3')).toBeUndefined();
+        expect(await api.clientAt('op-4')).toBeUndefined();
+        expect(asked[0]).toBe('/api/v1/versions/op-1');
+    });
+
     it('learns from the service of a continuation that waits, made in another browser, and edits from it', async () => {
         const publication = theirs();
         const made = services({ me: granted, timeline: [publication] });
@@ -7174,6 +7202,165 @@ describe('a publication another site holds', () => {
         render(<App api={made.api} />);
 
         await waitFor(() => expect(JSON.parse(localStorage.getItem(`memepool.continued.${ALICE}`)!)).toStrictEqual({}));
+    });
+});
+
+// The site that published a publication and the one that holds it are named
+// only where each confirms it is the client, and are read only where the
+// publication is open.
+describe('the sites of a publication', () => {
+    const MAKER = 'did:cid:bagaaieramaker';
+    const HOLDER = 'did:cid:bagaaieraholder';
+    // A post, made by one client and edited by another.
+    const handed = (author = BOB) => post('did:cid:1', author, 'Text.', {
+        current: 1,
+        versions: [
+            { opid: 'op-made', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+            { opid: 'op-held', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+        ],
+    });
+
+    async function opened(publication: Publication, me: Me = granted) {
+        const made = services({ me, timeline: [publication] });
+
+        made.state.known[publication.did!] = publication;
+        render(<App api={made.api} />);
+        const user = userEvent.setup();
+
+        return { ...made, user };
+    }
+
+    it('names the site that published a publication and the one that holds it, once each confirms it, only when it is open', async () => {
+        const { api, state, user } = await opened(under(handed(ALICE), 'did:cid:grant'));
+
+        state.clients['op-made'] = MAKER;
+        state.clients['op-held'] = HOLDER;
+        state.sites[MAKER] = { site: 'https://maker.example/memepool', here: false };
+        state.sites[HOLDER] = { site: 'https://holder.example', here: false };
+
+        const listed = await toOpen();
+
+        expect(api.site).not.toHaveBeenCalled();
+        await user.click(listed);
+
+        const line = await waitFor(() => {
+            const found = document.querySelector<HTMLElement>('.sites');
+
+            expect(found).not.toBeNull();
+            return found!;
+        });
+
+        expect(line.textContent).toBe('Published at maker.example · Held at holder.example');
+        expect([...line.querySelectorAll('a')].map(link => [link.getAttribute('href'), link.getAttribute('rel')])).toStrictEqual([
+            ['https://maker.example/memepool', 'noopener noreferrer'],
+            ['https://holder.example', 'noopener noreferrer'],
+        ]);
+    });
+
+    it('names no site where none confirms it, and none for a version under the author\'s own key', async () => {
+        window.history.replaceState(null, '', '/p/did:cid:1');
+        const { api, state } = await opened(handed());
+
+        // The edit was made under Bob's own key, so no client made it.
+        state.clients['op-made'] = MAKER;
+
+        await waitFor(() => expect(api.site).toHaveBeenCalledWith(MAKER));
+        expect(api.clientAt).toHaveBeenCalledWith('op-held');
+        expect(api.site).toHaveBeenCalledTimes(1);
+        expect(await screen.findByText('Text.')).toBeTruthy();
+        expect(document.querySelector('.sites')).toBeNull();
+    });
+
+    it('asks again on Refresh where a site was not confirmed', async () => {
+        const { api, state, user } = await opened(under(handed(ALICE), 'did:cid:grant'));
+
+        state.clients['op-made'] = MAKER;
+        vi.mocked(api.site).mockRejectedValueOnce(new Error('the service did not answer'));
+        await user.click(await toOpen());
+        await waitFor(() => expect(api.site).toHaveBeenCalledWith(MAKER));
+        expect(document.querySelector('.sites')).toBeNull();
+
+        state.sites[MAKER] = { site: 'https://maker.example', here: false };
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+
+        await waitFor(() => expect(document.querySelector('.sites')?.textContent).toBe('Published at maker.example'));
+    });
+
+    it('names the site that made an earlier version, while that version is shown', async () => {
+        const publication = under(post('did:cid:1', ALICE, 'As it is now.', {
+            current: 2,
+            versions: [
+                { opid: 'op-made', type: 'create', outcome: 'attributed', position: { block: 1, time: '2026-11-21T12:00:00Z' } },
+                { opid: 'op-held', type: 'update', outcome: 'attributed', position: { block: 2, time: '2026-11-22T12:00:00Z' } },
+                { opid: 'op-last', type: 'update', outcome: 'attributed', position: { block: 3, time: '2026-11-23T12:00:00Z' } },
+            ],
+        }), 'did:cid:grant');
+        const { state, user } = await opened(publication);
+
+        // The last version was made under the author's own key.
+        state.clients['op-made'] = MAKER;
+        state.clients['op-held'] = HOLDER;
+        state.sites[MAKER] = { site: 'https://maker.example', here: false };
+        state.sites[HOLDER] = { site: 'https://holder.example', here: false };
+        state.revisions['did:cid:1 op-held'] = { ...publication, current: 1, memeplex: { ...publication.memeplex!, text: 'As another site left it.' } };
+        const shownSites = () => [...document.querySelectorAll('.sites')].filter(each => !each.closest('[hidden]')).map(each => each.textContent);
+
+        await user.click(await toOpen());
+        await waitFor(() => expect(shownSites()).toStrictEqual(['Published at maker.example']));
+
+        await user.selectOptions(screen.getByLabelText('Version'), 'op-held');
+        await screen.findByText('As another site left it.');
+        await waitFor(() => expect(shownSites()).toStrictEqual(['Published at maker.example · Held at holder.example']));
+
+        await user.click(screen.getByRole('button', { name: 'Latest version' }));
+        await waitFor(() => expect(shownSites()).toStrictEqual(['Published at maker.example']));
+    });
+
+    it('names the holder of the reader\'s edit that waits, where that edit is shown', async () => {
+        const SERVICE = 'did:cid:bagaaieraservice';
+        const publication = under(handed(ALICE), 'did:cid:elsewhere');
+        const { api, state, user } = await opened(publication);
+
+        state.clients['op-made'] = MAKER;
+        state.clients['op-held'] = HOLDER;
+        state.clients['op-mine'] = SERVICE;
+        state.sites[MAKER] = { site: 'https://maker.example', here: false };
+        state.sites[HOLDER] = { site: 'https://holder.example', here: false };
+        state.sites[SERVICE] = { site: 'https://here.example', here: true };
+        state.unanchored['did:cid:1'] = { versionId: 'op-mine', memeplex: { ...publication.memeplex!, text: 'As I left it.', grant: 'did:cid:grant' } };
+
+        await user.click(await toOpen());
+        await screen.findByText('As I left it.');
+
+        await waitFor(() => expect(document.querySelector('.sites')?.textContent).toBe('Published at maker.example · Held at here.example'));
+        expect(api.clientAt).toHaveBeenCalledWith('op-mine');
+    });
+
+    it('says a publication of the reader\'s is held at the other site, where that site confirms it', async () => {
+        const { state, user } = await opened(under(post('did:cid:1', ALICE, 'Held elsewhere.'), 'did:cid:elsewhere'));
+
+        state.clients['op-did:cid:1'] = HOLDER;
+        state.sites[HOLDER] = { site: 'https://holder.example', here: false };
+        await user.click(await toOpen());
+
+        expect(await screen.findByText('This post is held at holder.example. Changing it here continues it under your grant to this site.')).toBeTruthy();
+        await user.click(await screen.findByRole('button', { name: 'Edit' }));
+        await user.type(screen.getByLabelText('Edit'), ' More.');
+        await user.click(screen.getByRole('button', { name: 'Save' }));
+
+        expect((await screen.findByRole('alertdialog', { name: 'Continue this publication here' })).textContent)
+            .toContain('This post is held at holder.example. Saving continues it here, under your grant to this site, and holder.example can no longer change it.');
+    });
+
+    it('does not name this site as the other site, where it holds the publication under a grant that ended', async () => {
+        const { state, user } = await opened(under(post('did:cid:1', ALICE, 'Held elsewhere.'), 'did:cid:ended'));
+
+        state.clients['op-did:cid:1'] = HOLDER;
+        state.sites[HOLDER] = { site: 'https://here.example/memepool', here: true };
+        await user.click(await toOpen());
+
+        expect(await screen.findByText('This post is held by another site. Changing it here continues it under your grant to this site.')).toBeTruthy();
+        expect(document.querySelector('.sites')?.textContent).toBe('Published at here.example');
     });
 });
 

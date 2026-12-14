@@ -1081,13 +1081,97 @@ function SigningOutDrafts({ drafts, onDone }: { drafts: DraftStore; onDone: (sig
 
 // What the user is told before a publication of theirs that this site does not
 // hold under their grant in force is continued here: who holds it, by the grant
-// its head names (none for the user's own key), and what continuing does.
-const heldBy = (grant: unknown) => (grant === undefined ? 'under your own key' : 'by another site');
-const noLonger = (grant: unknown) => (grant === undefined ? 'it can no longer be changed under your own key' : 'the other site can no longer change it');
-const continuingEdit = (what: string, grant: unknown) =>
-    `This ${what} is held ${heldBy(grant)}. Saving continues it here, under your grant to this site, and ${noLonger(grant)}.`;
-const continuingWithdrawal = (what: string, grant: unknown) =>
-    `This ${what} is held ${heldBy(grant)}. Withdrawing continues it here, under your grant to this site, and then withdraws it.`;
+// its head names (none for the user's own key), and what continuing does. The
+// other site is named by its host where it has confirmed its address.
+const heldBy = (grant: unknown, host?: string) => (grant === undefined ? 'under your own key' : host ? `at ${host}` : 'by another site');
+const noLonger = (grant: unknown, host?: string) => (grant === undefined
+    ? 'it can no longer be changed under your own key'
+    : `${host ?? 'the other site'} can no longer change it`);
+const continuingEdit = (what: string, grant: unknown, host?: string) =>
+    `This ${what} is held ${heldBy(grant, host)}. Saving continues it here, under your grant to this site, and ${noLonger(grant, host)}.`;
+const continuingWithdrawal = (what: string, grant: unknown, host?: string) =>
+    `This ${what} is held ${heldBy(grant, host)}. Withdrawing continues it here, under your grant to this site, and then withdraws it.`;
+
+// The host of a site's address, which is how a site is named.
+const hostOf = (site: string): string => {
+    try {
+        return new URL(site).host;
+    }
+    catch {
+        return site;
+    }
+};
+
+// The sites that published an open publication and that made the version
+// shown, where each has confirmed that it is the client: the client is the
+// controller of the creation, and of that version, where the version names a
+// grant. A version without one was made under its author's own key, by no
+// site. Nothing is read until the publication is open, or for no version, and
+// a site that is not confirmed is not named. They are read again each time
+// the thread is (`reads`), so a lookup that failed is tried again.
+interface Sites {
+    published?: { site: string; here: boolean };
+    held?: { site: string; here: boolean };
+    // Whether the client that holds it is not the one that published it.
+    moved?: boolean;
+}
+
+function useSites(api: Api, publication: Publication, shown: string | undefined, reads: number): Sites {
+    const created = publication.versions[0]?.opid;
+    // What was found, with the versions it was found for, so that what was
+    // found for another version is not shown while this one is read.
+    const [found, setFound] = useState<{ of: string; sites: Sites } | undefined>(undefined);
+
+    useEffect(() => {
+        let live = true;
+
+        // Nothing is asked before the thread's first read.
+        if (shown === undefined || reads === 0) {
+            return undefined;
+        }
+
+        const clientAt = (version: string | undefined) => (version ? api.clientAt(version).catch(() => undefined) : Promise.resolve(undefined));
+        const siteOf = (did: string | undefined) => (did ? api.site(did).catch(() => undefined) : Promise.resolve(undefined));
+
+        void (async () => {
+            const [creator, holder] = await Promise.all([clientAt(created), clientAt(shown)]);
+            const moved = holder !== undefined && holder !== creator;
+            const published = await siteOf(creator);
+            const held = moved ? await siteOf(holder) : holder === undefined ? undefined : published;
+
+            if (live) {
+                setFound({ of: `${created} ${shown}`, sites: { ...(published ? { published } : {}), ...(held ? { held } : {}), moved } });
+            }
+        })();
+
+        return () => { live = false; };
+    }, [api, created, shown, reads]);
+
+    return found && shown !== undefined && found.of === `${created} ${shown}` ? found.sites : {};
+}
+
+// A link to a site that has confirmed its address, by its host.
+function SiteLink({ site }: { site: string }) {
+    return <a href={site} rel="noopener noreferrer" title={site}>{hostOf(site)}</a>;
+}
+
+// Where an open publication was published and where it is held, for each site
+// that has confirmed it.
+function SitesLine({ sites }: { sites: Sites }) {
+    const held = sites.moved ? sites.held : undefined;
+
+    if (!sites.published && !held) {
+        return null;
+    }
+
+    return (
+        <p className="muted note sites">
+            {sites.published && <>Published at <SiteLink site={sites.published.site} /></>}
+            {sites.published && held && ' · '}
+            {held && <>Held at <SiteLink site={held.site} /></>}
+        </p>
+    );
+}
 const continuingUndo = (what: string) =>
     `${what} is held by another site. Taking it back continues it here, under your grant to this site, and then withdraws it.`;
 
@@ -6898,6 +6982,8 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // not in the history, that is said, and the latest is not shown in its place.
     const looking = at !== null && at !== latest ? at : null;
     const then = looking && earlier?.of === looking ? earlier.found : undefined;
+    // The sites of an earlier version shown: the one that made that version.
+    const sitesThen = useSites(api, root, looking ?? undefined, loads);
 
     // The latest version is hidden while an earlier one is shown, so a recording in it stops.
     useEffect(() => {
@@ -6988,6 +7074,15 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     // One the service has continued already, and whose continuation waits, is
     // changed there.
     const elsewhere = mine && !grants.has(String(root.memeplex?.grant)) && readContinued(me.did)[root.did!] === undefined;
+    // The holder of the latest version shown, which the edit and withdrawal
+    // dialogs name: the reader's edit that waits where it is shown, as `Post`
+    // shows it, and otherwise the last attributed version.
+    const sites = useSites(api, root, waits && edited === undefined && lastId !== undefined
+        ? lastId
+        : root.current === undefined ? undefined : root.versions[root.current]?.opid, loads);
+    // The other site that holds it, where it has confirmed its address; this
+    // site, holding it under a grant that ended, is not named as another.
+    const holderHost = sites.held && !sites.held.here ? hostOf(sites.held.site) : undefined;
     const [askingWithdrawal, setAskingWithdrawal] = useState(false);
     // Whether the reader is choosing a collection of theirs to add the post to.
     const [collecting, setCollecting] = useState(false);
@@ -7381,6 +7476,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         <Post publication={asGone(then)} full={api} past opened onRetract={retracting && (() => retracting(then))} />
                     </Passages.Provider>
                     <div aria-live="polite">{onPassage}</div>
+                    <SitesLine sites={sitesThen} />
                     {/* What the author stated about the publication is of the publication, whichever version is shown. */}
                     {(then.related ?? root.related) && <AuthorRelated related={(then.related ?? root.related)!} />}
                     <WalkLine walk={walk} />
@@ -7429,6 +7525,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     )}
                     <div aria-live="polite">{!looking && onPassage}</div>
                     {offPassage}
+                    <SitesLine sites={sites} />
                     {root.related && <AuthorRelated related={root.related} />}
                     <WalkLine walk={walk} />
                     <InCollections publishedIn={root.publishedIn} walk={walk} />
@@ -7436,12 +7533,12 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                 {collecting && collectable && <AddToCollection api={api} me={me} publication={root} onClose={() => setCollecting(false)} />}
                 {askingWithdrawal && (
                     <Ask label="Withdraw this publication" busy={withdrawing} onContinue={withdrawAsked} onCancel={() => setAskingWithdrawal(false)}>
-                        {continuingWithdrawal(kindIn(root.memeplex), root.memeplex?.grant)}
+                        {continuingWithdrawal(kindIn(root.memeplex), root.memeplex?.grant, holderHost)}
                     </Ask>
                 )}
                 {withdrawError && <p role="alert" className="error">{withdrawError}</p>}
                 {elsewhere && !gone && !movingTo && (
-                    <p className="muted note">This {kindIn(root.memeplex)} is held {heldBy(root.memeplex?.grant)}. Changing it here continues it under your grant to this site.</p>
+                    <p className="muted note">This {kindIn(root.memeplex)} is held {heldBy(root.memeplex?.grant, holderHost)}. Changing it here continues it under your grant to this site.</p>
                 )}
                 {movingTo && <p className="muted note" title={WAITS}>Moving to {movingTo}.</p>}
                 {moveShown && !movingTo && !gone && (
@@ -7462,7 +7559,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         api={api}
                         me={me}
                         publication={current}
-                        continuing={elsewhere ? continuingEdit(kindIn(root.memeplex), root.memeplex?.grant) : undefined}
+                        continuing={elsewhere ? continuingEdit(kindIn(root.memeplex), root.memeplex?.grant, holderHost) : undefined}
                         onDone={(saved, changed) => {
                             setEditing(false);
                             if (changed && changed !== (root.head ?? root.did)) {
@@ -7482,7 +7579,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                         publication={current}
                         draftKey={`edit:${root.did}`}
                         version={lastId ?? versionKey(root)}
-                        continuing={elsewhere ? continuingEdit(kindIn(root.memeplex), root.memeplex?.grant) : undefined}
+                        continuing={elsewhere ? continuingEdit(kindIn(root.memeplex), root.memeplex?.grant, holderHost) : undefined}
                         onDone={(saved, changed) => {
                             setEditing(false);
                             // Another object than the head is a continuation, made now or before, which is what the edit waits on.

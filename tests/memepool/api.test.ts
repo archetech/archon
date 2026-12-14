@@ -3282,3 +3282,97 @@ describe('whether the avatar route serves an identity\'s avatar', () => {
         expect(await servesAvatar(resolve, () => false, 'alice')).toBe(false);
     });
 });
+
+describe('the site a client states', () => {
+    const SITE = 'https://alice.example/memepool';
+    // Which DID the Memepool at each site says it is, and what was asked.
+    let says: Record<string, string | 'unreachable' | 'silent'> = {};
+    let asked: string[] = [];
+    const sites = {
+        did: async (site: string) => {
+            asked.push(site);
+            const said = says[site];
+
+            if (said === 'unreachable') {
+                throw new Error('the site cannot be reached');
+            }
+            if (said === 'silent') {
+                return new Promise<null>(() => undefined);
+            }
+
+            return said ?? null;
+        },
+    };
+    const siteOf = (did: string) => request(app).get(`/api/v1/sites/${encodeURIComponent(did)}`);
+
+    beforeEach(() => {
+        says = {};
+        asked = [];
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, images, addresses, files, sites,
+            publicURL: 'https://node.example/memepool', blocked: did => blockedDids.has(did),
+        });
+    });
+
+    it('gives the site a client states where the site says it is that client, to anyone', async () => {
+        await alice.publishSite(SITE);
+        says[SITE] = aliceDid;
+
+        const answer = await siteOf(aliceDid);
+
+        expect(answer.status).toBe(200);
+        expect(answer.headers['cache-control']).toBe('private, max-age=60');
+        expect(answer.body).toStrictEqual({ did: aliceDid, site: SITE });
+        expect(asked).toStrictEqual([SITE]);
+
+        // What is found is kept a while, and asked again after.
+        expect((await siteOf(aliceDid)).body).toStrictEqual({ did: aliceDid, site: SITE });
+        expect(asked).toHaveLength(1);
+        clock += 11 * 60_000;
+        expect((await siteOf(aliceDid)).status).toBe(200);
+        expect(asked).toHaveLength(2);
+    }, 120_000);
+
+    it('gives its own site without asking, and none where it has no public address', async () => {
+        expect((await siteOf(serviceDid)).body).toStrictEqual({ did: serviceDid, site: 'https://node.example/memepool', here: true });
+        expect(asked).toStrictEqual([]);
+
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, sites,
+        });
+        expect((await siteOf(serviceDid)).status).toBe(404);
+    }, 120_000);
+
+    it('answers 404 where the site is another DID, cannot be reached, does not answer, or none is stated', async () => {
+        const bobDid = (await bob.resolveDID('bob')).didDocument!.id!;
+
+        // None stated: nothing is asked.
+        expect((await siteOf(aliceDid)).status).toBe(404);
+        expect(asked).toStrictEqual([]);
+
+        await alice.publishSite(SITE);
+        for (const said of [bobDid, 'unreachable', 'silent'] as const) {
+            clock += 11 * 60_000;
+            says[SITE] = said;
+            expect([said, (await siteOf(aliceDid)).status]).toStrictEqual([said, 404]);
+        }
+        expect(asked).toHaveLength(3);
+
+        // A failed answer is kept a while too, so the site is not asked again at once.
+        says[SITE] = aliceDid;
+        expect((await siteOf(aliceDid)).status).toBe(404);
+        expect(asked).toHaveLength(3);
+    }, 120_000);
+
+    it('answers 404 for a listed DID, and for what is not a DID, without asking', async () => {
+        await alice.publishSite(SITE);
+        says[SITE] = aliceDid;
+        blockedDids.add(aliceDid);
+
+        expect((await siteOf(aliceDid)).status).toBe(404);
+        expect((await siteOf('did:cid:x/..')).status).toBe(404);
+        expect(asked).toStrictEqual([]);
+    }, 120_000);
+});
