@@ -15,7 +15,7 @@ import CipherNode from '@didcid/cipher/node';
 import WalletJson from '@didcid/keymaster/wallet/json';
 import { siteOf } from '@didcid/keymaster/grant';
 import { createGatekeeperApp } from '../../services/gatekeeper/server/src/gatekeeper-api.ts';
-import { addressOwner, startMemepool } from '../../services/memepool/src/service.ts';
+import { addressOwner, siteDid, startMemepool } from '../../services/memepool/src/service.ts';
 import type { MemepoolSettings } from '../../services/memepool/src/service.ts';
 
 // The service's start: it reaches a Gatekeeper over HTTP, keeps its key in a
@@ -383,20 +383,22 @@ describe('a started service', () => {
     }, 60_000);
 });
 
+// A host that answers each request with `answer`, and the addresses it was asked.
+const DID = 'did:cid:bagaaieraexample';
+const never = () => new AbortController().signal;
+const answering = (answer: () => Response | Promise<Response>) => {
+    const asked: string[] = [];
+    const fetcher = (async (target: string, init?: RequestInit) => {
+        asked.push(target);
+        init?.signal?.throwIfAborted();
+
+        return answer();
+    }) as never;
+
+    return { asked, fetcher };
+};
+
 describe('asking a domain whose an address is', () => {
-    const DID = 'did:cid:bagaaieraexample';
-    const never = () => new AbortController().signal;
-    const answering = (answer: () => Response | Promise<Response>) => {
-        const asked: string[] = [];
-        const fetcher = (async (target: string, init?: RequestInit) => {
-            asked.push(target);
-            init?.signal?.throwIfAborted();
-
-            return answer();
-        }) as never;
-
-        return { asked, fetcher };
-    };
 
     it('asks nothing for what is not a name at a domain', async () => {
         const signal = new AbortController().signal;
@@ -462,5 +464,58 @@ describe('asking a domain whose an address is', () => {
         asking.abort();
 
         expect(await addressOwner('alice@example.org', asking.signal, answering(() => Response.json({ did: DID })).fetcher)).toBeNull();
+    });
+});
+
+describe('asking a site which DID it is', () => {
+
+    it('asks for the config under the site address, and gives the DID it answers with', async () => {
+        for (const [site, url] of [
+            ['https://node.example/memepool', 'https://node.example/memepool/api/v1/config'],
+            ['https://node.example/memepool/', 'https://node.example/memepool/api/v1/config'],
+            ['https://pool.example', 'https://pool.example/api/v1/config'],
+        ]) {
+            const { asked, fetcher } = answering(() => Response.json({ name: 'Memepool', did: DID }));
+
+            expect(await siteDid(site, never(), fetcher)).toBe(DID);
+            expect(asked).toStrictEqual([url]);
+        }
+    });
+
+    it('asks nothing of an address with a query or a fragment, or that is not https', async () => {
+        const fetcher = jest.fn();
+
+        for (const site of ['https://node.example/memepool?x=1', 'https://node.example/memepool#top', 'http://node.example/memepool']) {
+            expect([site, await siteDid(site, never(), fetcher as never)]).toStrictEqual([site, null]);
+        }
+        expect(fetcher).not.toHaveBeenCalled();
+    });
+
+    it('gives nothing for an answer with no DID, that is not JSON, too long, or that fails', async () => {
+        for (const answer of [
+            () => Response.json({ error: 'not found' }, { status: 404 }),
+            () => Response.json({ did: 7 }),
+            () => new Response('<html>'),
+            () => new Response(`{"did":"${DID}","x":"${'a'.repeat(20_000)}"}`),
+            () => { throw new Error('refusing request to non-public HTTPS target'); },
+        ]) {
+            expect(await siteDid('https://node.example/memepool', never(), answering(answer).fetcher)).toBeNull();
+        }
+    });
+
+    it('stops reading an answer that does not end when it is told to', async () => {
+        let cancelled = false;
+        const asking = new AbortController();
+        const { fetcher } = answering(() => new Response(new ReadableStream({
+            start(controller) { controller.enqueue(new TextEncoder().encode('{"did":')); },
+            cancel() { cancelled = true; },
+        })));
+        const did = siteDid('https://node.example/memepool', asking.signal, fetcher);
+
+        await new Promise(resolve => setTimeout(resolve, 20));
+        asking.abort();
+
+        expect(await did).toBeNull();
+        expect(cancelled).toBe(true);
     });
 });

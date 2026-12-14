@@ -559,6 +559,16 @@ export interface Api {
     // What an identity says of itself: the name it gives itself, which is a
     // claim, and the address its domain confirms is its own.
     identity(did: string): Promise<Person>;
+    // The site a client's DID states, where that site confirms to the service
+    // that it is that client; nothing where none is stated or it does not
+    // confirm. Only an `https:` address is given, and `here` where it is
+    // this site.
+    site(did: string): Promise<{ site: string; here: boolean } | undefined>;
+    // The client that made a version of a Memeplex object: the controller of
+    // the DID at that version, where the version names a grant. Nothing for a
+    // version made under the author's own key, or where the node does not
+    // answer.
+    clientAt(versionId: string): Promise<string | undefined>;
     // The DID an address (name@domain, or a name at the site's own domain)
     // belongs to, as the address's domain says, or nothing when it gives none.
     // For a signed-in user.
@@ -1188,6 +1198,33 @@ export function createApi(
                 address: typeof address === 'string' ? address : undefined,
                 ...(lightning === true ? { lightning } : {}),
             };
+        },
+        async clientAt(versionId) {
+            const response = await fetcher(`${bases.node ?? ''}/api/v1/versions/${encodeURIComponent(versionId)}`);
+
+            if (!response.ok) {
+                return undefined;
+            }
+
+            const doc = await response.json() as {
+                didResolutionMetadata?: { error?: unknown }; didDocument?: { controller?: unknown }; didDocumentData?: { memeplex?: { grant?: unknown } };
+            } | null;
+            const controller = doc?.didDocument?.controller;
+
+            return doc?.didResolutionMetadata?.error === undefined && typeof controller === 'string' && typeof doc?.didDocumentData?.memeplex?.grant === 'string'
+                ? controller
+                : undefined;
+        },
+        async site(did) {
+            const response = await call(bases.memepool, `/sites/${encodeURIComponent(did)}`);
+
+            if (!response.ok) {
+                return undefined;
+            }
+
+            const { site, here } = await response.json() as { site?: unknown; here?: unknown };
+
+            return typeof site === 'string' && site.startsWith('https://') ? { site, here: here === true } : undefined;
         },
         addressOwner,
         zap: async (did, amount, note, publication) => json(await post('/zaps', { did, amount, memo: note, ...(publication ? { publication } : {}) })),

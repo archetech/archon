@@ -41,7 +41,7 @@ and this service's place in it. The rules are in [the Memeplex plan](../../plans
 ## API
 
 All routes are under `/api/v1`. Those after the sign-in routes need a session,
-except `GET /identities/:did`, `GET /avatars/:did`, `GET /images/:did`,
+except `GET /identities/:did`, `GET /sites/:did`, `GET /avatars/:did`, `GET /images/:did`,
 `GET /file-assets/:did`, `GET /published/:did`, and the reads with `feed=`, which a visitor can make
 through a published feed.
 
@@ -67,6 +67,7 @@ through a published feed.
 | `DELETE /collections/:did` | Withdraws one of the user's collections, as `DELETE /objects/:did` withdraws a publication. `400` for anything that is not a collection |
 | `GET /collections/:did/entries` | The entries of one of the user's collections as stored, read from the node by the content CID of the object a change would be made to: `{ did, entries, text? }`. Only for the collection's author; `404` for anyone else, `502` when the document cannot be read or breaks a rule |
 | `GET /identities/:did` | What an identity says of itself: `{ did, name?, address?, lightning? }`, with the address only when its domain confirms it, and `lightning: true` for an agent whose document has a Lightning service, on a site that offers zaps |
+| `GET /sites/:did` | The site a client's DID states (its `#site` service entry), where that site confirms it is the client: `{ did, site, here? }`. The service asks `GET <site>/api/v1/config` through the public-HTTPS transport, with the deadline and size cap used for addresses, and gives the site only when the `did` there is the client's. The service's own DID gives its public address, without asking, with `here: true`. 404 for no site, a site that gives another DID or does not answer, and a DID on the site's block lists. Answers, found or not, are kept ten minutes. The pages use it to say where an open publication was published and where it is held |
 | `POST /zaps` | An invoice to zap an author: the body is `{ did, amount, memo?, publication? }`, and the answer `{ bolt11, amount, memo, expires }`. Open to visitors. See [Zaps](#zaps) |
 | `GET /addresses/:address` | The DID an address (`name@domain`) belongs to, as its domain says: `{ address, did }`, or 404 when the domain gives none, does not answer, or gives a DID on the site's block lists. A name with no domain is an address at the host name of `ARCHON_MEMEPOOL_PUBLIC_URL`. Lets a user follow or mention an author by address |
 | `POST /images` | Stores an image the user means to embed, sent as `application/octet-stream`, and makes an image asset of it; returns its `did`, `versionId`, `type`, `bytes`, `width` and `height` |
