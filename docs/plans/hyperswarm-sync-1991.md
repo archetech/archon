@@ -371,6 +371,12 @@ Each step is its own PR.
 
 ## Open questions
 
+- **Receipts lost before step 0.** Step 0 stops new losses, but a node may
+  already lack its own `hyperswarm` receipt for an operation from an earlier
+  failed merge. Today a full export from a peer repairs that; once every peer
+  reconciles, nothing will. Is one full export per node after the upgrade worth
+  it, or are such receipts rare enough to leave? They affect only `confirm: true`
+  resolution of those versions on that node.
 - **Where the buckets are computed.** This plan computes them in both
   Gatekeepers. Since the digest is the head CID, the mediator could compute them
   instead from a bulk read of heads. No such read exists today:
