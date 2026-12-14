@@ -260,13 +260,9 @@ fields they do not know, and answer with a full export as today.
      export, as today.
    - A's `count` is 0 (a new node, or one with no index): a full export.
    - Otherwise B reads its own heads page by page, computes its buckets with
-     A's bucket count, and compares. An incoming `sync` goes on the serial queue
-     that exports and `digests` use, so one head read runs at a time however
-     many peers connect at once. Messages waiting on that queue are bounded per
-     connection: once a connection's queued `sync`, `digests` and `want`
-     messages exceed 64 MB, the connection is destroyed, as a write that stays
-     blocked past the drain timeout is today, and the next connection compares
-     again. Nothing is lost, since the exchange keeps no state. Roots equal: B sends `sync-done` and nothing else.
+     A's bucket count, and compares. An incoming `sync` goes on the outbound
+     queue (see "Queues" below). Roots equal: B sends `sync-done` and nothing
+     else.
    - Roots different: B sends `digests`, its `[did, head]` pairs for the buckets
      that differ, split into messages under `MAX_MESSAGE_LENGTH`. The last of
      them carries `last: true`.
@@ -275,19 +271,38 @@ fields they do not know, and answer with a full export as today.
    message. A handles each `digests` message on its own: it looks up its own
    heads for just the DIDs listed (`POST /api/v1/sync/heads`, in chunks of
    10,000) and answers with `want`, so the work is proportional to what the
-   peer listed. Receive handlers are not awaited, so `digests` messages go on
-   the same serial queue as exports and are handled one at a time; a long
-   listing (about 500 MB in some 60 messages if every bucket differs at four
-   million DIDs) holds one message in memory at a time. So neither side keeps
+   peer listed. `digests` messages go on the inbound queue (see "Queues"
+   below), so they are handled while this node's own listing is still being
+   sent. So neither side keeps
    any state between messages, a peer that goes quiet leaves nothing waiting, and
    `last: true` only marks the end of the exchange for logs and metrics. A DID
    that A holds and B lacks is fetched by B in B's own exchange.
 4. **B answers each `want`** with ordinary `batch` messages for those DIDs.
-   Receive handlers are not awaited (`connections.ts:48`), so each `want` goes on
-   the existing serial export queue, the one `sync` uses, before any operations
-   are fetched, and is answered through `sendOperations` with the same drain
-   handling as `shareDb`. A burst of `want` messages therefore holds at most one
-   batch in memory at a time. A imports them through the path it uses today.
+   Each `want` goes on the outbound queue before any operations are
+   fetched, and is answered through `sendOperations` with the same drain
+   handling as `shareDb`, so a burst of `want` messages holds at most one batch
+   in memory at a time. A imports them through the path it uses today.
+
+**Queues.** Receive handlers are not awaited (`connections.ts:48`), so the
+mediator puts the work into two serial queues, each handling one item at a
+time:
+
+- **Outbound** (the existing export queue): answering a `sync` (a full head
+  read, then the listing or a full export) and answering a `want`. One head read
+  or export runs at a time however many peers connect.
+- **Inbound:** handling a `digests` message, which is a lookup of the DIDs it
+  lists and a small `want`. It never waits behind an outbound listing, so when
+  two peers send each other long listings at the same time (about 500 MB in
+  some 60 messages each if every bucket differs at four million DIDs), each
+  still compares what it receives and sends `want` while its own listing goes
+  out.
+
+Inbound work is a local lookup and drains quickly. What waits on either queue is
+bounded per connection at 64 MB of messages; past that, the connection is
+destroyed, as a write blocked past the drain timeout is today, and the next
+connection compares again. Nothing is lost, since the exchange keeps no state.
+The limit is reached only if the local Gatekeeper stalls, not because of the
+size of the other side's listing.
 
 Reconciling is used whenever both sides support it and A has an index, however
 many buckets differ. Listing a differing bucket costs about 64 × (DID + CID)
@@ -403,7 +418,9 @@ Each step is its own PR.
    listing split over many `digests` messages, handled one at a time; and a burst
    of `sync` and `digests` messages against a delayed heads route, checking that
    one head read runs at a time, and a stalled queue that reaches the per-connection
-   limit, checking that the connection is closed and nothing more is held. A
+   limit, checking that the connection is closed and nothing more is held; and two
+   peers sending each other listings larger than the limit at the same time,
+   checking that both finish. A
    signed-fixture test checks that two nodes reach the same accepted histories
    as through a full export, including restamped receipts.
 4. **Metrics,** in the same PR: `mediator_sync_total{mode="full|reconciled|equal"}`,
