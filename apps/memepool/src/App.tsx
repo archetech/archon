@@ -2102,10 +2102,9 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
     pending?: string;
 }) {
     const object = publication.memeplex;
-    // Whether the post's text is shown as its author wrote it, where it has one.
-    const [source, setSource] = useState(false);
-    // Whether the DID is shown as the node resolves it.
-    const [resolved, setResolved] = useState(false);
+    // What is shown in place of the post's body: its text as its author wrote
+    // it, where it has one, or its DID as the node resolves it.
+    const [raw, setRaw] = useState<'source' | 'did'>();
     // Whether the open post shows where the version shown is anchored.
     const [anchor, setAnchor] = useState(false);
     const blocking = useContext(Blocks);
@@ -2146,8 +2145,8 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
             ? [{ label: 'Copy embed', act: copying(embedFor(publication), `Could not copy. The embed is ${embedFor(publication)}`) }]
             : []),
         { label: 'Copy DID', act: copying(publication.did, `Could not copy. The DID is ${publication.did}`) },
-        ...(written ? [{ label: source ? 'Hide source' : 'View source', act: () => setSource(!source) }] : []),
-        ...(full ? [{ label: resolved ? 'Hide DID' : 'View DID', act: () => setResolved(!resolved) }] : []),
+        ...(written ? [{ label: raw === 'source' ? 'Hide source' : 'View source', act: () => setRaw(raw === 'source' ? undefined : 'source') }] : []),
+        ...(full ? [{ label: raw === 'did' ? 'Hide DID' : 'View DID', act: () => setRaw(raw === 'did' ? undefined : 'did') }] : []),
         // A retraction names the version shown, so none is offered while an edit of the reader's waits.
         ...(onRetract && shownVersion(publication) && !waiting && object.author === blocking.me ? [{ label: 'Retract', act: onRetract }] : []),
         ...blockItems(blocking, object.author),
@@ -2201,10 +2200,11 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                 {object.kind === 'paper' && (
                     <Authors key={`${publication.did} ${shownVersion(publication)}`} publication={publication} api={full} reader={waiting ? undefined : reader} past={past} />
                 )}
-                <Body object={object} preview={publication.preview} full={full} source={source && Boolean(more)} marking={source ? undefined : marking} />
-                {/* Where an edit of the reader's waits, what is shown is that version. */}
+                {/* Where an edit of the reader's waits, what is shown is of that version. */}
+                {raw === 'did' && more && full
+                    ? <DidDocument api={full} version={waiting ? pending : shownVersion(publication)} />
+                    : <Body object={object} preview={publication.preview} full={full} source={raw === 'source' && Boolean(more)} marking={raw === 'source' ? undefined : marking} />}
                 {anchor && more && full && <Anchor api={full} version={waiting ? pending : shownVersion(publication)} />}
-                {resolved && more && full && <DidDocument api={full} version={waiting ? pending : shownVersion(publication)} />}
                 {/* A quote post: what it quotes, under what its author says of it. */}
                 {object.kind === 'post' && typeof object.target === 'string' && written && !under && (
                     <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} lead="" />
