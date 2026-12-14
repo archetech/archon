@@ -66,6 +66,7 @@ class Node {
     blockReady?: Promise<void>;
 
     failLookups = false;
+    failExport = false;
 
     constructor(readonly name: string, options: ReconcileOptions = {}, onError?: (error: unknown) => void) {
         this.reconciler = new Reconciler<Op>({
@@ -99,6 +100,7 @@ class Node {
                 return dids.flatMap(d => [...this.ops.get(d) ?? []].map(id => ({ did: d, id })));
             },
             fullExport: async conn => {
+                if (this.failExport) throw new Error('Gatekeeper unavailable');
                 const all = [...this.ops].flatMap(([d, ids]) => [...ids].map(id => ({ did: d, id })));
                 if (all.length) conn.write(JSON.stringify({ type: 'batch', data: all }));
             },
@@ -585,6 +587,23 @@ describe('parsing peer messages', () => {
         expect(b.reconciler.queuedBytes(failing)).toStrictEqual({ outbound: 0, inbound: 0 });
         expect(other.destroyed).toBe(false);
         expect(other.sent('batch')).toHaveLength(1);
+    });
+
+    it('closes the connection when a full export fails', async () => {
+        const errors: unknown[] = [];
+        const b = new Node('b', {}, error => errors.push(error));
+        common(10, b);
+        b.failExport = true;
+        const conn = new Connection();
+
+        b.reconciler.receive(conn, 'a', { type: 'sync' }, 10);
+        b.reconciler.receive(conn, 'a', { type: 'want', dids: [did(1)] }, 50);
+        await b.reconciler.idle();
+
+        expect(b.synced).toStrictEqual(['full']);
+        expect(errors).toHaveLength(1);
+        expect(conn.destroyed).toBe(true);
+        expect(conn.written).toHaveLength(0);
     });
 
     it('answers one sync per connection', async () => {

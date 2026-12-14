@@ -429,7 +429,9 @@ export class Reconciler<Op> {
 
         if (!(await this.sendDigests(conn, heads, last)) || last) return;
 
-        this.enqueue(this.outbound, { conn, bytes: 0, run: () => this.list(conn, peer, buckets, differing, page.next) });
+        // Only the cursor waits on the queue, not the page.
+        const next = page.next;
+        this.enqueue(this.outbound, { conn, bytes: 0, run: () => this.list(conn, peer, buckets, differing, next) });
     }
 
     private async sendDigests(conn: WritableConnection, heads: Head[], last: boolean): Promise<boolean> {

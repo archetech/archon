@@ -398,14 +398,12 @@ async function shareDbWith(conn: WritableConnection, peerName: string): Promise<
             console.log(`export to ${peerName} stopped after ${result.sent} operations: the connection closed or stopped reading`);
         }
     }
-    catch (error) {
-        mediatorErrors.inc({ operation: 'export' });
-        console.log(error);
-    }
     finally {
+        // A Gatekeeper error goes to the reconciler, which counts it and closes
+        // the connection so that the peer gets a new exchange when it reconnects.
         end();
+        console.timeEnd('shareDb');
     }
-    console.timeEnd('shareDb');
 }
 
 // Writes the message to every peer it has not come from. With `wait`, which a
