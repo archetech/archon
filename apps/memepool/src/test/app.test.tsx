@@ -4274,13 +4274,13 @@ describe('a post that is listed, and what an open one offers', () => {
         expect(screen.queryByRole('region', { name: 'Anchor' })).toBeNull();
     });
 
-    it('says when the version shown is not anchored on a blockchain, or its block is not known', async () => {
+    it('says when the version shown is not anchored yet', async () => {
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', BOB, 'From Bob.')] });
         localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
         state.resolutions['op-did:cid:1'] = {
             didDocument: { id: 'did:cid:1' },
             didDocumentMetadata: { versionId: 'op-did:cid:1' },
-            didDocumentRegistration: { registry: 'hyperswarm' },
+            didDocumentRegistration: { registry: 'BTC:mainnet' },
         };
         render(<App api={api} />);
         const user = userEvent.setup();
@@ -4288,13 +4288,8 @@ describe('a post that is listed, and what an open one offers', () => {
         await user.click(await toOpen());
         await user.click(document.querySelector('article.post header button.when')!);
         const shown = await screen.findByRole('region', { name: 'Anchor' });
-        expect(await within(shown).findByText('This version is not anchored on a blockchain.')).toBeTruthy();
-        expect([...shown.querySelectorAll('dd')].map(each => each.textContent)).toStrictEqual(['hyperswarm']);
-        await user.click(document.querySelector('article.post header button.when')!);
-
-        state.resolutions['op-did:cid:1'] = { ...state.resolutions['op-did:cid:1'] as object, didDocumentRegistration: { registry: 'BTC:mainnet' } };
-        await user.click(document.querySelector('article.post header button.when')!);
-        expect(await screen.findByText('The node does not know the block that anchored this version.')).toBeTruthy();
+        expect(await within(shown).findByText('Not anchored yet.')).toBeTruthy();
+        expect([...shown.querySelectorAll('dd')].map(each => each.textContent)).toStrictEqual(['BTC:mainnet']);
     });
 
     it('leaves the reader where they went while a post was being withdrawn', async () => {

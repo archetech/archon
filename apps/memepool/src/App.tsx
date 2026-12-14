@@ -2255,9 +2255,6 @@ function DidDocument({ api, version }: { api: Api; version?: string }) {
     );
 }
 
-// Registries that record an operation without a blockchain.
-const UNCHAINED = ['local', 'hyperswarm', 'pin'];
-
 // Where a version is anchored, as the node resolves it: the registry, and the
 // block and transaction that anchored it where the node knows them. Every
 // value is shown as text, and none is a link.
@@ -2317,13 +2314,7 @@ function Anchor({ api, version }: { api: Api; version?: string }) {
                     {registry && <><dt>Registry</dt><dd className="mono">{registry}</dd></>}
                     {lines.map(([name, value]) => <Fragment key={name}><dt>{name}</dt><dd className="mono">{value}</dd></Fragment>)}
                 </dl>
-                {lines.length === 0 && (
-                    <p className="muted">
-                        {registry === undefined || UNCHAINED.includes(registry)
-                            ? 'This version is not anchored on a blockchain.'
-                            : 'The node does not know the block that anchored this version.'}
-                    </p>
-                )}
+                {lines.length === 0 && <p className="muted">Not anchored yet.</p>}
             </>
         );
     }
