@@ -167,7 +167,8 @@ to how operations group.
   update in constant time, but a peer that crafts a few hundred entries in one
   bucket can find two different subsets with the same XOR, so it is not used.
 - **Root:** SHA-256 of the 32-byte bucket digests concatenated in bucket order,
-  and the number of DIDs with a head.
+  followed by the number of DIDs with a head as an unsigned 64-bit big-endian
+  integer. The mediator vectors include it.
 
 **Why the head is enough.** Every update and delete names its predecessor's CID
 in `previd`, inside the signed operation, and an accepted history is one chain
@@ -224,7 +225,8 @@ A new route, protected with the admin key like `/batch/export`
 - `GET /api/v1/sync/heads?after=<did>&limit=<n>` returns
   `{ heads: [[did, head], ...], next }`, ordered by DID in ASCII order, with
   `next` the DID to pass as `after` for the following page and absent on the
-  last page. `head` is the canonical CID.
+  last page. `head` is the canonical CID. `limit` defaults to 10,000, and a
+  larger value is answered with at most 10,000.
 - `POST /api/v1/sync/heads` with `{ dids: [...] }` (at most 10,000) returns
   `{ heads: [[did, head], ...] }` for those DIDs that have one, so a lookup
   costs what it is asked for, not a scan of every head.
@@ -257,8 +259,14 @@ fields they do not know, and answer with a full export as today.
    - Without `reconcile`, or if B's Gatekeeper lacks the heads route: a full
      export, as today.
    - A's `count` is 0 (a new node, or one with no index): a full export.
-   - Otherwise B reads its own heads, computes its buckets with A's bucket count,
-     and compares. Roots equal: B sends `sync-done` and nothing else.
+   - Otherwise B reads its own heads page by page, computes its buckets with
+     A's bucket count, and compares. An incoming `sync` goes on the serial queue
+     that exports and `digests` use, so one head read runs at a time however
+     many peers connect at once. Messages waiting on that queue are bounded per
+     connection: once a connection's queued `sync`, `digests` and `want`
+     messages exceed 64 MB, the connection is destroyed, as a write that stays
+     blocked past the drain timeout is today, and the next connection compares
+     again. Nothing is lost, since the exchange keeps no state. Roots equal: B sends `sync-done` and nothing else.
    - Roots different: B sends `digests`, its `[did, head]` pairs for the buckets
      that differ, split into messages under `MAX_MESSAGE_LENGTH`. The last of
      them carries `last: true`.
@@ -323,9 +331,10 @@ Per peer, at 65,000 DIDs and 1,024 buckets unless stated:
 | New node | every operation | every operation (the full-export fallback) |
 | DIDs whose histories stay different | every operation | those DIDs' operations, on every reconnection |
 
-Each exchange also costs each side a local read of every head (about 8 MB at
-65,000 DIDs) and the hashing of the buckets, once for the summary and once per
-`digests` message. The mediator holds that read and a `digests` message's pairs
+Each exchange also costs each side one local read of every head (about 8 MB at
+65,000 DIDs) and the hashing of the buckets, for the summary only. Each
+`digests` message costs A a lookup of just the DIDs it lists. The mediator holds
+the head read only while it builds the summary, and a `digests` message's pairs
 only while it handles the message. The Gatekeeper's head index lasts for the
 life of the process and is shared by every connection; nothing is kept per peer.
 
@@ -365,6 +374,18 @@ Each step is its own PR.
    mediator stopped between relay and merge, and a chunk import that fails and
    then succeeds on retry. This is needed whether or not the rest of the plan
    lands.
+
+   **One-time recovery of receipts already lost.** Before a mediator first
+   advertises `reconcile`, it merges once every operation of every exportable
+   history whose expected registry is `hyperswarm`, read from its own
+   Gatekeeper with `exportBatch` as `shareDb` reads them today, exactly as it
+   merges what it relays. A receipt the node already holds is found known and
+   changes nothing; one lost to an earlier failed merge is restored. It costs one
+   local pass, about what one peer's full export costs today, once. A durable
+   marker records that it finished, and an interrupted pass runs again at the
+   next start, so `reconcile` is never advertised before it completes. Tests
+   cover a node with an equal head but a missing `hyperswarm` receipt through
+   the upgrade and a restart, and a pass interrupted part way.
 1. **The TypeScript head index and route.** The head index in `EventIndex` and
    both `/api/v1/sync/heads` routes (paged listing and lookup by DID). Tests check that each head equals the `versionId`
    resolution returns after imports, preferred-sibling replacement, replay,
@@ -379,7 +400,10 @@ Each step is its own PR.
    `sync`; a peer that ignores `reconcile` and answers with a full export; a peer
    that goes quiet after `sync`; a Gatekeeper without the heads route; a dropped
    connection; several `want` messages against a blocked connection; and a
-   listing split over many `digests` messages, handled one at a time. A
+   listing split over many `digests` messages, handled one at a time; and a burst
+   of `sync` and `digests` messages against a delayed heads route, checking that
+   one head read runs at a time, and a stalled queue that reaches the per-connection
+   limit, checking that the connection is closed and nothing more is held. A
    signed-fixture test checks that two nodes reach the same accepted histories
    as through a full export, including restamped receipts.
 4. **Metrics,** in the same PR: `mediator_sync_total{mode="full|reconciled|equal"}`,
@@ -406,6 +430,7 @@ Each step is its own PR.
 - **No periodic root checks for now:** gaps between reconnections are filled at
   the next connection, as today; revisit if the metrics or the scale rig show
   drift.
-- **Receipts lost before step 0 are left:** they are rare, affect only
-  `confirm: true` resolution on that node, and old peers' full exports repair
-  them while the network is mixed.
+- **Receipts lost before step 0 are restored once** by a local merge of every
+  `hyperswarm` operation before reconciliation is first advertised: a mixed
+  network only gives repair a chance, and one local pass costs no more than one
+  of today's full exports.
