@@ -127,23 +127,24 @@ no state between connections.
 It is the general answer, but operations already group by DID, which allows
 something simpler.
 
-### Head CIDs in buckets (recommended)
+### Head CIDs in buckets (chosen)
 
 Each node takes, for each DID, the canonical CID of the head of its accepted
-history, and groups DIDs into a fixed number of buckets with a digest of each
-bucket. Two nodes compare bucket digests, then the heads in buckets that differ,
-and send the operations of DIDs whose heads differ. It is a two-level hash tree
-specialised to how operations group.
+history, and groups DIDs into buckets with a digest of each bucket. Two nodes
+compare bucket digests, then the heads in buckets that differ, and send the
+operations of DIDs whose heads differ. It is a two-level hash tree specialised
+to how operations group.
 
 - It works for any pair, divergent sets and new pairs, and keeps no state
   between connections.
 - A reconnection after a few minutes costs one summary message and a few small
   ones.
 - A new node falls back to the full export, which it needs anyway.
-- A DID's head is already known wherever its accepted history is written, so the
-  index costs one CID per DID, and a head change costs recomputing one bucket.
+- A DID's head is already known wherever its accepted history is written, so
+  each Gatekeeper keeps one CID per DID. The buckets are computed by the
+  mediator, so the bucket rules exist in one place.
 
-## Recommended design
+## Design
 
 ### What is compared
 
@@ -155,9 +156,12 @@ specialised to how operations group.
   exportable history has no digest.
 - **Encoding:** every string hashed is its UTF-8 bytes, a head CID is its
   canonical base32 string, and every digest is the full 32-byte SHA-256.
-- **Bucket:** the first 4 bytes, big-endian, of SHA-256 of the DID string, as an unsigned
-  integer, modulo the bucket count. The count is a power of two that the
-  requester chooses (default 1024, at most 65,536).
+- **Bucket count:** the requester's number of DIDs with a head divided by 64,
+  rounded up to a power of two, and kept between 256 and 65,536. It is 1,024 at
+  65,000 DIDs and 65,536 at 4 million. The requester sends it in `sync`, and the
+  other side uses it.
+- **Bucket:** the first 4 bytes, big-endian, of SHA-256 of the DID string, as an
+  unsigned integer, modulo the bucket count.
 - **Bucket digest:** SHA-256 of the bucket's entries, each `did` + `\n` + head
   CID, sorted in ASCII order and joined with `\n`. An XOR of entry hashes would
   update in constant time, but a peer that crafts a few hundred entries in one
@@ -185,9 +189,9 @@ for those too. In the code:
   (`gatekeeper.ts:742-748`, `rust/services/gatekeeper/src/store.rs:1014-1027`).
 - **The head is `versionId`.** TypeScript resolution walks the whole history,
   keeps the last operation it applies, and sets `versionId` to the CID computed
-  from that operation (`gatekeeper.ts:1524`, `:1696-1697`). Rust sets it from the event's `opid`, which
-  startup repair makes canonical, or else from the computed CID
-  (`rust/services/gatekeeper/src/resolver.rs:203-206`,
+  from that operation (`gatekeeper.ts:1524`, `:1696-1697`). Rust sets it from the
+  event's `opid`, which startup repair makes canonical, or else from the computed
+  CID (`rust/services/gatekeeper/src/resolver.rs:203-206`,
   `rust/services/gatekeeper/src/history_view.rs:77-80`, `:97-100`).
 
 Receipt metadata (registry, time, ordinal) is not part of the head, so a
@@ -196,69 +200,75 @@ the other's, the heads still differ and the DID is exchanged. The narrowing step
 only needs to find which DIDs differ; the full history of each such DID is sent,
 as today's export sends it.
 
-The bucket rules are the only new definition. A TypeScript node and a Rust node
-must agree on the bucket digests and the root, and both run one vector file
-(`tests/gatekeeper/sync-bucket-vectors.json`) that gives sets of DIDs and head
-CIDs and the buckets and root they produce. Head CIDs need no vectors: they are
-the `versionId`s both ports already agree on, and the parity flows already
-compare them.
+The bucket rules live only in the mediator, which has unit tests and its own
+vector file (`tests/mediators/hyperswarm-buckets-vectors.json`) giving sets of
+DIDs and head CIDs and the bucket count, buckets and root they produce. Head
+CIDs need no vectors: they are the `versionId`s both Gatekeeper ports already
+agree on, and the parity flows compare them.
 
 A peer that reports false digests can only make the requester miss that peer's
 own operations. It could withhold them anyway, so the digests need no trust.
 
-### Gatekeeper: the head index and two endpoints
+### Gatekeeper: the head index and one route
 
 Both ports keep each exportable DID's head CID in their event index
 (`packages/gatekeeper/src/event-index.ts:33`, `rust/services/gatekeeper/src/event_index.rs`),
 which every accepted-history write already goes through (`set`, `add`,
 `delete`), built from the accepted replay snapshot at startup along with the
-other views. At 65,000 DIDs the index holds about 7 MB.
+other views. A write updates the entry only when the head changes. At 65,000
+DIDs the index holds about 7 MB.
 
-The index also keeps, for the bucket count in use, which DIDs are in each bucket
-and each bucket's digest. A head change marks only its own bucket dirty, and the
-next summary recomputes the dirty buckets, each about 64 entries at 65,000 DIDs
-and 1,024 buckets. A request for another bucket count builds that layout once
-and keeps it too; at most four layouts are kept, and the least recently used is
-dropped beyond that.
-
-New routes, protected with the admin key like `/batch/export`
+A new route, protected with the admin key like `/batch/export`
 (`services/gatekeeper/server/src/v1-sync-router.ts:79`):
 
-- `GET /api/v1/sync/summary?buckets=1024` returns
-  `{ root, count, buckets: [<hex>...] }`, with each digest as 64 lowercase hex
-  characters.
-- `POST /api/v1/sync/digests` with `{ buckets: 1024, ids: [...] }` returns, for
-  each listed bucket, its `[did, head]` pairs.
+- `GET /api/v1/sync/heads?after=<did>&limit=<n>` returns
+  `{ heads: [[did, head], ...], next }`, ordered by DID in ASCII order, with
+  `next` the DID to pass as `after` for the following page and absent on the
+  last page. `head` is the canonical CID.
 
 Operations are still read through `POST /batch/export` with a list of DIDs.
 
-Both ports implement the routes, and the parity harness compares their answers
-after importing the same fixtures.
+Both ports implement the route, and the parity flows compare its answers after
+importing the same fixtures.
+
+### Mediator: the buckets
+
+For each exchange, the mediator reads every head from its Gatekeeper through
+`/sync/heads` and computes the bucket count, buckets, digests and root from that
+read. At 65,000 DIDs that is about 8 MB read locally and tens of milliseconds of
+hashing per exchange. The cost grows with the number of DIDs; at about a million
+DIDs, computing the buckets in the Gatekeeper instead is worth reconsidering,
+and that would not change the messages.
 
 ### Mediator: the messages
 
 The capability travels in the existing `sync` message. Old mediators ignore
 fields they do not know, and answer with a full export as today.
 
-1. **A sends `sync`** with `reconcile: 1`, `buckets`, `root`, `count` and the
-   bucket digests, each sent as base64 of its first 16 bytes: about 24 KB for
-   1024 buckets. B compares the root in full and each bucket by those 16 bytes.
+1. **A sends `sync`** with its summary: `reconcile: 1`, `buckets` (the bucket
+   count), `root`, `count` and the bucket digests, each sent as base64 of its first 16 bytes:
+   about 24 KB at 1,024 buckets (65,000 DIDs), and about 1.5 MB at 65,536
+   buckets (4 million DIDs). B compares the root in full and each bucket by those
+   16 bytes.
 2. **B receives it.**
-   - Without `reconcile`, or if B's Gatekeeper lacks the summary route: a full
+   - Without `reconcile`, or if B's Gatekeeper lacks the heads route: a full
      export, as today.
-   - Roots equal: B sends `sync-done` and nothing else.
    - A's `count` is 0 (a new node, or one with no index): a full export.
-   - Otherwise B sends `digests`: its `[did, head]` pairs for the buckets that
-     differ, split into messages under `MAX_MESSAGE_LENGTH`. The last of them
-     carries `last: true`.
+   - Otherwise B reads its own heads, computes its buckets with A's bucket count,
+     and compares. Roots equal: B sends `sync-done` and nothing else.
+   - Roots different: B sends `digests`, its `[did, head]` pairs for the buckets
+     that differ, split into messages under `MAX_MESSAGE_LENGTH`. The last of
+     them carries `last: true`.
 3. **A compares** each listed DID's head with its own, and sends `want` with the
    DIDs whose head differs or that it does not hold, at most 1,000 to a
-   message. A handles each `digests` message on its own: it reads its own
-   heads for the DIDs listed (`POST /api/v1/sync/digests` for those buckets) and
-   answers with `want`. So neither side keeps any state between messages, a
-   peer that goes quiet leaves nothing waiting, and `last: true` only marks the
-   end of the exchange for logs and metrics. A DID that A holds and B lacks is
-   fetched by B in B's own exchange.
+   message. A handles each `digests` message on its own: it reads its heads
+   again through `/sync/heads` for that message and answers with `want`.
+   Reading once per message rather than once per exchange keeps the exchange
+   stateless; there are only a few `digests` messages even when every bucket
+   differs (about 8 MB at 1,024 buckets). So neither side keeps any state
+   between messages, a peer that goes quiet leaves nothing waiting, and
+   `last: true` only marks the end of the exchange for logs and metrics. A DID
+   that A holds and B lacks is fetched by B in B's own exchange.
 4. **B answers each `want`** with ordinary `batch` messages for those DIDs.
    Receive handlers are not awaited (`connections.ts:48`), so each `want` goes on
    the existing serial export queue, the one `sync` uses, before any operations
@@ -277,7 +287,7 @@ backlog.
 
 Each node runs its own exchange when it connects, so A and B each fetch what they
 lack. `digests`, `want` and `sync-done` go to one peer and are never relayed. A
-new mediator whose own Gatekeeper lacks the summary route sends a plain `sync`.
+new mediator whose own Gatekeeper lacks the heads route sends a plain `sync`.
 
 A DID whose head on A is a descendant of its head on B is sent anyway, because
 the heads show only that the two differ. The redundant transfer is bounded by the
@@ -292,27 +302,35 @@ which is small, and it is what a full export does for those DIDs today. The
 receiving Gatekeeper still decides what to accept. Nothing is added to track or
 suppress these DIDs.
 
+Roots are compared only when peers connect. A gap left by missed gossip between
+reconnections is filled at the next connection, as today.
+
 ### What it costs
+
+Per peer, at 65,000 DIDs and 1,024 buckets unless stated:
 
 | Case | Today | With this design |
 |---|---|---|
-| Reconnection, nothing changed | every operation (about 65,500 per peer, 62 MB) | one summary each way, about 24 KB, and `sync-done` |
-| Reconnection, k DIDs changed | every operation | the summary, the listed buckets (about 64 DIDs each at 65,000 DIDs and 1024 buckets), and k DIDs' operations |
-| New node | every operation | every operation (the full-export fallback) |
+| Reconnection, nothing changed | every operation (about 65,500, 62 MB) | one summary each way, about 24 KB, and `sync-done` |
+| Reconnection, k DIDs changed | every operation | the summary, the listed buckets (about 64 DIDs each), and k DIDs' operations |
 | Reconnection after a scattered backlog (1,000 DIDs changed) | every operation | the summary, about 640 listed buckets (about 5 MB of heads), and 1,000 DIDs' operations |
+| Reconnection at 4 million DIDs, nothing changed | every operation | one summary each way, about 1.5 MB at 65,536 buckets, and `sync-done` |
+| New node | every operation | every operation (the full-export fallback) |
 | DIDs whose histories stay different | every operation | those DIDs' operations, on every reconnection |
 
-The mediator holds a `digests` message's pairs only while it handles that
-message. The Gatekeeper's index and its bucket
-layouts last for the life of the process and are shared by every connection;
-nothing is kept per peer.
+Each exchange also costs each side a local read of every head (about 8 MB at
+65,000 DIDs) and the hashing of the buckets, once for the summary and once per
+`digests` message. The mediator holds that read and a `digests` message's pairs
+only while it handles the message. The Gatekeeper's head index lasts for the
+life of the process and is shared by every connection; nothing is kept per peer.
 
 ### Failures
 
 - **A connection that drops mid-exchange** leaves nothing to clean up. The next
   connection starts again from the summary.
 - **A peer that never answers,** or answers with a legacy full export, leaves
-  nothing to clean up, since no state waits for a reply. Gossip carries new operations, and the next connection compares again.
+  nothing to clean up, since no state waits for a reply. Gossip carries new
+  operations, and the next connection compares again.
 - **State that changes during the exchange** can make A fetch a DID it no longer
   needs, or miss one that changed after B listed its bucket. Gossip carries the
   change, as it does today for anything written after a full export has passed
@@ -342,22 +360,24 @@ Each step is its own PR.
    mediator stopped between relay and merge, and a chunk import that fails and
    then succeeds on retry. This is needed whether or not the rest of the plan
    lands.
-1. **Bucket rules and the TypeScript index.** The bucket and root definition,
-   the vector file, the head index in `EventIndex`, and both routes. Tests check
-   that each head equals the `versionId` resolution returns after imports,
-   preferred-sibling replacement, replay, deletion and garbage collection, and
-   that a restamped receipt changes no head.
-2. **The Rust index and routes,** run against the same vectors, plus parity
-   flows comparing `summary` and `digests` after the same imports.
-3. **The mediator exchange.** The `reconcile` fields, the three new messages, and
-   the fallbacks. Unit tests with fake connections cover: equal roots; a few
-   differing DIDs; divergent branches; a new node; a peer that sends a plain
-   `sync`; a peer that ignores `reconcile` and answers with a full export; a peer that
-   goes quiet after `sync`; a Gatekeeper without the routes;
-   and a dropped connection; several `want` messages against a blocked
-   connection. A signed-fixture test checks that two nodes reach the same
-   accepted histories as through a full export, including restamped receipts.
+1. **The TypeScript head index and route.** The head index in `EventIndex` and
+   `GET /api/v1/sync/heads`. Tests check that each head equals the `versionId`
+   resolution returns after imports, preferred-sibling replacement, replay,
+   deletion and garbage collection, that a restamped receipt changes no head,
+   that `local`-only DIDs are left out, and that paging returns every DID once.
+2. **The Rust head index and route,** with the same tests, plus parity flows
+   comparing `/sync/heads` after the same imports.
+3. **The mediator exchange.** The bucket rules with their unit tests and vector
+   file, the `reconcile` fields, the three new messages, and the fallbacks. Unit
+   tests with fake connections cover: equal roots; a few differing DIDs; a
+   scattered backlog; divergent branches; a new node; a peer that sends a plain
+   `sync`; a peer that ignores `reconcile` and answers with a full export; a peer
+   that goes quiet after `sync`; a Gatekeeper without the heads route; a dropped
+   connection; and several `want` messages against a blocked connection. A
+   signed-fixture test checks that two nodes reach the same accepted histories
+   as through a full export, including restamped receipts.
 4. **Metrics,** in the same PR: `mediator_sync_total{mode="full|reconciled|equal"}`,
+   where `reconciled` counts the exchanges whose roots differed at reconnection,
    and the DIDs and operations each exchange requested and sent.
 5. **Measurement on the scale rig** (`docs/plans/scale-testing-1627.md`,
    experiments C and D). With a preloaded history of about 65,000 DIDs across
@@ -365,33 +385,21 @@ Each step is its own PR.
    - operations and bytes sent per reconnection (`mediator_operations_exported_total`
      and the new metrics), with nothing changed and after a scattered backlog of
      about 1,000 changed DIDs;
-   - peak resident memory of the mediator and the Gatekeeper on restart;
+   - peak resident memory of the mediator and the Gatekeeper on restart, and the
+     time the mediator spends reading heads and hashing buckets per exchange;
    - time for a new node to reach every operation, which should not change;
    - time until every node agrees after restarting one node, then a quarter of them.
 
-## Open questions
+## Decisions
 
-- **Receipts lost before step 0.** Step 0 stops new losses, but a node may
-  already lack its own `hyperswarm` receipt for an operation from an earlier
-  failed merge. Today a full export from a peer repairs that; once every peer
-  reconciles, nothing will. Is one full export per node after the upgrade worth
-  it, or are such receipts rare enough to leave? They affect only `confirm: true`
-  resolution of those versions on that node.
-- **Where the buckets are computed.** This plan computes them in both
-  Gatekeepers. Since the digest is the head CID, the mediator could compute them
-  instead from a bulk read of heads. No such read exists today:
-  `getDIDs({ resolve: true })` resolves and returns every document
-  (`gatekeeper.ts:1795-1838`), which is much heavier than the heads alone. A
-  paged `GET /api/v1/sync/heads` returning `[did, head]` would be a small route
-  in each port, served from the event index. The mediator would then read about
-  8 MB and hash 65,000 entries per exchange, tens of milliseconds, and the bucket
-  rules would exist only in the mediator, so the cross-port bucket vectors would
-  not be needed. The cost per exchange grows with the number of DIDs, where the
-  Gatekeeper option answers from a cache. At today's sizes the heads route looks
-  like the simpler choice.
-- **Periodic comparison on open connections.** With a cheap summary, peers could
-  compare roots every few minutes and fill gaps left by missed gossip, which
-  today are filled only at the next connection. Include it in step 3, or leave
-  it for later?
-- **Bucket count.** 1024 by default, chosen by the requester. Should it grow with
-  the number of DIDs instead, so that each bucket holds about 64?
+- **The mediator computes the buckets** from a paged heads read: one simple
+  route in each Gatekeeper, and the bucket rules in one place.
+- **The bucket count grows with the number of DIDs** (DIDs ÷ 64, a power of two
+  from 256 to 65,536): each bucket listing stays about 64 entries as the network
+  grows.
+- **No periodic root checks for now:** gaps between reconnections are filled at
+  the next connection, as today; revisit if the metrics or the scale rig show
+  drift.
+- **Receipts lost before step 0 are left:** they are rare, affect only
+  `confirm: true` resolution on that node, and old peers' full exports repair
+  them while the network is mixed.
