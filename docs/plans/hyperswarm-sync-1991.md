@@ -148,22 +148,13 @@ specialised to how operations group.
   with no options returns. Where the stored `opid` is not the canonical CID, the
   CID is computed from the operation, as resolution computes it. A DID with no
   exportable history has no digest.
-- **Hyperswarm confirmation.** Where the head's expected registry is
-  `hyperswarm`, the entry also records whether the head is confirmed, that is,
-  whether the node holds a `hyperswarm` receipt for it. A node whose own merge
-  of its receipt failed has the same head as its peers but no receipt; with the
-  flag its entry differs, so the peer sends the DID's operations and the import
-  supplies the receipt, as a full export does today. Chain confirmations are
-  left out: they come from the chain mediators, never from Hyperswarm, so a
-  difference there could not be closed by sync.
 - **Encoding:** every string hashed is its UTF-8 bytes, a head CID is its
   canonical base32 string, and every digest is the full 32-byte SHA-256.
 - **Bucket:** the first 4 bytes, big-endian, of SHA-256 of the DID string, as an unsigned
   integer, modulo the bucket count. The count is a power of two that the
   requester chooses (default 1024, at most 65,536).
 - **Bucket digest:** SHA-256 of the bucket's entries, each `did` + `\n` + head
-  CID, followed by `\n` + `confirmed` or `unconfirmed` where the head's
-  expected registry is `hyperswarm`, sorted in ASCII order and joined with `\n`. An XOR of entry hashes would
+  CID, sorted in ASCII order and joined with `\n`. An XOR of entry hashes would
   update in constant time, but a peer that crafts a few hundred entries in one
   bucket can find two different subsets with the same XOR, so it is not used.
 - **Root:** SHA-256 of the 32-byte bucket digests concatenated in bucket order,
@@ -232,7 +223,7 @@ New routes, protected with the admin key like `/batch/export`
   `{ root, count, buckets: [<hex>...] }`, with each digest as 64 lowercase hex
   characters.
 - `POST /api/v1/sync/digests` with `{ buckets: 1024, ids: [...] }` returns, for
-  each listed bucket, its `[did, head, confirmed]` entries (`confirmed` only where the head's registry is `hyperswarm`).
+  each listed bucket, its `[did, head]` pairs.
 
 Operations are still read through `POST /batch/export` with a list of DIDs.
 
@@ -252,11 +243,11 @@ fields they do not know, and answer with a full export as today.
      export, as today.
    - Roots equal: B sends `sync-done` and nothing else.
    - A's `count` is 0 (a new node, or one with no index): a full export.
-   - Otherwise B sends `digests`: its `[did, head, confirmed]` entries (`confirmed` only where the head's registry is `hyperswarm`) for the buckets that
+   - Otherwise B sends `digests`: its `[did, head]` pairs for the buckets that
      differ, split into messages under `MAX_MESSAGE_LENGTH`. The last of them
      carries `last: true`.
 3. **A compares** each listed DID's head with its own, and sends `want` with the
-   DIDs whose entry differs or that it does not hold, at most 1,000 to a
+   DIDs whose head differs or that it does not hold, at most 1,000 to a
    message. A handles each `digests` message on its own: it reads its own
    heads for the DIDs listed (`POST /api/v1/sync/digests` for those buckets) and
    answers with `want`. So neither side keeps any state between messages, a
@@ -332,6 +323,14 @@ received.
 
 Each step is its own PR.
 
+0. **Retry a failed self-merge.** A node gets its own `hyperswarm` receipt for an
+   operation by merging what it relays (`export.ts:56-70`): the queue is cleared,
+   the operations are relayed, and then merged. If that merge fails, the receipt
+   is lost, and today only a later full export from a peer happens to supply it.
+   Reconciliation compares operations, not receipts, so it will not. The mediator
+   keeps the operations of a failed merge and retries it until it succeeds, with a
+   test that a failed merge is retried after a restart of the Gatekeeper. This is
+   needed whether or not the rest of the plan lands.
 1. **Bucket rules and the TypeScript index.** The bucket and root definition,
    the vector file, the head index in `EventIndex`, and both routes. Tests check
    that each head equals the `versionId` resolution returns after imports,
@@ -346,9 +345,7 @@ Each step is its own PR.
    goes quiet after `sync`; a Gatekeeper without the routes;
    and a dropped connection; several `want` messages against a blocked
    connection. A signed-fixture test checks that two nodes reach the same
-   accepted histories and confirmation as through a full export, including
-   restamped receipts and a node whose merge of its own `hyperswarm` receipt
-   failed.
+   accepted histories as through a full export, including restamped receipts.
 4. **Metrics,** in the same PR: `mediator_sync_total{mode="full|reconciled|equal"}`,
    and the DIDs and operations each exchange requested and sent.
 5. **Measurement on the scale rig** (`docs/plans/scale-testing-1627.md`,
@@ -368,7 +365,7 @@ Each step is its own PR.
   instead from a bulk read of heads. No such read exists today:
   `getDIDs({ resolve: true })` resolves and returns every document
   (`gatekeeper.ts:1795-1838`), which is much heavier than the heads alone. A
-  paged `GET /api/v1/sync/heads` returning `[did, head, confirmed]` would be a small route
+  paged `GET /api/v1/sync/heads` returning `[did, head]` would be a small route
   in each port, served from the event index. The mediator would then read about
   8 MB and hash 65,000 entries per exchange, tens of milliseconds, and the bucket
   rules would exist only in the mediator, so the cross-port bucket vectors would
