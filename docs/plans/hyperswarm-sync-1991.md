@@ -148,15 +148,17 @@ specialised to how operations group.
   with no options returns. Where the stored `opid` is not the canonical CID, the
   CID is computed from the operation, as resolution computes it. A DID with no
   exportable history has no digest.
-- **Bucket:** the first 4 bytes of SHA-256 of the DID string, as an unsigned
+- **Encoding:** every string hashed is its UTF-8 bytes, a head CID is its
+  canonical base32 string, and every digest is the full 32-byte SHA-256.
+- **Bucket:** the first 4 bytes, big-endian, of SHA-256 of the DID string, as an unsigned
   integer, modulo the bucket count. The count is a power of two that the
   requester chooses (default 1024, at most 65,536).
 - **Bucket digest:** SHA-256 of the bucket's entries, each `did` + `\n` + head
   CID, sorted in ASCII order and joined with `\n`. An XOR of entry hashes would
   update in constant time, but a peer that crafts a few hundred entries in one
   bucket can find two different subsets with the same XOR, so it is not used.
-- **Root:** SHA-256 of the bucket digests in bucket order, and the number of DIDs
-  with a head.
+- **Root:** SHA-256 of the 32-byte bucket digests concatenated in bucket order,
+  and the number of DIDs with a head.
 
 **Why the head is enough.** Every update and delete names its predecessor's CID
 in `previd`, inside the signed operation, and an accepted history is one chain
@@ -218,7 +220,8 @@ New routes, protected with the admin key like `/batch/export`
 (`services/gatekeeper/server/src/v1-sync-router.ts:79`):
 
 - `GET /api/v1/sync/summary?buckets=1024` returns
-  `{ root, count, buckets: [<hex>...] }`.
+  `{ root, count, buckets: [<hex>...] }`, with each digest as 64 lowercase hex
+  characters.
 - `POST /api/v1/sync/digests` with `{ buckets: 1024, ids: [...] }` returns, for
   each listed bucket, its `[did, head]` pairs.
 
@@ -233,18 +236,21 @@ The capability travels in the existing `sync` message. Old mediators ignore
 fields they do not know, and answer with a full export as today.
 
 1. **A sends `sync`** with `reconcile: 1`, `buckets`, `root`, `count` and the
-   bucket digests: about 24 KB for 1024 buckets as base64 of 16-byte truncated
-   digests.
+   bucket digests, each sent as base64 of its first 16 bytes: about 24 KB for
+   1024 buckets. B compares the root in full and each bucket by those 16 bytes.
 2. **B receives it.**
    - Without `reconcile`, or if B's Gatekeeper lacks the summary route: a full
      export, as today.
    - Roots equal: B sends `sync-done` and nothing else.
    - A's `count` is 0 (a new node, or one with no index): a full export.
    - Otherwise B sends `digests`: its `[did, head]` pairs for the buckets that
-     differ, split into messages under `MAX_MESSAGE_LENGTH`.
+     differ, split into messages under `MAX_MESSAGE_LENGTH`. The last of them
+     carries `last: true`.
 3. **A compares** each listed DID's head with its own, and sends `want` with the
    DIDs whose head differs or that it does not hold, at most 1,000 to a
-   message.
+   message. When the message with `last: true` has been handled, A discards
+   the exchange's state; B keeps none, since each `want` stands alone. A DID
+   that A holds and B lacks is fetched by B in B's own exchange.
 4. **B answers each `want`** with ordinary `batch` messages for those DIDs,
    through the same `sendOperations` and drain handling as `shareDb`. A imports
    them through the path it uses today.
