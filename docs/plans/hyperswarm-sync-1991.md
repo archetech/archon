@@ -408,7 +408,9 @@ Each step is its own PR.
    `hyperswarm` receipt where its expected registry is `hyperswarm`, and with
    any receipt otherwise, since every operation is queued for Hyperswarm
    (`gatekeeper.ts:1147`) and a chain-confirmed one keeps its chain receipt
-   after the merge. A busy
+   after the merge. It also leaves the list when the accepted history holds a
+   different operation after the same predecessor, since a preferred sibling
+   displaced it and its evidence is kept with the candidates. A busy
    answer, or an operation still pending, leaves it on the list for the next
    pass, so unrelated pending imports delay nothing but their own operations.
    `importBatch` must also pass on a failed chunk import
@@ -416,7 +418,8 @@ Each step is its own PR.
    cannot report success for a chunk that was not imported. Tests cover a
    mediator stopped between relay and merge, a chunk import that fails and
    then succeeds on retry, a `busy` answer, an operation left pending, a
-   chain-confirmed operation that leaves the list after its merge, and a
+   chain-confirmed operation that leaves the list after its merge, an
+   operation displaced by a preferred sibling, and a
    restart with operations on the list. This is needed whether or not the rest of the plan
    lands.
 
