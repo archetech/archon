@@ -4,9 +4,10 @@
 # exactly as long as Tor does.
 set -eu
 
-. /usr/local/lib/archon/tor-services.sh
+. "${TOR_SERVICES_LIB:-/usr/local/lib/archon/tor-services.sh}"
 
-TORRC=/etc/tor/torrc
+TORRC=${TORRC:-/etc/tor/torrc}
+HOSTNAME_DIR=${HOSTNAME_DIR:-/tor-hostname}
 
 services=$(tor_services)
 
@@ -14,7 +15,7 @@ mkdir -p "$HS_ROOT" "$DATA_DIR"
 for name in $(echo "$services" | cut -d' ' -f1); do
     mkdir -p "$HS_ROOT/$name"
 done
-chown -R tor:tor /var/lib/tor
+chown -R tor:tor "$(dirname "$HS_ROOT")"
 chmod 700 "$HS_ROOT" "$DATA_DIR"
 for name in $(echo "$services" | cut -d' ' -f1); do
     chmod 700 "$HS_ROOT/$name"
@@ -80,19 +81,24 @@ while :; do
     hostname=$HS_ROOT/drawbridge/hostname
     if echo "$resolved" | grep -q '^drawbridge ' && [ -f "$hostname" ] && [ "$(cat "$hostname")" != "$published" ]; then
         published=$(cat "$hostname")
-        cp "$hostname" /tor-hostname/hostname
-        chmod 644 /tor-hostname/hostname
+        cp "$hostname" "$HOSTNAME_DIR/hostname"
+        chmod 644 "$HOSTNAME_DIR/hostname"
         echo '[tor] Published onion hostname'
     fi
     # Poll quickly while a listed service has not resolved, a change waits
-    # for Tor, or Drawbridge's onion is unpublished; then settle. Waiting on
-    # the sleep lets the stop signal through at once.
+    # for Tor, or Drawbridge's onion is unpublished; then settle.
     if [ "$(echo "$now" | grep -c .)" -lt "$(echo "$services" | grep -c .)" ] ||
         [ "$current" != "$resolved" ] ||
         { [ -z "$published" ] && echo "$services" | grep -q '^drawbridge '; }; then
-        sleep 2 &
+        pause=2
     else
-        sleep 30 &
+        pause=30
     fi
-    wait $! || true
+    # A second at a time, so that Tor exiting ends the container at once.
+    # Waiting on each sleep lets the stop signal through at once too.
+    while [ "$pause" -gt 0 ] && [ -z "$stopping" ] && kill -0 "$pid" 2>/dev/null; do
+        sleep 1 &
+        wait $! || true
+        pause=$((pause - 1))
+    done
 done
