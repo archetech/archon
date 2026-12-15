@@ -1340,7 +1340,7 @@ function Granted({ me, now, onCheck }: { me: Me; now: number; onCheck: () => Pro
                                                 {me.missing?.registries.includes(chosen)
                                                     ? `, since you have no grant on ${chosen}, where this site publishes them`
                                                     : me.awaiting?.includes(chosen)
-                                                        ? `, until your grant on ${chosen}, where this site publishes them, is anchored`
+                                                        ? `. A grant of yours on ${chosen}, where this site publishes them, is waiting to be anchored`
                                                         : `, since your grant on ${chosen}, where this site publishes them, does not allow them`}
                                             </span>
                                         )}

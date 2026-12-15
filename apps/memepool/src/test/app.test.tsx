@@ -14415,7 +14415,7 @@ describe('the settings page', () => {
         const where = within(grant).getByRole('region', { name: 'New publications go under' });
 
         expect([...where.querySelectorAll('dl > div')].map(each => each.textContent)).toStrictEqual([
-            'Posts and articlesSOL:mainnet-beta did:cid:grantsol, until your grant on ETH:mainnet, where this site publishes them, is anchored',
+            'Posts and articlesSOL:mainnet-beta did:cid:grantsol. A grant of yours on ETH:mainnet, where this site publishes them, is waiting to be anchored',
             'PapersSOL:mainnet-beta did:cid:grantsol, since you have no grant on BTC:mainnet, where this site publishes them',
             'RepliesZEC:mainnet did:cid:grantzec (this site\'s choice)',
             'RatingsSOL:mainnet-beta did:cid:grantsol',
