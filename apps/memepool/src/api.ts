@@ -186,6 +186,9 @@ export interface Me {
     admin?: true;
     // The registry the site prefers for each kind of object, where it prefers one.
     preferred?: Record<string, string>;
+    // For a user with a grant: the grant a new object of each kind goes under,
+    // by DID. A kind none of their grants allows is left out.
+    kinds?: Record<string, string>;
     // For a user with a grant: the preferred registries they have no grant on,
     // with a request for grants on those, and those whose grant waits to be anchored.
     missing?: { registries: string[]; link: string };

@@ -301,6 +301,47 @@ describe('what /me says of the preferred registries', () => {
         expect(me.held.map((each: { registry: string }) => each.registry).sort()).toStrictEqual([BTC, SOL]);
     }, 120_000);
 
+    it('gives the grant each kind goes under, and publishes each kind under that grant', async () => {
+        const { agent, grants } = await grantedOn(alice, [BTC, SOL]);
+
+        await preferences.set({ tag: SOL });
+        const me = (await agent.get('/api/v1/me')).body;
+
+        expect(me.kinds).toStrictEqual({
+            post: grants[BTC], paper: grants[BTC], reply: grants[BTC], rating: grants[BTC],
+            tag: grants[SOL], feed: grants[BTC], collection: grants[BTC],
+        });
+
+        const { did: post } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Where /me says.' })).body;
+        const version = (await service.resolveDID(post)).didDocumentMetadata!.versionId;
+        const { did: tag } = (await agent.post('/api/v1/objects').send({ kind: 'tag', tag: 'zk', target: post, targetVersion: version })).body;
+
+        expect(await grantOf(post)).toBe(me.kinds.post);
+        expect(await grantOf(tag)).toBe(me.kinds.tag);
+    }, 120_000);
+
+    it('gives the grant a kind falls back to where the user has none on the preferred registry', async () => {
+        const { agent, grants } = await grantedOn(alice, [SOL]);
+
+        await preferences.set({ post: BTC });
+        const me = (await agent.get('/api/v1/me')).body;
+
+        expect(me.kinds.post).toBe(grants[SOL]);
+        expect(me.missing.registries).toStrictEqual([BTC]);
+    }, 120_000);
+
+    it('leaves out a kind that no grant allows', async () => {
+        const agent = await signIn(alice);
+        const link = (await agent.get('/api/v1/me')).body.link;
+        const read = readGrantRequest(await alice.resolveDID(parseGrantLink(link)!) as never) as { client: string; did: string };
+        const tagsOnly = await alice.createAsset({ memeplexGrant: { v: 1, client: read.client, request: read.did, actions: ['memeplex:tag'] } }, { registry: BTC });
+
+        await anchor(BTC);
+        const me = (await agent.get('/api/v1/me')).body;
+
+        expect(me.kinds).toStrictEqual({ tag: tagsOnly });
+    }, 120_000);
+
     it('gives the choice to a user with no grant, with the request for every registry', async () => {
         const agent = await signIn(alice);
 

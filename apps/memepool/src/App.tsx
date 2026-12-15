@@ -1316,24 +1316,40 @@ function Granted({ me, now, onCheck }: { me: Me; now: number; onCheck: () => Pro
             </p>
             <p className="muted">
                 You have let Memepool publish in your name{several
-                    ? `, by ${held.length} grants. ${preferred.length > 0 ? 'Each new post goes under your grant on the registry this site uses for its kind, or else the first that allows it.' : 'New posts go under the first that allows them.'}`
+                    ? `, by ${held.length} grants.`
                     : '.'}
             </p>
-            {preferred.length > 0 && (
+            {me.kinds && (several || preferred.length > 0) && (
                 <section aria-labelledby="settings-registries">
-                    <h4 id="settings-registries">Where this site publishes each kind</h4>
+                    <h4 id="settings-registries">New publications go under</h4>
                     <dl>
-                        {preferred.map(([kind, registry]) => (
-                            <div key={kind}>
-                                <dt>{KIND_NAMES[kind] ?? kind}</dt>
-                                <dd>
-                                    {registry}
-                                    {me.missing?.registries.includes(registry) && <span className="muted">: you have no grant there, so these go under another of your grants</span>}
-                                    {me.awaiting?.includes(registry) && <span className="muted">: your grant there is waiting to be anchored</span>}
-                                </dd>
-                            </div>
-                        ))}
+                        {Object.keys(KIND_NAMES).map(kind => {
+                            const did = me.kinds?.[kind];
+                            const registry = held.find(each => each.did === did)?.registry;
+                            const chosen = me.preferred?.[kind];
+
+                            return (
+                                <div key={kind}>
+                                    <dt>{KIND_NAMES[kind]}</dt>
+                                    <dd>
+                                        {did && registry
+                                            ? <>{registry} <span className="mono" title={did}>{short(did)}</span>{chosen === registry && <span className="muted"> (this site's choice)</span>}</>
+                                            : <span className="muted">No grant of yours allows these</span>}
+                                        {registry && chosen && chosen !== registry && (
+                                            <span className="muted">
+                                                {me.missing?.registries.includes(chosen)
+                                                    ? `, since you have no grant on ${chosen}, where this site publishes them`
+                                                    : me.awaiting?.includes(chosen)
+                                                        ? `. A grant of yours on ${chosen}, where this site publishes them, is waiting to be anchored`
+                                                        : `, since your grant on ${chosen}, where this site publishes them, does not allow them`}
+                                            </span>
+                                        )}
+                                    </dd>
+                                </div>
+                            );
+                        })}
                     </dl>
+                    <p className="muted">An edit or a withdrawal goes under the grant the publication is held under.</p>
                     {me.missing && (
                         <>
                             <p>

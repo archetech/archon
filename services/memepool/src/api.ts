@@ -11,7 +11,7 @@ import type { PreferenceStore } from './registries.js';
 import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
-import { COLLECTION_LIMIT, PERMITTED_REGISTRIES, actionFor, attribute, namedGrants, readCollectionOrWhy, readGrant } from '@didcid/memeplex';
+import { COLLECTION_LIMIT, KINDS, PERMITTED_REGISTRIES, actionFor, attribute, namedGrants, readCollectionOrWhy, readGrant } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { siteAddress, siteOf } from '@didcid/keymaster/grant';
 import { MemeplexClientError, allows, holderOf, liveGrants } from '@didcid/memeplex/client';
@@ -1126,6 +1126,12 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                     };
                 }),
                 ...(Object.keys(preferred).length ? { preferred } : {}),
+                // The grant a new object of each kind goes under, as `grantFor` chooses it.
+                kinds: Object.fromEntries(KINDS.flatMap(kind => {
+                    const chosen = grantForKind(live, kind, preferred);
+
+                    return chosen ? [[kind, chosen.did]] : [];
+                })),
                 ...(missing.length ? { missing: { registries: missing, link: await asking(cookieOf(req) ?? user, missing) } } : {}),
                 ...(awaited.length ? { awaiting: awaited } : {}),
             });
@@ -1181,10 +1187,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             return live[0];
         }
 
-        const preferred = (inEffect(preferences.get(), supported) as Record<string, string | undefined>)[kind];
-
-        return live.find(each => each.registry === preferred && allows(each, kind))
-            ?? live.find(each => allows(each, kind))
+        return grantForKind(live, kind, inEffect(preferences.get(), supported))
             ?? new FeedRefusal(403, `your grant does not allow a ${kind}`);
     };
 
@@ -2976,6 +2979,16 @@ export function embeddedFile(
 // client puts it in the path of its request, where anything else would name
 // something other than a DID.
 export const isDid = (did: string): boolean => /^did:[a-z0-9]+:[A-Za-z0-9._%-]{1,200}$/.test(did);
+
+/**
+ * The grant a new object of `kind` goes under: the earliest of `live` on the
+ * registry `preferred` names for the kind whose scope allows the kind, and
+ * otherwise the earliest whose scope allows it. Undefined where none allows it.
+ */
+export function grantForKind(live: UsableGrant[], kind: string, preferred: Partial<Record<string, string>>): UsableGrant | undefined {
+    return live.find(each => each.registry === preferred[kind] && allows(each, kind))
+        ?? live.find(each => allows(each, kind));
+}
 
 export function createMemepoolApp(options: MemepoolOptions): express.Express {
     const app = express();
