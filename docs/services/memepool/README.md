@@ -54,7 +54,7 @@ through a published feed.
 | `POST /callback` | Where a wallet sends `{ "response": "did:cid:…" }`, its answer, when the challenge names this as its callback. Signs nobody in: the answer is kept for the browser that asked |
 | `POST /login` | Signs in the browser that asked for the challenge. With `{ "response": "did:cid:…" }` it takes the answer directly. With no body it asks whether a wallet has sent an answer to the callback: `202` with `{ "waiting": true }` until one has, then `{ "answered": "did:cid:…" }`, which is who answered and not yet a session. With `{ "confirm": "did:cid:…" }` naming that identity it signs the browser in. Sets the session cookie and returns the DID signed in |
 | `POST /logout` | Ends the session |
-| `GET /me` | The DID signed in, with `admin: true` for one of the site's admins, with its `grant` and `registry`, any `others` in force, the `actions` those grants allow between them when every one of them is narrowed, and each grant in force as `held` (its `did`, its `registry`, its own `actions` and `expiresAt` where it has them, and as `narrowed` the actions an earlier anchored scope of it allowed and it no longer does, where there are any); or with the grant `link` to show and any grants still `pending`; or, on a node with no registry a grant may be on, with `unavailable` saying so in place of a link. Where the admin prefers a registry for some kinds, `preferred` gives the choice as `{ <kind>: <registry> }`, and for a user with a grant in force `missing` is `{ registries, link }`, the preferred registries they have no grant on, in force or waiting, with a request for those, and `awaiting` lists the preferred registries whose grant waits to be anchored (see [The registry for each kind](#the-registry-for-each-kind)). With no grant in force, `ended` names the reader's grant that ended last, as `{ did, registry, how, at }`, where `how` is `expired` (at its expiry) or `ended` (at the block of the anchored version, not a scope update, that ended it); a grant deleted in the wallet is not found, and is not named |
+| `GET /me` | The DID signed in, with `admin: true` for one of the site's admins, with its `grant` and `registry`, any `others` in force, the `actions` those grants allow between them when every one of them is narrowed, and each grant in force as `held` (its `did`, its `registry`, its own `actions` and `expiresAt` where it has them, and as `narrowed` the actions an earlier anchored scope of it allowed and it no longer does, where there are any); or with the grant `link` to show and any grants still `pending`; or, on a node with no registry a grant may be on, with `unavailable` saying so in place of a link. Where the admin prefers a registry for some kinds, `preferred` gives the choice as `{ <kind>: <registry> }`, and for a user with a grant in force `missing` is `{ registries, link }`, the preferred registries they have no grant on, in force or waiting, with a request for those, `awaiting` lists the preferred registries whose grant waits to be anchored, and `kinds` gives the grant a new object of each kind goes under as `{ <kind>: <grant DID> }`, leaving out a kind no grant allows (see [The registry for each kind](#the-registry-for-each-kind)). With no grant in force, `ended` names the reader's grant that ended last, as `{ did, registry, how, at }`, where `how` is `expired` (at its expiry) or `ended` (at the block of the anchored version, not a scope update, that ended it); a grant deleted in the wallet is not found, and is not named |
 | `POST /objects` | Publishes an object. Takes its fields, with `kind`, and for an article its `body`; returns its `did` |
 | `PUT /objects/:did` | Replaces one of the user's publications, named by any DID of its chain, with another version. Returns `{ did }`, the object changed, with `continued: true` where it is not the publication's head: a continuation the service made now or before. See [Changing a publication another client holds](#changing-a-publication-another-client-holds) |
 | `DELETE /objects/:did` | Withdraws one of the user's publications, as `PUT` changes it. Returns `{ did }`, as `PUT` does |
@@ -799,13 +799,19 @@ does not support. For a user with a grant in force it also reports, as
 `missing`, the preferred registries on which they have no grant in force or
 waiting to be anchored, with a `link` to a request for grants on those alone, and
 as `awaiting` the preferred registries whose grant is waiting to be anchored.
+`kinds` gives, as `{ <kind>: <grant DID> }`, the grant a new object of each kind
+goes under now, by the rule above, and leaves out a kind none of their grants
+allows.
 
 The admin page shows the choice as a table, one row per kind, each with "No
 preference" and the registries the node supports, and a registry chosen earlier
-that the node no longer supports marked as such. The settings page lists, under
-the user's grant, where the site publishes each kind, says which of those
-registries the user has no grant on or one waiting on, and shows the request for
-the missing ones as a QR code and a link to open in the wallet.
+that the node no longer supports marked as such. For a user with several
+grants, or on a site that prefers a registry for some kind, the settings page
+lists under "New publications go under" the registry and grant each kind goes
+under (`kinds`), marks the site's choice, says why a kind goes elsewhere (no
+grant on the preferred registry, one waiting to be anchored, or one whose scope
+does not allow the kind) or that no grant allows it, and shows the request for
+the missing registries as a QR code and a link to open in the wallet.
 
 ## Finding publications
 

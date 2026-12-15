@@ -14390,13 +14390,20 @@ describe('the settings page', () => {
         expect(api.preferences).not.toHaveBeenCalled();
     });
 
-    it('says where the site publishes each kind, and asks for grants on the registries the user has none on', async () => {
+    it('says which grant and registry each kind goes under, and asks for grants on the preferred registries the user has none on', async () => {
         const link = 'archon://auth?grant=did:cid:bagaaieramore';
         const { api } = services({
             me: {
                 ...granted,
-                held: [{ did: 'did:cid:grant', registry: 'SOL:mainnet-beta' }, { did: 'did:cid:grant2', registry: 'ZEC:mainnet' }],
-                preferred: { paper: 'BTC:mainnet', tag: 'SOL:mainnet-beta', reply: 'ZEC:mainnet', post: 'ETH:mainnet' },
+                held: [
+                    { did: 'did:cid:grantsol', registry: 'SOL:mainnet-beta' },
+                    { did: 'did:cid:grantzec', registry: 'ZEC:mainnet', actions: ['memeplex:post', 'memeplex:reply'] },
+                ],
+                preferred: { paper: 'BTC:mainnet', tag: 'ZEC:mainnet', reply: 'ZEC:mainnet', post: 'ETH:mainnet' },
+                kinds: {
+                    post: 'did:cid:grantsol', paper: 'did:cid:grantsol', reply: 'did:cid:grantzec', rating: 'did:cid:grantsol',
+                    tag: 'did:cid:grantsol', feed: 'did:cid:grantsol',
+                },
                 missing: { registries: ['BTC:mainnet'], link },
                 awaiting: ['ETH:mainnet'],
             },
@@ -14405,34 +14412,63 @@ describe('the settings page', () => {
         atSettings();
         render(<App api={api} />);
         const grant = await section('Your grant');
-        const where = within(grant).getByRole('region', { name: 'Where this site publishes each kind' });
+        const where = within(grant).getByRole('region', { name: 'New publications go under' });
 
-        expect(within(grant).getByText(/Each new post goes under your grant on the registry this site uses for its kind/)).toBeTruthy();
         expect([...where.querySelectorAll('dl > div')].map(each => each.textContent)).toStrictEqual([
-            'PapersBTC:mainnet: you have no grant there, so these go under another of your grants',
-            'Tags and reactionsSOL:mainnet-beta',
-            'RepliesZEC:mainnet',
-            'Posts and articlesETH:mainnet: your grant there is waiting to be anchored',
+            'Posts and articlesSOL:mainnet-beta did:cid:grantsol, until your grant on ETH:mainnet, where this site publishes them, is anchored',
+            'PapersSOL:mainnet-beta did:cid:grantsol, since you have no grant on BTC:mainnet, where this site publishes them',
+            'RepliesZEC:mainnet did:cid:grantzec (this site\'s choice)',
+            'RatingsSOL:mainnet-beta did:cid:grantsol',
+            'Tags and reactionsSOL:mainnet-beta did:cid:grantsol, since your grant on ZEC:mainnet, where this site publishes them, does not allow them',
+            'Published feedsSOL:mainnet-beta did:cid:grantsol',
+            'CollectionsNo grant of yours allows these',
         ]);
+        expect(within(where).getByText(/An edit or a withdrawal goes under the grant the publication is held under/)).toBeTruthy();
         expect(within(where).getByText(/grant Memepool on BTC:mainnet too/)).toBeTruthy();
         expect(within(where).getByRole('img', { name: 'Grant request for more registries' })).toBeTruthy();
         expect(within(where).getByRole('button', { name: 'Copy grant link' })).toBeTruthy();
 
         // Approving in the wallet elsewhere is seen when the user checks again.
-        vi.mocked(api.me).mockResolvedValue({ ...granted, preferred: { paper: 'BTC:mainnet' } });
+        vi.mocked(api.me).mockResolvedValue({
+            ...granted,
+            held: [{ did: 'did:cid:grantbtc', registry: 'BTC:mainnet' }],
+            preferred: { paper: 'BTC:mainnet' },
+            kinds: { post: 'did:cid:grantbtc', paper: 'did:cid:grantbtc', reply: 'did:cid:grantbtc', rating: 'did:cid:grantbtc', tag: 'did:cid:grantbtc', feed: 'did:cid:grantbtc', collection: 'did:cid:grantbtc' },
+        });
         await userEvent.setup().click(within(where).getByRole('button', { name: 'Check again' }));
-        await waitFor(() => expect(within(grant).getByText('BTC:mainnet')).toBeTruthy());
-        expect(within(grant).queryByText(/you have no grant there/)).toBeNull();
+        await waitFor(() => expect(within(grant).queryByText(/you have no grant on/)).toBeNull());
+        const now = within(grant).getByRole('region', { name: 'New publications go under' });
+        expect(now.querySelectorAll('dl > div')[1].textContent).toBe('PapersBTC:mainnet did:cid:grantbtc (this site\'s choice)');
         expect(within(grant).queryByRole('button', { name: 'Check again' })).toBeNull();
     });
 
-    it('says nothing of where kinds are published on a site that prefers no registry', async () => {
+    it('lists the grant each kind goes under for a user with several grants on a site that prefers no registry', async () => {
+        const { api } = services({
+            me: {
+                ...granted,
+                held: [{ did: 'did:cid:grantsol', registry: 'SOL:mainnet-beta', actions: ['memeplex:tag'] }, { did: 'did:cid:grantbtc', registry: 'BTC:mainnet' }],
+                kinds: {
+                    post: 'did:cid:grantbtc', paper: 'did:cid:grantbtc', reply: 'did:cid:grantbtc', rating: 'did:cid:grantbtc',
+                    tag: 'did:cid:grantsol', feed: 'did:cid:grantbtc', collection: 'did:cid:grantbtc',
+                },
+            },
+        });
+
+        atSettings();
+        render(<App api={api} />);
+        const where = within(await section('Your grant')).getByRole('region', { name: 'New publications go under' });
+
+        expect(where.querySelectorAll('dl > div')[4].textContent).toBe('Tags and reactionsSOL:mainnet-beta did:cid:grantsol');
+        expect(within(where).queryByText(/this site's choice/)).toBeNull();
+    });
+
+    it('says nothing of where kinds are published for a user with one grant on a site that prefers no registry', async () => {
         const { api } = services({ me: granted });
 
         atSettings();
         render(<App api={api} />);
 
-        expect(within(await section('Your grant')).queryByRole('region', { name: 'Where this site publishes each kind' })).toBeNull();
+        expect(within(await section('Your grant')).queryByRole('region', { name: 'New publications go under' })).toBeNull();
     });
 
     it('keeps asking a user with no grant for one, there as everywhere, and says in the grant section that there is none', async () => {

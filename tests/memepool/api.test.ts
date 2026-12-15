@@ -8,7 +8,7 @@ import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
 import type { Operation } from '@didcid/gatekeeper/types';
-import { MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
+import { KINDS, MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
 import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_LIMIT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile, servesAvatar } from '../../services/memepool/src/api.ts';
 
@@ -18,6 +18,9 @@ import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_LIMIT, IMAGE_LIMIT, MOVE_LIMIT
 // queued, as a mediator does.
 
 const REGISTRY = 'BTC:mainnet';
+// What /me gives as `kinds` for a user whose grants allow every kind and who has
+// `did` as the grant each new object goes under.
+const everyKind = (did: string) => Object.fromEntries(KINDS.map(kind => [kind, did]));
 const blockTime = (block: number) => new Date(Date.UTC(2026, 10, 2, 0, block)).toISOString();
 
 let gatekeeper: Gatekeeper;
@@ -522,7 +525,7 @@ describe('the user\'s grant', () => {
         expect((await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Still too soon.' })).status).toBe(403);
 
         await anchor();
-        expect((await agent.get('/api/v1/me')).body).toStrictEqual({ did: aliceDid, grant: grantDid, registry: REGISTRY, held: [{ did: grantDid, registry: REGISTRY }] });
+        expect((await agent.get('/api/v1/me')).body).toStrictEqual({ did: aliceDid, grant: grantDid, registry: REGISTRY, held: [{ did: grantDid, registry: REGISTRY }], kinds: everyKind(grantDid) });
     }, 120_000);
 
     it('does not publish for one user under another\'s grant', async () => {
@@ -611,7 +614,7 @@ describe('a grant that ended', () => {
         await anchor();
         clock = Date.UTC(2026, 10, 3);
 
-        expect((await (await signIn(alice)).get('/api/v1/me')).body).toStrictEqual({ did: aliceDid, grant: lasting, registry: REGISTRY, held: [{ did: lasting, registry: REGISTRY }] });
+        expect((await (await signIn(alice)).get('/api/v1/me')).body).toStrictEqual({ did: aliceDid, grant: lasting, registry: REGISTRY, held: [{ did: lasting, registry: REGISTRY }], kinds: everyKind(lasting) });
     }, 120_000);
 
     it('says of a new grant that it waits, and of the one before that it ended', async () => {
@@ -638,11 +641,12 @@ describe('a user with more than one grant', () => {
         await anchor();
         expect((await agent.get('/api/v1/me')).body).toStrictEqual({
             did: aliceDid, grant: first, registry: REGISTRY, others: [second], held: [{ did: first, registry: REGISTRY }, { did: second, registry: REGISTRY }],
+            kinds: everyKind(first),
         });
 
         expect(await alice.revokeDID(first)).toBe(true);
         await anchor();
-        expect((await agent.get('/api/v1/me')).body).toStrictEqual({ did: aliceDid, grant: second, registry: REGISTRY, held: [{ did: second, registry: REGISTRY }] });
+        expect((await agent.get('/api/v1/me')).body).toStrictEqual({ did: aliceDid, grant: second, registry: REGISTRY, held: [{ did: second, registry: REGISTRY }], kinds: everyKind(second) });
 
         const { did: late } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Under the second.' })).body;
         await anchor();
@@ -700,6 +704,7 @@ describe('a grant that allows some kinds', () => {
         expect((await agent.get('/api/v1/me')).body).toStrictEqual({
             did: aliceDid, grant: grantDid, registry: REGISTRY, actions: ['memeplex:post', 'memeplex:tag'],
             held: [{ did: grantDid, registry: REGISTRY, actions: ['memeplex:post', 'memeplex:tag'] }],
+            kinds: { post: grantDid, paper: grantDid, tag: grantDid },
         });
 
         const posted = await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Allowed.' });
@@ -725,6 +730,7 @@ describe('a grant that allows some kinds', () => {
 
         expect((await agent.get('/api/v1/me')).body).toStrictEqual({
             did: aliceDid, grant: expiring, registry: REGISTRY, held: [{ did: expiring, registry: REGISTRY, expiresAt: '2099-01-01T00:00:00Z' }],
+            kinds: everyKind(expiring),
         });
     }, 120_000);
 
