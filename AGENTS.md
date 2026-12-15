@@ -758,8 +758,8 @@ These rules apply to coding agents working in this repository.
 
 ### The schema files
 
-- The schemas in `share/schema/memeplex/v1` are mirrored in `archetech/schemas`; make every change in both. The Python Keymaster carries a copy in `python/keymaster/src/keymaster/schemas/memeplex/v1`, which a schema change also updates.
-- The schema files are the schema text of the reference (`docs/plans/memeplex-reference-1436.md`), written out with the definitions each one uses, and `tests/memeplex/schemas.test.ts` checks them against it. To change a schema, change the reference and write the files from it, then run `npm run generate -w @didcid/memeplex` and refresh the signed vectors with `MEMEPLEX_WRITE_VECTORS=1`.
+- The schemas in `share/schema/memeplex/v1` are the published schemas of `v: 1` (their DIDs are listed in the reference, under Schemas) and must not change: a change to what an object may contain is a new `v`, with schemas of its own. They are mirrored in `archetech/schemas`. The Python Keymaster carries a copy in `python/keymaster/src/keymaster/schemas/memeplex/v1`.
+- The schema files are the schema text of the reference (`docs/plans/memeplex-reference-1436.md`), written out with the definitions each one uses, and `tests/memeplex/schemas.test.ts` checks them against it. The schemas of a new `v` are written the same way: change the reference and write the files from it, then run `npm run generate -w @didcid/memeplex` and refresh the signed vectors with `MEMEPLEX_WRITE_VECTORS=1`.
 
 ### Testing and browser checks
 
