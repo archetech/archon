@@ -112,9 +112,25 @@ Each schema is also published as an Archon schema asset (`createSchema`), standi
 alone: the text below with `$schema` and the common `$defs` it refers to. Those
 files are in `share/schema/memeplex/v1`, and in
 [archetech/schemas](https://github.com/archetech/schemas/tree/main/memeplex/v1),
-which records each one's DID once it is published. The protocol pins each DID and
-`versionId`; none is published yet. A schema validates the `memeplex` member (or
+which records each one's DID. A schema validates the `memeplex` member (or
 `memeplexGrant`, `memeplexGrantRequest`), not the whole `didDocumentData`.
+
+The schemas of `v: 1` are published on `BTC:mainnet` by the Archetech DID
+`did:cid:bagaaieraquda3n2yt5xvn3kez7bahkkcgbkueh3idejyoijn6xkslevosyqa`, anchored in
+block 980297. Each is the asset's first version, so its `versionId` is the part of
+its DID after `did:cid:`. They do not change: a change to what is valid is a new `v`.
+
+| Schema | DID |
+|---|---|
+| `collection.json` | `did:cid:bagaaiera5btkrfdtdaoxie3wowwxr7t2lg6wafhxrmhjsn7rxussjqsrmfsa` |
+| `feed.json` | `did:cid:bagaaierak56pgwq2yorao3n4i3ytkexfj57z7ekl3ih32nkparndunnyaova` |
+| `grant.json` | `did:cid:bagaaierajgeq23bwugi6ai7b6s3ecyxo6twjeymowhmqpsiorc6k6y4f5vva` |
+| `grant-request.json` | `did:cid:bagaaiera574uumxasv3bhu6wgray7os4ugymkqexiqfbnbw4epksvyexkona` |
+| `paper.json` | `did:cid:bagaaieram26eudg2pzpp4exvnkx67nnsg2nmmqd4ofqxhgupc7g6wotuvvkq` |
+| `post.json` | `did:cid:bagaaiera2xu5qi34eud6a65vf3ctfofo3d45nyriheboilykbvisqzuwqgfq` |
+| `rating.json` | `did:cid:bagaaierakup3dghzxa6fnhfjtkg5jhsc4sijhw4qstx2rj67jo5hj23dhmva` |
+| `reply.json` | `did:cid:bagaaierabdvlljtgnonlpfl4mbddidnu6l4o7vfrbxtectgiryc5woaianxq` |
+| `tag.json` | `did:cid:bagaaierabzqcmln7wqzmtq3kueo2ndnk3aqrotfdqaaqehtxzcdz3o2xiy7a` |
 
 `tests/fixtures/memeplex-v1-vectors.json` holds signed operations creating objects
 and grants, valid and invalid, each with the outcome these rules give it.
@@ -1537,10 +1553,9 @@ yet.
 
 1. **Benchmark** objects-as-DIDs (Scale). A sizing run to 300,000 objects is done,
    and one node has held a million. The full volumes are deferred.
-2. **Schemas:** JSON Schemas for every core kind and the grant, published as schema
-   assets, with signed fixtures. The schemas and fixtures are written. Publishing
-   them, and pinning their DIDs here, follows the verifier: publication fixes the
-   schemas of `v: 1`, so they are exercised first.
+2. **Schemas:** JSON Schemas for every core kind, the grant and the grant request,
+   published as schema assets, with signed fixtures. Done: the schemas of `v: 1`
+   are published and their DIDs are listed under Schemas.
 3. **Verifier library:** the attribution rules, in a package of its own, used by the indexer and, for validity and their own grant, by clients, with
    cross-checks against real signed objects, including revoked and forged grants,
    transferred objects, backdated siblings, and unattributed edits and deletions after
