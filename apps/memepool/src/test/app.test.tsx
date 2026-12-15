@@ -4287,6 +4287,9 @@ describe('a post that is listed, and what an open one offers', () => {
         expect([...shown.querySelectorAll('dd')].map(each => each.textContent)).toStrictEqual(['BTC:mainnet', new Date('2026-11-18T08:26:40Z').toLocaleString(), '925000', '0000abcd', 'f00dfeed']);
         // Nothing in it is a link.
         expect(shown.querySelector('a')).toBeNull();
+        // It opens under the header that holds the time, above the post's text.
+        expect(shown.previousElementSibling?.tagName).toBe('HEADER');
+        expect(shown.compareDocumentPosition(screen.getAllByText('From Bob.').find(each => each.closest('article.post') === shown.closest('article.post'))!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
         await user.click(time);
         expect(screen.queryByRole('region', { name: 'Anchor' })).toBeNull();

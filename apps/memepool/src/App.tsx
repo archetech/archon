@@ -2272,6 +2272,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                         : <time title={at}>{when(publication)}</time>)}
                     {more && <Menu items={more} />}
                 </header>
+                {anchor && more && full && <Anchor api={full} version={waiting ? pending : shownVersion(publication)} />}
                 <Labels publication={publication} />
                 <Stated object={object} open={opened} publishedIn={opened ? publication.publishedIn : undefined} />
                 {answers && object.kind === 'reply' && typeof object.target === 'string' && (
@@ -2288,7 +2289,6 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
                 {raw === 'did' && more && full
                     ? <DidDocument api={full} version={waiting ? pending : shownVersion(publication)} />
                     : <Body object={object} preview={publication.preview} full={full} source={raw === 'source' && Boolean(more)} marking={raw === 'source' ? undefined : marking} />}
-                {anchor && more && full && <Anchor api={full} version={waiting ? pending : shownVersion(publication)} />}
                 {/* A quote post: what it quotes, under what its author says of it. */}
                 {object.kind === 'post' && typeof object.target === 'string' && written && !under && (
                     <Answered did={object.target} version={typeof object.targetVersion === 'string' ? object.targetVersion : undefined} lead="" />
