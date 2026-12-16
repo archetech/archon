@@ -43,4 +43,4 @@ npm ci --prefix services/mediators/solana-wallet --ignore-scripts
 npm test -- --runTestsByPath tests/mediators/solana-wallet.test.ts tests/mediators/solana-finality.test.ts --coverage=false
 ```
 
-These tests exercise deterministic addresses, finalized reads, bigint JSON boundaries, and real SDK signing/submission against a simulated RPC endpoint; they do not spend SOL or contact a public network.
+These tests exercise deterministic addresses, finalized reads, bigint JSON boundaries, real SDK signing and submission, the wallet's routes and admin-key check, and its startup retries, against a simulated RPC endpoint; they do not spend SOL or contact a public network.
