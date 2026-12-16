@@ -1,0 +1,18 @@
+{
+  "name": "@didcid/mediator-kit",
+  "version": "0.16.0",
+  "description": "Helpers shared by the Archon mediators and their wallet services",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./*": {
+      "types": "./dist/types/*.d.ts",
+      "import": "./dist/esm/*.js"
+    }
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "npm run clean && tsc -p tsconfig.json"
+  }
+}

@@ -18,7 +18,7 @@ import {
 } from '../../services/mediators/ethereum-wallet/src/wallet-service.ts';
 import { deriveWallet } from '../../services/mediators/ethereum-wallet/src/derivation.ts';
 import { logStartup } from '../../services/mediators/ethereum-wallet/src/wallet-api.ts';
-import { WalletKeys } from '../../services/mediators/ethereum-wallet/src/wallet-keys.ts';
+import { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import type { AppConfig } from '../../services/mediators/ethereum-wallet/src/config.ts';
 // ethers is a dependency of the wallet, not of the root, so it is read from the
 // wallet's own packages: the same module the wallet's code loads.

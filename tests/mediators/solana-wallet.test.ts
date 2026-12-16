@@ -9,7 +9,7 @@ import express from 'express';
 import request from 'supertest';
 import ts from 'typescript';
 import type { Logger } from 'pino';
-import { WalletKeys } from '../../services/mediators/solana-wallet/src/wallet-keys.ts';
+import { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import { deriveKeypair } from '../../services/mediators/solana-wallet/src/derivation.ts';
 import {
     ARCHON_ADMIN_HEADER,

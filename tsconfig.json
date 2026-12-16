@@ -100,6 +100,9 @@
       "@didcid/mcp-server": [
         "packages/mcp-server/src/index.ts"
       ],
+      "@didcid/mediator-kit/*": [
+        "packages/mediator-kit/src/*.ts"
+      ],
       // bitcoin-core is a dependency of the satoshi mediator only, and its
       // types are the mediator's own declarations; the tests that import the
       // mediator need them from the root.

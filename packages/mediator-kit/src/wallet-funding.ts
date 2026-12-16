@@ -5,8 +5,6 @@
 // knows a balance is too low. A wallet service that cannot be reached says
 // nothing about the funds, so that case leaves the funds gauge at its last
 // reading and is reported separately.
-//
-// Copied into each mediator package; see tests/mediators/duplicated-helpers.test.ts.
 
 export interface WalletFundingGauges {
     insufficientFunds: { set(value: number): void };

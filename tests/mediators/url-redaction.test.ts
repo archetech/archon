@@ -5,7 +5,7 @@ import {
     redactText,
     redactUrl,
     redactValue,
-} from '../../services/mediators/satoshi-wallet/src/url-redaction.ts';
+} from '@didcid/mediator-kit/url-redaction';
 
 // The forms in which hosted RPC providers carry a key in the URL.
 const KEYED = [

@@ -1,4 +1,4 @@
-import { coveredOperations } from '../../services/mediators/satoshi/src/batch.ts';
+import { coveredOperations } from '@didcid/mediator-kit/batch';
 
 // A batch asset certifies one specific op-set and is published before the
 // transaction that anchors it can be attempted. Re-cutting it whenever the queue

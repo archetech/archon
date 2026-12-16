@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import ZecRpcClient from '../../services/mediators/zcash/src/rpc.ts';
-import { rescanStart } from '../../services/mediators/zcash/src/rewind.ts';
-import { planScanStart } from '../../services/mediators/zcash/src/reorg.ts';
+import { rescanStart } from '@didcid/mediator-kit/rewind';
+import { planScanStart } from '@didcid/mediator-kit/reorg';
 import { BlockVerbosity, type MediatorDb } from '../../services/mediators/zcash/src/types.ts';
 
 // nock patches the http module and the global Headers class, which every test

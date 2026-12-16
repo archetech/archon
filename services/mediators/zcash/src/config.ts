@@ -1,5 +1,5 @@
 import dotenv from 'dotenv';
-import { reorgDepth } from './reorg.js';
+import { reorgDepth } from '@didcid/mediator-kit/reorg';
 
 dotenv.config();
 

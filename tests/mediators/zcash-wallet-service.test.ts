@@ -17,7 +17,7 @@ import {
 import config, { type AppConfig } from '../../services/mediators/zcash-wallet/src/config.ts';
 import { createZcashClient, type RpcClient } from '../../services/mediators/zcash-wallet/src/zcash-rpc.ts';
 import { deriveAccountKey, deriveTransparentAddress } from '../../services/mediators/zcash-wallet/src/derivation.ts';
-import { WalletKeys } from '../../services/mediators/zcash-wallet/src/wallet-keys.ts';
+import { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import path from 'node:path';
 import { WALLET_DIR, fixtureUtxo, parseTransaction, spendProblem, utxolib, walletRequire, type FixtureUtxo } from '../wallet/zcash-spends.ts';
 

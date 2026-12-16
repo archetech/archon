@@ -68,13 +68,15 @@ jobs:
           npm ci --prefix services/mediators/zcash-wallet --ignore-scripts
           npm ci --prefix services/mediators/ethereum-wallet --ignore-scripts
 
-      # Starts the built wallet against a stand-in for Bitcoin Core and checks
-      # that it recovers an unloaded wallet through requests and metrics.
-      - name: Run Satoshi wallet recovery test
-        run: npm run test:recovery --prefix services/mediators/satoshi-wallet
-
       - name: Compile TypeScript
         run: npm run build
+
+      # Starts the built wallet against a stand-in for Bitcoin Core and checks
+      # that it recovers an unloaded wallet through requests and metrics. It
+      # runs after the package build because the wallet imports
+      # @didcid/mediator-kit from that package's dist.
+      - name: Run Satoshi wallet recovery test
+        run: npm run test:recovery --prefix services/mediators/satoshi-wallet
 
       - name: Run ESLint
         run: npm run lint

@@ -1,6 +1,4 @@
 // Waiting for the wallet service a chain mediator anchors through.
-//
-// Copied into each mediator package; see tests/mediators/duplicated-helpers.test.ts.
 
 export interface WalletBalance {
     balance: number;

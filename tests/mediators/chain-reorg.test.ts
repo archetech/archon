@@ -10,8 +10,8 @@ import Keymaster from '@didcid/keymaster';
 import Wallet from '@didcid/keymaster/wallet/json-memory';
 import Cipher from '@didcid/cipher/node';
 import type { Operation } from '@didcid/clients/gatekeeper-types';
-import { rescanStart } from '../../services/mediators/satoshi/src/rewind.ts';
-import { planScanStart } from '../../services/mediators/satoshi/src/reorg.ts';
+import { rescanStart } from '@didcid/mediator-kit/rewind';
+import { planScanStart } from '@didcid/mediator-kit/reorg';
 
 const fixture = JSON.parse(readFileSync('tests/fixtures/chain-reorg.json', 'utf8'));
 const registry = fixture.metadata.registry;

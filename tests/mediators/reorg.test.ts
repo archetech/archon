@@ -1,13 +1,10 @@
-import * as satoshi from '../../services/mediators/satoshi/src/reorg.ts';
-import * as zcash from '../../services/mediators/zcash/src/reorg.ts';
-import type { ChainReader, StoredPosition } from '../../services/mediators/zcash/src/reorg.ts';
+import * as reorg from '@didcid/mediator-kit/reorg';
+import type { ChainReader, StoredPosition } from '@didcid/mediator-kit/reorg';
 
 // A reorg near the tip must not restart the scan from the configured start
 // block. A rewind that follows the orphaned chain gives up on the first block
 // the node no longer holds, which on a mainnet node discarded 135,000 blocks
 // of progress under the same log line a two-block rewind prints (#1063).
-
-const IMPLEMENTATIONS = [['satoshi', satoshi], ['zcash', zcash]] as const;
 
 const START = 3_339_200;
 const TIP = 3_474_266;
@@ -30,7 +27,7 @@ function positionAt(height: number, hash: string | undefined = `hash-${height}`)
     return { height, hash, txnsScanned: 1_000 };
 }
 
-describe.each(IMPLEMENTATIONS)('%s reorg handling', (_name, reorg) => {
+describe('reorg handling', () => {
     const { isBlockNotFound, rewindTarget, planRewind, reorgDepth, planScanStart, DEFAULT_REORG_DEPTH: depth } = reorg;
     const window = { startBlock: START, reorgDepth: depth };
 

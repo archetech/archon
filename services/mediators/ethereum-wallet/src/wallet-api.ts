@@ -8,9 +8,9 @@ import { pathToFileURL } from 'url';
 import { JsonRpcProvider } from 'ethers';
 import type { Logger } from 'pino';
 import config, { type AppConfig } from './config.js';
-import { redactUrl } from './url-redaction.js';
+import { redactUrl } from '@didcid/mediator-kit/url-redaction';
 import { deriveWallet } from './derivation.js';
-import { WalletKeys } from './wallet-keys.js';
+import { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import { createFetchMnemonic, createLogger, createWalletService, normalizePath } from './wallet-service.js';
 
 const logger = createLogger([config.rpcUrl]);

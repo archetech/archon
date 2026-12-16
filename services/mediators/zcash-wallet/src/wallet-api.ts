@@ -9,7 +9,7 @@ import { pathToFileURL } from 'url';
 import config from './config.js';
 import { createZcashClient } from './zcash-rpc.js';
 import { deriveAccountKey } from './derivation.js';
-import { WalletKeys } from './wallet-keys.js';
+import { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import {
     createFetchMnemonic,
     createRequireAdminKey,

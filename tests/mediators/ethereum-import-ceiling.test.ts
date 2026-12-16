@@ -2,7 +2,7 @@ import { jest } from '@jest/globals';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import { rescanStart } from '../../services/mediators/ethereum/src/rewind.ts';
+import { rescanStart } from '@didcid/mediator-kit/rewind';
 
 // The Ethereum mediator's scan, run against a stand-in chain whose head is
 // CONFIRMATIONS above the ceiling the scan may reach.
