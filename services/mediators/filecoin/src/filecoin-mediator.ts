@@ -157,6 +157,9 @@ async function importQueue(): Promise<void> {
 
         filecoinPinRecords.set({ status: 'pinned' }, store.count('pinned'));
         filecoinPinRecords.set({ status: 'failed' }, store.count('failed'));
+    } catch (error: any) {
+        // The Gatekeeper may be restarting. The next interval tries again.
+        console.error(`Error in importQueue: ${error?.message || String(error)}`);
     } finally {
         filecoinImportActive.set(0);
         importRunning = false;

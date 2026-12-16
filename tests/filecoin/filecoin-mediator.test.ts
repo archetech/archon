@@ -357,7 +357,8 @@ describe('importQueue', () => {
         const { gatekeeper } = await setup([]);
         gatekeeper.getQueue.mockRejectedValueOnce(new Error('gatekeeper unavailable'));
 
-        await expect(mediator.importQueue()).rejects.toThrow('gatekeeper unavailable');
+        await expect(mediator.importQueue()).resolves.toBeUndefined();
+        expect(errors()).toContain('Error in importQueue: gatekeeper unavailable');
         expect(await metric('filecoin_mediator_import_active')).toBe(0);
 
         await mediator.importQueue();
