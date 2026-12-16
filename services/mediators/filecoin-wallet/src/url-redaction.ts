@@ -18,62 +18,21 @@ export function redactUrl(rawUrl: string): string {
     return hidden ? `${origin}/…` : origin;
 }
 
-// Parts of a URL long enough to be a key, rather than a word such as "v2" or
-// "rpc", found again on their own in case a library re-encodes the URL.
-const MIN_SECRET_LENGTH = 8;
-
-function decoded(value: string): string {
-    try {
-        return decodeURIComponent(value);
-    } catch {
-        return value;
-    }
-}
-
-function secretsOf(url: URL): string[] {
-    const parts = [
-        url.username,
-        url.password,
-        ...url.pathname.split('/'),
-        ...[...url.searchParams.values()],
-        url.hash.replace(/^#/, ''),
-    ];
-
-    return parts
-        .flatMap(part => [part, decoded(part), encodeURIComponent(decoded(part))])
-        .filter(part => part.length >= MIN_SECRET_LENGTH);
-}
-
-function replaceAll(text: string, forms: string[], replacement: string): string {
-    const longestFirst = [...new Set(forms)].sort((a, b) => b.length - a.length);
-    return longestFirst.reduce((result, form) => result.split(form).join(replacement), text);
-}
-
-// Replaces each of the URLs in `text` with the form redactUrl shows, then
-// any of their secret parts that remain.
+// Replaces each whole occurrence of the URLs in `text` with the form
+// redactUrl shows. RPC clients (ethers, viem) print the URL exactly as it was
+// configured; where JSON escaping changes it, its escaped form is replaced too.
 export function redactText(text: string, urls: Array<string | undefined>): string {
     let result = text;
 
-    for (const rawUrl of urls) {
-        if (!rawUrl) {
+    for (const url of urls) {
+        if (!url) {
             continue;
         }
 
-        let url: URL | undefined;
-        try {
-            url = new URL(rawUrl);
-        } catch {
-            url = undefined;
-        }
-
-        const forms = [rawUrl, rawUrl.replace(/\/+$/, '')];
-        if (url) {
-            forms.push(url.href, url.href.replace(/\/+$/, ''));
-        }
-        result = replaceAll(result, forms.filter(Boolean), redactUrl(rawUrl));
-
-        if (url) {
-            result = replaceAll(result, secretsOf(url), '<redacted>');
+        const shown = redactUrl(url);
+        const escaped = JSON.stringify(url).slice(1, -1);
+        for (const form of escaped === url ? [url] : [url, escaped]) {
+            result = result.split(form).join(shown);
         }
     }
 
@@ -125,15 +84,17 @@ export function redactConsole(urls: Array<string | undefined>): void {
 }
 
 interface JsonResponse {
+    statusCode: number;
     json: (body: unknown) => unknown;
 }
 
-// Express middleware that applies redactValue to every JSON body, so that an
-// error message returned to a client does not carry the key either.
+// Express middleware that applies redactValue to the JSON body of every error
+// response, so that an error message returned to a client does not carry the
+// key either. Successful responses are sent unchanged.
 export function redactJsonResponses(urls: Array<string | undefined>) {
     return (_req: unknown, res: JsonResponse, next: () => void): void => {
         const json = res.json.bind(res);
-        res.json = (body: unknown) => json(redactValue(body, urls));
+        res.json = (body: unknown) => json(res.statusCode >= 400 ? redactValue(body, urls) : body);
         next();
     };
 }

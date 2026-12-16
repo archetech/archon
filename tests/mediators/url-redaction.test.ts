@@ -35,20 +35,28 @@ describe('redactUrl', () => {
 });
 
 describe('redactText', () => {
-    it.each(KEYED)('removes a URL with %s from text, and its key on its own', (_name, url, shown, secrets) => {
-        const text = `request to ${url} failed (info={ "requestUrl": "${url}" }); key ${secrets[secrets.length - 1]}`;
+    it.each(KEYED)('removes a URL with %s from text', (_name, url, shown, secrets) => {
+        const text = `request to ${url} failed (info={ "requestUrl": "${url}" })`;
         const redacted = redactText(text, [url]);
 
-        expect(redacted).toContain(`request to ${shown}`);
-        for (const secret of secrets.filter(secret => secret.length >= 8)) {
+        expect(redacted).toBe(`request to ${shown} failed (info={ "requestUrl": "${shown}" })`);
+        for (const secret of secrets) {
             expect(redacted).not.toContain(secret);
         }
     });
 
-    it('removes a key that a library percent-encoded', () => {
-        const url = 'https://rpc.example/key%2Fwith%2Fslashes';
-        expect(redactText('GET https://rpc.example/key/with/slashes', [url])).not.toContain('key/with/slashes');
-        expect(redactText('token key%2Fwith%2Fslashes', [url])).toBe('token <redacted>');
+    it('removes a URL from JSON text where escaping changes it', () => {
+        const url = 'https://rpc.example/v2/KEY"WITH\\ESCAPES';
+        const line = JSON.stringify({ msg: `failed at ${url}` });
+
+        expect(JSON.parse(redactText(line, [url]))).toEqual({ msg: 'failed at https://rpc.example/…' });
+    });
+
+    it('leaves numbers and words that also appear in the URL alone', () => {
+        const url = 'https://rpc.example/testnet4/api?chainId=11155111';
+        const line = JSON.stringify({ chainId: 11155111, network: 'testnet4', msg: 'Ethereum wallet ready' });
+
+        expect(redactText(line, [url])).toBe(line);
     });
 
     it('leaves text without the URLs, and URLs that are not set, alone', () => {
@@ -68,17 +76,29 @@ describe('redactValue', () => {
 });
 
 describe('redactJsonResponses', () => {
-    it('redacts the body of every JSON response', () => {
-        const url = 'https://rpc.example/v2/SECRETKEY123';
+    function respond(urls: string[], statusCode: number, body: unknown): unknown[] {
         const sent: unknown[] = [];
-        const res = { json: (body: unknown) => sent.push(body) };
+        const res = { statusCode, json: (sentBody: unknown) => sent.push(sentBody) };
         const next = jest.fn();
 
-        redactJsonResponses([url])({}, res, next);
-        res.json({ error: `401 from ${url}` });
+        redactJsonResponses(urls)({}, res, next);
+        res.json(body);
 
         expect(next).toHaveBeenCalled();
-        expect(sent).toEqual([{ error: '401 from https://rpc.example/…' }]);
+        return sent;
+    }
+
+    it('redacts the body of an error response', () => {
+        const url = 'https://rpc.example/v2/SECRETKEY123';
+        expect(respond([url], 500, { error: `401 from ${url}` })).toEqual([{ error: '401 from https://rpc.example/…' }]);
+    });
+
+    it('sends a successful body unchanged', () => {
+        const body = { network: 'testnet4', utxoUrl: 'https://mempool.space/testnet4/api', balance: 0.5 };
+        const [sent] = respond(['https://mempool.space/testnet4/api'], 200, body);
+
+        expect(sent).toBe(body);
+        expect(JSON.stringify(sent)).toBe('{"network":"testnet4","utxoUrl":"https://mempool.space/testnet4/api","balance":0.5}');
     });
 });
 

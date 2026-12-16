@@ -1244,6 +1244,8 @@ describe('main', () => {
         const provider = new JsonRpcProvider(rpcUrl, 1);
 
         try {
+            // The deadline below is read from the real clock.
+            jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'hrtime'] });
             setup({ config: { rpcUrl }, provider });
 
             // main() keeps waiting for the node; the first failure is enough.

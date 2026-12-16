@@ -1046,6 +1046,18 @@ describe('keeping the RPC key out of logs and responses', () => {
         expect(lines.join('')).not.toContain(KEY);
     });
 
+    it('writes valid JSON with numbers intact when they also appear in the URL', () => {
+        const rpcUrl = `https://eth-sepolia.g.alchemy.com/v2/${KEY}?chainId=11155111`;
+        const { lines, logger } = captured([rpcUrl]);
+
+        logger.info({ chainId: 11155111, network: 'sepolia', rpc: rpcUrl }, 'Ethereum wallet ready');
+
+        const record = JSON.parse(lines.join(''));
+        expect(record.chainId).toBe(11155111);
+        expect(record.rpc).toBe('https://eth-sepolia.g.alchemy.com/…');
+        expect(lines.join('')).not.toContain(KEY);
+    });
+
     it('logs and returns an RPC error without the key in its request URL', async () => {
         // An RPC provider that refuses the key, as Alchemy does. ethers puts the
         // request URL in the message and stack of the error it throws.
