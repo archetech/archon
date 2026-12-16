@@ -1068,6 +1068,15 @@ describe('the loops', () => {
         expect(jest.getTimerCount()).toBe(1);
     });
 
+    it('logs the message of an Error that ends a pass', async () => {
+        const { btc } = setup();
+        btc.getBlockCount.mockRejectedValue(new Error('RPC down'));
+
+        await mediator.importLoop();
+
+        expect(logged('Error in importLoop: Error: RPC down')).toBe(true);
+    });
+
     it('does not run a second pass while one is running', async () => {
         const { btc } = setup({ db: { height: 900, hash: 'hash900', txnsScanned: 0 } });
         let release!: () => void;

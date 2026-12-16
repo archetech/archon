@@ -1037,6 +1037,19 @@ describe('the loops', () => {
         expect(jest.getTimerCount()).toBe(1);
     });
 
+    it('logs the message of an Error that ends a pass', async () => {
+        const { db } = setup({ db: { height: 900, hash: 'hash900' } });
+        const load = db.loadDb.bind(db);
+        jest.spyOn(db, 'loadDb').mockImplementation(async () => {
+            if (logs.some(line => line.includes('current block height'))) throw new Error('disk');
+            return load();
+        });
+
+        await mediator.importLoop();
+
+        expect(logged('Error in importLoop: Error: disk')).toBe(true);
+    });
+
     it('does not run a second pass while one is running', async () => {
         const { zec } = setup({ db: { height: 900, hash: 'hash900' } });
         let release!: () => void;

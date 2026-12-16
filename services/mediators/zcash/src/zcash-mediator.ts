@@ -910,7 +910,7 @@ async function importLoop(): Promise<void> {
         await importBatches();
         await retryFailedImports();
     } catch (error: any) {
-        console.error(`Error in importLoop: ${error.error || JSON.stringify(error)}`);
+        console.error(`Error in importLoop: ${formatError(error?.error ?? error)}`);
     } finally {
         importRunning = false;
         console.log(`import loop waiting ${config.importInterval} minute(s)...`);
