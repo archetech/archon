@@ -76,14 +76,15 @@ The configured Zebra endpoint must support:
 
 ## Testing
 
-The tests run against a stand-in for Zebra's JSON-RPC and need no packages beyond the repository's own. From the repository root:
+The tests run against a stand-in for Zebra's JSON-RPC and need the wallet's own packages, so that they sign and check transactions with the library versions the image uses. From the repository root:
 
 ```sh
 npm ci
+npm ci --prefix services/mediators/zcash-wallet --ignore-scripts
 npm test -- --runTestsByPath tests/mediators/zcash-wallet-service.test.ts tests/wallet/zcash-wallet.test.ts --coverage=false
 ```
 
-They cover the wallet's routes and admin-key check, its startup retries and metrics, UTXO selection and ZIP-317 fees, and v4 transactions signed with `@bitgo/utxo-lib`, whose signatures they check against each input's sighash. They do not spend ZEC or contact a public network.
+They cover the wallet's routes and admin-key check, its startup retries and metrics, UTXO selection and ZIP-317 fees, and v4 transactions signed with `@bitgo/utxo-lib`. Each input of a broadcast is matched to its UTXO by outpoint and its signature checked against that UTXO's script and value. They do not spend ZEC or contact a public network.
 
 ## Smoke Test
 

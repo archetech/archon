@@ -3,7 +3,6 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import request from 'supertest';
-import * as utxolib from '@bitgo/utxo-lib';
 import {
     ARCHON_ADMIN_HEADER,
     createFetchMnemonic,
@@ -19,6 +18,7 @@ import { createZcashClient, type RpcClient } from '../../services/mediators/zcas
 import { deriveAccountKey, deriveTransparentAddress } from '../../services/mediators/zcash-wallet/src/derivation.ts';
 import { WalletKeys } from '../../services/mediators/zcash-wallet/src/wallet-keys.ts';
 import type { HDKey } from '@scure/bip32';
+import { fixtureUtxo, parseTransaction, spendProblem, utxolib, type FixtureUtxo } from '../wallet/zcash-spends.ts';
 
 const MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const OTHER = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
@@ -99,33 +99,18 @@ class FakeZebra {
 }
 
 function utxoAt(chain: 0 | 1, index: number, zats: number, height = HEIGHT - 5, txByte = '01') {
-    return {
-        address: deriveTransparentAddress(ACCOUNT, 'mainnet', chain, index),
+    return fixtureUtxo(deriveTransparentAddress(ACCOUNT, 'mainnet', chain, index), 'mainnet', {
+        zats,
         txid: txByte.repeat(32),
         outputIndex: index,
-        script: '76a914000000000000000000000000000000000000000088ac',
-        satoshis: zats,
         height,
-    };
+    });
 }
 
-// Whether every input of a broadcast transaction is signed, SIGHASH_ALL, by the
-// key of the address it spends, for the branch the node reported.
-function signed(hex: string, values: number[]): boolean {
-    const network = utxolib.networks.zcash;
-    const tx = utxolib.bitgo.createTransactionFromHex(hex, network) as any;
-    tx.consensusBranchId = parseInt(BRANCH, 16);
-
-    return tx.ins.length === values.length && tx.ins.every((input: any, index: number) => {
-        const [signature, publicKey] = utxolib.script.decompile(input.script) as Buffer[];
-        const decoded = utxolib.script.signature.decode(signature);
-        const prevOutScript = utxolib.payments.p2pkh({ pubkey: publicKey, network }).output!;
-        return decoded.hashType === utxolib.Transaction.SIGHASH_ALL
-            && utxolib.ECPair.fromPublicKey(publicKey).verify(
-                tx.hashForSignatureByNetwork(index, prevOutScript, values[index], decoded.hashType),
-                decoded.signature,
-            );
-    });
+// Why a broadcast does not spend exactly `spent`, each input signed by the key
+// of the address it spends for the branch the node reported; undefined if it does.
+function spendIssue(hex: string, spent: FixtureUtxo[]) {
+    return spendProblem(hex, spent, 'mainnet', parseInt(BRANCH, 16));
 }
 
 function gauge() {
@@ -698,26 +683,29 @@ describe('routes', () => {
         });
 
         it('signs and broadcasts the payment and counts it', async () => {
-            zebra.utxos = [utxoAt(0, 0, 500_000)];
+            const utxo = utxoAt(0, 0, 500_000);
+            zebra.utxos = [utxo];
             const built = build();
 
             await request(built.app).post('/api/v1/wallet/send').set(admin).send({ to: RECIPIENT, amount: 0.001 })
                 .expect(200, { txid: 'broadcast-txid', fee: 0.0001, network: 'mainnet' });
 
             expect(zebra.broadcast).toHaveLength(1);
-            expect(signed(zebra.broadcast[0], [500_000])).toBe(true);
+            expect(spendIssue(zebra.broadcast[0], [utxo])).toBeUndefined();
             expect(built.metrics.walletSendsTotal.incs).toEqual([{ status: 'success' }]);
         });
 
         it('passes on the fee rate and the request to take the fee out of the amount', async () => {
-            zebra.utxos = [utxoAt(0, 0, 100_000)];
+            const utxo = utxoAt(0, 0, 100_000);
+            zebra.utxos = [utxo];
             const built = build();
 
             await request(built.app).post('/api/v1/wallet/send').set(admin)
                 .send({ to: RECIPIENT, amount: 0.001, feeRate: 100, subtractFee: true })
                 .expect(200, { txid: 'broadcast-txid', fee: 0.000298, network: 'mainnet' });
 
-            const tx = utxolib.bitgo.createTransactionFromHex(zebra.broadcast[0], utxolib.networks.zcash) as any;
+            expect(spendIssue(zebra.broadcast[0], [utxo])).toBeUndefined();
+            const tx = parseTransaction(zebra.broadcast[0], 'mainnet');
             expect(tx.outs.map((out: any) => Number(out.value))).toEqual([100_000 - 29_800]);
         });
 
@@ -753,15 +741,16 @@ describe('routes', () => {
         });
 
         it('anchors the data in a signed transaction and counts it', async () => {
-            zebra.utxos = [utxoAt(0, 0, 50_000)];
+            const utxo = utxoAt(0, 0, 50_000);
+            zebra.utxos = [utxo];
             const built = build();
             const data = `did:cid:${'a'.repeat(54)}`;
 
             await request(built.app).post('/api/v1/wallet/anchor').set(admin).send({ data })
                 .expect(200, { txid: 'broadcast-txid', fee: 0.0002, network: 'mainnet' });
 
-            expect(signed(zebra.broadcast[0], [50_000])).toBe(true);
-            const tx = utxolib.bitgo.createTransactionFromHex(zebra.broadcast[0], utxolib.networks.zcash) as any;
+            expect(spendIssue(zebra.broadcast[0], [utxo])).toBeUndefined();
+            const tx = parseTransaction(zebra.broadcast[0], 'mainnet');
             expect(utxolib.script.decompile(tx.outs[0].script)?.[1]).toEqual(Buffer.from(data));
             expect(built.metrics.walletSendsTotal.incs).toEqual([{ status: 'success' }]);
         });

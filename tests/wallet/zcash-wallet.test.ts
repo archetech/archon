@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import * as utxolib from '@bitgo/utxo-lib';
+import path from 'path';
 import {
     anchorData,
     bumpTransactionFee,
@@ -16,8 +16,18 @@ import {
     validateOpReturnData,
     zecToZats,
 } from '../../services/mediators/zcash-wallet/src/zcash-wallet.ts';
-import { deriveAccountKey, deriveTransparentAddress } from '../../services/mediators/zcash-wallet/src/derivation.ts';
+import { deriveAccountKey, deriveChildKey, deriveTransparentAddress } from '../../services/mediators/zcash-wallet/src/derivation.ts';
 import type { RpcClient } from '../../services/mediators/zcash-wallet/src/zcash-rpc.ts';
+import {
+    WALLET_DIR,
+    fixtureUtxo,
+    parseTransaction,
+    resignInput,
+    spendProblem,
+    utxolib,
+    walletRequire,
+    type FixtureUtxo,
+} from './zcash-spends.ts';
 
 const TEST_MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const ACCOUNT = deriveAccountKey(TEST_MNEMONIC, 'mainnet');
@@ -239,44 +249,22 @@ describe('zcash-wallet RPC-backed behavior', () => {
 
 const NODE_BRANCH = 0x37a5165b;
 
-// Whether every input's signature verifies against its ZIP-243 sighash under
-// `branch`. A v4 transaction does not carry its consensus branch, and the
-// sighash commits to it, so the branch has to be given.
-function signaturesVerify(tx: any, values: number[], branch: number): boolean {
-    const network = utxolib.networks.zcash;
-    tx.consensusBranchId = branch;
+// Parses a broadcast transaction with the wallet's own library and checks that
+// it spends exactly `spent`, each input signed for the branch the stand-in node
+// reports, so a transaction that would be refused at consensus fails here.
+function verifiedTransaction(hex: string, spent: FixtureUtxo[]) {
+    expect(spendProblem(hex, spent, 'mainnet', NODE_BRANCH)).toBeUndefined();
 
-    return tx.ins.every((input: any, index: number) => {
-        const [signature, publicKey] = utxolib.script.decompile(input.script) as Buffer[];
-        const decoded = utxolib.script.signature.decode(signature);
-        const prevOutScript = utxolib.payments.p2pkh({ pubkey: publicKey, network }).output!;
-        const hash = tx.hashForSignatureByNetwork(index, prevOutScript, values[index], decoded.hashType);
-
-        return decoded.hashType === utxolib.Transaction.SIGHASH_ALL
-            && utxolib.ECPair.fromPublicKey(publicKey).verify(hash, decoded.signature);
-    });
-}
-
-// Parses a broadcast transaction with the wallet's own library and checks each
-// input's signature for the branch the stand-in node reports, so a transaction
-// that would be refused at consensus fails here.
-function verifiedTransaction(hex: string, values: number[]) {
-    const tx = utxolib.bitgo.createTransactionFromHex(hex, utxolib.networks.zcash) as any;
-
-    expect(signaturesVerify(tx, values, NODE_BRANCH)).toBe(true);
-
-    return tx;
+    return parseTransaction(hex, 'mainnet');
 }
 
 function utxoAt(chain: 0 | 1, index: number, zats: number, height = 3_339_230, txByte = '01') {
-    return {
-        address: deriveTransparentAddress(ACCOUNT, 'mainnet', chain, index),
+    return fixtureUtxo(deriveTransparentAddress(ACCOUNT, 'mainnet', chain, index), 'mainnet', {
+        zats,
         txid: txByte.repeat(32),
         outputIndex: index,
-        script: '76a914000000000000000000000000000000000000000088ac',
-        satoshis: zats,
         height,
-    };
+    });
 }
 
 function broadcastingRpc(utxos: object[], more: Partial<Record<string, any>> = {}) {
@@ -307,24 +295,26 @@ describe('zcash-wallet signing and broadcast', () => {
         'legal winner thank year wave sausage worth useful legal winner thank yellow', 'mainnet'), 'mainnet', 0, 0);
 
     it('signs a v4 transaction for the branch the node reports, with an expiry 40 blocks ahead', async () => {
-        const { rpc, sent } = broadcastingRpc([utxoAt(0, 0, 50_000)]);
+        const utxo = utxoAt(0, 0, 50_000);
+        const { rpc, sent } = broadcastingRpc([utxo]);
 
         await anchorData(rpc, ACCOUNT, 'mainnet', `did:cid:${'a'.repeat(54)}`);
 
-        const tx = verifiedTransaction(sent[0], [50_000]);
+        const tx = verifiedTransaction(sent[0], [utxo]);
         expect(tx.version).toBe(4);
         expect(tx.expiryHeight).toBe(3_339_235 + 40);
         // NU6, the branch before the one the node reports: the signatures
         // commit to the reported branch and do not verify under another.
-        expect(signaturesVerify(tx, [50_000], 0xc8e71055)).toBe(false);
+        expect(spendProblem(sent[0], [utxo], 'mainnet', 0xc8e71055)).toBe('input 0 has a signature that does not verify');
     });
 
     it('anchors the data in an OP_RETURN and returns the change to the first unused change address', async () => {
-        const { rpc, sent } = broadcastingRpc([utxoAt(0, 0, 50_000)]);
+        const utxo = utxoAt(0, 0, 50_000);
+        const { rpc, sent } = broadcastingRpc([utxo]);
 
         await expect(anchorData(rpc, ACCOUNT, 'mainnet', 'hello')).resolves.toEqual({ txid: 'broadcast-txid', fee: 0.0001 });
 
-        const outputs = outputsOf(verifiedTransaction(sent[0], [50_000]));
+        const outputs = outputsOf(verifiedTransaction(sent[0], [utxo]));
         expect(outputs).toEqual([
             { script: `6a05${Buffer.from('hello').toString('hex')}`, value: 0 },
             { address: deriveTransparentAddress(ACCOUNT, 'mainnet', 1, 0), value: 40_000 },
@@ -333,35 +323,38 @@ describe('zcash-wallet signing and broadcast', () => {
 
     it('skips change addresses that have been used', async () => {
         const usedChange = deriveTransparentAddress(ACCOUNT, 'mainnet', 1, 0);
-        const { rpc, sent } = broadcastingRpc([utxoAt(0, 0, 50_000)], {
+        const utxo = utxoAt(0, 0, 50_000);
+        const { rpc, sent } = broadcastingRpc([utxo], {
             getaddresstxids: (params?: any[]) => (params?.[0]?.addresses?.[0] === usedChange ? ['spent'] : []),
         });
 
         await anchorData(rpc, ACCOUNT, 'mainnet', 'hello');
 
-        expect(outputsOf(verifiedTransaction(sent[0], [50_000]))[1].address).toBe(deriveTransparentAddress(ACCOUNT, 'mainnet', 1, 1));
+        expect(outputsOf(verifiedTransaction(sent[0], [utxo]))[1].address).toBe(deriveTransparentAddress(ACCOUNT, 'mainnet', 1, 1));
     });
 
     it('uses the last change address when every one in the gap range has been used', async () => {
-        const { rpc, sent } = broadcastingRpc([utxoAt(0, 0, 50_000)], { getaddresstxids: ['spent'] });
+        const utxo = utxoAt(0, 0, 50_000);
+        const { rpc, sent } = broadcastingRpc([utxo], { getaddresstxids: ['spent'] });
 
         await anchorData(rpc, ACCOUNT, 'mainnet', 'hello');
 
-        expect(outputsOf(verifiedTransaction(sent[0], [50_000]))[1].address).toBe(deriveTransparentAddress(ACCOUNT, 'mainnet', 1, 19));
+        expect(outputsOf(verifiedTransaction(sent[0], [utxo]))[1].address).toBe(deriveTransparentAddress(ACCOUNT, 'mainnet', 1, 19));
     });
 
     it('sends to an address, choosing the largest confirmed UTXOs first and adding inputs until the amount and fee are covered', async () => {
-        const { rpc, sent } = broadcastingRpc([
+        const utxos = [
             utxoAt(0, 0, 30_000, 3_339_230, '01'),
             utxoAt(0, 1, 80_000, 3_339_230, '02'),
             utxoAt(1, 2, 50_000, 3_339_230, '03'),
             // Unconfirmed: never spent.
             utxoAt(0, 3, 900_000, 0, '04'),
-        ]);
+        ];
+        const { rpc, sent } = broadcastingRpc(utxos);
 
         await expect(sendZec(rpc, ACCOUNT, 'mainnet', DESTINATION, 0.001)).resolves.toEqual({ txid: 'broadcast-txid', fee: 0.0001 });
 
-        const tx = verifiedTransaction(sent[0], [80_000, 50_000]);
+        const tx = verifiedTransaction(sent[0], [utxos[1], utxos[2]]);
         expect(tx.ins.map((input: any) => Buffer.from(input.hash).reverse().toString('hex'))).toEqual(['02'.repeat(32), '03'.repeat(32)]);
         expect(outputsOf(tx)).toEqual([
             { address: DESTINATION, value: 100_000 },
@@ -376,32 +369,35 @@ describe('zcash-wallet signing and broadcast', () => {
         // Four inputs make four logical actions: 20,000 zats at 5,000 each.
         await expect(sendZec(rpc, ACCOUNT, 'mainnet', DESTINATION, 0.0009)).resolves.toEqual({ txid: 'broadcast-txid', fee: 0.0002 });
 
-        const tx = verifiedTransaction(sent[0], [30_000, 30_000, 30_000, 30_000]);
+        const tx = verifiedTransaction(sent[0], utxos);
         expect(outputsOf(tx).reduce((total: number, output: any) => total + output.value, 0)).toBe(120_000 - 20_000);
     });
 
     it('charges a fee rate above the conventional fee when the caller asks for one', async () => {
-        const { rpc, sent } = broadcastingRpc([utxoAt(0, 0, 500_000)]);
+        const utxo = utxoAt(0, 0, 500_000);
+        const { rpc, sent } = broadcastingRpc([utxo]);
 
         // 80 + 150 + 34 + 34 bytes at 100 zats each.
         await expect(sendZec(rpc, ACCOUNT, 'mainnet', DESTINATION, 0.001, 100)).resolves.toEqual({ txid: 'broadcast-txid', fee: 0.000298 });
-        verifiedTransaction(sent[0], [500_000]);
+        verifiedTransaction(sent[0], [utxo]);
     });
 
     it('adds change below the dust limit to the fee instead of creating an output', async () => {
-        const { rpc, sent } = broadcastingRpc([utxoAt(0, 0, 110_500)]);
+        const utxo = utxoAt(0, 0, 110_500);
+        const { rpc, sent } = broadcastingRpc([utxo]);
 
         await expect(sendZec(rpc, ACCOUNT, 'mainnet', DESTINATION, 0.001)).resolves.toEqual({ txid: 'broadcast-txid', fee: 0.000105 });
 
-        expect(outputsOf(verifiedTransaction(sent[0], [110_500]))).toEqual([{ address: DESTINATION, value: 100_000 }]);
+        expect(outputsOf(verifiedTransaction(sent[0], [utxo]))).toEqual([{ address: DESTINATION, value: 100_000 }]);
     });
 
     it('takes the fee out of the amount when asked to', async () => {
-        const { rpc, sent } = broadcastingRpc([utxoAt(0, 0, 100_000)]);
+        const utxo = utxoAt(0, 0, 100_000);
+        const { rpc, sent } = broadcastingRpc([utxo]);
 
         await expect(sendZec(rpc, ACCOUNT, 'mainnet', DESTINATION, 0.001, undefined, true)).resolves.toEqual({ txid: 'broadcast-txid', fee: 0.0001 });
 
-        expect(outputsOf(verifiedTransaction(sent[0], [100_000]))).toEqual([{ address: DESTINATION, value: 90_000 }]);
+        expect(outputsOf(verifiedTransaction(sent[0], [utxo]))).toEqual([{ address: DESTINATION, value: 90_000 }]);
     });
 
     it('refuses when the confirmed UTXOs do not cover the amount and fee', async () => {
@@ -426,7 +422,8 @@ describe('zcash-wallet signing and broadcast', () => {
     });
 
     it('refuses to spend a UTXO at an address outside the tracked range', async () => {
-        const { rpc, sent } = broadcastingRpc([{ ...utxoAt(0, 0, 50_000), address: DESTINATION }]);
+        const outside = fixtureUtxo(DESTINATION, 'mainnet', { zats: 50_000, txid: '01'.repeat(32), outputIndex: 0, height: 3_339_230 });
+        const { rpc, sent } = broadcastingRpc([outside]);
 
         await expect(anchorData(rpc, ACCOUNT, 'mainnet', 'hello')).rejects.toThrow(`UTXO address ${DESTINATION} is not in the tracked wallet range`);
         expect(sent).toEqual([]);
@@ -454,11 +451,72 @@ describe('zcash-wallet signing and broadcast', () => {
         await expect(anchorData(rpc, ACCOUNT, 'mainnet', 'hello')).rejects.toThrow('16: bad-txns-inputs-missingorspent');
     });
 
+    describe('the spend check', () => {
+        async function anchored() {
+            const utxo = utxoAt(0, 0, 50_000);
+            const { rpc, sent } = broadcastingRpc([utxo]);
+            await anchorData(rpc, ACCOUNT, 'mainnet', 'hello');
+            expect(spendProblem(sent[0], [utxo], 'mainnet', NODE_BRANCH)).toBeUndefined();
+            return { utxo, tx: parseTransaction(sent[0], 'mainnet') };
+        }
+
+        it('fails an input signed by another child key of the wallet', async () => {
+            const { utxo, tx } = await anchored();
+            const wrong = deriveChildKey(ACCOUNT, 0, 1);
+
+            resignInput(tx, 0, utxo, NODE_BRANCH, wrong.privateKey!, wrong.publicKey!);
+
+            expect(spendProblem(tx, [utxo], 'mainnet', NODE_BRANCH))
+                .toBe(`input 0 is signed by a key that does not match ${utxo.address}`);
+        });
+
+        it('fails an input whose signature was made by another key than the one it gives', async () => {
+            const { utxo, tx } = await anchored();
+            const right = deriveChildKey(ACCOUNT, 0, 0);
+            const wrong = deriveChildKey(ACCOUNT, 0, 1);
+
+            resignInput(tx, 0, utxo, NODE_BRANCH, wrong.privateKey!, right.publicKey!);
+
+            expect(spendProblem(tx, [utxo], 'mainnet', NODE_BRANCH)).toBe('input 0 has a signature that does not verify');
+        });
+
+        it('fails a transaction with fewer inputs than expected, or none', async () => {
+            const { utxo, tx } = await anchored();
+            const other = utxoAt(0, 1, 50_000, 3_339_230, '02');
+
+            expect(spendProblem(tx, [utxo, other], 'mainnet', NODE_BRANCH)).toBe('1 inputs, expected 2');
+            tx.ins = [];
+            expect(spendProblem(tx, [], 'mainnet', NODE_BRANCH)).toBeUndefined();
+            expect(spendProblem(tx, [utxo], 'mainnet', NODE_BRANCH)).toBe('0 inputs, expected 1');
+        });
+
+        it('fails an input that spends an outpoint other than the expected UTXO', async () => {
+            const { tx } = await anchored();
+            const elsewhere = utxoAt(0, 0, 50_000, 3_339_230, '09');
+
+            expect(spendProblem(tx, [elsewhere], 'mainnet', NODE_BRANCH))
+                .toBe(`input 0 spends ${'01'.repeat(32)}:0, which is not an expected UTXO`);
+        });
+
+        it('checks with the wallet\'s own @bitgo/utxo-lib and @scure/bip32', () => {
+            const own = path.join(WALLET_DIR, 'node_modules') + path.sep;
+
+            expect(walletRequire.resolve('@bitgo/utxo-lib').startsWith(own)).toBe(true);
+            expect(walletRequire.resolve('@scure/bip32').startsWith(own)).toBe(true);
+        });
+    });
+
     it('signs a testnet transaction for the testnet network', async () => {
         const account = deriveAccountKey(TEST_MNEMONIC, 'testnet');
+        const utxo = fixtureUtxo(deriveTransparentAddress(account, 'testnet', 0, 0), 'testnet', {
+            zats: 50_000,
+            txid: '01'.repeat(32),
+            outputIndex: 0,
+            height: 3_339_230,
+        });
         const sent: string[] = [];
         const rpc = createRpcMock({
-            getaddressutxos: [{ ...utxoAt(0, 0, 50_000), address: deriveTransparentAddress(account, 'testnet', 0, 0) }],
+            getaddressutxos: [utxo],
             sendrawtransaction: (params?: any[]) => {
                 sent.push(params?.[0]);
                 return 'testnet-txid';
@@ -467,7 +525,8 @@ describe('zcash-wallet signing and broadcast', () => {
 
         await expect(anchorData(rpc, account, 'testnet', 'hello')).resolves.toEqual({ txid: 'testnet-txid', fee: 0.0001 });
 
-        const tx = utxolib.bitgo.createTransactionFromHex(sent[0], utxolib.networks.zcashTest) as any;
+        expect(spendProblem(sent[0], [utxo], 'testnet', NODE_BRANCH)).toBeUndefined();
+        const tx = parseTransaction(sent[0], 'testnet');
         expect(utxolib.address.fromOutputScript(tx.outs[1].script, utxolib.networks.zcashTest))
             .toBe(deriveTransparentAddress(account, 'testnet', 1, 0));
     });
