@@ -1407,6 +1407,59 @@ describe('published feeds', () => {
         expect((await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBe(again);
     }, 240_000);
 
+    it('withdraws a feed whose object was withdrawn some other way by writing nothing more to the node', async () => {
+        const aliceAgent = await granted(alice);
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const object = await publish(aliceAgent, home);
+
+        await anchor();
+        expect((await aliceAgent.delete(`/api/v1/objects/${object}`)).status).toBe(200);
+        await anchor();
+
+        const withdrawn = await aliceAgent.delete(`/api/v1/feeds/${home}/publish`);
+
+        expect(withdrawn.status).toBe(200);
+        expect(withdrawn.body.feed.published).toBeUndefined();
+        expect(await gatekeeper.getQueue(REGISTRY)).toStrictEqual([]);
+    }, 240_000);
+
+    it('refuses to withdraw a published feed once the grant it is held under is revoked, and keeps the feed naming it', async () => {
+        const aliceAgent = await granted(alice);
+        const grant = (await aliceAgent.get('/api/v1/me')).body.grant;
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const object = await publish(aliceAgent, home);
+
+        await anchor();
+        expect(await alice.revokeGrant(grant)).toBe(true);
+        await anchor();
+
+        const refused = await aliceAgent.delete(`/api/v1/feeds/${home}/publish`);
+
+        expect([refused.status, refused.body]).toStrictEqual([403, { error: 'no grant to publish under' }]);
+        expect((await aliceAgent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBe(object);
+    }, 240_000);
+
+    it('publishes no feed where the service stores no content', async () => {
+        const storing = createMemepoolApp({
+            client: new MemeplexClient({ keymaster: service, gatekeeper, identity: 'memepool' }),
+            keymaster: service,
+            name: 'Memepool',
+            version: { version: 'test', commit: 'test' },
+            registries: [REGISTRY],
+            blocked: did => blockedDids.has(did),
+            feeds: { keymaster: service, indexer: new IndexerClient(indexerURL, undefined, { post: true }), content: { text: cid => gatekeeper.getText(cid) } },
+        });
+
+        await granted(alice);
+
+        const agent = await signIn(alice, storing);
+        const home = (await agent.post('/api/v1/feeds').send(feedOf([bobDid]))).body.did;
+        const answer = await publishing(agent, home);
+
+        expect([answer.status, answer.body]).toStrictEqual([501, { error: 'this service stores no content, so it publishes no feed' }]);
+        expect((await agent.get(`/api/v1/feeds/${home}`)).body.feed.published).toBeUndefined();
+    }, 240_000);
+
     it('does not take a published feed whose document cannot be read or is not a feed document, and ignores what it does not know in one', async () => {
         await granted(alice);
         const bob = await author('bob');

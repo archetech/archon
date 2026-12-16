@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import request from 'supertest';
+import { CID } from 'multiformats/cid';
+import { create as digestOf } from 'multiformats/hashes/digest';
 import { bech32 } from '@scure/base';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
@@ -11,6 +13,9 @@ import { MemeplexClient } from '@didcid/memeplex/client';
 import { ZAP_MAX, ZAP_NOTE_LIMIT, createMemepoolApp, invoiceProblem, receivesZaps } from '../../services/memepool/src/api.ts';
 import type { IndexedPublication, MemepoolOptions } from '../../services/memepool/src/api.ts';
 import { mediatorInvoices } from '../../services/memepool/src/service.ts';
+
+// The DID of a post the indexer is asked about: `did:cid:` over a CIDv1 of the JSON codec.
+const POST = `did:cid:${CID.create(1, 0x0200, digestOf(0x12, createHash('sha256').update('a post').digest())).toString()}`;
 
 // A reader zaps an author by paying an invoice from their own wallet. The
 // node's Lightning mediator fetches the invoice from the Lightning service the
@@ -199,6 +204,14 @@ describe('a zap', () => {
 
     it('cannot link a publication without an indexer', async () => {
         expect((await zap(appWith({ indexer: undefined }), { did: aliceDid, amount: 21, publication: 'did:cid:post' })).status).toBe(503);
+    });
+
+    it('cannot link a publication while the indexer does not answer', async () => {
+        const silent = appWith({ indexer: { publication: async () => { throw new Error('the indexer did not answer'); } } });
+        const response = await zap(silent, { did: aliceDid, amount: 21, publication: POST });
+
+        expect([response.status, response.body]).toStrictEqual([503, { error: 'the indexer did not answer; try again' }]);
+        expect(asked).toStrictEqual([]);
     });
 
     it('checks what it is asked before asking the mediator', async () => {
