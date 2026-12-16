@@ -74,6 +74,16 @@ esac
 dir=$LIGHTNING_ROOT/$NETWORK
 wallet=$dir/lightningd.sqlite3
 config=$dir/config
+share=$LIGHTNING_ROOT/rpc-share
+
+# Sockets left from an earlier run are removed before anything that can wait
+# or fail. The shared socket must not stay reachable without RPC_SHARE, and
+# with it, must appear only once lightningd's own socket exists, because the
+# Cashu mint waits for it. No lightningd runs in this container yet, so its
+# socket is also left from an earlier run, and the relay must not take it for
+# the new lightningd's.
+rm -f "$share/lightning-rpc"
+[[ "$RPC_SHARE" == true ]] && rm -f "$dir/$NETWORK/lightning-rpc"
 
 # Without this, lightningd would create an empty wallet next to an existing
 # hsm_secret: a node with the right identity and none of its channels.
@@ -111,7 +121,9 @@ announce=()
 proxy_lines=()
 # socat relays started below, supervised with lightningd.
 relays=()
-trap 'kill "${relays[@]}" 2>/dev/null || true' EXIT
+# The shared socket is removed on the way out, so that it does not outlast
+# lightningd.
+trap 'kill "${relays[@]}" 2>/dev/null || true; rm -f "$share/lightning-rpc"' EXIT
 if [[ "$NETWORK_MODE" != clearnet ]]; then
     echo "[cln] Waiting for $TOR_HOST..."
     wait_for getent hosts "$TOR_HOST" >/dev/null ||
@@ -141,18 +153,10 @@ fi
 # than loosen those, a relay serves a second socket for RPC_SHARE_GID alone,
 # in a directory of its own that the other container mounts. The relay is
 # started after lightningd, below.
-# A socket left from an earlier start is removed: it must not stay reachable
-# without RPC_SHARE, and with it, the shared socket must appear only once
-# lightningd's own socket exists, because the mint waits for it.
-rm -f "$LIGHTNING_ROOT/rpc-share/lightning-rpc"
 if [[ "$RPC_SHARE" == true ]]; then
-    share=$LIGHTNING_ROOT/rpc-share
     mkdir -p "$share"
     chgrp "$RPC_SHARE_GID" "$share"
     chmod 0750 "$share"
-    # No lightningd runs in this container yet, so a socket here is left from
-    # an earlier run, and the relay must not take it for lightningd's.
-    rm -f "$dir/$NETWORK/lightning-rpc"
 fi
 
 {

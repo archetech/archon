@@ -9,6 +9,9 @@ import { join } from 'path';
 
 const ONION = 'abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvw.onion';
 
+// Creates a Unix socket at the path given, as a listening process would.
+const BIND = `python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])'`;
+
 let root: string;
 let bin: string;
 let log: string;
@@ -35,11 +38,27 @@ beforeEach(() => {
     // exits at once can end a relay before it has recorded that it started.
     // STUB_<NAME>_DELAY is how many seconds the stub takes to start, and
     // `never` is a stub that does not get as far as recording that it started.
+    // The lightningd stub creates its RPC socket before it records that it
+    // started, unless STUB_LIGHTNINGD_SOCKET=none, and removes it when it exits.
     for (const name of ['lightningd', 'socat']) {
         const control = `STUB_${name.toUpperCase()}`;
+        const socket = name === 'lightningd' ? `
+for arg; do
+    case "$arg" in
+        --lightning-dir=*) lightning_dir=\${arg#--lightning-dir=} ;;
+        --network=*) network=\${arg#--network=} ;;
+    esac
+done
+if [[ "\${STUB_LIGHTNINGD_SOCKET:-}" != none ]]; then
+    rpc="$lightning_dir/$network/lightning-rpc"
+    mkdir -p "$lightning_dir/$network"
+    trap 'rm -f "$rpc"' EXIT
+    ${BIND} "$rpc"
+fi` : '';
         stub(name, `
 [[ "\${${control}_DELAY:-0}" == never ]] && while :; do sleep 0.05; done
 sleep "\${${control}_DELAY:-0}"
+${socket}
 printf '%s\\n' "$@" > "${log}/${name}.args"
 echo "$*" >> "${log}/${name}.calls"
 case "\${${control}:-run}" in
@@ -341,6 +360,56 @@ describe('RPC share', () => {
         // script stopped before it began. The script does not wait for one.
         expect(run(tor({ RPC_SHARE: 'true', RPC_SHARE_GID: gid, STUB_SOCAT_DELAY: 'never' })).status).toBe(0);
         expect(calls()).toEqual([]);
+    });
+
+    it('starts the share relay only once lightningd\'s socket exists, and removes it on exit', async () => {
+        const child: ChildProcess = spawn('bash', ['docker/cln/entrypoint.sh'], {
+            env: env({ RPC_SHARE: 'true', RPC_SHARE_GID: gid, STUB_LIGHTNINGD: 'run', STUB_LIGHTNINGD_SOCKET: 'none' }),
+        });
+        const exited = new Promise<number | null>(resolve => child.on('exit', code => resolve(code)));
+        const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+        try {
+            const started = join(log, 'lightningd.args');
+            for (let i = 0; i < 100 && !existsSync(started); i++) {
+                await sleep(50);
+            }
+            await sleep(2500);
+            expect(calls()).toEqual([]);
+
+            // lightningd's socket appears: the relay starts.
+            mkdirSync(join(lightningDir(), 'regtest'), { recursive: true });
+            expect(spawnSync('bash', ['-c', `${BIND} "$1"`, 'bind', join(lightningDir(), 'regtest', 'lightning-rpc')]).status).toBe(0);
+            for (let i = 0; i < 100 && calls().length === 0; i++) {
+                await sleep(50);
+            }
+            expect(calls()).toHaveLength(1);
+
+            // The stub socat creates no socket, so one is made here to show
+            // that the script removes it on the way out.
+            writeFileSync(join(shareDir(), 'lightning-rpc'), '');
+            child.kill('SIGTERM');
+            expect(await exited).toBe(0);
+        } finally {
+            // TERM stops lightningd and the relays with the script.
+            if (child.exitCode === null) {
+                child.kill('SIGTERM');
+            }
+        }
+        expect(existsSync(join(shareDir(), 'lightning-rpc'))).toBe(false);
+    }, 20000);
+
+    it('removes sockets left from an earlier start before lightningd starts', () => {
+        mkdirSync(shareDir(), { recursive: true });
+        writeFileSync(join(shareDir(), 'lightning-rpc'), '');
+        mkdirSync(join(lightningDir(), 'regtest'), { recursive: true });
+        writeFileSync(join(lightningDir(), 'regtest', 'lightning-rpc'), '');
+
+        // lightningd never creates its socket, so the relay must not start on
+        // the stale one.
+        expect(run({ RPC_SHARE: 'true', RPC_SHARE_GID: gid, STUB_LIGHTNINGD: 'after:0', STUB_LIGHTNINGD_SOCKET: 'none' }).status).toBe(0);
+        expect(calls()).toEqual([]);
+        expect(existsSync(join(lightningDir(), 'regtest', 'lightning-rpc'))).toBe(false);
+        expect(existsSync(join(shareDir(), 'lightning-rpc'))).toBe(false);
     });
 
     it('is off by default, and removes a socket left from an earlier start', () => {
