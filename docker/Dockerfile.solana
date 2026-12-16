@@ -51,4 +51,4 @@ ENV GIT_COMMIT=$GIT_COMMIT
 
 EXPOSE 4249
 
-CMD ["node", "dist/solana-mediator.js"]
+CMD ["node", "dist/index.js"]
