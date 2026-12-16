@@ -18,25 +18,59 @@ export function redactUrl(rawUrl: string): string {
     return hidden ? `${origin}/…` : origin;
 }
 
-// Replaces each whole occurrence of the URLs in `text` with the form
-// redactUrl shows. RPC clients (ethers, viem) print the URL exactly as it was
-// configured; where JSON escaping changes it, its escaped form is replaced too.
-// Longer URLs go first, so that a URL that begins with another one is not
-// left with its remainder, which can hold the key, after the shorter is replaced.
-export function redactText(text: string, urls: Array<string | undefined>): string {
-    let result = text;
-    const longestFirst = urls
-        .filter((url): url is string => Boolean(url))
-        .sort((a, b) => b.length - a.length);
+// The request target of a URL (its path and query), which a server's error
+// page can echo without the rest, as in "Cannot POST /v2/<key>". A trailing
+// slash is dropped where there is no query, so that the echo of a longer path
+// under it is matched too. Nothing is returned for a URL without one.
+function requestTarget(url: string): string | undefined {
+    try {
+        const { pathname, search } = new URL(url);
+        const target = search ? `${pathname}${search}` : pathname.replace(/\/+$/, '');
+        return target.length > 1 ? target : undefined;
+    } catch {
+        return undefined;
+    }
+}
 
-    for (const url of longestFirst) {
-        const shown = redactUrl(url);
+function replaceEach(text: string, forms: string[], shownAs: (form: string) => string): string {
+    let result = text;
+    for (const form of [...forms].sort((a, b) => b.length - a.length)) {
+        result = result.split(form).join(shownAs(form));
+    }
+    return result;
+}
+
+// Replaces each whole occurrence of the URLs in `text` with the form
+// redactUrl shows, and then each occurrence of their request targets with
+// "/…". RPC clients (ethers, viem) print the URL exactly as it was configured;
+// where JSON escaping changes it, its escaped form is replaced too. Longer
+// forms go first, so that a URL that begins with another one is not left with
+// its remainder, which can hold the key, after the shorter is replaced.
+export function redactText(text: string, urls: Array<string | undefined>): string {
+    const configured = urls.filter((url): url is string => Boolean(url));
+    const shown = new Map<string, string>();
+
+    for (const url of configured) {
+        shown.set(url, redactUrl(url));
         const escaped = JSON.stringify(url).slice(1, -1);
-        for (const form of escaped === url ? [url] : [url, escaped]) {
-            result = result.split(form).join(shown);
+        if (escaped !== url) {
+            shown.set(escaped, redactUrl(url));
         }
     }
 
+    const targets = configured
+        .map(requestTarget)
+        .filter((target): target is string => Boolean(target));
+
+    const withoutUrls = replaceEach(text, [...shown.keys()], form => shown.get(form)!);
+
+    // A target right after a slash is the start of a host ("//rpc.example"
+    // for the target "/rpc"), not an echoed path.
+    let result = withoutUrls;
+    for (const target of targets.sort((a, b) => b.length - a.length)) {
+        const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        result = result.replace(new RegExp(`(?<!/)${escaped}`, 'g'), '/…');
+    }
     return result;
 }
 

@@ -1294,4 +1294,15 @@ describe('an RPC failure during import', () => {
             await new Promise(resolve => server.close(resolve));
         }
     });
+
+    it('stores a rejection without a reason as a string', async () => {
+        const { db, gatekeeper } = setup({ db: { discovered: [discovered(150, 0, BATCH)] } });
+        gatekeeper.getGenesis.mockImplementation(() => Promise.reject(undefined));
+
+        await expect(mediator.importBatches()).resolves.toBe(true);
+        expect(db.db.discovered[0].error).toBe('undefined');
+
+        await expect(mediator.retryFailedImports()).resolves.toBeUndefined();
+        expect(db.db.discovered[0].error).toBe('undefined');
+    });
 });

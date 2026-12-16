@@ -67,6 +67,20 @@ describe('redactText', () => {
             .toBe('primary https://rpc.example/…, fallback https://rpc.example/…');
     });
 
+    it('removes a request target that a server echoes without the rest of the URL', () => {
+        expect(redactText('Cannot POST /v2/SECRETKEY123', ['https://eth-mainnet.g.alchemy.com/v2/SECRETKEY123']))
+            .toBe('Cannot POST /…');
+        expect(redactText('Cannot GET /v2/SECRETKEY123/api/v2/tx/t1', ['https://bitcoin-mainnet.g.alchemy.com/v2/SECRETKEY123/api/v2/']))
+            .toBe('Cannot GET /…/tx/t1');
+        expect(redactText('rejected GET /?api-key=11112222-3333-4444', ['https://mainnet.helius-rpc.com/?api-key=11112222-3333-4444']))
+            .toBe('rejected GET /…');
+    });
+
+    it('leaves a log line alone where only a word of the URL path appears', () => {
+        const line = JSON.stringify({ level: 30, network: 'testnet4', msg: 'Wallet ready' });
+        expect(redactText(line, ['https://mempool.space/testnet4/api'])).toBe(line);
+    });
+
     it('leaves text without the URLs, and URLs that are not set, alone', () => {
         expect(redactText('Connected to chain ID 1', ['https://rpc.example/v2/SECRETKEY123', undefined])).toBe('Connected to chain ID 1');
     });

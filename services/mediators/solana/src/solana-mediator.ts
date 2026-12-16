@@ -86,9 +86,10 @@ function describeError(error: unknown): string {
     }
 
     try {
+        // JSON.stringify gives undefined for undefined, such as a rejection without a reason.
         return JSON.stringify(error, (_key, value) => (
             typeof value === 'bigint' ? value.toString() : value
-        ));
+        )) ?? String(error);
     } catch {
         return String(error);
     }
