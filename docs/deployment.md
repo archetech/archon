@@ -552,7 +552,6 @@ ARCHON_GATEKEEPER_REGISTRIES=hyperswarm,SOL:devnet
 | `ARCHON_SOL_REGISTRY_ADDRESS` | derived | Address included in Archon memo transactions and scanned for discovery |
 | `ARCHON_SOL_START_BLOCK` | `0` | Produced block height to start checkpointing and importing/registering |
 | `ARCHON_SOL_SIGNATURE_PAGE_LIMIT` | `100` | Signatures per scan page |
-| `ARCHON_SOL_SIGNATURE_PAGE_MAX` | `20` | Maximum scan pages per import loop |
 | `ARCHON_SOL_PENDING_TX_TIMEOUT_SLOTS` | `150` | Slots to wait before re-anchoring stale pending transactions |
 | `ARCHON_SOL_IMPORT_INTERVAL` | `1` | Minutes between import scans; `0` disables importing |
 | `ARCHON_SOL_EXPORT_INTERVAL` | `1` | Minutes between export attempts; `0` makes the mediator read-only |

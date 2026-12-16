@@ -182,7 +182,6 @@ function baseConfig(overrides: Record<string, unknown> = {}): any {
         importInterval: 1,
         exportInterval: 10,
         signaturePageLimit: 100,
-        signaturePageMax: 20,
         pendingTxTimeoutSlots: 150,
         startBlock: 0,
         minSolBalanceLamports: 10_000_000n,
@@ -479,17 +478,18 @@ describe('scanning the registry address', () => {
         expect(db.db.height).toBe(950);
     });
 
-    it('stops after the configured number of pages', async () => {
+    it('reads every page down to the scan floor', async () => {
         const chain = new FakeChain(1000);
         for (const slot of [500, 600, 700]) {
             chain.addTransaction(`sig${slot}`, slot, [parsedMemo(memoText(didOf(`batch ${slot}`)))]);
         }
-        const { connection, db } = setup({ chain, config: { signaturePageLimit: 1, signaturePageMax: 2 } });
+        const { connection, db } = setup({ chain, config: { signaturePageLimit: 1 } });
 
         await mediator.scanSignatures();
 
-        expect(connection.getSignaturesForAddress).toHaveBeenCalledTimes(2);
-        expect(db.db.discovered.map(item => item.slot)).toEqual([600, 700]);
+        expect(db.db.discovered.map(item => item.slot)).toEqual([500, 600, 700]);
+        // One page per signature, then an empty page.
+        expect(connection.getSignaturesForAddress).toHaveBeenCalledTimes(4);
     });
 
     it('does not record the same memo twice when it scans its slot again', async () => {

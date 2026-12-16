@@ -22,7 +22,6 @@ export interface AppConfig {
     importInterval: number;
     exportInterval: number;
     signaturePageLimit: number;
-    signaturePageMax: number;
     pendingTxTimeoutSlots: number;
     startBlock: number;
     minSolBalanceLamports: bigint;
@@ -122,7 +121,6 @@ const config: AppConfig = {
     importInterval: process.env.ARCHON_SOL_IMPORT_INTERVAL ? parseInt(process.env.ARCHON_SOL_IMPORT_INTERVAL) : 0,
     exportInterval: process.env.ARCHON_SOL_EXPORT_INTERVAL ? parseInt(process.env.ARCHON_SOL_EXPORT_INTERVAL) : 0,
     signaturePageLimit: process.env.ARCHON_SOL_SIGNATURE_PAGE_LIMIT ? parseInt(process.env.ARCHON_SOL_SIGNATURE_PAGE_LIMIT) : 100,
-    signaturePageMax: process.env.ARCHON_SOL_SIGNATURE_PAGE_MAX ? parseInt(process.env.ARCHON_SOL_SIGNATURE_PAGE_MAX) : 20,
     pendingTxTimeoutSlots: process.env.ARCHON_SOL_PENDING_TX_TIMEOUT_SLOTS ? parseInt(process.env.ARCHON_SOL_PENDING_TX_TIMEOUT_SLOTS) : 150,
     startBlock: process.env.ARCHON_SOL_START_BLOCK ? parseInt(process.env.ARCHON_SOL_START_BLOCK) : 0,
     minSolBalanceLamports: BigInt(process.env.ARCHON_SOL_MIN_BALANCE_LAMPORTS || '10000000'),
