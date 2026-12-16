@@ -56,10 +56,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Solana SDK regression test dependencies
+      # Tests import these mediators' sources, which need packages that only
+      # the mediator itself installs.
+      - name: Install mediator test dependencies
         run: |
           npm ci --prefix services/mediators/solana --ignore-scripts
           npm ci --prefix services/mediators/solana-wallet --ignore-scripts
+          npm ci --prefix services/mediators/satoshi-wallet --ignore-scripts
 
       - name: Compile TypeScript
         run: npm run build
