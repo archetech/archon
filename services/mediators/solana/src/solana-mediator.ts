@@ -1,12 +1,8 @@
 import type { ChainBatchMetadata } from '@didcid/clients/gatekeeper-types';
-import CipherNode from '@didcid/cipher/node';
-import GatekeeperClient from '@didcid/clients/gatekeeper';
-import KeymasterClient from '@didcid/clients/keymaster';
-import JsonFile from './db/jsonfile.js';
-import JsonRedis from './db/redis.js';
-import JsonMongo from './db/mongo.js';
-import JsonSQLite from './db/sqlite.js';
-import config from './config.js';
+import type CipherNode from '@didcid/cipher/node';
+import type GatekeeperClient from '@didcid/clients/gatekeeper';
+import type KeymasterClient from '@didcid/clients/keymaster';
+import type { AppConfig } from './config.js';
 import { planAnchor } from './batch.js';
 import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem } from './types.js';
@@ -15,9 +11,9 @@ import { readWalletFunding } from './wallet-funding.js';
 import express from 'express';
 import { readFile } from 'fs/promises';
 import promClient from 'prom-client';
-import axios from 'axios';
+import type { AxiosStatic } from 'axios';
 import { createHash } from 'crypto';
-import {
+import type {
     Connection,
     Finality,
     ParsedInstruction,
@@ -26,8 +22,47 @@ import {
 } from '@solana/web3.js';
 import bs58 from 'bs58';
 
-const REGISTRY = config.chain;
-const READ_ONLY = config.exportInterval === 0;
+// The mediator's dependencies, set by configure() before main() runs. The
+// entry point (index.ts) builds the real ones; tests pass their own.
+export interface SolanaDeps {
+    config: AppConfig;
+    connection: Connection;
+    registryAddress: PublicKey;
+    cipher: CipherNode;
+    gatekeeper: GatekeeperClient;
+    keymaster: KeymasterClient;
+    axios: Pick<AxiosStatic, 'get' | 'post'>;
+    openPersister: () => Promise<MediatorDbInterface>;
+    // The database to use before main() opens one with openPersister.
+    persister?: MediatorDbInterface;
+}
+
+let config: AppConfig;
+let REGISTRY: AppConfig['chain'];
+let READ_ONLY: boolean;
+let connection: Connection;
+let registryAddress: PublicKey;
+let cipher: CipherNode;
+let gatekeeper: GatekeeperClient;
+let keymaster: KeymasterClient;
+let axios: SolanaDeps['axios'];
+let openPersister: SolanaDeps['openPersister'];
+
+function configure(deps: SolanaDeps): void {
+    config = deps.config;
+    REGISTRY = config.chain;
+    READ_ONLY = config.exportInterval === 0;
+    connection = deps.connection;
+    registryAddress = deps.registryAddress;
+    cipher = deps.cipher;
+    gatekeeper = deps.gatekeeper;
+    keymaster = deps.keymaster;
+    axios = deps.axios;
+    openPersister = deps.openPersister;
+    if (deps.persister) {
+        jsonPersister = deps.persister;
+    }
+}
 const ARCHON_ADMIN_HEADER = 'X-Archon-Admin-Key';
 const ARCHON_MEMO_PREFIX = 'ARCHON_BATCH_V1:';
 const SLOT_OVERLAP = 64;
@@ -35,15 +70,6 @@ const CHECKPOINT_BLOCK_INTERVAL = 100;
 const CHECKPOINT_SLOT_CHUNK = 1000;
 const CHECKPOINT_SLOT_LOOKBACK = 1000;
 const CHECKPOINT_SLOT_CHUNKS_PER_CYCLE = 10;
-
-const connection = new Connection(config.rpcUrl, {
-    commitment: config.commitment,
-    disableRetryOnRateLimit: true,
-});
-const registryAddress = new PublicKey(config.registryAddress);
-const cipher = new CipherNode();
-const gatekeeper = new GatekeeperClient();
-const keymaster = new KeymasterClient();
 
 let jsonPersister: MediatorDbInterface;
 let importRunning = false;
@@ -1209,33 +1235,7 @@ async function main() {
         return;
     }
 
-    const jsonFile = new JsonFile(config.dbName);
-
-    if (config.db === 'redis') {
-        jsonPersister = await JsonRedis.create(config.dbName);
-    }
-    else if (config.db === 'mongodb') {
-        jsonPersister = await JsonMongo.create(config.dbName);
-    }
-    else if (config.db === 'sqlite') {
-        jsonPersister = await JsonSQLite.create(config.dbName);
-    }
-    else {
-        jsonPersister = jsonFile;
-    }
-
-    if (config.db !== 'json') {
-        const jsonDb = await jsonPersister.loadDb();
-        const fileDb = await jsonFile.loadDb();
-
-        if (!jsonDb && fileDb) {
-            await jsonPersister.saveDb(fileDb);
-            console.log(`Database upgraded to ${config.db}`);
-        }
-        else {
-            console.log(`Persisting to ${config.db}`);
-        }
-    }
+    jsonPersister = await openPersister();
 
     await dedupeDiscovered();
 
@@ -1284,4 +1284,47 @@ async function main() {
     }
 }
 
-main();
+export {
+    configure,
+    formatError,
+    isRateLimitError,
+    walletHeaders,
+    walletGetBalance,
+    walletGetAddress,
+    walletAnchor,
+    walletGetTransaction,
+    batchDidRegistry,
+    updateGauges,
+    startMetricsServer,
+    loadDb,
+    discoveredKey,
+    sameItem,
+    isFullyProcessed,
+    preferDiscoveredItem,
+    dedupeDiscovered,
+    updateDiscoveredItems,
+    batchHashForDid,
+    formatSyncProgress,
+    addBlock,
+    rpcNumber,
+    getSlotBlock,
+    getNearestProducedBlockAtOrBefore,
+    getBlocksOrPause,
+    getSlotBlockOrPause,
+    findFirstSlotAtOrAfterBlockHeight,
+    syncBlockCheckpoints,
+    parseArchonMemo,
+    memoFromInstruction,
+    scanSignatures,
+    importBatch,
+    importBatches,
+    retryFailedImports,
+    checkPendingTransactions,
+    readFunding,
+    checkExportInterval,
+    anchorBatch,
+    importLoop,
+    exportLoop,
+    waitForChain,
+    main,
+};
