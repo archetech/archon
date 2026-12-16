@@ -6,6 +6,13 @@ import { PerformanceObserver } from 'node:perf_hooks';
 // alive until the run ends. This file releases the two kinds that tests leave
 // behind once each file has finished.
 
+// Jest skips afterAll in a file whose tests are all skipped, but still runs
+// this setup file for it. The release function is therefore also kept on a
+// shared object, and the next file's setup calls it if it is still there.
+const RELEASE = Symbol.for('archon.tests.releaseSharedState');
+const holder = PerformanceObserver as unknown as { [RELEASE]?: () => void };
+holder[RELEASE]?.();
+
 // prom-client's default metrics connect a PerformanceObserver for garbage
 // collection events each time a mediator module is loaded.
 const observe = PerformanceObserver.prototype.observe;
@@ -45,7 +52,8 @@ HTTPParser.prototype.initialize = function (this: Parser, ...args: unknown[]) {
     return initialize.apply(this, args);
 };
 
-afterAll(() => {
+function release() {
+    delete holder[RELEASE];
     PerformanceObserver.prototype.observe = observe;
     for (const observer of observers) {
         observer.disconnect();
@@ -60,4 +68,7 @@ afterAll(() => {
         }
     }
     httpParsers.clear();
-});
+}
+
+holder[RELEASE] = release;
+afterAll(release);
