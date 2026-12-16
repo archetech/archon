@@ -607,6 +607,15 @@ describe('importing batches', () => {
         expect(db.db.discovered[0].imported).toEqual(DONE.imported);
     });
 
+    it('records the message of an Error thrown by the Gatekeeper client', async () => {
+        const { db, gatekeeper } = setup({ db: { discovered: [discovered(150, 0, BATCH)] } });
+        gatekeeper.importBatchByCids.mockRejectedValue(new Error('Gatekeeper did not respond: timeout of 30000ms exceeded'));
+
+        await mediator.importBatches();
+
+        expect(db.db.discovered[0].error).toContain('Gatekeeper did not respond: timeout of 30000ms exceeded');
+    });
+
     it('skips a batch it cannot read and goes on to the next', async () => {
         const { db, gatekeeper } = setup({ db: { discovered: [discovered(150, 0, BATCH), discovered(151, 0, OTHER_BATCH)] } });
         gatekeeper.getGenesis.mockRejectedValueOnce({ error: 'not found' });

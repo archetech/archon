@@ -620,7 +620,7 @@ async function importBatch(item: DiscoveredItem, retry = false) {
         }
     } catch (error) {
         ethereumImportErrors.inc();
-        update.error = JSON.stringify(error);
+        update.error = formatError(error);
     } finally {
         end();
     }

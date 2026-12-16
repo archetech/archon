@@ -573,6 +573,15 @@ describe('importing batches', () => {
         expect(await metric('satoshi_import_errors_total')).toBe(errors + 1);
     });
 
+    it('records the message of an Error thrown by the Gatekeeper client', async () => {
+        const { db, gatekeeper } = setup({ db: { discovered: [at(100)] } });
+        gatekeeper.importBatchByCids.mockRejectedValue(new Error('Gatekeeper did not respond: timeout of 30000ms exceeded'));
+
+        await mediator.importBatches();
+
+        expect(db.db.discovered[0].error).toContain('Gatekeeper did not respond: timeout of 30000ms exceeded');
+    });
+
     it('imports again a batch the Gatekeeper still has pending', async () => {
         const { gatekeeper } = setup({ db: { discovered: [at(100)] } });
         gatekeeper.processEvents.mockResolvedValue({ busy: false, added: 0, merged: 0, rejected: 0, pending: 2, pendingBatches: [BATCH] });

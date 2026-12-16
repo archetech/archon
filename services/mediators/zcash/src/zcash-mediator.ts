@@ -101,6 +101,24 @@ let jsonPersister: MediatorDbInterface;
 let importRunning = false;
 let exportRunning = false;
 
+function formatError(error: unknown): string {
+    if (error instanceof Error) {
+        return error.stack || error.message;
+    }
+
+    if (typeof error === 'string') {
+        return error;
+    }
+
+    try {
+        return JSON.stringify(error, (_key, value) => (
+            typeof value === 'bigint' ? value.toString() : value
+        ));
+    } catch {
+        return String(error);
+    }
+}
+
 // --- Prometheus metrics setup ---
 const register = promClient.register;
 promClient.collectDefaultMetrics({ register });
@@ -531,7 +549,7 @@ async function importBatch(item: DiscoveredItem, retry: boolean = false) {
         }
     } catch (error) {
         zcashImportErrors.inc();
-        update.error = JSON.stringify(error);
+        update.error = formatError(error);
     } finally {
         end();
     }

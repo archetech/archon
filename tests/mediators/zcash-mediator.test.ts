@@ -584,6 +584,15 @@ describe('importing batches', () => {
         expect(await metric('zcash_import_errors_total')).toBe(errors + 1);
     });
 
+    it('records the message of an Error thrown by the Gatekeeper client', async () => {
+        const { db, gatekeeper } = setup({ db: { discovered: [item] } });
+        gatekeeper.importBatchByCids.mockRejectedValue(new Error('Gatekeeper did not respond: timeout of 30000ms exceeded'));
+
+        await mediator.importBatches();
+
+        expect(db.db.discovered[0].error).toContain('Gatekeeper did not respond: timeout of 30000ms exceeded');
+    });
+
     it('records a batch whose asset cannot be read and carries on with the next', async () => {
         const next = { ...item, index: 3, did: OTHER_BATCH };
         const { db, gatekeeper } = setup({ db: { discovered: [item, next] } });
