@@ -1,14 +1,11 @@
 import { rescanStart } from './rewind.js';
 import type { ChainBatchMetadata } from '@didcid/clients/gatekeeper-types';
-import BtcClient, { Block, BlockHeader, MempoolEntry } from 'bitcoin-core';
-import CipherNode from '@didcid/cipher/node';
-import GatekeeperClient from '@didcid/clients/gatekeeper';
-import KeymasterClient from '@didcid/clients/keymaster';
-import JsonFile from './db/jsonfile.js';
-import JsonRedis from './db/redis.js';
-import JsonMongo from './db/mongo.js';
-import JsonSQLite from './db/sqlite.js';
-import config from './config.js';
+import type BtcClient from 'bitcoin-core';
+import type { Block, BlockHeader, MempoolEntry } from 'bitcoin-core';
+import type CipherNode from '@didcid/cipher/node';
+import type GatekeeperClient from '@didcid/clients/gatekeeper';
+import type KeymasterClient from '@didcid/clients/keymaster';
+import type { AppConfig } from './config.js';
 import { planAnchor } from './batch.js';
 import { bumpFeeRate } from './bump.js';
 import { toFeeRate } from './fee.js';
@@ -17,15 +14,53 @@ import { MediatorDb, MediatorDbInterface, DiscoveredItem, BlockVerbosity } from 
 import express from 'express';
 import { readFile } from 'fs/promises';
 import promClient from 'prom-client';
-import axios from 'axios';
+import type { AxiosStatic } from 'axios';
 import { createHash } from 'crypto';
 import { planScanStart, type ChainReader } from './reorg.js';
 import { waitForWallet } from './wallet-wait.js';
 import { readWalletFunding } from './wallet-funding.js';
 
-const REGISTRY = config.chain;
+// The mediator's dependencies, set by configure() before main() runs. The
+// entry point (index.ts) builds the real ones; tests pass their own.
+export interface SatoshiDeps {
+    config: AppConfig;
+    cipher: CipherNode;
+    gatekeeper: GatekeeperClient;
+    keymaster: KeymasterClient;
+    btcClient: BtcClient;
+    fallbackBtcClient?: BtcClient;
+    axios: Pick<AxiosStatic, 'get' | 'post'>;
+    openPersister: () => Promise<MediatorDbInterface>;
+    // The database to use before main() opens one with openPersister.
+    persister?: MediatorDbInterface;
+}
 
-const READ_ONLY = config.exportInterval === 0;
+let config: AppConfig;
+let REGISTRY: AppConfig['chain'];
+let READ_ONLY: boolean;
+let cipher: CipherNode;
+let gatekeeper: GatekeeperClient;
+let keymaster: KeymasterClient;
+let btcClient: BtcClient;
+let fallbackBtcClient: BtcClient | undefined;
+let axios: SatoshiDeps['axios'];
+let openPersister: SatoshiDeps['openPersister'];
+
+function configure(deps: SatoshiDeps): void {
+    config = deps.config;
+    REGISTRY = config.chain;
+    READ_ONLY = config.exportInterval === 0;
+    cipher = deps.cipher;
+    gatekeeper = deps.gatekeeper;
+    keymaster = deps.keymaster;
+    btcClient = deps.btcClient;
+    fallbackBtcClient = deps.fallbackBtcClient;
+    axios = deps.axios;
+    openPersister = deps.openPersister;
+    if (deps.persister) {
+        jsonPersister = deps.persister;
+    }
+}
 const ARCHON_ADMIN_HEADER = 'X-Archon-Admin-Key';
 
 function maskUrl(url: string): string {
@@ -48,19 +83,6 @@ function rpcDescription(): string {
     return config.rpcUrl ? maskUrl(config.rpcUrl) : `${config.host}:${config.port}`;
 }
 
-const cipher = new CipherNode();
-const gatekeeper = new GatekeeperClient();
-const keymaster = new KeymasterClient();
-const btcClient = new BtcClient({
-    host: config.rpcUrl || `http://${config.host}:${config.port}`,
-    ...(config.rpcUrl ? {} : {
-        username: config.user,
-        password: config.pass,
-    }),
-});
-const fallbackBtcClient = config.fallbackRpcUrl
-    ? new BtcClient({ host: config.fallbackRpcUrl })
-    : undefined;
 let primaryPruneHeight: number | undefined;
 
 type ChainReadClient = Pick<BtcClient, 'getBlockHash' | 'getBlock' | 'getBlockHeader' | 'getBlockCount'>;
@@ -1354,33 +1376,7 @@ async function main() {
         return;
     }
 
-    const jsonFile = new JsonFile(config.dbName);
-
-    if (config.db === 'redis') {
-        jsonPersister = await JsonRedis.create(config.dbName);
-    }
-    else if (config.db === 'mongodb') {
-        jsonPersister = await JsonMongo.create(config.dbName);
-    }
-    else if (config.db === 'sqlite') {
-        jsonPersister = await JsonSQLite.create(config.dbName);
-    }
-    else {
-        jsonPersister = jsonFile;
-    }
-
-    if (config.db !== 'json') {
-        const jsonDb = await jsonPersister.loadDb();
-        const fileDb = await jsonFile.loadDb();
-
-        if (!jsonDb && fileDb) {
-            await jsonPersister.saveDb(fileDb);
-            console.log(`Database upgraded to ${config.db}`);
-        }
-        else {
-            console.log(`Persisting to ${config.db}`);
-        }
-    }
+    jsonPersister = await openPersister();
 
     await dedupeDiscovered();
 
@@ -1432,4 +1428,27 @@ async function main() {
     }
 }
 
-main();
+export {
+    configure,
+    main,
+    isUnavailableBlockError,
+    getChainBlockHex,
+    parseRawBlockTransactions,
+    loadDb,
+    updateGauges,
+    resolveScanStart,
+    dedupeDiscovered,
+    fetchBlock,
+    scanBlocks,
+    importBatch,
+    importBatches,
+    retryFailedImports,
+    checkPendingTransactions,
+    getHybridFeeRateSatPerVb,
+    replaceByFee,
+    anchorBatch,
+    importLoop,
+    exportLoop,
+    waitForChain,
+    syncBlocks,
+};
