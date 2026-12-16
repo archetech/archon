@@ -41,4 +41,4 @@ ENV GIT_COMMIT=$GIT_COMMIT
 
 EXPOSE 4239
 
-CMD ["node", "dist/ethereum-mediator.js"]
+CMD ["node", "dist/index.js"]
