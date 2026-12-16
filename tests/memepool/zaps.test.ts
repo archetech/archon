@@ -201,6 +201,14 @@ describe('a zap', () => {
         expect((await zap(appWith({ indexer: undefined }), { did: aliceDid, amount: 21, publication: 'did:cid:post' })).status).toBe(503);
     });
 
+    it('cannot link a publication while the indexer does not answer', async () => {
+        const silent = appWith({ indexer: { publication: async () => { throw new Error('the indexer did not answer'); } } });
+        const response = await zap(silent, { did: aliceDid, amount: 21, publication: 'did:cid:post' });
+
+        expect([response.status, response.body]).toStrictEqual([503, { error: 'the indexer did not answer; try again' }]);
+        expect(asked).toStrictEqual([]);
+    });
+
     it('checks what it is asked before asking the mediator', async () => {
         const app = appWith({ blocked: did => did === bobDid });
         const asset = await alice.createAsset({ thing: 1 }, { registry: 'hyperswarm' });

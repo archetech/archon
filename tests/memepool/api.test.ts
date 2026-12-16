@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { jest } from '@jest/globals';
 import request from 'supertest';
 import sharp from 'sharp';
@@ -1528,6 +1531,118 @@ describe('a publication another site holds', () => {
         expect(withdrawn.body.did).not.toBe(stray);
         expect(await objectOf(stray)).toMatchObject({ kind: 'tag', tag: 'stray' });
         expect((await gatekeeper.resolveDID(stray)).didDocumentMetadata?.deactivated).toBeFalsy();
+    }, 120_000);
+
+    it('refuses to change a post another client holds as a collection, and creates nothing', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+
+        const edited = await agent.put(`/api/v1/collections/${post}`).send({ title: 'A book', entries: [] });
+        const withdrawn = await agent.delete(`/api/v1/collections/${post}`);
+
+        expect([edited.status, edited.body]).toStrictEqual([400, { error: 'that is not a collection' }]);
+        expect([withdrawn.status, withdrawn.body]).toStrictEqual([400, { error: 'that is not a collection' }]);
+        expect(await client.continuationsOf(post)).toStrictEqual([]);
+    }, 120_000);
+
+    it('refuses to continue a publication whose versions the node does not give, and creates nothing', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+
+        const versions = client.versions.bind(client);
+        const reading = jest.spyOn(client, 'versions').mockImplementation(async (did: string) => {
+            if (did === post) {
+                throw new Error('the node did not answer');
+            }
+            return versions(did);
+        });
+
+        try {
+            const edited = await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited here.' });
+
+            expect([edited.status, edited.body]).toStrictEqual([400, { error: `${post} is not a published object` }]);
+        }
+        finally {
+            reading.mockRestore();
+        }
+        expect(await client.continuationsOf(post)).toStrictEqual([]);
+    }, 120_000);
+
+    it('answers what a change would be made to only for a publication, and 502 when the node cannot be read', async () => {
+        const { agent, theirs } = await readerHolds();
+        const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
+        await anchor();
+        const target = (did: string) => agent.get(`/api/v1/objects/${encodeURIComponent(did)}/target`);
+
+        for (const did of ['not-a-did', 'did:cid:bagaaieranothingnothingnothingnothingnothingnothingnothi']) {
+            const answer = await target(did);
+
+            expect([answer.status, answer.body]).toStrictEqual([404, { error: 'no publication with that DID' }]);
+        }
+
+        const finding = jest.spyOn(client, 'grantsFrom').mockRejectedValueOnce(new Error('the node did not answer'));
+        const failed = await target(post);
+
+        finding.mockRestore();
+        expect([failed.status, failed.body]).toStrictEqual([502, { error: 'the node could not be read' }]);
+        expect((await target(post)).body).toStrictEqual({ did: post });
+    }, 120_000);
+
+    it('gives the entries of a collection only to its author, and answers 502 when the collection or its document cannot be read', async () => {
+        const { agent } = await readerHolds();
+        const { did: collection } = (await agent.post('/api/v1/collections').send({ title: 'A book', entries: [] })).body;
+        const entries = (did: string) => agent.get(`/api/v1/collections/${encodeURIComponent(did)}/entries`);
+
+        expect((await entries(collection)).body).toStrictEqual({ did: collection, entries: [] });
+        expect((await entries('not-a-did')).status).toBe(404);
+        expect((await entries('did:cid:bagaaieranothingnothingnothingnothingnothingnothingnothi')).status).toBe(404);
+
+        // The object a change would be made to cannot be found.
+        const finding = jest.spyOn(client, 'grantsFrom').mockRejectedValueOnce(new Error('the node did not answer'));
+        const unfound = await entries(collection);
+
+        finding.mockRestore();
+        expect([unfound.status, unfound.body]).toStrictEqual([502, { error: 'the object a change would be made to could not be found' }]);
+
+        // The object is found, and then its versions cannot be read: the
+        // route reads them last, so the read that fails is the last of the
+        // reads of a request that succeeds.
+        const versions = client.versions.bind(client);
+        let calls = 0;
+        let failing = Infinity;
+        const reading = jest.spyOn(client, 'versions').mockImplementation(async (did: string) => {
+            if (did === collection && (calls += 1) === failing) {
+                throw new Error('the node did not answer');
+            }
+            return versions(did);
+        });
+
+        try {
+            expect((await entries(collection)).status).toBe(200);
+            failing = calls;
+            calls = 0;
+
+            const unread = await entries(collection);
+
+            expect([unread.status, unread.body]).toStrictEqual([502, { error: 'the node could not be read' }]);
+        }
+        finally {
+            reading.mockRestore();
+        }
+
+        // Its document cannot be read from the node.
+        const fetching = jest.spyOn(gatekeeper, 'getText').mockRejectedValueOnce(new Error('the content cannot be fetched'));
+        const undocumented = await entries(collection);
+
+        fetching.mockRestore();
+        expect([undocumented.status, undocumented.body]).toStrictEqual([502, { error: 'the collection\'s document could not be read from the node' }]);
+
+        // A withdrawn collection is refused as one.
+        expect((await agent.delete(`/api/v1/collections/${collection}`)).status).toBe(200);
+        await anchor();
+        expect((await entries(collection)).body).toStrictEqual({ error: 'this publication is withdrawn' });
     }, 120_000);
 });
 
@@ -3381,4 +3496,186 @@ describe('the site a client states', () => {
         expect((await siteOf('did:cid:x/..')).status).toBe(404);
         expect(asked).toStrictEqual([]);
     }, 120_000);
+});
+
+describe('failures of the node, and services without some parts', () => {
+    // An app with the options every test here shares, and `more`.
+    const appWith = (more: Partial<Parameters<typeof createMemepoolApp>[0]> = {}) => createMemepoolApp({
+        client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+        sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, images, addresses, files,
+        blocked: did => blockedDids.has(did), ...more,
+    });
+    // An unexpected error is logged as well as answered with 500.
+    const quietly = () => jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    it('answers 500 when a grant request cannot be made, and makes one on the next read', async () => {
+        const agent = await signIn(alice);
+        const logged = quietly();
+        const requesting = jest.spyOn(client, 'requestGrant').mockRejectedValueOnce(new Error('the node did not answer'));
+
+        try {
+            expect((await agent.get('/api/v1/me')).status).toBe(500);
+        }
+        finally {
+            requesting.mockRestore();
+            logged.mockRestore();
+        }
+        expect(parseGrantLink((await agent.get('/api/v1/me')).body.link)).toMatch(/^did:cid:/);
+    }, 120_000);
+
+    it('answers 500 when publishing fails in a way that is neither a refusal nor the node\'s', async () => {
+        const { agent } = await granted(alice);
+        const logged = quietly();
+        const publishing = jest.spyOn(client, 'publish').mockRejectedValueOnce(new Error('something else'));
+
+        try {
+            const answer = await agent.post('/api/v1/objects').send({ kind: 'post', text: 'A post.' });
+
+            expect([answer.status, answer.body]).toStrictEqual([500, { error: 'the service could not answer' }]);
+        }
+        finally {
+            publishing.mockRestore();
+            logged.mockRestore();
+        }
+    }, 120_000);
+
+    it('says nothing of an object\'s state when the node cannot be read', async () => {
+        const { agent } = await granted(alice);
+        const { did } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'A post.' })).body;
+        const reading = jest.spyOn(client, 'versions').mockRejectedValueOnce(new Error('the node did not answer'));
+
+        try {
+            const answer = await agent.get(`/api/v1/objects/${did}/state`);
+
+            expect([answer.status, answer.body]).toStrictEqual([404, { error: 'no object of yours that this service published' }]);
+        }
+        finally {
+            reading.mockRestore();
+        }
+        expect((await agent.get(`/api/v1/objects/${did}/state`)).body).toStrictEqual({ state: 'pending', registry: REGISTRY });
+    }, 120_000);
+
+    it('does not list what a user published under their own key among what the service holds for them', async () => {
+        const { agent } = await granted(alice);
+        const own = await new MemeplexClient({ keymaster: alice, gatekeeper, identity: 'alice' }).publishOwn(REGISTRY, { kind: 'post', text: 'Mine.' });
+        const { did: held } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Held here.' })).body;
+
+        await anchor();
+
+        const { destinations } = (await agent.get('/api/v1/moves')).body;
+
+        expect(destinations).toContainEqual({ to: 'own', objects: [held], left: [] });
+        expect(JSON.stringify(destinations)).not.toContain(own);
+    }, 120_000);
+
+    it('answers 502 to a move when the destination grant cannot be read', async () => {
+        const { agent, grantDid } = await granted(alice);
+        const { did } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Held here.' })).body;
+        const reading = jest.spyOn(client, 'versions').mockRejectedValueOnce(new Error('the node did not answer'));
+
+        try {
+            const answer = await agent.post('/api/v1/moves').send({ to: grantDid, dids: [did] });
+
+            expect([answer.status, answer.body]).toStrictEqual([502, { error: 'the node could not be read' }]);
+        }
+        finally {
+            reading.mockRestore();
+        }
+    }, 120_000);
+
+    it('stores no file to embed where its Keymaster cannot, and answers 502 when the node does not store one', async () => {
+        // The service's Keymaster, with `createFileStream` replaced.
+        const replacing = (createFileStream: unknown) => new Proxy(service, {
+            get(target, property) {
+                if (property === 'createFileStream') {
+                    return createFileStream;
+                }
+                const value = Reflect.get(target, property);
+
+                return typeof value === 'function' ? value.bind(target) : value;
+            },
+        });
+        const without = replacing(undefined);
+        const failing = replacing(async () => { throw new Error('the node did not store it'); });
+        let signedIn = false;
+        const stored = async (keymaster: Keymaster) => {
+            app = appWith({ keymaster });
+            const agent = signedIn ? await signIn(alice) : (await granted(alice)).agent;
+
+            signedIn = true;
+
+            return agent.post('/api/v1/file-assets').query({ filename: 'data.csv', type: 'text/csv' })
+                .set('Content-Type', 'application/octet-stream').send(Buffer.from('a,b\n1,2\n'));
+        };
+
+        const unstored = await stored(without);
+
+        expect([unstored.status, unstored.body]).toStrictEqual([501, { error: 'this service stores no files to embed' }]);
+
+        const refused = await stored(failing);
+
+        expect([refused.status, refused.body]).toStrictEqual([502, { error: 'the node did not store the file' }]);
+    }, 120_000);
+
+    it('publishes no collection where it stores no content', async () => {
+        app = appWith({ content: undefined });
+        const { agent } = await granted(alice);
+        const answer = await agent.post('/api/v1/collections').send({ title: 'A book', entries: [] });
+
+        expect([answer.status, answer.body]).toStrictEqual([501, { error: 'this service stores no content, so it publishes no collection' }]);
+    }, 120_000);
+
+    it('gives nothing of an identity that is deactivated or whose data is not an object', async () => {
+        const { keymaster: carol, did: carolDid } = await keymasterFor('carol');
+
+        await carol.updateDID(carolDid, { ...await carol.resolveDID(carolDid), didDocumentData: 'not an object' } as never);
+        expect((await request(app).get(`/api/v1/identities/${carolDid}`)).body).toStrictEqual({ did: carolDid });
+
+        const bobDid = (await bob.resolveDID('bob')).didDocument!.id!;
+
+        await bob.updateDID(bobDid, { ...await bob.resolveDID(bobDid), didDocumentData: { name: 'Bob' } } as never);
+        expect(await bob.revokeDID(bobDid)).toBe(true);
+        expect((await request(app).get(`/api/v1/identities/${bobDid}`)).body).toStrictEqual({ did: bobDid });
+    }, 120_000);
+
+    it('confirms no address and no site where it has no way to ask', async () => {
+        app = appWith({ addresses: undefined });
+        await alice.updateDID(aliceDid, { ...await alice.resolveDID(aliceDid), didDocumentData: { name: 'Alice', address: 'alice@example.org' } } as never);
+        await alice.publishSite('https://alice.example/memepool');
+
+        expect((await request(app).get(`/api/v1/identities/${aliceDid}`)).body).toStrictEqual({ did: aliceDid, name: 'Alice' });
+        expect((await request(app).get(`/api/v1/sites/${aliceDid}`)).status).toBe(404);
+
+        const agent = await signIn(alice);
+
+        expect((await agent.get('/api/v1/addresses/alice@example.org')).status).toBe(404);
+    }, 120_000);
+
+    it('completes no name to an address where its public address is not a URL', async () => {
+        app = appWith({ publicURL: 'not a URL' });
+        owners = { 'alice@': aliceDid };
+
+        const agent = await signIn(alice);
+
+        expect((await agent.get('/api/v1/addresses/alice')).status).toBe(404);
+        expect(lookups).toStrictEqual([]);
+    }, 120_000);
+
+    it('serves the pages\' files for a browser to keep, and asks for the page itself each time', async () => {
+        const dir = await mkdtemp(join(tmpdir(), 'memepool-pages-'));
+
+        try {
+            await mkdir(join(dir, 'assets'));
+            await writeFile(join(dir, 'index.html'), '<!DOCTYPE html><html><head><title>Memepool</title></head><body></body></html>');
+            await writeFile(join(dir, 'assets', 'app.js'), 'console.log(1);');
+            app = appWith({ pagesDir: dir });
+
+            const script = await request(app).get('/assets/app.js');
+
+            expect([script.status, script.headers['cache-control']]).toStrictEqual([200, 'public, max-age=31536000, immutable']);
+        }
+        finally {
+            await rm(dir, { recursive: true, force: true });
+        }
+    });
 });
