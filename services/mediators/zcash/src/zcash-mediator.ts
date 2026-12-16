@@ -1,36 +1,63 @@
 import { rescanStart } from './rewind.js';
 import type { ChainBatchMetadata } from '@didcid/clients/gatekeeper-types';
-import ZecRpcClient from './rpc.js';
+import type ZecRpcClient from './rpc.js';
 import type { Block, BlockVerbose, BlockHeader } from 'bitcoin-core';
-import CipherNode from '@didcid/cipher/node';
-import GatekeeperClient from '@didcid/clients/gatekeeper';
-import KeymasterClient from '@didcid/clients/keymaster';
-import JsonFile from './db/jsonfile.js';
-import JsonRedis from './db/redis.js';
-import JsonMongo from './db/mongo.js';
-import JsonSQLite from './db/sqlite.js';
-import config from './config.js';
+import type CipherNode from '@didcid/cipher/node';
+import type GatekeeperClient from '@didcid/clients/gatekeeper';
+import type KeymasterClient from '@didcid/clients/keymaster';
+import type { AppConfig } from './config.js';
 import { planAnchor } from './batch.js';
 import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem, BlockVerbosity } from './types.js';
 import express from 'express';
 import { readFile } from 'fs/promises';
 import promClient from 'prom-client';
-import axios from 'axios';
+import type { AxiosStatic } from 'axios';
 import { planScanStart, type ChainReader } from './reorg.js';
 import { waitForWallet } from './wallet-wait.js';
 import { readWalletFunding } from './wallet-funding.js';
 
-const REGISTRY = config.chain;
+// The mediator's dependencies, set by configure() before main() runs. The
+// entry point (index.ts) builds the real ones; tests pass their own.
+export interface ZcashDeps {
+    config: AppConfig;
+    zecClient: Pick<ZecRpcClient, 'getBlock' | 'getBlockHeader' | 'getBlockHash' | 'getBlockCount' | 'getNetworkInfo' | 'getBlockchainInfo'>;
+    cipher: CipherNode;
+    gatekeeper: GatekeeperClient;
+    keymaster: KeymasterClient;
+    axios: Pick<AxiosStatic, 'get' | 'post'>;
+    openPersister: () => Promise<MediatorDbInterface>;
+    // The database to use before main() opens one with openPersister.
+    persister?: MediatorDbInterface;
+}
 
-const READ_ONLY = config.exportInterval === 0;
+let config: AppConfig;
+let REGISTRY: AppConfig['chain'];
+let READ_ONLY: boolean;
 const ARCHON_ADMIN_HEADER = 'X-Archon-Admin-Key';
 
-const cipher = new CipherNode();
-const gatekeeper = new GatekeeperClient();
-const keymaster = new KeymasterClient();
+let cipher: CipherNode;
+let gatekeeper: GatekeeperClient;
+let keymaster: KeymasterClient;
+let axios: ZcashDeps['axios'];
+let openPersister: ZcashDeps['openPersister'];
 
-const zecClient = new ZecRpcClient(config);
+let zecClient: ZcashDeps['zecClient'];
+
+function configure(deps: ZcashDeps): void {
+    config = deps.config;
+    REGISTRY = config.chain;
+    READ_ONLY = config.exportInterval === 0;
+    zecClient = deps.zecClient;
+    cipher = deps.cipher;
+    gatekeeper = deps.gatekeeper;
+    keymaster = deps.keymaster;
+    axios = deps.axios;
+    openPersister = deps.openPersister;
+    if (deps.persister) {
+        jsonPersister = deps.persister;
+    }
+}
 
 // Wallet service API helpers
 function walletHeaders(): Record<string, string> {
@@ -1011,33 +1038,7 @@ async function main() {
         return;
     }
 
-    const jsonFile = new JsonFile(config.dbName);
-
-    if (config.db === 'redis') {
-        jsonPersister = await JsonRedis.create(config.dbName);
-    }
-    else if (config.db === 'mongodb') {
-        jsonPersister = await JsonMongo.create(config.dbName);
-    }
-    else if (config.db === 'sqlite') {
-        jsonPersister = await JsonSQLite.create(config.dbName);
-    }
-    else {
-        jsonPersister = jsonFile;
-    }
-
-    if (config.db !== 'json') {
-        const jsonDb = await jsonPersister.loadDb();
-        const fileDb = await jsonFile.loadDb();
-
-        if (!jsonDb && fileDb) {
-            await jsonPersister.saveDb(fileDb);
-            console.log(`Database upgraded to ${config.db}`);
-        }
-        else {
-            console.log(`Persisting to ${config.db}`);
-        }
-    }
+    jsonPersister = await openPersister();
 
     await dedupeDiscovered();
 
@@ -1089,4 +1090,33 @@ async function main() {
     }
 }
 
-main();
+export {
+    configure,
+    main,
+    walletGetBalance,
+    walletGetAddress,
+    walletAnchor,
+    walletGetTransaction,
+    batchDidRegistry,
+    updateGauges,
+    startMetricsServer,
+    loadDb,
+    getBlockTxCount,
+    resolveScanStart,
+    dedupeDiscovered,
+    fetchBlock,
+    observeChainTip,
+    scanBlocks,
+    importBatch,
+    importBatches,
+    retryFailedImports,
+    checkPendingTransactions,
+    getHybridFeeRateZatPerVb,
+    replaceByFee,
+    checkExportInterval,
+    anchorBatch,
+    importLoop,
+    exportLoop,
+    waitForChain,
+    syncBlocks,
+};

@@ -47,8 +47,7 @@ This is inherent to hierarchical-deterministic wallets and is intended — it is
 This is by design: a node has **one** mnemonic, and everything it controls derives from it. The wallet mediators hold no seed of their own — each fetches the Keymaster's over HTTP at startup and derives its chain keys from it:
 
 ```js
-// services/mediators/{filecoin,solana,zcash}-wallet/src/wallet-api.ts
-// services/mediators/{ethereum,satoshi}-wallet/src/wallet-service.ts
+// services/mediators/*/src/wallet-api.ts or wallet-service.ts
 const response = await axios.get(`${config.keymasterURL}/api/v1/wallet/mnemonic`, { headers });
 ```
 
@@ -311,7 +310,7 @@ DIDComm v2 envelopes (`packages/cipher/src/didcomm.ts`; `python/keymaster/src/ke
 | Operation ID, `versionId`, `previd` | The same CID of the operation | As above; `ensure_event_opid` in Rust | Public, permanent |
 | Other JSON stored in IPFS (`POST /ipfs/json`) | The same CID format and hash (CIDv1, `json` codec, SHA-256), but over a different serialization: not RFC 8785. TS `Gatekeeper.addJSON` passes no `canonical` option, so `encodeJSON` uses the `json` codec's own encoding, which keeps the property order it was given; Rust `ipfs_add_json` puts `serde_json`'s serialization with `block/put`. Property order can change such a CID, unlike an operation's. | `packages/ipfs/src/kubo-client.ts`, `utils.ts`; `rust/services/gatekeeper/src/api.rs` | Public |
 | Text and binary stored in IPFS (vault items, files, images) | Kubo `add` with `cidVersion: 1` and no hash option, so Kubo's default (SHA-256) | `kubo-client.ts` | Public |
-| Mediator batches | A batch is an asset `{ batch: { version: 1, ops: [operation CIDs] } }` signed like any asset. Bitcoin and Zcash anchor its DID in an `OP_RETURN`; Ethereum and Solana anchor its DID and `batchHash` = SHA-256 of the DID string. | `services/mediators/*/src/*-mediator.ts`, and the wallets' anchor routes in `{solana,zcash}-wallet/src/wallet-api.ts` and `{ethereum,satoshi}-wallet/src/wallet-service.ts` | Public, permanent |
+| Mediator batches | A batch is an asset `{ batch: { version: 1, ops: [operation CIDs] } }` signed like any asset. Bitcoin and Zcash anchor its DID in an `OP_RETURN`; Ethereum and Solana anchor its DID and `batchHash` = SHA-256 of the DID string. | `services/mediators/*/src/*-mediator.ts`, `*-wallet/src/wallet-api.ts` or `wallet-service.ts` | Public, permanent |
 | Canonicalization | RFC 8785 (JCS) | TS `canonicalize`; Py `rfc8785`; Rust `serde_json_canonicalizer`; shared vectors in `tests/gatekeeper/canonicalization-vectors.json` | — |
 | Digests stored next to ciphertext | SHA-256 of plaintext (`cipher_hash`, vault `sha256`) | See the encryption table | Public |
 | Vault member key IDs, Memepool settings alias | SHA-256 of salt and DID; SHA-256 of the user's DID (first 22 base64url characters) | `generateSaltedId`; `services/memepool/src/feeds.ts` | Public; local |
@@ -372,7 +371,7 @@ Archon anchors on chains whose signature schemes it does not control. The wallet
 | Bitcoin | ECDSA secp256k1, P2WPKH | `satoshi-wallet`: Bitcoin Core (watch-only) or Alchemy builds the transaction; `bitcoinjs-lib` signs each input (`btc-wallet.ts`, `alchemy-wallet.ts`) |
 | Zcash | ECDSA secp256k1, transparent P2PKH, `SIGHASH_ALL` | `zcash-wallet` with `@bitgo/utxo-lib` (`zcash-wallet.ts`); Zebra holds no keys |
 | Ethereum | ECDSA secp256k1 (`ethers` `Wallet`) | `ethereum-wallet` |
-| Solana | Ed25519 (`@solana/web3.js`) | `solana-wallet`. The registry marker signer is an Ed25519 key whose seed is SHA-256 of public strings (`archon-solana-registry-signer-v1`, the chain name and the Memo program ID), so anyone can compute its private key; it marks memos for discovery and authenticates nothing (`solana-wallet/src/wallet-api.ts`, `solana/src/config.ts`) |
+| Solana | Ed25519 (`@solana/web3.js`) | `solana-wallet`. The registry marker signer is an Ed25519 key whose seed is SHA-256 of public strings (`archon-solana-registry-signer-v1`, the chain name and the Memo program ID), so anyone can compute its private key; it marks memos for discovery and authenticates nothing (`solana-wallet/src/wallet-service.ts`, `solana/src/config.ts`) |
 | Filecoin | secp256k1 key with an Ethereum-style address (Keccak-256); signing is done by `filecoin-pin` | `filecoin-wallet` |
 
 An anchor fixes the order and time of the operations in a batch. It does not replace their own signatures.

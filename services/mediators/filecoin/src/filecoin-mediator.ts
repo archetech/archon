@@ -1,18 +1,37 @@
-import axios from 'axios';
+import type { AxiosStatic } from 'axios';
 import express from 'express';
 import { readFile } from 'fs/promises';
 import promClient from 'prom-client';
 
-import CipherNode from '@didcid/cipher/node';
-import GatekeeperClient from '@didcid/clients/gatekeeper';
-import config from './config.js';
-import { JsonPinStore } from './state.js';
+import type CipherNode from '@didcid/cipher/node';
+import type GatekeeperClient from '@didcid/clients/gatekeeper';
+import type { AppConfig } from './config.js';
+import type { JsonPinStore } from './state.js';
 import { processFilecoinQueue } from './sync.js';
 
 const REGISTRY = 'pin';
-const gatekeeper = new GatekeeperClient();
-const cipher = new CipherNode();
-const store = new JsonPinStore(config.statePath);
+
+export interface FilecoinDeps {
+    config: AppConfig;
+    gatekeeper: GatekeeperClient;
+    cipher: CipherNode;
+    store: JsonPinStore;
+    axios: AxiosStatic;
+}
+
+let config: AppConfig;
+let gatekeeper: GatekeeperClient;
+let cipher: CipherNode;
+let store: JsonPinStore;
+let axios: AxiosStatic;
+
+function configure(deps: FilecoinDeps): void {
+    config = deps.config;
+    gatekeeper = deps.gatekeeper;
+    cipher = deps.cipher;
+    store = deps.store;
+    axios = deps.axios;
+}
 
 const register = promClient.register;
 promClient.collectDefaultMetrics({ register });
@@ -194,7 +213,13 @@ async function main(): Promise<void> {
     }
 }
 
-main().catch(error => {
-    console.error('Filecoin mediator failed:', error);
-    process.exit(1);
-});
+export {
+    configure,
+    fundingAddressFromVersion,
+    importQueue,
+    main,
+    missingFundingToken,
+    startMetricsServer,
+    walletGetVersion,
+    walletPin,
+};
