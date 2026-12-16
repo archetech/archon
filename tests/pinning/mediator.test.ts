@@ -11,6 +11,12 @@ import { normalizeStatus, pinPayload, providerError } from '../../services/media
 import type { PinningServiceProvider, ProviderPinRequest } from '../../services/mediators/pinning/src/provider.ts';
 import { PinningServiceProvider as PinningServiceProviderClass } from '../../services/mediators/pinning/src/provider.ts';
 
+// nock patches the http module and the global Headers class, which every test
+// file shares. Restoring them lets this file's module graph be collected.
+afterAll(() => {
+    nock.restore();
+});
+
 function op(id: string, registry = 'BTC:mainnet'): Operation {
     return {
         type: 'create',

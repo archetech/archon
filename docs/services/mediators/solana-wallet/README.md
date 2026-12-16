@@ -33,3 +33,15 @@ All wallet endpoints are under `/api/v1`. The `X-Archon-Admin-Key` header is man
 | `ARCHON_WALLET_SOL_COMMITMENT` | `ARCHON_SOL_COMMITMENT` or `confirmed` | Solana commitment |
 | `ARCHON_SOL_MEMO_PROGRAM_ID` | Memo program | Solana Memo program ID used for anchors |
 | `ARCHON_WALLET_SOL_DERIVATION_PATH` | `m/44'/501'/0'/0'` | HD derivation path |
+
+## Testing
+
+The tests run against a simulated RPC endpoint and need the wallet's own packages. From the repository root:
+
+```sh
+npm ci
+npm ci --prefix services/mediators/solana-wallet --ignore-scripts
+npm test -- --runTestsByPath tests/mediators/solana-wallet.test.ts --coverage=false
+```
+
+They cover the wallet's routes and admin-key check, its startup retries and metrics, and real `@solana/web3.js` signing of transfers and registry memos. They do not spend SOL or contact a public network.

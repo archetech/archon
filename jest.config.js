@@ -4,6 +4,7 @@ export const convergenceTestPathPattern = '/tests/gatekeeper/(?:agent-convergenc
 
 const config = {
     setupFiles: ['<rootDir>/tests/jest.setup.ts'],
+    setupFilesAfterEnv: ['<rootDir>/tests/jest.after-env.ts'],
     transform: {
         '^.+\\.ts$': [
             'ts-jest',

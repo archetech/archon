@@ -5,6 +5,12 @@ import { ExpectedExceptionError } from '@didcid/common/errors';
 import {Seed, WalletEncFile, WalletFile} from "@didcid/keymaster/types";
 import type { PollConfig } from "@didcid/clients/keymaster-types";
 
+// nock patches the http module and the global Headers class, which every test
+// file shares. Restoring them lets this file's module graph be collected.
+afterAll(() => {
+    nock.restore();
+});
+
 const KeymasterURL = 'http://keymaster.org';
 const ServerError = { message: 'Server error' };
 const Endpoints = {

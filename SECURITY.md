@@ -371,7 +371,7 @@ Archon anchors on chains whose signature schemes it does not control. The wallet
 | Bitcoin | ECDSA secp256k1, P2WPKH | `satoshi-wallet`: Bitcoin Core (watch-only) or Alchemy builds the transaction; `bitcoinjs-lib` signs each input (`btc-wallet.ts`, `alchemy-wallet.ts`) |
 | Zcash | ECDSA secp256k1, transparent P2PKH, `SIGHASH_ALL` | `zcash-wallet` with `@bitgo/utxo-lib` (`zcash-wallet.ts`); Zebra holds no keys |
 | Ethereum | ECDSA secp256k1 (`ethers` `Wallet`) | `ethereum-wallet` |
-| Solana | Ed25519 (`@solana/web3.js`) | `solana-wallet`. The registry marker signer is an Ed25519 key whose seed is SHA-256 of public strings (`archon-solana-registry-signer-v1`, the chain name and the Memo program ID), so anyone can compute its private key; it marks memos for discovery and authenticates nothing (`solana-wallet/src/wallet-api.ts`, `solana/src/config.ts`) |
+| Solana | Ed25519 (`@solana/web3.js`) | `solana-wallet`. The registry marker signer is an Ed25519 key whose seed is SHA-256 of public strings (`archon-solana-registry-signer-v1`, the chain name and the Memo program ID), so anyone can compute its private key; it marks memos for discovery and authenticates nothing (`solana-wallet/src/wallet-service.ts`, `solana/src/config.ts`) |
 | Filecoin | secp256k1 key with an Ethereum-style address (Keccak-256); signing is done by `filecoin-pin` | `filecoin-wallet` |
 
 An anchor fixes the order and time of the operations in a batch. It does not replace their own signatures.
