@@ -14,8 +14,8 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --experimental-vm-modules node_modules/.bin/jest --runInBand --verbose --coverage",
-    "test:ci:unit": "node --experimental-vm-modules node_modules/.bin/jest --config jest.config.ci-unit.js --runInBand --verbose --coverage",
+    "test": "node --no-compilation-cache --experimental-vm-modules node_modules/.bin/jest --runInBand --verbose --coverage",
+    "test:ci:unit": "node --no-compilation-cache --experimental-vm-modules node_modules/.bin/jest --config jest.config.ci-unit.js --runInBand --verbose --coverage",
     "test:ci:convergence": "node --experimental-vm-modules node_modules/.bin/jest --config jest.config.ci-convergence.js --runInBand --verbose --coverage",
     "test:cli": "node --experimental-vm-modules node_modules/.bin/jest --config jest.config.cli.js --runInBand --verbose",
     "test:didcomm-e2e": "node --experimental-vm-modules node_modules/.bin/jest --config jest.config.didcomm-e2e.js --runInBand --forceExit",

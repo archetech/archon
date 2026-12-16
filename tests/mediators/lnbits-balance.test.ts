@@ -2,6 +2,12 @@ import nock from 'nock';
 import { getBalance } from '../../services/mediators/lightning/src/lnbits.ts';
 import { LightningUnavailableError } from '../../services/mediators/lightning/src/errors.ts';
 
+// nock patches the http module and the global Headers class, which every test
+// file shares. Restoring them lets this file's module graph be collected.
+afterAll(() => {
+    nock.restore();
+});
+
 const LNBITS = 'http://lnbits.test';
 
 function replies(body: unknown) {

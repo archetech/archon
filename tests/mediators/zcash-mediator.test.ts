@@ -9,6 +9,12 @@ import AbstractDB from '../../services/mediators/zcash/src/db/abstract-db.ts';
 import ZecRpcClient from '../../services/mediators/zcash/src/rpc.ts';
 import type { DiscoveredItem, MediatorDb } from '../../services/mediators/zcash/src/types.ts';
 
+// nock patches the http module and the global Headers class, which every test
+// file shares. Restoring them lets this file's module graph be collected.
+afterAll(() => {
+    nock.restore();
+});
+
 // The metrics server is the only part of the mediator that opens a socket, so
 // express is replaced by an app that records its routes and never listens.
 const routes: Record<string, (req: unknown, res: any) => Promise<void> | void> = {};

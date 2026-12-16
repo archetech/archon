@@ -3,6 +3,12 @@ import nock from 'nock';
 import { createInvoice, checkInvoice } from '../../services/mediators/lightning/src/lightning.ts';
 import { LightningUnavailableError } from '../../services/mediators/lightning/src/errors.ts';
 
+// nock patches the http module and the global Headers class, which every test
+// file shares. Restoring them lets this file's module graph be collected.
+afterAll(() => {
+    nock.restore();
+});
+
 const CLN = 'https://cln.test:3001';
 const config = { restUrl: CLN, rune: 'test-rune' };
 
