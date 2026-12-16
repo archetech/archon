@@ -74,6 +74,18 @@ The configured Zebra endpoint must support:
 
 `/wallet/setup` fails clearly if the address-index methods are missing.
 
+## Testing
+
+The tests run against a stand-in for Zebra's JSON-RPC and need the wallet's own packages, so that they sign and check transactions with the library versions the image uses. From the repository root:
+
+```sh
+npm ci
+npm ci --prefix services/mediators/zcash-wallet --ignore-scripts
+npm test -- --runTestsByPath tests/mediators/zcash-wallet-service.test.ts tests/wallet/zcash-wallet.test.ts --coverage=false
+```
+
+They cover the wallet's routes and admin-key check, its startup retries and metrics, UTXO selection and ZIP-317 fees, and v4 transactions signed with `@bitgo/utxo-lib`. Each input of a broadcast is matched to its UTXO by outpoint and its signature checked against that UTXO's script and value. They do not spend ZEC or contact a public network.
+
 ## Smoke Test
 
 ```bash
