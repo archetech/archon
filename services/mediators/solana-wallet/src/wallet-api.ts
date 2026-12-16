@@ -1,24 +1,26 @@
 import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
-import pino from 'pino';
 import pinoHttp from 'pino-http';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
 import { readFileSync } from 'fs';
 import { pathToFileURL } from 'url';
 import { Connection } from '@solana/web3.js';
-import config from './config.js';
+import type { Logger } from 'pino';
+import config, { type AppConfig } from './config.js';
+import { redactUrl } from './url-redaction.js';
 import { deriveKeypair } from './derivation.js';
 import { WalletKeys } from './wallet-keys.js';
 import {
     createFetchMnemonic,
+    createLogger,
     createWalletService,
     defaultRegistryKeypair,
     normalizePath,
     readsJson,
 } from './wallet-service.js';
 
-const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+const logger = createLogger([config.rpcUrl]);
 
 collectDefaultMetrics();
 
@@ -76,6 +78,13 @@ walletVersionInfo.set({ version: serviceVersion, commit: serviceCommit }, 1);
 
 const fetchMnemonic = createFetchMnemonic(config);
 
+export function logStartup(logger: Logger, config: AppConfig): void {
+    logger.info(`Solana wallet v${serviceVersion} (${serviceCommit}) running on port ${config.port}`);
+    logger.info(`Network: ${config.network}`);
+    logger.info(`RPC: ${redactUrl(config.rpcUrl)}`);
+    logger.info(`Keymaster: ${config.keymasterURL}`);
+}
+
 async function main() {
     const app = express();
     const connection = new Connection(config.rpcUrl, config.commitment);
@@ -116,12 +125,7 @@ async function main() {
 
     app.use('/api/v1', service.router);
 
-    const server = app.listen(config.port, () => {
-        logger.info(`Solana wallet v${serviceVersion} (${serviceCommit}) running on port ${config.port}`);
-        logger.info(`Network: ${config.network}`);
-        logger.info(`RPC: ${config.rpcUrl}`);
-        logger.info(`Keymaster: ${config.keymasterURL}`);
-    });
+    const server = app.listen(config.port, () => logStartup(logger, config));
 
     const metricsApp = express();
     metricsApp.get('/metrics', async (_req, res) => {

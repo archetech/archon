@@ -9,6 +9,7 @@ import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem } from './types.js';
 import { waitForWallet } from './wallet-wait.js';
 import { readWalletFunding } from './wallet-funding.js';
+import { redactConsole, redactText, redactUrl } from './url-redaction.js';
 import express from 'express';
 import { readFileSync } from 'fs';
 import promClient from 'prom-client';
@@ -68,7 +69,7 @@ let jsonPersister: MediatorDbInterface;
 let importRunning = false;
 let exportRunning = false;
 
-function formatError(error: unknown): string {
+function describeError(error: unknown): string {
     if (error instanceof Error) {
         return error.stack || error.message;
     }
@@ -78,12 +79,19 @@ function formatError(error: unknown): string {
     }
 
     try {
+        // JSON.stringify gives undefined for undefined, such as a rejection without a reason.
         return JSON.stringify(error, (_key, value) => (
             typeof value === 'bigint' ? value.toString() : value
-        ));
+        )) ?? String(error);
     } catch {
         return String(error);
     }
+}
+
+// Errors are logged and stored in discovered items; an RPC client's error can
+// carry the request URL, with its key, in its message and stack.
+function formatError(error: unknown): string {
+    return redactText(describeError(error), [config?.rpcUrl]);
 }
 
 function walletHeaders(): Record<string, string> {
@@ -492,6 +500,11 @@ async function scanBlocks(): Promise<void> {
         return;
     }
 
+    // configure() sets these; the functions created in the loop read them
+    // through constants, which nothing can reassign during a scan.
+    const rpc = provider;
+    const { startBlock } = config;
+
     while (start <= blockCount) {
         const end = Math.min(blockCount, start + config.logChunkSize - 1);
         console.log(`${start}-${end}/${blockCount} blocks (${formatSyncProgress(end, blockCount)}%)`);
@@ -509,7 +522,7 @@ async function scanBlocks(): Promise<void> {
             if (cached) {
                 return cached;
             }
-            const block = await provider.getBlock(height);
+            const block = await rpc.getBlock(height);
             if (!block?.hash) throw new Error(`Block unavailable: ${height}`);
             const value = { hash: block.hash, timestamp: block.timestamp };
             blockCache.set(height, value);
@@ -557,7 +570,7 @@ async function scanBlocks(): Promise<void> {
                 db.height = scannedThrough;
                 db.hash = lastBlock.hash;
                 db.time = new Date(lastBlock.timestamp * 1000).toISOString();
-                db.blocksScanned = scannedThrough - config.startBlock + 1;
+                db.blocksScanned = scannedThrough - startBlock + 1;
                 db.txnsScanned += logs.length;
                 db.blockCount = blockCount;
                 db.blocksPending = blockCount - scannedThrough;
@@ -987,7 +1000,7 @@ async function waitForChain() {
         return false;
     }
 
-    console.log(`Connecting to ${config.chain} JSON-RPC at ${config.rpcUrl}`);
+    console.log(`Connecting to ${config.chain} JSON-RPC at ${redactUrl(config.rpcUrl)}`);
 
     while (!isReady) {
         try {
@@ -1084,6 +1097,7 @@ async function syncBlocks(): Promise<void> {
 
 async function main() {
     console.log(`Starting Ethereum mediator v${serviceVersion} (${serviceCommit})`);
+    redactConsole([config.rpcUrl]);
 
     if (!READ_ONLY && !config.nodeID) {
         console.log('ethereum-mediator must have ARCHON_NODE_ID configured');

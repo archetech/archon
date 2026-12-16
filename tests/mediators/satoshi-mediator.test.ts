@@ -943,7 +943,7 @@ describe('connecting to the chain and the wallet', () => {
 
         expect(await ready).toBe(true);
         expect(logged('Waiting for BTC:mainnet node...')).toBe(true);
-        expect(logged('Connecting to BTC:mainnet node on https://rpc.example/v2/<redacted>')).toBe(true);
+        expect(logged('Connecting to BTC:mainnet node on https://rpc.example/…')).toBe(true);
         expect(logs.join('\n')).not.toContain('secret');
         expect(http.axios.get).not.toHaveBeenCalled();
     });

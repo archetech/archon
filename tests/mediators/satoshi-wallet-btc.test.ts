@@ -589,7 +589,7 @@ describe('Alchemy backend', () => {
     // Hosted UTXOs by address, and how the fake API answers.
     const utxos = new Map<string, unknown[]>();
     const hits: string[] = [];
-    let mode: 'ok' | 'second-path' | 'unauthorized' | 'error' = 'ok';
+    let mode: 'ok' | 'second-path' | 'unauthorized' | 'error' | 'echo' = 'ok';
     const txs = new Map<string, unknown>();
     // Transactions only the second path knows.
     const elsewhere = new Map<string, unknown>();
@@ -611,12 +611,15 @@ describe('Alchemy backend', () => {
         api.get('/api/v2/tx/:txid', (req, res) => {
             hits.push(req.path);
             if (mode === 'error') return void res.status(500).json({ error: 'upstream down' });
+            // Alchemy's 404 page names the whole request path, key included.
+            if (mode === 'echo') return void res.status(404).send(`Cannot GET ${req.originalUrl}`);
             const tx = txs.get(req.params.txid);
             if (!tx) return void res.status(404).json({ error: 'not found' });
             res.json(tx);
         });
         api.get('/api/v2/transaction/:txid', (req, res) => {
             hits.push(req.path);
+            if (mode === 'echo') return void res.status(404).send(`Cannot GET ${req.originalUrl}`);
             const tx = elsewhere.get(req.params.txid);
             if (!tx) return void res.status(404).json({ error: 'not found' });
             res.json(tx);
@@ -801,8 +804,15 @@ describe('Alchemy backend', () => {
 
         it('falls back to the second path for a transaction the first does not know', async () => {
             const failure = getTransaction(core(fakeCore()), 'missing');
-            await expect(failure).rejects.toThrow(/^Alchemy UTXO request failed with status 404 at http:\/\/127\.0\.0\.1:\d+\/v2\/<redacted>\/api\/v2\/transaction\/missing\. not found$/);
+            await expect(failure).rejects.toThrow(/^Alchemy UTXO request failed with status 404 at http:\/\/127\.0\.0\.1:\d+\/…\. not found$/);
             expect(hits).toEqual(['/api/v2/tx/missing', '/api/v2/transaction/missing']);
+        });
+
+        it('removes the key from an error page that echoes the request path', async () => {
+            mode = 'echo';
+            const failure = getTransaction(core(fakeCore()), 't1');
+            await expect(failure).rejects.toThrow(/^Alchemy UTXO request failed with status 404 at http:\/\/127\.0\.0\.1:\d+\/…\. Cannot GET \/…\/transaction\/t1$/);
+            await expect(failure).rejects.not.toThrow(/test-api-key/);
         });
 
         it('stops at a failure that is not a missing path', async () => {

@@ -1,7 +1,6 @@
 import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
-import pino from 'pino';
 import pinoHttp from 'pino-http';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
 import { readFileSync } from 'fs';
@@ -27,12 +26,13 @@ import { deriveKeys } from './derivation.js';
 import { WalletKeys } from './wallet-keys.js';
 import {
     createFetchMnemonic,
+    createLogger,
     createWalletService,
     normalizePath,
     setUpAtStart,
 } from './wallet-service.js';
 
-const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+const logger = createLogger([config.btcRpcUrl, config.utxoUrl]);
 
 // Prometheus metrics
 collectDefaultMetrics();

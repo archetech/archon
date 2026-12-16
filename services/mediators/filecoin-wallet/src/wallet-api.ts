@@ -1,13 +1,12 @@
 import express from 'express';
-import pino from 'pino';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
 import { readFileSync } from 'fs';
 import { pathToFileURL } from 'url';
 import config from './config.js';
 import { configureWallet, getPaymentInfo, getWalletAddress, pinCid } from './filecoin-pin.js';
-import { createFetchMnemonic, createMetricsApp, createRequireAdminKey, createWalletService, prepareApp } from './wallet-service.js';
+import { createFetchMnemonic, createLogger, createMetricsApp, createRequireAdminKey, createWalletService, prepareApp } from './wallet-service.js';
 
-const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+const logger = createLogger([config.rpcUrl]);
 collectDefaultMetrics();
 
 const httpRequestsTotal = new Counter({

@@ -3,9 +3,10 @@ import cors from 'cors';
 import morgan from 'morgan';
 import pinoHttp from 'pino-http';
 import axios from 'axios';
-import type { Logger } from 'pino';
+import pino, { type DestinationStream, type Logger } from 'pino';
 import type { AppConfig } from './config.js';
 import { requireAdminKeyFor } from './auth.js';
+import { redactJsonResponses, redactText } from './url-redaction.js';
 
 // The wallet operations the routes call, as `filecoin-pin.ts` exports them.
 // They are passed in so that this module does not load the Filecoin SDK.
@@ -49,6 +50,16 @@ export interface WalletServiceOptions {
     timers?: Timers;
     // Waits between setup attempts; a 10 s timeout unless a test passes its own.
     sleep?: (ms: number) => Promise<void>;
+}
+
+// A logger that removes the RPC URLs from every line it writes, including the
+// request URL that an RPC client's error can carry in its message and stack.
+export function createLogger(urls: Array<string | undefined>, destination?: DestinationStream): Logger {
+    const options = {
+        level: process.env.LOG_LEVEL || 'info',
+        hooks: { streamWrite: (line: string) => redactText(line, urls) },
+    };
+    return destination ? pino(options, destination) : pino(options);
 }
 
 export function normalizePath(path: string): string {
@@ -119,6 +130,8 @@ export function createWalletService(options: WalletServiceOptions) {
 
     const v1router = express.Router();
 
+    // Handlers return the RPC client's error messages, which can contain its URL.
+    v1router.use(redactJsonResponses([config.rpcUrl]));
     v1router.use(requireAdminKey);
 
     let walletReady = false;

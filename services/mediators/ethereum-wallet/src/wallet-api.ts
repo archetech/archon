@@ -1,18 +1,19 @@
 import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
-import pino from 'pino';
 import pinoHttp from 'pino-http';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
 import { readFileSync } from 'fs';
 import { pathToFileURL } from 'url';
 import { JsonRpcProvider } from 'ethers';
-import config from './config.js';
+import type { Logger } from 'pino';
+import config, { type AppConfig } from './config.js';
+import { redactUrl } from './url-redaction.js';
 import { deriveWallet } from './derivation.js';
 import { WalletKeys } from './wallet-keys.js';
-import { createFetchMnemonic, createWalletService, normalizePath } from './wallet-service.js';
+import { createFetchMnemonic, createLogger, createWalletService, normalizePath } from './wallet-service.js';
 
-const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+const logger = createLogger([config.rpcUrl]);
 
 collectDefaultMetrics();
 
@@ -76,6 +77,13 @@ const fetchMnemonic = createFetchMnemonic(config);
 
 const keys = new WalletKeys(fetchMnemonic, mnemonic => deriveWallet(mnemonic, config.derivationPath));
 
+export function logStartup(logger: Logger, config: AppConfig): void {
+    logger.info(`Ethereum wallet v${serviceVersion} (${serviceCommit}) running on port ${config.port}`);
+    logger.info(`Network: ${config.network} (${config.chainId})`);
+    logger.info(`RPC: ${redactUrl(config.rpcUrl)}`);
+    logger.info(`Keymaster: ${config.keymasterURL}`);
+}
+
 async function main() {
     const app = express();
     const provider = new JsonRpcProvider(config.rpcUrl, config.chainId);
@@ -113,12 +121,7 @@ async function main() {
 
     app.use('/api/v1', service.router);
 
-    const server = app.listen(config.port, () => {
-        logger.info(`Ethereum wallet v${serviceVersion} (${serviceCommit}) running on port ${config.port}`);
-        logger.info(`Network: ${config.network} (${config.chainId})`);
-        logger.info(`RPC: ${config.rpcUrl}`);
-        logger.info(`Keymaster: ${config.keymasterURL}`);
-    });
+    const server = app.listen(config.port, () => logStartup(logger, config));
 
     const metricsApp = express();
     metricsApp.get('/metrics', async (_req, res) => {

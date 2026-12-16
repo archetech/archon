@@ -9,6 +9,7 @@ import {
     batchHashForDid,
     bumpWei,
     createFetchMnemonic,
+    createLogger,
     createRequireAdminKey,
     createWalletService,
     normalizePath,
@@ -16,6 +17,7 @@ import {
     type WalletServiceOptions,
 } from '../../services/mediators/ethereum-wallet/src/wallet-service.ts';
 import { deriveWallet } from '../../services/mediators/ethereum-wallet/src/derivation.ts';
+import { logStartup } from '../../services/mediators/ethereum-wallet/src/wallet-api.ts';
 import { WalletKeys } from '../../services/mediators/ethereum-wallet/src/wallet-keys.ts';
 import type { AppConfig } from '../../services/mediators/ethereum-wallet/src/config.ts';
 // ethers is a dependency of the wallet, not of the root, so it is read from the
@@ -1023,4 +1025,91 @@ describe('reading a transaction', () => {
 
 it('uses a real ethers Wallet', () => {
     expect(signer).toBeInstanceOf(Wallet);
+});
+
+describe('keeping the RPC key out of logs and responses', () => {
+    const KEY = 'SECRETKEY123';
+
+    function captured(urls: string[]) {
+        const lines: string[] = [];
+        const logger = createLogger(urls, { write: (line: string) => { lines.push(line); } });
+        return { lines, logger };
+    }
+
+    it('logs the RPC URL at startup without its key', () => {
+        const rpcUrl = `https://eth-mainnet.g.alchemy.com/v2/${KEY}`;
+        const { lines, logger } = captured([rpcUrl]);
+
+        logStartup(logger, configOf({ rpcUrl }));
+
+        expect(lines.join('')).toContain('RPC: https://eth-mainnet.g.alchemy.com/…');
+        expect(lines.join('')).not.toContain(KEY);
+    });
+
+    it('writes valid JSON with numbers intact when they also appear in the URL', () => {
+        const rpcUrl = `https://eth-sepolia.g.alchemy.com/v2/${KEY}?chainId=11155111`;
+        const { lines, logger } = captured([rpcUrl]);
+
+        logger.info({ chainId: 11155111, network: 'sepolia', rpc: rpcUrl }, 'Ethereum wallet ready');
+
+        const record = JSON.parse(lines.join(''));
+        expect(record.chainId).toBe(11155111);
+        expect(record.rpc).toBe('https://eth-sepolia.g.alchemy.com/…');
+        expect(lines.join('')).not.toContain(KEY);
+    });
+
+    it('logs and returns an RPC error without the key in its request URL', async () => {
+        // An RPC provider that refuses the key, as Alchemy does. ethers puts the
+        // request URL in the message and stack of the error it throws.
+        const refusing = createServer((_req, res) => {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Must be authenticated!' }));
+        });
+        await new Promise<void>(resolve => refusing.listen(0, '127.0.0.1', resolve));
+        const origin = `http://127.0.0.1:${(refusing.address() as AddressInfo).port}`;
+        const rpcUrl = `${origin}/v2/${KEY}`;
+        const provider = new JsonRpcProvider(rpcUrl, 1);
+        providers.push(provider);
+
+        try {
+            const config = configOf({ rpcUrl });
+            const { lines, logger } = captured([rpcUrl]);
+            const service = createWalletService({
+                config,
+                provider,
+                keys: new WalletKeys(async () => MNEMONIC, (mnemonic: string) => deriveWallet(mnemonic, config.derivationPath)),
+                logger,
+                metrics: {
+                    walletBalanceConfirmed: gauge(),
+                    walletGasPrice: gauge(),
+                    walletSendsTotal: counter(),
+                    walletSetupStatus: gauge(),
+                    walletBlockHeight: gauge(),
+                },
+                serviceVersion: () => '9.9.9',
+                serviceCommit: 'abcdef1',
+                timers: timers().fake,
+                sleep: async () => {},
+            });
+            const app = express();
+            app.use(express.json());
+            app.use('/api/v1', service.router);
+
+            await service.setUp();
+            const response = await request(app).get('/api/v1/wallet/balance').set(admin);
+
+            expect(response.status).toBe(500);
+            expect(response.body.error).toContain('server response 401 Unauthorized');
+            expect(response.body.error).toContain(`"requestUrl": "${origin}/…"`);
+            expect(JSON.stringify(response.body)).not.toContain(KEY);
+
+            const log = lines.join('');
+            expect(log).toContain('Wallet setup failed after retries');
+            expect(log).toContain('Failed to get balance');
+            expect(log).toContain(`${origin}/…`);
+            expect(log).not.toContain(KEY);
+        } finally {
+            await new Promise(resolve => refusing.close(resolve));
+        }
+    });
 });

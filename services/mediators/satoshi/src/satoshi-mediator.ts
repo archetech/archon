@@ -19,6 +19,7 @@ import { createHash } from 'crypto';
 import { planScanStart, type ChainReader } from './reorg.js';
 import { waitForWallet } from './wallet-wait.js';
 import { readWalletFunding } from './wallet-funding.js';
+import { redactConsole, redactText, redactUrl } from './url-redaction.js';
 
 // The mediator's dependencies, set by configure() before main() runs. The
 // entry point (index.ts) builds the real ones; tests pass their own.
@@ -63,24 +64,8 @@ function configure(deps: SatoshiDeps): void {
 }
 const ARCHON_ADMIN_HEADER = 'X-Archon-Admin-Key';
 
-function maskUrl(url: string): string {
-    try {
-        const parsed = new URL(url);
-        parsed.username = '';
-        parsed.password = '';
-        parsed.search = '';
-        parsed.pathname = parsed.pathname.replace(/\/v2\/[^/]+/, '/v2/<redacted>');
-        return parsed.toString().replace('%3Credacted%3E', '<redacted>');
-    } catch {
-        return url
-            .replace(/\/\/[^:@/?#]+:[^@/?#]+@/, '//<redacted>@')
-            .replace(/\/v2\/[^/?#]+/, '/v2/<redacted>')
-            .replace(/[?&](api[_-]?key|apikey|key|token|access_token)=[^&#]+/gi, '?$1=<redacted>');
-    }
-}
-
 function rpcDescription(): string {
-    return config.rpcUrl ? maskUrl(config.rpcUrl) : `${config.host}:${config.port}`;
+    return config.rpcUrl ? redactUrl(config.rpcUrl) : `${config.host}:${config.port}`;
 }
 
 let primaryPruneHeight: number | undefined;
@@ -108,7 +93,7 @@ class HistoricalBlockDataUnavailableError extends Error {
 }
 
 function fallbackRpcDescription(): string | undefined {
-    return config.fallbackRpcUrl ? maskUrl(config.fallbackRpcUrl) : undefined;
+    return config.fallbackRpcUrl ? redactUrl(config.fallbackRpcUrl) : undefined;
 }
 
 function isUnavailableBlockError(error: any): boolean {
@@ -375,7 +360,7 @@ let jsonPersister: MediatorDbInterface;
 let importRunning = false;
 let exportRunning = false;
 
-function formatError(error: unknown): string {
+function describeError(error: unknown): string {
     if (error instanceof Error) {
         return error.stack || error.message;
     }
@@ -385,12 +370,19 @@ function formatError(error: unknown): string {
     }
 
     try {
+        // JSON.stringify gives undefined for undefined, such as a rejection without a reason.
         return JSON.stringify(error, (_key, value) => (
             typeof value === 'bigint' ? value.toString() : value
-        ));
+        )) ?? String(error);
     } catch {
         return String(error);
     }
+}
+
+// Errors are logged and stored in discovered items; an RPC client's error can
+// carry the request URL, with its key, in its message and stack.
+function formatError(error: unknown): string {
+    return redactText(describeError(error), [config?.rpcUrl, config?.fallbackRpcUrl]);
 }
 
 // --- Prometheus metrics setup ---
@@ -1388,6 +1380,7 @@ async function syncBlocks(): Promise<void> {
 
 async function main() {
     console.log(`Starting Satoshi mediator v${serviceVersion} (${serviceCommit})`);
+    redactConsole([config.rpcUrl, config.fallbackRpcUrl]);
 
     if (!READ_ONLY && !config.nodeID) {
         console.log('satoshi-mediator must have a ARCHON_NODE_ID configured');

@@ -9,7 +9,7 @@ import type { WalletNetwork } from './config.js';
 import { deriveAddress, getBtcNetwork } from './derivation.js';
 import type { BtcKeys } from './derivation.js';
 import { normalizeHostedUtxos, type NormalizedRawUtxo } from './utxo-normalizer.js';
-import { redactUrl } from './url-redaction.js';
+import { redactText, redactUrl } from './url-redaction.js';
 import type { EstimateSmartFeeResult, ListTransactionsEntry, UnspentOutput } from 'bitcoin-core';
 import type BtcClient from 'bitcoin-core';
 
@@ -105,9 +105,12 @@ function requireUtxoUrl(): string {
 
 function formatAlchemyError(error: any, url: string): Error {
     const status = error.response?.status;
-    const detail = typeof error.response?.data === 'string'
+    const upstream = typeof error.response?.data === 'string'
         ? error.response.data
         : error.response?.data?.message || error.response?.data?.error || error.message;
+    // Alchemy's error pages echo the request path, as in "Cannot GET
+    // /v2/<key>/api/v2/...", which redactText removes with the whole URL.
+    const detail = typeof upstream === 'string' ? redactText(upstream, [config.utxoUrl]) : upstream;
 
     if (status === 401) {
         return new Error(`Alchemy UTXO request unauthorized at ${redactUrl(url)}. Check that the API key is valid and enabled for the Bitcoin UTXO API. ${detail || ''}`.trim());

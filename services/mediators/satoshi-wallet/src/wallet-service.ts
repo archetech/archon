@@ -1,7 +1,8 @@
 import express from 'express';
 import { timingSafeEqual } from 'crypto';
 import axios from 'axios';
-import type { Logger } from 'pino';
+import pino, { type DestinationStream, type Logger } from 'pino';
+import { redactJsonResponses, redactText } from './url-redaction.js';
 import type { AppConfig, WalletNetwork } from './config.js';
 import type { WalletRecovery } from './wallet-recovery.js';
 import type { WalletKeys } from './wallet-keys.js';
@@ -51,6 +52,16 @@ export interface WalletServiceOptions<C, K, R extends object> {
 }
 
 export const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';
+
+// A logger that removes the RPC URLs from every line it writes, including the
+// request URL that an RPC client's error can carry in its message and stack.
+export function createLogger(urls: Array<string | undefined>, destination?: DestinationStream): Logger {
+    const options = {
+        level: process.env.LOG_LEVEL || 'info',
+        hooks: { streamWrite: (line: string) => redactText(line, urls) },
+    };
+    return destination ? pino(options, destination) : pino(options);
+}
 
 export function normalizePath(path: string): string {
     return path
@@ -166,6 +177,9 @@ export function createWalletService<C extends { command(method: string, ...args:
     const schedule = options.schedule ?? ((task: () => void, ms: number) => setInterval(task, ms));
     const requireAdminKey = createRequireAdminKey(config);
     const v1router = express.Router();
+
+    // Handlers return the RPC client's error messages, which can contain its URL.
+    v1router.use(redactJsonResponses([config.btcRpcUrl, config.utxoUrl]));
     let metricsStarted = false;
 
     function walletUnloaded(error: unknown): boolean {

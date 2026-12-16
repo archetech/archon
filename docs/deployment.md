@@ -559,6 +559,8 @@ ARCHON_GATEKEEPER_REGISTRIES=hyperswarm,SOL:devnet
 | `ARCHON_SOL_DB` | `json` | Mediator state backend: `json`, `sqlite`, `mongodb`, or `redis` |
 | `ARCHON_WALLET_SOL_DERIVATION_PATH` | `m/44'/501'/0'/0'` | Solana account derivation path |
 
+Hosted RPC providers put the API key in the URL. The Ethereum and Solana mediators and wallets log only the scheme, host and port of `ARCHON_ETH_RPC_URL`, `ARCHON_SOL_RPC_URL` and the wallet overrides, and remove the URL from RPC errors before they are logged or returned. Versions 0.9.0 through 0.15.0 logged the full URL at startup, and the Ethereum services also logged it in RPC errors. If you ran one of them with a keyed URL, treat the key as exposed to anyone who can read the container logs, and rotate it with your RPC provider.
+
 ### Verify
 
 ```bash

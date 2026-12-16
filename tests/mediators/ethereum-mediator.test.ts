@@ -1,6 +1,8 @@
 import { jest } from '@jest/globals';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { CID } from 'multiformats/cid';
 import { create as digestOf } from 'multiformats/hashes/digest';
 import { keccak_256 } from '@noble/hashes/sha3.js';
@@ -207,7 +209,7 @@ interface Setup {
     openPersister: jest.Mock<() => Promise<MemoryDb>>;
 }
 
-function setup(options: { config?: Record<string, unknown>; db?: Partial<MediatorDb> | null } = {}): Setup {
+function setup(options: { config?: Record<string, unknown>; db?: Partial<MediatorDb> | null; provider?: unknown } = {}): Setup {
     const config = baseConfig(options.config);
     const db = new MemoryDb(options.db === null ? undefined : (options.db ?? {}));
     const provider = fakeProvider();
@@ -218,7 +220,7 @@ function setup(options: { config?: Record<string, unknown>; db?: Partial<Mediato
 
     mediator.configure({
         config,
-        provider: provider as any,
+        provider: (options.provider ?? provider) as any,
         cipher: new CipherNode(),
         gatekeeper: gatekeeper as any,
         keymaster: keymaster as any,
@@ -1217,5 +1219,90 @@ describe('main', () => {
         expect(logged('Importing operations')).toBe(false);
         expect(logged('Exporting operations')).toBe(false);
         expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('logs the RPC URL without its key', async () => {
+        setup({ config: { rpcUrl: 'https://eth-mainnet.g.alchemy.com/v2/SECRETKEY123' } });
+
+        await mediator.main();
+
+        expect(logged('Connecting to ETH:mainnet JSON-RPC at https://eth-mainnet.g.alchemy.com/…')).toBe(true);
+        expect(logs.join('\n')).not.toContain('SECRETKEY123');
+    });
+
+    it('logs an RPC error without the key in its request URL', async () => {
+        // An RPC provider that refuses the key, as Alchemy does. ethers puts the
+        // request URL in the message and stack of the error it throws.
+        const server = createServer((_req, res) => {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Must be authenticated!' }));
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const rpcUrl = `${origin}/v2/SECRETKEY123`;
+        const { JsonRpcProvider } = await import(serviceRequire.resolve('ethers'));
+        const provider = new JsonRpcProvider(rpcUrl, 1);
+
+        try {
+            // The deadline below is read from the real clock.
+            jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'hrtime'] });
+            setup({ config: { rpcUrl }, provider });
+
+            // main() keeps waiting for the node; the first failure is enough.
+            void mediator.main();
+            const deadline = process.hrtime.bigint() + 5_000_000_000n;
+            while (!logged('Waiting for ETH:mainnet node') && process.hrtime.bigint() < deadline) {
+                await new Promise(resolve => setImmediate(resolve));
+            }
+
+            expect(logged(`Waiting for ETH:mainnet node: server response 401 Unauthorized`)).toBe(true);
+            expect(logged(`"requestUrl": "${origin}/…"`)).toBe(true);
+            expect(logs.join('\n')).not.toContain('SECRETKEY123');
+        } finally {
+            provider.destroy();
+            await new Promise(resolve => server.close(resolve));
+        }
+    });
+});
+
+describe('an RPC failure during import', () => {
+    it('stores and logs the error without the key in its request URL', async () => {
+        const server = createServer((_req, res) => {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Must be authenticated!' }));
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const rpcUrl = `${origin}/v2/SECRETKEY123`;
+        const { JsonRpcProvider } = await import(serviceRequire.resolve('ethers'));
+        const provider = new JsonRpcProvider(rpcUrl, 1);
+
+        try {
+            // getImportCeiling() asks the node for its height before each batch.
+            const { db } = setup({ config: { rpcUrl }, provider, db: { discovered: [discovered(150, 0, BATCH)] } });
+
+            await mediator.importBatches();
+            await mediator.retryFailedImports();
+
+            const [item] = db.db.discovered;
+            expect(item.error).toContain('server response 401 Unauthorized');
+            expect(item.error).toContain(`"requestUrl": "${origin}/…"`);
+            expect(JSON.stringify(db.db)).not.toContain('SECRETKEY123');
+            expect(logs.join('\n')).not.toContain('SECRETKEY123');
+        } finally {
+            provider.destroy();
+            await new Promise(resolve => server.close(resolve));
+        }
+    });
+
+    it('stores a rejection without a reason as a string', async () => {
+        const { db, gatekeeper } = setup({ db: { discovered: [discovered(150, 0, BATCH)] } });
+        gatekeeper.getGenesis.mockImplementation(() => Promise.reject(undefined));
+
+        await expect(mediator.importBatches()).resolves.toBe(true);
+        expect(db.db.discovered[0].error).toBe('undefined');
+
+        await expect(mediator.retryFailedImports()).resolves.toBeUndefined();
+        expect(db.db.discovered[0].error).toBe('undefined');
     });
 });
