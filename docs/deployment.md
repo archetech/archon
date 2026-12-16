@@ -870,6 +870,8 @@ With the profile, Drawbridge offers the mint (the `cashu` capability); without i
 
 **Backends.** `ARCHON_CASHU_MINT_BACKEND` defaults to `fakewallet`, which marks every quote paid without moving sats: use it to try the mint out. `cln` pays and receives through the bundled CLN node and needs the `lightning` profile and `ARCHON_CLN_RPC_SHARE=true`. That makes the CLN container open a second RPC socket in `./data/cln-mainnet/rpc-share/` for `ARCHON_GID`, which the mint mounts. **The RPC socket gives full control of the node**: a bug in or compromise of the mint could spend the node's whole Lightning balance, not only what the mint has issued. The other bundled services use CLN REST with restricted runes instead.
 
+**Starting with the `cln` backend.** At start, a `cln` mint waits for the RPC socket to appear and logs `Waiting for the CLN RPC socket` until it does, so it can start before CLN on a cold start of the stack. It waits for the socket, not for CLN's health check, which also requires the node's onion to be reachable through Tor. A mint that has no socket after a few minutes usually means the `lightning` profile or `ARCHON_CLN_RPC_SHARE=true` is missing. A `fakewallet` mint never waits. When CLN restarts under a running mint, cdk's `cln` backend logs a burst of `Failed to connect to CLN node` and `no response from lightningd` lines, several per second, until CLN is back. They stop on their own when the mint reconnects (`Successfully initialized invoice stream`), and it resumes from the last payment it saw, so nothing is lost.
+
 **Settings** are read once, when the mint first starts and initializes its database:
 
 | Variable | Default | Description |
