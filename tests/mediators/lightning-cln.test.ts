@@ -24,7 +24,7 @@ describe('CLN createInvoice', () => {
         const scope = nock(CLN).post('/v1/invoice').reply(200, {});
 
         await expect(createInvoice({ restUrl: CLN, rune: '' }, 21, 'memo'))
-            .rejects.toThrow(new LightningUnavailableError('CLN rune is not configured'));
+            .rejects.toStrictEqual(new LightningUnavailableError('CLN rune is not configured'));
         expect(scope.isDone()).toBe(false);
     });
 
@@ -68,19 +68,19 @@ describe('CLN createInvoice', () => {
     ])('reports CLN\'s %s', async (_field, body, expected) => {
         nock(CLN).post('/v1/invoice').reply(400, body);
 
-        await expect(createInvoice(config, 21, 'memo')).rejects.toThrow(new LightningUnavailableError(expected));
+        await expect(createInvoice(config, 21, 'memo')).rejects.toStrictEqual(new LightningUnavailableError(expected));
     });
 
     it('reports axios\' error code when CLN gives no detail', async () => {
         nock(CLN).post('/v1/invoice').reply(500, {});
 
         await expect(createInvoice(config, 21, 'memo'))
-            .rejects.toThrow(new LightningUnavailableError('ERR_BAD_RESPONSE'));
+            .rejects.toStrictEqual(new LightningUnavailableError('ERR_BAD_RESPONSE'));
     });
 
     it('reports the error code when CLN cannot be reached', async () => {
         await expect(createInvoice({ restUrl: `https://127.0.0.1:${await closedPort()}`, rune: 'r' }, 21, 'memo'))
-            .rejects.toThrow(new LightningUnavailableError('ECONNREFUSED'));
+            .rejects.toStrictEqual(new LightningUnavailableError('ECONNREFUSED'));
     });
 });
 
@@ -129,11 +129,11 @@ describe('CLN checkInvoice', () => {
     ])('reports a CLN failure', async (body, expected) => {
         nock(CLN).post('/v1/listinvoices').reply(502, body);
 
-        await expect(checkInvoice(config, 'hash-1')).rejects.toThrow(new LightningUnavailableError(expected));
+        await expect(checkInvoice(config, 'hash-1')).rejects.toStrictEqual(new LightningUnavailableError(expected));
     });
 
     it('reports the error code when CLN cannot be reached', async () => {
         await expect(checkInvoice({ restUrl: `https://127.0.0.1:${await closedPort()}`, rune: 'r' }, 'hash-1'))
-            .rejects.toThrow(new LightningUnavailableError('ECONNREFUSED'));
+            .rejects.toStrictEqual(new LightningUnavailableError('ECONNREFUSED'));
     });
 });

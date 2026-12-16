@@ -44,7 +44,7 @@ describe('LNbits error mapping', () => {
     it.each([400, 402, 409])('reports %s as a payment refusal with LNbits\' detail', async (status) => {
         nock(LNBITS).post('/api/v1/account').reply(status, { detail: 'not allowed' });
 
-        await expect(createWallet(LNBITS, 'archon')).rejects.toThrow(new LightningPaymentError('not allowed'));
+        await expect(createWallet(LNBITS, 'archon')).rejects.toStrictEqual(new LightningPaymentError('not allowed'));
     });
 
     it.each([401, 404, 500, 503])('reports %s as LNbits being unavailable', async (status) => {
@@ -59,17 +59,17 @@ describe('LNbits error mapping', () => {
         nock(LNBITS).post('/api/v1/account').reply(500, {});
 
         await expect(createWallet(LNBITS, 'archon'))
-            .rejects.toThrow(new LightningUnavailableError('ERR_BAD_RESPONSE'));
+            .rejects.toStrictEqual(new LightningUnavailableError('ERR_BAD_RESPONSE'));
     });
 
     it('reports the error code when LNbits cannot be reached', async () => {
-        await expect(createWallet(`http://127.0.0.1:${await closedPort()}`, 'archon')).rejects.toThrow(new LightningUnavailableError('ECONNREFUSED'));
+        await expect(createWallet(`http://127.0.0.1:${await closedPort()}`, 'archon')).rejects.toStrictEqual(new LightningUnavailableError('ECONNREFUSED'));
     });
 
     it('reports a balance reply with no balance as unavailable', async () => {
         nock(LNBITS).get('/api/v1/wallet').reply(200, {});
 
-        await expect(getBalance(LNBITS, 'inkey')).rejects.toThrow(new LightningUnavailableError('LNbits returned no wallet balance'));
+        await expect(getBalance(LNBITS, 'inkey')).rejects.toStrictEqual(new LightningUnavailableError('LNbits returned no wallet balance'));
     });
 });
 
@@ -91,7 +91,7 @@ describe('LNbits createInvoice', () => {
     it('reports a refusal', async () => {
         nock(LNBITS).post('/api/v1/payments').reply(400, { detail: 'amount too small' });
 
-        await expect(createInvoice(LNBITS, 'inkey', 0, '')).rejects.toThrow(new LightningPaymentError('amount too small'));
+        await expect(createInvoice(LNBITS, 'inkey', 0, '')).rejects.toStrictEqual(new LightningPaymentError('amount too small'));
     });
 });
 
@@ -113,7 +113,7 @@ describe('LNbits payInvoice', () => {
     it('reports too little money as a refusal', async () => {
         nock(LNBITS).post('/api/v1/payments').reply(402, { detail: 'Insufficient balance.' });
 
-        await expect(payInvoice(LNBITS, 'adminkey', 'lnbc1x')).rejects.toThrow(new LightningPaymentError('Insufficient balance.'));
+        await expect(payInvoice(LNBITS, 'adminkey', 'lnbc1x')).rejects.toStrictEqual(new LightningPaymentError('Insufficient balance.'));
     });
 });
 
@@ -158,7 +158,7 @@ describe('LNbits getPayments', () => {
     it('reports a failure', async () => {
         nock(LNBITS).get('/api/v1/payments/paginated').query(true).reply(503, { detail: 'down' });
 
-        await expect(getPayments(LNBITS, 'adminkey')).rejects.toThrow(new LightningUnavailableError('down'));
+        await expect(getPayments(LNBITS, 'adminkey')).rejects.toStrictEqual(new LightningUnavailableError('down'));
     });
 });
 
@@ -185,6 +185,6 @@ describe('LNbits checkPayment', () => {
         nock(LNBITS).get('/api/v1/payments/hash-1').reply(404, { detail: 'Payment does not exist.' });
 
         await expect(checkPayment(LNBITS, 'inkey', 'hash-1'))
-            .rejects.toThrow(new LightningUnavailableError('Payment does not exist.'));
+            .rejects.toStrictEqual(new LightningUnavailableError('Payment does not exist.'));
     });
 });
