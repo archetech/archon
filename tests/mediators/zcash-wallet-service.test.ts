@@ -1,7 +1,8 @@
 import { jest } from '@jest/globals';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import express from 'express';
+import type expressModule from 'express';
+import type { Express as ExpressApp } from 'express';
 import request from 'supertest';
 import {
     ARCHON_ADMIN_HEADER,
@@ -17,7 +18,11 @@ import config, { type AppConfig } from '../../services/mediators/zcash-wallet/sr
 import { createZcashClient, type RpcClient } from '../../services/mediators/zcash-wallet/src/zcash-rpc.ts';
 import { deriveAccountKey, deriveTransparentAddress } from '../../services/mediators/zcash-wallet/src/derivation.ts';
 import { WalletKeys } from '../../services/mediators/zcash-wallet/src/wallet-keys.ts';
-import { fixtureUtxo, parseTransaction, spendProblem, utxolib, type FixtureUtxo } from '../wallet/zcash-spends.ts';
+import path from 'node:path';
+import { WALLET_DIR, fixtureUtxo, parseTransaction, spendProblem, utxolib, walletRequire, type FixtureUtxo } from '../wallet/zcash-spends.ts';
+
+// The wallet's own Express, at the version its image locks.
+const express = walletRequire('express') as typeof expressModule;
 
 const MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const OTHER = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
@@ -183,7 +188,7 @@ afterEach(async () => {
 
 interface Built {
     service: ReturnType<typeof createWalletService>;
-    app: express.Express;
+    app: ExpressApp;
     timers: ManualTimers;
     log: ReturnType<typeof logger>;
     sleeps: number[];
@@ -251,6 +256,15 @@ async function settled(built: Built) {
 describe('zcash-wallet derivation vector', () => {
     it('derives the known first transparent address of the test mnemonic', () => {
         expect(deriveTransparentAddress(ACCOUNT, 'mainnet', 0, 0)).toBe(KNOWN_ADDRESS);
+    });
+});
+
+describe('the libraries the tests use', () => {
+    it('are the wallet\'s own Express and @bitgo/utxo-lib', () => {
+        const own = path.join(WALLET_DIR, 'node_modules') + path.sep;
+
+        expect(walletRequire.resolve('express').startsWith(own)).toBe(true);
+        expect(walletRequire.resolve('@bitgo/utxo-lib').startsWith(own)).toBe(true);
     });
 });
 

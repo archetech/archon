@@ -303,9 +303,23 @@ describe('zcash-wallet signing and broadcast', () => {
         const tx = verifiedTransaction(sent[0], [utxo]);
         expect(tx.version).toBe(4);
         expect(tx.expiryHeight).toBe(3_339_235 + 40);
-        // NU6, the branch before the one the node reports: the signatures
-        // commit to the reported branch and do not verify under another.
-        expect(spendProblem(sent[0], [utxo], 'mainnet', 0xc8e71055)).toBe('input 0 has a signature that does not verify');
+    });
+
+    // The node reports the branch of the tip and of the next block; at an
+    // upgrade the two differ, and the transaction must be signed for the next.
+    it.each([
+        ['matches the tip', '37a5165b', 0x5437f330],
+        ['differs from the tip', '5437f330', 0x37a5165b],
+    ])('signs for consensus.nextblock when it %s', async (_name, nextblock, other) => {
+        const utxo = utxoAt(0, 0, 50_000);
+        const { rpc, sent } = broadcastingRpc([utxo], {
+            getblockchaininfo: { consensus: { chaintip: '37a5165b', nextblock } },
+        });
+
+        await anchorData(rpc, ACCOUNT, 'mainnet', 'hello');
+
+        expect(spendProblem(sent[0], [utxo], 'mainnet', parseInt(nextblock, 16))).toBeUndefined();
+        expect(spendProblem(sent[0], [utxo], 'mainnet', other)).toBe('input 0 has a signature that does not verify');
     });
 
     it('anchors the data in an OP_RETURN and returns the change to the first unused change address', async () => {
