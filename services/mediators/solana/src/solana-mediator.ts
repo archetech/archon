@@ -690,7 +690,10 @@ async function scanSignatures(): Promise<void> {
     const candidates: { signature: string; slot: number }[] = [];
     let before: string | undefined;
 
-    for (let page = 0; page < config.signaturePageMax; page++) {
+    // Pages run newest first. Read them until one reaches below the scan floor
+    // or the address has no older signatures, because the cursor moves past
+    // everything this scan does not read.
+    for (;;) {
         const signatures = await connection.getSignaturesForAddress(registryAddress, {
             limit: config.signaturePageLimit,
             before,

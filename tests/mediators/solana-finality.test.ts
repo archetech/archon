@@ -10,7 +10,8 @@ it.each(['processed', 'confirmed', 'finalized'])('imports only finalized evidenc
     const connection = {
         getSlot: jest.fn(async (_finality: string) => 200n),
         getBlockHeight: jest.fn(async (_finality: string) => 100n),
-        getSignaturesForAddress: jest.fn(async (_address: string, _options: object, _finality: string) => [{ signature: 'sig', slot: 150n }]),
+        getSignaturesForAddress: jest.fn(async (_address: string, options: { before?: string }, _finality: string) =>
+            options.before ? [] : [{ signature: 'sig', slot: 150n }]),
         getParsedTransaction: jest.fn(async (_signature: string, _options: object) => ({ transaction: { message: { instructions: [] } } })),
         getBlock: jest.fn(async (_slot: number, _options: object) => ({ blockhash: 'hash', blockHeight: 90n, blockTime: 1000n })),
     };
@@ -21,7 +22,7 @@ it.each(['processed', 'confirmed', 'finalized'])('imports only finalized evidenc
     const program = functions.map(fn => fn.getText(source)).join('\n') + '\nscanSignatures';
     const scan = runInNewContext(ts.transpileModule(program, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, {
         connection, registryAddress: 'registry', SLOT_OVERLAP: 10,
-        config: { commitment, startBlock: 1, signaturePageMax: 1, signaturePageLimit: 10 },
+        config: { commitment, startBlock: 1, signaturePageLimit: 10 },
         loadDb: async () => db, jsonPersister: { updateDb: async (mutate: (data: typeof db) => void) => mutate(db) },
         formatSyncProgress: () => '100', console: { log() {} },
     });
@@ -121,7 +122,9 @@ it('discovers batches from parsed and base58 memo instructions through the real 
         fetch: async (_url: string, options: { body: string }) => {
             const rpc = JSON.parse(options.body);
             methods.push(rpc.method);
-            return new Response(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: results[rpc.method] }));
+            // The address has one signature: a page before it is empty.
+            const older = rpc.method === 'getSignaturesForAddress' && rpc.params[1]?.before;
+            return new Response(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: older ? [] : results[rpc.method] }));
         },
     });
 
@@ -135,7 +138,7 @@ it('discovers batches from parsed and base58 memo instructions through the real 
         { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
     ).outputText, {
         connection, registryAddress: new PublicKey(REGISTRY), SLOT_OVERLAP: 10, ARCHON_MEMO_PREFIX: 'ARCHON_BATCH_V1:', REGISTRY: 'SOL:mainnet-beta',
-        config: { startBlock: 1, signaturePageMax: 1, signaturePageLimit: 10, memoProgramId: MEMO },
+        config: { startBlock: 1, signaturePageLimit: 10, memoProgramId: MEMO },
         loadDb: async () => db, jsonPersister: { updateDb: async (mutate: (data: typeof db) => void) => mutate(db) },
         addBlock: async (height: number, hash: string, time: number) => { blocks.push({ height, hash, time }); },
         formatSyncProgress: () => '100', console: { log() {} }, isValidDID, bs58, Buffer,
