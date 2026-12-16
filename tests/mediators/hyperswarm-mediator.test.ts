@@ -47,14 +47,14 @@ let serial = 0;
 
 // A create operation, distinct from every other one made in this file, so that
 // batches built from them are never taken for batches already seen.
-function operation(created = CREATED): any {
+function operation(created = CREATED, proofCreated = created): any {
     serial += 1;
     return {
         type: 'create',
         created,
         registration: { version: 1, type: 'agent', registry: 'hyperswarm' },
         publicJwk: { kty: 'EC', crv: 'secp256k1', x: `x${serial}`, y: `y${serial}` },
-        proof: { type: 'EcdsaSecp256k1Signature2019', created, verificationMethod: '#key-1', proofPurpose: 'authentication', proofValue: `sig${serial}` },
+        proof: { type: 'EcdsaSecp256k1Signature2019', created: proofCreated, verificationMethod: '#key-1', proofPurpose: 'authentication', proofValue: `sig${serial}` },
     };
 }
 
@@ -614,7 +614,11 @@ describe('receiveMsg', () => {
     it('imports a batch as hyperswarm receipts timed by each proof, once', async () => {
         const { join, gatekeeper } = await setup();
         await join('eta');
-        const batch = [operation('2025-01-01T00:00:00.000Z'), operation('2025-02-02T00:00:00.000Z')];
+        // Each operation was created earlier than its proof was signed.
+        const batch = [
+            operation('2024-06-01T00:00:00.000Z', '2025-01-01T00:00:00.000Z'),
+            operation('2024-07-01T00:00:00.000Z', '2025-02-02T00:00:00.000Z'),
+        ];
         const duplicates = await metric('mediator_duplicate_batches_total');
 
         const json = JSON.stringify({ type: 'batch', node: 'eta-node', relays: [], data: batch });
@@ -876,6 +880,18 @@ describe('exportLoop', () => {
         await settle();
         const queue = operations(2);
         gatekeeper.getQueue.mockResolvedValueOnce(queue);
+        // The Gatekeeper's history holds both as hyperswarm receipts once merged.
+        gatekeeper.exportDIDs.mockResolvedValue([queue.map(op => ({ registry: 'hyperswarm', time: CREATED, operation: op }))]);
+        const order: string[] = [];
+        const add = store.add;
+        store.add = async held => {
+            order.push(`add ${held.length}`);
+            await add(held);
+        };
+        gatekeeper.clearQueue.mockImplementation(async () => {
+            order.push('clear');
+            return true;
+        });
 
         fakeTimers();
         await mediator.exportLoop();
@@ -886,7 +902,10 @@ describe('exportLoop', () => {
         // The relayed operations are merged here as this node's own receipts.
         expect(gatekeeper.importBatch).toHaveBeenCalledTimes(1);
         expect(gatekeeper.importBatch.mock.calls[0][0].map((event: any) => event.operation)).toStrictEqual(queue);
-        expect(store.state.pending.length).toBeLessThanOrEqual(2);
+        // Both were stored before the queue was cleared, and released once merged.
+        expect(order).toStrictEqual(['add 2', 'clear']);
+        expect(store.state.pending).toStrictEqual([]);
+        expect(mediator.selfMerge.pending).toBe(0);
         expect(logged('hyperswarm queue: sent 2 operations')).toBe(true);
         expect(logged(`export loop waiting ${config.exportInterval}s...`)).toBe(true);
 
