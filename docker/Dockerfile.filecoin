@@ -41,4 +41,4 @@ ENV GIT_COMMIT=$GIT_COMMIT
 
 EXPOSE 4271
 
-CMD ["node", "dist/filecoin-mediator.js"]
+CMD ["node", "dist/index.js"]
