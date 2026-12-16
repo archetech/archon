@@ -7,8 +7,9 @@
 // With --mediator the snapshot's nodes run a Hyperswarm mediator made of the release's
 // image with the compiled files in that directory laid over its own, which is how a
 // change to the mediator is tried without building an image. Compile them from the
-// release's source with the change applied, so that nothing else differs. Every
-// other service stays the release's.
+// release's source with the change applied, so that nothing else differs, and give
+// the mediator's dist directory, whose parent holds its package.json. Every other
+// service stays the release's.
 import { PREFIX, RELEASE, REMOTE, boxd, copy, here, log, options, run } from './lib.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -40,8 +41,13 @@ try {
     if (mediator) {
         // The tag is taken from the files, so two builds never share a name and a
         // result's image says which build it ran.
-        const entry = 'hyperswarm-mediator.js';
         const files = readdirSync(mediator).filter(name => name.endsWith('.js')).sort();
+        // The build can be laid over a release whose image starts another file, so
+        // the image is told to run the build's own entry: the `main` of the
+        // package.json beside the directory. Before dist/index.js, `main` named a
+        // file that did not exist and the entry was hyperswarm-mediator.js.
+        const { main } = JSON.parse(readFileSync(path.join(mediator, '..', 'package.json'), 'utf-8'));
+        const entry = typeof main === 'string' && main.startsWith('dist/') ? path.basename(main) : 'hyperswarm-mediator.js';
         const expected = createHash('sha256').update(readFileSync(path.join(mediator, entry))).digest('hex');
         const build = createHash('sha256');
         for (const file of files) build.update(file).update(readFileSync(path.join(mediator, file)));
@@ -53,7 +59,7 @@ try {
         }
         const actual = await run(machine, `set -euo pipefail
             cd ${REMOTE}
-            printf 'FROM %s\\nCOPY mediator-dist/ /app/hyperswarm/dist/\\n' '${digests['hyperswarm-mediator']}' > Dockerfile.mediator
+            printf 'FROM %s\\nCOPY mediator-dist/ /app/hyperswarm/dist/\\nCMD ["node", "dist/%s"]\\n' '${digests['hyperswarm-mediator']}' '${entry}' > Dockerfile.mediator
             docker build -q -f Dockerfile.mediator -t ${image} . >/dev/null
             echo ${image} > ${REMOTE}/mediator-image
             docker run --rm --entrypoint sha256sum ${image} dist/${entry}`, { seconds: 600 });

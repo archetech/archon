@@ -63,6 +63,7 @@ jobs:
           npm ci --prefix services/mediators/solana --ignore-scripts
           npm ci --prefix services/mediators/solana-wallet --ignore-scripts
           npm ci --prefix services/mediators/satoshi-wallet --ignore-scripts
+          npm ci --prefix services/mediators/hyperswarm --ignore-scripts
           npm ci --prefix services/mediators/ethereum --ignore-scripts
           npm ci --prefix services/mediators/ethereum-wallet --ignore-scripts
 

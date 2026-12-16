@@ -1,5 +1,4 @@
-import Hyperswarm, { HyperswarmConnection } from 'hyperswarm';
-import goodbye from 'graceful-goodbye';
+import type { HyperswarmConnection } from 'hyperswarm';
 import b4a from 'b4a';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
@@ -7,25 +6,23 @@ import asyncLib from 'async';
 import { EventEmitter } from 'events';
 import express from 'express';
 import { readFile } from 'fs/promises';
-import { join } from 'path';
 import promClient from 'prom-client';
 
-import GatekeeperClient from '@didcid/clients/gatekeeper';
-import KeymasterClient from '@didcid/clients/keymaster';
-import KuboClient from '@didcid/ipfs/kubo';
+import type GatekeeperClient from '@didcid/clients/gatekeeper';
+import type KeymasterClient from '@didcid/clients/keymaster';
+import type KuboClient from '@didcid/ipfs/kubo';
 import { Operation } from '@didcid/gatekeeper/types';
-import CipherNode from '@didcid/cipher/node';
-import { installProcessGuards } from '@didcid/common/process-guards';
+import type CipherNode from '@didcid/cipher/node';
 import config from './config.js';
 import { createEvents } from './events.js';
 import { ExportDeps, flushQueue } from './export.js';
 import { NodeInfo, PeerTracker } from './peers.js';
-import { TopicSwarm } from './swarm.js';
+import { TopicSwarm, TopicSwarmDeps } from './swarm.js';
 import { WritableConnection, send, shareDb } from './share.js';
 import { Reconciler } from './reconcile.js';
 import { dropStale, trackConnection } from './connections.js';
-import { SelfMerge, fileStore } from './self-merge.js';
-import { exit } from 'process';
+import { SelfMerge, SelfMergeStore } from './self-merge.js';
+import { exit as processExit } from 'process';
 
 interface HyperMessage {
     type: 'batch' | 'queue' | 'sync' | 'ping' | 'digests' | 'want' | 'sync-done';
@@ -56,10 +53,13 @@ interface ConnectionInfo {
     lastSeen: number;
 }
 
-const gatekeeper = new GatekeeperClient();
-const keymaster = new KeymasterClient();
-const ipfs = new KuboClient();
-const cipher = new CipherNode();
+// Set by configure, which the entry file calls with the real clients and a
+// test calls with its own.
+let gatekeeper: GatekeeperClient;
+let keymaster: KeymasterClient;
+let ipfs: KuboClient;
+let cipher: CipherNode;
+let exit: typeof processExit = processExit;
 
 EventEmitter.defaultMaxListeners = 100;
 
@@ -273,8 +273,6 @@ function startMetricsServer(): void {
         console.error('Metrics server failed to start:', err);
     });
 }
-
-goodbye(() => topicSwarm.destroy());
 
 // Whether a peer has connected since the node last joined its topic.
 let hadPeers = false;
@@ -512,18 +510,7 @@ async function mergeBatch(batch: Operation[]): Promise<void> {
 }
 
 // What this node relays, kept until its own `hyperswarm` receipts are processed.
-const selfMerge = new SelfMerge(fileStore(join(config.dataDir, 'self-merge.json')), {
-    importOperations: async operations => {
-        const response = await gatekeeper.importBatch(createEvents(operations));
-        mediatorOperationsImported.inc(operations.length);
-        return response;
-    },
-    processEvents: () => gatekeeper.processEvents(),
-    exportDIDs: dids => gatekeeper.exportDIDs(dids),
-    getDIDs: async () => await gatekeeper.getDIDs() as string[],
-    generateDID: operation => gatekeeper.generateDID(operation),
-    key: operation => cipher.hashJSON(operation),
-});
+let selfMerge: SelfMerge;
 
 // Held operations are tried again on each pass that sent something, and
 // otherwise at most this often.
@@ -776,26 +763,54 @@ async function connectionLoop(): Promise<void> {
     setTimeout(connectionLoop, 60 * 1000);
 }
 
-// Fatal until main resolves, then log-and-continue: the mediator binds its
-// metrics port partway through startup, so a failure after that would
-// otherwise leave a process serving metrics and mediating nothing.
-const startupComplete = installProcessGuards('Hyperswarm mediator');
-
-process.stdin.on('data', d => {
-    if (d.toString().startsWith('q')) {
-        process.exit();
-    }
-});
-
 // Join a common topic
 const hash = sha256(utf8ToBytes(config.protocol));
 const networkID = Buffer.from(hash).toString('hex');
 const topic = Buffer.from(b4a.from(networkID, 'hex'));
-const topicSwarm = new TopicSwarm<HyperswarmConnection>({
-    create: keyPair => new Hyperswarm({ keyPair, maxPeers: config.maxPeers }),
-    topic,
-    onConnection: conn => addConnection(conn),
-});
+let topicSwarm: TopicSwarm<HyperswarmConnection>;
+
+export interface MediatorOptions {
+    gatekeeper: GatekeeperClient;
+    keymaster: KeymasterClient;
+    ipfs: KuboClient;
+    cipher: CipherNode;
+    // Where the operations this node relays are kept (see SelfMerge).
+    selfMergeStore: SelfMergeStore;
+    // Makes the swarm that joins the topic, with the key pair it is given.
+    createHyperswarm: TopicSwarmDeps<HyperswarmConnection>['create'];
+    // Registers what to do when the process is asked to stop.
+    goodbye: (handler: () => void) => void;
+    exit?: typeof processExit;
+}
+
+function configure(options: MediatorOptions): void {
+    gatekeeper = options.gatekeeper;
+    keymaster = options.keymaster;
+    ipfs = options.ipfs;
+    cipher = options.cipher;
+    exit = options.exit ?? processExit;
+
+    selfMerge = new SelfMerge(options.selfMergeStore, {
+        importOperations: async operations => {
+            const response = await gatekeeper.importBatch(createEvents(operations));
+            mediatorOperationsImported.inc(operations.length);
+            return response;
+        },
+        processEvents: () => gatekeeper.processEvents(),
+        exportDIDs: dids => gatekeeper.exportDIDs(dids),
+        getDIDs: async () => await gatekeeper.getDIDs() as string[],
+        generateDID: operation => gatekeeper.generateDID(operation),
+        key: operation => cipher.hashJSON(operation),
+    });
+
+    topicSwarm = new TopicSwarm<HyperswarmConnection>({
+        create: options.createHyperswarm,
+        topic,
+        onConnection: conn => addConnection(conn),
+    });
+
+    options.goodbye(() => topicSwarm.destroy());
+}
 
 async function main(): Promise<void> {
     console.log(`Starting Hyperswarm mediator v${serviceVersion} (${serviceCommit})`);
@@ -884,4 +899,19 @@ async function main(): Promise<void> {
     await connectionLoop();
 }
 
-main().then(startupComplete);
+export {
+    configure,
+    main,
+    receiveMsg,
+    relayMsg,
+    mergeBatch,
+    recoverReceipts,
+    exportLoop,
+    checkConnections,
+    connectionLoop,
+    createSwarm,
+    connectionInfo,
+    selfMerge,
+    nodeInfo,
+    peers,
+};
