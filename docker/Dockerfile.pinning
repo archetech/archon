@@ -41,4 +41,4 @@ ENV GIT_COMMIT=$GIT_COMMIT
 
 EXPOSE 4273
 
-CMD ["node", "dist/pinning-mediator.js"]
+CMD ["node", "dist/index.js"]

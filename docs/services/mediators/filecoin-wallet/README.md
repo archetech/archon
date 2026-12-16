@@ -249,8 +249,19 @@ Plus standard `prom-client` default process / nodejs metrics.
 - Image: `ghcr.io/archetech/filecoin-wallet`
 - Companion mediator spec: [filecoin/README.md](../filecoin/README.md)
 
-No dedicated conformance tests. Validation is manual: stand up
-filecoin-wallet against Filecoin calibration, pin a small CID (e.g. a
+The unit tests in `tests/filecoin` cover the routes and the admin key
+check (`wallet-service.test.ts`), key derivation (`wallet-auth.test.ts`),
+and pinning and the payment status against a stand-in for the
+`filecoin-pin` SDK and for Kubo's `dag/export` (`wallet-pin.test.ts`).
+They need only the root dependencies:
+
+```sh
+npm ci
+npm test -- --runTestsByPath tests/filecoin/wallet-service.test.ts tests/filecoin/wallet-pin.test.ts tests/filecoin/wallet-auth.test.ts --coverage=false
+```
+
+There are no conformance tests against a real network. To check the
+wallet against Filecoin calibration, stand it up, pin a small CID (e.g. a
 hello-world JSON pinned to local IPFS first via `gatekeeper.addJSON`),
 verify `wallet/balance` shows the deposit, then re-pin and confirm the
 second call skips the deposit transaction.

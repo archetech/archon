@@ -1167,4 +1167,320 @@ describe('invoice for a DID, without paying', () => {
         expect(response.status).toBe(400);
         expect(fetchSpy).not.toHaveBeenCalled();
     });
+
+    it('refuses an endpoint that is not an address', async () => {
+        const fetchSpy = jest.spyOn(globalThis, 'fetch');
+        const { app } = build(withService('not a url'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual({ error: 'Invalid service endpoint: not an address' });
+        expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('reads the endpoint from an object with a uri', async () => {
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ paymentRequest: 'lnbc1bob' }));
+        const { app } = build(withService({ uri: 'https://bob.example/invoice/bob' }));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ paymentRequest: 'lnbc1bob' });
+    });
+
+    it('reports an endpoint that refuses, with its error when it gives one', async () => {
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ error: 'unknown DID' }, { status: 404, statusText: 'Not Found' }));
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice request failed: unknown DID' });
+    });
+
+    it('reports an endpoint that refuses without a JSON error', async () => {
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('gone', { status: 410, statusText: 'Gone' }));
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice request failed: Gone' });
+    });
+
+    it('reports an answer with no body as no payment request', async () => {
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 200 }));
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'No payment request returned from recipient' });
+    });
+
+    it('reports an endpoint that cannot be reached', async () => {
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+            throw new Error('getaddrinfo ENOTFOUND bob.example');
+        });
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice request failed: getaddrinfo ENOTFOUND bob.example' });
+    });
+
+    it('reports a failure with no message as no answer', async () => {
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+            throw new Error('');
+        });
+        const { app } = build(withService('https://bob.example/invoice/bob'));
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice request failed: no answer' });
+    });
+
+    it('answers 502 when resolving the DID fails', async () => {
+        const resolveDID = jest.fn<any>().mockRejectedValue(new Error('gatekeeper unavailable'));
+        const { app } = build({ getResolver: async () => ({ resolveDID }) });
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'gatekeeper unavailable' });
+    });
+
+    it('answers 502 with a fixed message when resolving fails without one', async () => {
+        const resolveDID = jest.fn<any>().mockRejectedValue(new Error(''));
+        const { app } = build({ getResolver: async () => ({ resolveDID }) });
+
+        const response = await ask(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice request failed' });
+    });
+});
+
+describe('LNBits failures', () => {
+    // Each LNBits route answers 400 for a refusal the client can act on (a bad
+    // invoice, too little money) and 502 when LNBits itself failed.
+    const routes: [string, string, (app: any) => any][] = [
+        ['createWallet', 'wallet', app => post(app, '/api/v1/lightning/wallet', { name: 'w' })],
+        ['getBalance', 'balance', app => post(app, '/api/v1/lightning/balance', { invoiceKey: 'invoice-key' })],
+        ['createInvoice', 'invoice', app => post(app, '/api/v1/lightning/invoice', { invoiceKey: 'invoice-key', amount: 21 })],
+        ['payInvoice', 'pay', app => post(app, '/api/v1/lightning/pay', { adminKey: 'admin-key', bolt11: 'lnbc1x' })],
+        ['checkPayment', 'payment', app => post(app, '/api/v1/lightning/payment', { invoiceKey: 'invoice-key', paymentHash: 'hash-1' })],
+        ['getPayments', 'payments', app => post(app, '/api/v1/lightning/payments', { adminKey: 'admin-key' })],
+    ];
+
+    it.each(routes)('answers 400 when %s is refused', async (method, _name, send) => {
+        const lnbits = fakeLnbits();
+        (lnbits as any)[method].mockRejectedValue(new LightningPaymentError('insufficient balance'));
+        const { app } = build({ lnbits });
+
+        const response = await send(app);
+
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual({ error: 'insufficient balance' });
+    });
+
+    it.each(routes)('answers 502 when %s fails', async (method, _name, send) => {
+        const lnbits = fakeLnbits();
+        (lnbits as any)[method].mockRejectedValue(new Error('connect ECONNREFUSED'));
+        const { app } = build({ lnbits });
+
+        const response = await send(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'connect ECONNREFUSED' });
+    });
+
+    it.each(routes)('names LNBits when %s fails without a message', async (method, _name, send) => {
+        const lnbits = fakeLnbits();
+        (lnbits as any)[method].mockRejectedValue(new Error(''));
+        const { app } = build({ lnbits });
+
+        const response = await send(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'LNBits error' });
+    });
+
+    it('answers the public invoice route by the kind of failure', async () => {
+        const store = new FakeStore();
+        store.published.set('did:cid:bob', 'invoice-key');
+        const lnbits = fakeLnbits();
+        const { app } = build({ store, lnbits });
+
+        lnbits.createInvoice.mockRejectedValueOnce(new LightningPaymentError('amount out of range'));
+        const refused = await request(app).get('/invoice/did:cid:bob?amount=21');
+        expect(refused.status).toBe(400);
+        expect(refused.body).toEqual({ error: 'amount out of range' });
+
+        lnbits.createInvoice.mockRejectedValueOnce(new Error(''));
+        const failed = await request(app).get('/invoice/did:cid:bob?amount=21');
+        expect(failed.status).toBe(502);
+        expect(failed.body).toEqual({ error: 'Invoice creation failed' });
+    });
+});
+
+describe('store failures', () => {
+    it('answers 500 when unpublishing fails', async () => {
+        const store = new FakeStore();
+        store.failWith = new Error('redis down');
+        const { app } = build({ store });
+
+        const response = await del(app, '/api/v1/lightning/publish/did:cid:bob');
+
+        expect(response.status).toBe(500);
+        expect(response.body).toEqual({ error: 'redis down' });
+    });
+
+    it('answers 500 with a fixed message when unpublishing fails without one', async () => {
+        const store = new FakeStore();
+        store.failWith = new Error('');
+        const { app } = build({ store });
+
+        const response = await del(app, '/api/v1/lightning/publish/did:cid:bob');
+
+        expect(response.status).toBe(500);
+        expect(response.body).toEqual({ error: 'Failed to unpublish Lightning' });
+    });
+});
+
+describe('public host', () => {
+    // getPublicHost keeps a configured host after the first request. It reads
+    // the onion hostname again on every request, because Tor writes that file
+    // after the mediator may already have started.
+    it('keeps a configured host and does not read the onion hostname', async () => {
+        const readTorHostname = jest.fn<any>().mockResolvedValue('abc.onion\n');
+        const { app } = build({ config: baseConfig({ publicHost: 'https://node.example' }), readTorHostname });
+
+        const first = await post(app, '/api/v1/lightning/publish', { did: 'did:cid:bob', invoiceKey: 'k' });
+        const second = await post(app, '/api/v1/lightning/publish', { did: 'did:cid:carol', invoiceKey: 'k' });
+
+        expect(first.body).toEqual({ ok: true, publicHost: 'https://node.example' });
+        expect(second.body).toEqual({ ok: true, publicHost: 'https://node.example' });
+        expect(readTorHostname).not.toHaveBeenCalled();
+    });
+
+    it('reads the onion hostname on each request', async () => {
+        const readTorHostname = jest.fn<any>()
+            .mockRejectedValueOnce(new Error('ENOENT'))
+            .mockResolvedValue('abc.onion\n');
+        const { app } = build({ readTorHostname });
+
+        const before = await post(app, '/api/v1/lightning/publish', { did: 'did:cid:bob', invoiceKey: 'k' });
+        const first = await post(app, '/api/v1/lightning/publish', { did: 'did:cid:bob', invoiceKey: 'k' });
+        const second = await post(app, '/api/v1/lightning/publish', { did: 'did:cid:carol', invoiceKey: 'k' });
+
+        expect(before.status).toBe(503);
+        expect(first.body).toEqual({ ok: true, publicHost: 'http://abc.onion:4222' });
+        expect(second.body).toEqual({ ok: true, publicHost: 'http://abc.onion:4222' });
+        expect(readTorHostname).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe('zap to a Lightning Address: remote failures', () => {
+    const zap = (app: any) => post(app, '/api/v1/lightning/zap', { adminKey: 'k', did: 'alice@example.com', amount: 100 });
+    const LNURL = { callback: 'https://example.com/lnurlp/callback', minSendable: 1000, maxSendable: 1000000000 };
+
+    // Answers the LNURL lookup with `lookup` and the callback with `invoice`.
+    function remote(lookup: () => Response, invoice: () => Response) {
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => (
+            String(input).includes('/.well-known/lnurlp/') ? lookup() : invoice()
+        ));
+    }
+
+    it('reports a lookup the domain refuses', async () => {
+        remote(() => new Response('nope', { status: 404, statusText: 'Not Found' }), () => jsonResponse({}));
+        const { app, lnbits } = build();
+
+        const response = await zap(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Lightning Address lookup failed: Not Found' });
+        expect(lnbits.payInvoice).not.toHaveBeenCalled();
+    });
+
+    it('reports a redirect with no location', async () => {
+        remote(() => new Response(null, { status: 302 }), () => jsonResponse({}));
+        const { app } = build();
+
+        const response = await zap(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Lightning Address lookup failed: redirect with no location from example.com' });
+    });
+
+    it('reports a callback that cannot be reached', async () => {
+        remote(() => jsonResponse(LNURL), () => {
+            throw new Error('socket hang up');
+        });
+        const { app } = build();
+
+        const response = await zap(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice request failed: socket hang up' });
+    });
+
+    it('reports a callback that refuses, with its error when it gives one', async () => {
+        remote(() => jsonResponse(LNURL), () => jsonResponse({ error: 'amount not accepted' }, { status: 400, statusText: 'Bad Request' }));
+        const { app } = build();
+
+        const response = await zap(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice request failed: amount not accepted' });
+    });
+
+    it('reports a callback that refuses without a JSON body', async () => {
+        remote(() => jsonResponse(LNURL), () => new Response('oops', { status: 500, statusText: 'Internal Server Error' }));
+        const { app } = build();
+
+        const response = await zap(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice request failed: Internal Server Error' });
+    });
+
+    it('reports an LNURL error from the callback', async () => {
+        remote(() => jsonResponse(LNURL), () => jsonResponse({ status: 'ERROR', reason: 'wallet offline' }));
+        const { app } = build();
+
+        const response = await zap(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice error: wallet offline' });
+    });
+
+    it('reports an LNURL error from the callback that gives no reason', async () => {
+        remote(() => jsonResponse(LNURL), () => jsonResponse({ status: 'ERROR' }));
+        const { app } = build();
+
+        const response = await zap(app);
+
+        expect(response.status).toBe(502);
+        expect(response.body).toEqual({ error: 'Invoice error: unknown' });
+    });
+
+    it('answers 400 when LNBits refuses the payment, and 502 when it fails', async () => {
+        remote(() => jsonResponse(LNURL), () => jsonResponse({ pr: 'lnbc1remote' }));
+        const lnbits = fakeLnbits();
+        const { app } = build({ lnbits });
+
+        lnbits.payInvoice.mockRejectedValueOnce(new LightningPaymentError('insufficient balance'));
+        const refused = await zap(app);
+        expect(refused.status).toBe(400);
+        expect(refused.body).toEqual({ error: 'insufficient balance' });
+
+        lnbits.payInvoice.mockRejectedValueOnce(new Error(''));
+        const failed = await zap(app);
+        expect(failed.status).toBe(502);
+        expect(failed.body).toEqual({ error: 'Lightning zap failed' });
+    });
 });
