@@ -45,4 +45,4 @@ ENV GIT_COMMIT=$GIT_COMMIT
 
 EXPOSE 4234
 
-CMD ["node", "dist/satoshi-mediator.js"]
+CMD ["node", "dist/index.js"]
