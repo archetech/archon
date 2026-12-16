@@ -40,8 +40,10 @@ try {
     if (mediator) {
         // The tag is taken from the files, so two builds never share a name and a
         // result's image says which build it ran.
-        const entry = 'hyperswarm-mediator.js';
         const files = readdirSync(mediator).filter(name => name.endsWith('.js')).sort();
+        // A build that starts from index.js can be laid over a release whose image
+        // starts hyperswarm-mediator.js, so the image is told which file to run.
+        const entry = files.includes('index.js') ? 'index.js' : 'hyperswarm-mediator.js';
         const expected = createHash('sha256').update(readFileSync(path.join(mediator, entry))).digest('hex');
         const build = createHash('sha256');
         for (const file of files) build.update(file).update(readFileSync(path.join(mediator, file)));
@@ -53,7 +55,7 @@ try {
         }
         const actual = await run(machine, `set -euo pipefail
             cd ${REMOTE}
-            printf 'FROM %s\\nCOPY mediator-dist/ /app/hyperswarm/dist/\\n' '${digests['hyperswarm-mediator']}' > Dockerfile.mediator
+            printf 'FROM %s\\nCOPY mediator-dist/ /app/hyperswarm/dist/\\nCMD ["node", "dist/%s"]\\n' '${digests['hyperswarm-mediator']}' '${entry}' > Dockerfile.mediator
             docker build -q -f Dockerfile.mediator -t ${image} . >/dev/null
             echo ${image} > ${REMOTE}/mediator-image
             docker run --rm --entrypoint sha256sum ${image} dist/${entry}`, { seconds: 600 });

@@ -13,7 +13,7 @@ const ENTRY_POINTS = [
     'services/keymaster/server/src/keymaster-api.ts',
     'services/herald/server/src/index.ts',
     'services/gatekeeper/server/src/gatekeeper-api.ts',
-    'services/mediators/hyperswarm/src/hyperswarm-mediator.ts',
+    'services/mediators/hyperswarm/src/index.ts',
 ];
 
 const RAW_HANDLER = /process\.on\(\s*['"](?:uncaughtException|unhandledRejection)['"]/;

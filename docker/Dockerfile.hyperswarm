@@ -45,4 +45,4 @@ ENV GIT_COMMIT=$GIT_COMMIT
 
 EXPOSE 4232
 
-CMD ["node", "dist/hyperswarm-mediator.js"]
+CMD ["node", "dist/index.js"]
