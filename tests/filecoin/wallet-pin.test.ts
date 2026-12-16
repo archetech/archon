@@ -3,8 +3,8 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { existsSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 // BIP-39 test mnemonic (DO NOT use for real funds). The address and key at
 // m/44'/461'/0'/0/0 were computed with ethers' HDNodeWallet, independently of
@@ -45,6 +45,17 @@ let answer: (req: IncomingMessage, res: ServerResponse) => void;
 function exportCar(_req: IncomingMessage, res: ServerResponse) {
     res.writeHead(200, { 'Content-Type': 'application/vnd.ipld.car' });
     res.end(CAR);
+}
+
+// Each pin writes its CAR file to os.tmpdir() under the request ID, which the
+// test fixes so that it can check that exact file. Jest gives a test its own
+// copy of process.env, so TMPDIR cannot point os.tmpdir() elsewhere.
+const crypto = await import('node:crypto');
+let requestid = '';
+jest.unstable_mockModule('node:crypto', () => ({ ...crypto, default: crypto, randomUUID: () => requestid }));
+
+function carPath() {
+    return join(tmpdir(), `archon-filecoin-${requestid}.car`);
 }
 
 beforeAll(async () => {
@@ -97,11 +108,10 @@ function synapse(transaction?: object) {
     };
 }
 
-async function carFiles() {
-    return (await readdir(tmpdir())).filter(name => name.startsWith('archon-filecoin-') && name.endsWith('.car'));
-}
+
 
 beforeEach(() => {
+    requestid = crypto.randomUUID();
     exported = [];
     answer = exportCar;
     initializeSynapse.mockReset();
@@ -221,7 +231,9 @@ describe('filecoin wallet pinning', () => {
     it('exports the CID as a CAR and uploads it with its fingerprint and registry', async () => {
         const { wallet, client } = await configured();
         let uploaded = Buffer.alloc(0);
+        let written = false;
         executeUpload.mockImplementation(async (_synapse, stream) => {
+            written = existsSync(carPath());
             for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) {
                 uploaded = Buffer.concat([uploaded, Buffer.from(chunk)]);
             }
@@ -250,7 +262,9 @@ describe('filecoin wallet pinning', () => {
             registry: 'pin',
             filecoin: { pieceCid: 'bafkzcibpiece', network: 'calibration', ipniValidated: true },
         });
-        expect(existsSync(`${tmpdir()}/archon-filecoin-${result.requestid}.car`)).toBe(false);
+        expect(result.requestid).toBe(requestid);
+        expect(written).toBe(true);
+        expect(existsSync(carPath())).toBe(false);
     });
 
     it('leaves the fingerprint and registry out of the piece metadata when there are none', async () => {
@@ -290,12 +304,10 @@ describe('filecoin wallet pinning', () => {
     it('refuses to upload when the payment is not ready, and removes the CAR file', async () => {
         const { wallet } = await configured();
         checkUploadReadiness.mockResolvedValue({ status: 'blocked', validation: { errorMessage: 'insufficient USDFC deposit' } });
-        const before = await carFiles();
-
         await expect(wallet.pinCid(ROOT_CID)).rejects.toThrow('Filecoin payment not ready: insufficient USDFC deposit');
 
         expect(executeUpload).not.toHaveBeenCalled();
-        expect(await carFiles()).toEqual(before);
+        expect(existsSync(carPath())).toBe(false);
     });
 
     it('says the balance is insufficient when a blocked upload gives no reason', async () => {
@@ -311,12 +323,10 @@ describe('filecoin wallet pinning', () => {
             res.writeHead(500);
             res.end('dag export failed');
         };
-        const before = await carFiles();
-
         await expect(wallet.pinCid(ROOT_CID)).rejects.toThrow('Request failed with status code 500');
 
         expect(initializeSynapse).not.toHaveBeenCalled();
-        expect(await carFiles()).toEqual(before);
+        expect(existsSync(carPath())).toBe(false);
     });
 
     it('encodes the CID in the export request', async () => {
@@ -329,22 +339,18 @@ describe('filecoin wallet pinning', () => {
 
     it('removes the CAR file when the CID cannot be parsed', async () => {
         const { wallet } = await configured();
-        const before = await carFiles();
-
         await expect(wallet.pinCid('not-a-cid')).rejects.toThrow();
 
         expect(executeUpload).not.toHaveBeenCalled();
-        expect(await carFiles()).toEqual(before);
+        expect(existsSync(carPath())).toBe(false);
     });
 
     it('removes the CAR file when the upload fails', async () => {
         const { wallet } = await configured();
         executeUpload.mockRejectedValue(new Error('storage provider refused the piece'));
-        const before = await carFiles();
-
         await expect(wallet.pinCid(ROOT_CID)).rejects.toThrow('storage provider refused the piece');
 
-        expect(await carFiles()).toEqual(before);
+        expect(existsSync(carPath())).toBe(false);
     });
 
     it('refuses to pin before a wallet is configured', async () => {
