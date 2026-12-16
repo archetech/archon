@@ -226,6 +226,8 @@ function clearCalls(fake: Record<string, unknown>): void {
 interface Options {
     store?: ReturnType<typeof memoryStore>;
     start?: boolean;
+    // Changes the fakes before main runs.
+    prepare?: (fakes: { gatekeeper: ReturnType<typeof fakeGatekeeper> }) => void;
 }
 
 // Configures the mediator with fakes and, unless asked not to, runs main as the
@@ -261,6 +263,8 @@ async function setup(options: Options = {}) {
         goodbye: handler => { goodbyes.push(handler); },
         exit: exit as any,
     });
+
+    options.prepare?.({ gatekeeper });
 
     if (options.start !== false) {
         fakeTimers();
@@ -493,7 +497,12 @@ describe('createSwarm', () => {
 
 describe('connections', () => {
     it('records a peer and asks it for a full export before receipts are restored', async () => {
-        const { join } = await setup();
+        // Recovery stops at startup, and the node holds DIDs it could summarize.
+        const { join, gatekeeper } = await setup({
+            prepare: ({ gatekeeper }) => gatekeeper.getDIDs.mockRejectedValueOnce(new Error('gatekeeper down')),
+        });
+        gatekeeper.listHeads.mockResolvedValue({ heads: [['did:cid:a', 'heada'], ['did:cid:b', 'headb']] });
+        expect(mediator.selfMerge.recovered).toBe(false);
 
         const conn = await join('alpha');
         await settle();
@@ -887,12 +896,18 @@ describe('exportLoop', () => {
     });
 
     it('retries held operations at most once a minute when nothing is sent', async () => {
-        const store = memoryStore({ pending: [{ key: 'held', operation: operation() }] });
-        const { gatekeeper } = await setup({ store });
-        // main merged once at startup, so the next retry waits a minute.
-        gatekeeper.processEvents.mockResolvedValue({ busy: false, added: 0, merged: 0, rejected: 0, pending: 1 });
+        const { gatekeeper, join } = await setup();
+        await join('chi');
+        // Processing is busy, so the operation sent stays held after its merge.
+        gatekeeper.processEvents.mockResolvedValue({ busy: true, added: 0, merged: 0, rejected: 0, pending: 1 });
+        gatekeeper.getQueue.mockResolvedValueOnce([operation()]);
 
         fakeTimers();
+        await mediator.exportLoop();
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(1);
+        expect(mediator.selfMerge.pending).toBe(1);
+        gatekeeper.importBatch.mockClear();
+
         await mediator.exportLoop();
         expect(gatekeeper.importBatch).not.toHaveBeenCalled();
 
