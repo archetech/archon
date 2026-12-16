@@ -1352,7 +1352,10 @@ describe('store failures', () => {
 });
 
 describe('public host', () => {
-    it('reads the public host once and keeps it', async () => {
+    // getPublicHost keeps a configured host after the first request. It reads
+    // the onion hostname again on every request, because Tor writes that file
+    // after the mediator may already have started.
+    it('keeps a configured host and does not read the onion hostname', async () => {
         const readTorHostname = jest.fn<any>().mockResolvedValue('abc.onion\n');
         const { app } = build({ config: baseConfig({ publicHost: 'https://node.example' }), readTorHostname });
 
@@ -1362,6 +1365,22 @@ describe('public host', () => {
         expect(first.body).toEqual({ ok: true, publicHost: 'https://node.example' });
         expect(second.body).toEqual({ ok: true, publicHost: 'https://node.example' });
         expect(readTorHostname).not.toHaveBeenCalled();
+    });
+
+    it('reads the onion hostname on each request', async () => {
+        const readTorHostname = jest.fn<any>()
+            .mockRejectedValueOnce(new Error('ENOENT'))
+            .mockResolvedValue('abc.onion\n');
+        const { app } = build({ readTorHostname });
+
+        const before = await post(app, '/api/v1/lightning/publish', { did: 'did:cid:bob', invoiceKey: 'k' });
+        const first = await post(app, '/api/v1/lightning/publish', { did: 'did:cid:bob', invoiceKey: 'k' });
+        const second = await post(app, '/api/v1/lightning/publish', { did: 'did:cid:carol', invoiceKey: 'k' });
+
+        expect(before.status).toBe(503);
+        expect(first.body).toEqual({ ok: true, publicHost: 'http://abc.onion:4222' });
+        expect(second.body).toEqual({ ok: true, publicHost: 'http://abc.onion:4222' });
+        expect(readTorHostname).toHaveBeenCalledTimes(3);
     });
 });
 
@@ -1445,6 +1464,7 @@ describe('zap to a Lightning Address: remote failures', () => {
 
         const response = await zap(app);
 
+        expect(response.status).toBe(502);
         expect(response.body).toEqual({ error: 'Invoice error: unknown' });
     });
 

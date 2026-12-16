@@ -1,9 +1,19 @@
+import { createServer, type AddressInfo } from 'net';
 import nock from 'nock';
 import { createInvoice, checkInvoice } from '../../services/mediators/lightning/src/lightning.ts';
 import { LightningUnavailableError } from '../../services/mediators/lightning/src/errors.ts';
 
 const CLN = 'https://cln.test:3001';
 const config = { restUrl: CLN, rune: 'test-rune' };
+
+// A port on this host that nothing listens on: bound, read, then released.
+async function closedPort(): Promise<number> {
+    const server = createServer();
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    return port;
+}
 
 afterEach(() => {
     nock.cleanAll();
@@ -69,8 +79,7 @@ describe('CLN createInvoice', () => {
     });
 
     it('reports the error code when CLN cannot be reached', async () => {
-        // A closed port on this host: a real refused connection.
-        await expect(createInvoice({ restUrl: 'https://127.0.0.1:1', rune: 'r' }, 21, 'memo'))
+        await expect(createInvoice({ restUrl: `https://127.0.0.1:${await closedPort()}`, rune: 'r' }, 21, 'memo'))
             .rejects.toThrow(new LightningUnavailableError('ECONNREFUSED'));
     });
 });
@@ -124,7 +133,7 @@ describe('CLN checkInvoice', () => {
     });
 
     it('reports the error code when CLN cannot be reached', async () => {
-        await expect(checkInvoice({ restUrl: 'https://127.0.0.1:1', rune: 'r' }, 'hash-1'))
+        await expect(checkInvoice({ restUrl: `https://127.0.0.1:${await closedPort()}`, rune: 'r' }, 'hash-1'))
             .rejects.toThrow(new LightningUnavailableError('ECONNREFUSED'));
     });
 });

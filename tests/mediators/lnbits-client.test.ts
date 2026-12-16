@@ -1,3 +1,4 @@
+import { createServer, type AddressInfo } from 'net';
 import nock from 'nock';
 import {
     checkPayment,
@@ -10,6 +11,15 @@ import {
 import { LightningPaymentError, LightningUnavailableError } from '../../services/mediators/lightning/src/errors.ts';
 
 const LNBITS = 'http://lnbits.test';
+
+// A port on this host that nothing listens on: bound, read, then released.
+async function closedPort(): Promise<number> {
+    const server = createServer();
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    return port;
+}
 
 afterEach(() => {
     nock.cleanAll();
@@ -53,8 +63,7 @@ describe('LNbits error mapping', () => {
     });
 
     it('reports the error code when LNbits cannot be reached', async () => {
-        // A closed port on this host: a real refused connection.
-        await expect(createWallet('http://127.0.0.1:1', 'archon')).rejects.toThrow(new LightningUnavailableError('ECONNREFUSED'));
+        await expect(createWallet(`http://127.0.0.1:${await closedPort()}`, 'archon')).rejects.toThrow(new LightningUnavailableError('ECONNREFUSED'));
     });
 
     it('reports a balance reply with no balance as unavailable', async () => {
