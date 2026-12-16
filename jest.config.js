@@ -50,6 +50,7 @@ const config = {
         '^@didcid/keymaster/wallet-location$': '<rootDir>/packages/keymaster/src/wallet-location.ts',
         '^@didcid/keymaster/wallet/(.*)$': '<rootDir>/packages/keymaster/src/db/$1',
         '^@didcid/mcp-server$': '<rootDir>/packages/mcp-server/src/index.ts',
+        '^@didcid/mediator-kit/(.*)$': '<rootDir>/packages/mediator-kit/src/$1.ts',
         '^@didcid/cipher/passphrase': '<rootDir>/packages/cipher/src/passphrase.ts',
         '^\\.\\/typeGuards\\.js$': '<rootDir>/packages/keymaster/src/db/typeGuards.ts',
         '^\\.\\/db\\/typeGuards\\.js$': '<rootDir>/packages/keymaster/src/db/typeGuards.ts',

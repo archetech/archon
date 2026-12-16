@@ -1,17 +1,4 @@
-import { planAnchor as satoshi, coveredOperations as satoshiCovered, batchSize as satoshiSize } from '../../services/mediators/satoshi/src/batch.ts';
-import { planAnchor as ethereum, coveredOperations as ethereumCovered, batchSize as ethereumSize } from '../../services/mediators/ethereum/src/batch.ts';
-import { planAnchor as solana, coveredOperations as solanaCovered, batchSize as solanaSize } from '../../services/mediators/solana/src/batch.ts';
-import { planAnchor as zcash, coveredOperations as zcashCovered, batchSize as zcashSize, BATCH_OPS_BUDGET } from '../../services/mediators/zcash/src/batch.ts';
-
-// Each mediator is a standalone package with its own copy, so a suite that
-// imports one leaves the other three unexercised: breaking ethereum's copy to
-// re-broadcast an anchored batch passed every test in this directory.
-const IMPLEMENTATIONS = [
-    ['satoshi', satoshi, satoshiCovered, satoshiSize],
-    ['ethereum', ethereum, ethereumCovered, ethereumSize],
-    ['solana', solana, solanaCovered, solanaSize],
-    ['zcash', zcash, zcashCovered, zcashSize],
-] as const;
+import { planAnchor, coveredOperations, batchSize, BATCH_OPS_BUDGET } from '@didcid/mediator-kit/batch';
 
 // A CID of an operation as the mediators store it: canonical JSON, CIDv1 in base32.
 const CID = 'bagaaierauxgv5hddklc6mb5xrabtepcszpzljfytb3bhytaf3cvvqsrv5aya';
@@ -25,7 +12,7 @@ const CID = 'bagaaierauxgv5hddklc6mb5xrabtepcszpzljfytb3bhytaf3cvvqsrv5aya';
 const OPS = ['op1', 'op2', 'op3'];
 const CIDS = ['cid1', 'cid2', 'cid3'];
 
-describe.each(IMPLEMENTATIONS)('%s planAnchor', (_name, planAnchor) => {
+describe('planAnchor', () => {
     it('mints when nothing is pending', () => {
         expect(planAnchor(undefined, OPS, CIDS)).toEqual({
             action: 'mint', covered: OPS, opids: CIDS,
@@ -82,7 +69,7 @@ describe.each(IMPLEMENTATIONS)('%s planAnchor', (_name, planAnchor) => {
     });
 });
 
-describe.each(IMPLEMENTATIONS)('%s batch size', (_name, planAnchor, _covered, batchSize) => {
+describe('batch size', () => {
     it('mints a batch of the queue\'s first operations that fit, and leaves the rest queued', () => {
         const cids = Array.from({ length: 1500 }, (_, i) => `${CID.slice(0, -4)}${String(i).padStart(4, '0')}`);
         const operations = cids.map((_, i) => `op${i}`);
@@ -122,7 +109,7 @@ describe.each(IMPLEMENTATIONS)('%s batch size', (_name, planAnchor, _covered, ba
     });
 });
 
-describe.each(IMPLEMENTATIONS)('%s coveredOperations', (_name, _plan, coveredOperations) => {
+describe('coveredOperations', () => {
     it('covers the whole queue when no batch is pending', () => {
         expect(coveredOperations(undefined, OPS, CIDS)).toEqual(OPS);
     });

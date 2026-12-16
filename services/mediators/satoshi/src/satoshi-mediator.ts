@@ -1,4 +1,4 @@
-import { rescanStart } from './rewind.js';
+import { rescanStart } from '@didcid/mediator-kit/rewind';
 import type { ChainBatchMetadata } from '@didcid/clients/gatekeeper-types';
 import type BtcClient from 'bitcoin-core';
 import type { Block, BlockHeader, MempoolEntry } from 'bitcoin-core';
@@ -6,9 +6,9 @@ import type CipherNode from '@didcid/cipher/node';
 import type GatekeeperClient from '@didcid/clients/gatekeeper';
 import type KeymasterClient from '@didcid/clients/keymaster';
 import type { AppConfig } from './config.js';
-import { planAnchor } from './batch.js';
+import { planAnchor } from '@didcid/mediator-kit/batch';
 import { bumpFeeRate } from './bump.js';
-import { toFeeRate } from './fee.js';
+import { toFeeRate } from '@didcid/mediator-kit/fee';
 import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem, BlockVerbosity } from './types.js';
 import express from 'express';
@@ -16,10 +16,10 @@ import { readFileSync } from 'fs';
 import promClient from 'prom-client';
 import type { AxiosStatic } from 'axios';
 import { createHash } from 'crypto';
-import { planScanStart, type ChainReader } from './reorg.js';
-import { waitForWallet } from './wallet-wait.js';
-import { readWalletFunding } from './wallet-funding.js';
-import { redactConsole, redactText, redactUrl } from './url-redaction.js';
+import { planScanStart, type ChainReader } from '@didcid/mediator-kit/reorg';
+import { waitForWallet } from '@didcid/mediator-kit/wallet-wait';
+import { readWalletFunding } from '@didcid/mediator-kit/wallet-funding';
+import { redactConsole, redactText, redactUrl } from '@didcid/mediator-kit/url-redaction';
 
 // The mediator's dependencies, set by configure() before main() runs. The
 // entry point (index.ts) builds the real ones; tests pass their own.

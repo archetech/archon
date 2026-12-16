@@ -7,7 +7,7 @@ import { readFileSync } from 'fs';
 import { pathToFileURL } from 'url';
 import config from './config.js';
 import { WalletRecovery } from './wallet-recovery.js';
-import { redactUrl } from './url-redaction.js';
+import { redactUrl } from '@didcid/mediator-kit/url-redaction';
 import {
     createBtcClient,
     setupWatchOnlyWallet,
@@ -23,7 +23,7 @@ import {
     bumpTransactionFee,
 } from './btc-wallet.js';
 import { deriveKeys } from './derivation.js';
-import { WalletKeys } from './wallet-keys.js';
+import { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import {
     createFetchMnemonic,
     createLogger,

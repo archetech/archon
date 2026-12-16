@@ -2,10 +2,10 @@ import express from 'express';
 import { timingSafeEqual } from 'crypto';
 import axios from 'axios';
 import pino, { type DestinationStream, type Logger } from 'pino';
-import { redactJsonResponses, redactText } from './url-redaction.js';
+import { redactJsonResponses, redactText } from '@didcid/mediator-kit/url-redaction';
 import type { AppConfig, WalletNetwork } from './config.js';
 import type { WalletRecovery } from './wallet-recovery.js';
-import type { WalletKeys } from './wallet-keys.js';
+import type { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 
 // The wallet operations the routes call, as `btc-wallet.ts` exports them. They
 // are passed in so that this module does not load the Bitcoin Core client.

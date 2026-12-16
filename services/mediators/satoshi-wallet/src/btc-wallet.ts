@@ -18,7 +18,7 @@ import type { WalletNetwork } from './config.js';
 import { buildDescriptors, getBtcNetwork } from './derivation.js';
 import type { BtcKeys } from './derivation.js';
 import { assertDescriptorsMatch } from './descriptor-check.js';
-import { toFeeRate } from './fee.js';
+import { toFeeRate } from '@didcid/mediator-kit/fee';
 import {
     anchorAlchemyData,
     bumpAlchemyTransactionFee,

@@ -14,7 +14,7 @@ import {
 } from '../../services/mediators/satoshi-wallet/src/wallet-service.ts';
 import type { WalletOps } from '../../services/mediators/satoshi-wallet/src/wallet-service.ts';
 import { WalletRecovery } from '../../services/mediators/satoshi-wallet/src/wallet-recovery.ts';
-import { WalletKeys } from '../../services/mediators/satoshi-wallet/src/wallet-keys.ts';
+import { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import { deriveKeys, getXpub } from '../../services/mediators/satoshi-wallet/src/derivation.ts';
 import type { AppConfig } from '../../services/mediators/satoshi-wallet/src/config.ts';
 

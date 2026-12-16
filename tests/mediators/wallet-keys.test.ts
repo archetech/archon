@@ -1,6 +1,4 @@
-import { WalletKeys } from '../../services/mediators/zcash-wallet/src/wallet-keys.ts';
-
-// The four wallets hold identical copies (tests/mediators/duplicated-helpers.test.ts).
+import { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 
 function keymaster(mnemonics: string[]) {
     const fetches: string[] = [];

@@ -6,7 +6,7 @@ import axios from 'axios';
 import pino, { type DestinationStream, type Logger } from 'pino';
 import type { AppConfig } from './config.js';
 import { requireAdminKeyFor } from './auth.js';
-import { redactJsonResponses, redactText } from './url-redaction.js';
+import { redactJsonResponses, redactText } from '@didcid/mediator-kit/url-redaction';
 
 // The wallet operations the routes call, as `filecoin-pin.ts` exports them.
 // They are passed in so that this module does not load the Filecoin SDK.

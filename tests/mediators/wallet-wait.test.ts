@@ -1,4 +1,4 @@
-import { waitForWallet } from '../../services/mediators/satoshi/src/wallet-wait.ts';
+import { waitForWallet } from '@didcid/mediator-kit/wallet-wait';
 
 // A wallet whose own setup failed answers the balance route from the chain node
 // and refuses the address route with a 503 (#1122). Waiting on the balance

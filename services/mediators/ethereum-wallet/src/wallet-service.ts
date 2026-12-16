@@ -3,9 +3,9 @@ import { timingSafeEqual, createHash } from 'crypto';
 import axios from 'axios';
 import { Contract, JsonRpcProvider, formatEther, parseEther, isAddress } from 'ethers';
 import pino, { type DestinationStream, type Logger } from 'pino';
-import { redactJsonResponses, redactText } from './url-redaction.js';
+import { redactJsonResponses, redactText } from '@didcid/mediator-kit/url-redaction';
 import type { AppConfig } from './config.js';
-import type { WalletKeys } from './wallet-keys.js';
+import type { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import type { Wallet } from 'ethers';
 
 export const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';

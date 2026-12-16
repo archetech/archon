@@ -12,9 +12,9 @@ import {
     TransactionInstruction,
 } from '@solana/web3.js';
 import pino, { type DestinationStream, type Logger } from 'pino';
-import { redactJsonResponses, redactText } from './url-redaction.js';
+import { redactJsonResponses, redactText } from '@didcid/mediator-kit/url-redaction';
 import type { AppConfig } from './config.js';
-import type { WalletKeys } from './wallet-keys.js';
+import type { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 
 export const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';
 export const ARCHON_MEMO_PREFIX = 'ARCHON_BATCH_V1:';

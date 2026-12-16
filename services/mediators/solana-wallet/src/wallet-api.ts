@@ -8,9 +8,9 @@ import { pathToFileURL } from 'url';
 import { Connection } from '@solana/web3.js';
 import type { Logger } from 'pino';
 import config, { type AppConfig } from './config.js';
-import { redactUrl } from './url-redaction.js';
+import { redactUrl } from '@didcid/mediator-kit/url-redaction';
 import { deriveKeypair } from './derivation.js';
-import { WalletKeys } from './wallet-keys.js';
+import { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import {
     createFetchMnemonic,
     createLogger,

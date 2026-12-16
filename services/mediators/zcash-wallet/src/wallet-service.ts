@@ -4,7 +4,7 @@ import axios from 'axios';
 import type { Logger } from 'pino';
 import type { AppConfig } from './config.js';
 import type { RpcClient } from './zcash-rpc.js';
-import type { WalletKeys } from './wallet-keys.js';
+import type { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
 import type { HDKey } from '@scure/bip32';
 import {
     setupTransparentWallet,

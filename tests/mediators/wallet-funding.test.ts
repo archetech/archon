@@ -1,5 +1,5 @@
 import promClient from 'prom-client';
-import { readWalletFunding } from '../../services/mediators/satoshi/src/wallet-funding.ts';
+import { readWalletFunding } from '@didcid/mediator-kit/wallet-funding';
 
 // A mediator below its funding floor stops anchoring and said so only in its log
 // (#1534). These gauges are what the provisioned Grafana alert reads, so a stale

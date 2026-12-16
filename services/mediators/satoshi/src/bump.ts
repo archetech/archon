@@ -1,4 +1,4 @@
-import { toFeeRate } from './fee.js';
+import { toFeeRate } from '@didcid/mediator-kit/fee';
 
 // The rate to replace a pending transaction at. A replacement must pay at
 // least the fees of what it replaces plus the node's incremental relay fee for

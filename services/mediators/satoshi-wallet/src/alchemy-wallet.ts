@@ -9,7 +9,7 @@ import type { WalletNetwork } from './config.js';
 import { deriveAddress, getBtcNetwork } from './derivation.js';
 import type { BtcKeys } from './derivation.js';
 import { normalizeHostedUtxos, type NormalizedRawUtxo } from './utxo-normalizer.js';
-import { redactText, redactUrl } from './url-redaction.js';
+import { redactText, redactUrl } from '@didcid/mediator-kit/url-redaction';
 import type { EstimateSmartFeeResult, ListTransactionsEntry, UnspentOutput } from 'bitcoin-core';
 import type BtcClient from 'bitcoin-core';
 
