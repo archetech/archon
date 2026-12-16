@@ -33,3 +33,15 @@ All wallet endpoints are under `/api/v1` and require `X-Archon-Admin-Key` when `
 | `ARCHON_WALLET_ETH_CHAIN_ID` | network derived | EVM chain ID |
 | `ARCHON_WALLET_ETH_RPC_URL` | `ARCHON_ETH_RPC_URL` or `http://localhost:8545` | Ethereum JSON-RPC endpoint |
 | `ARCHON_WALLET_ETH_DERIVATION_PATH` | `m/44'/60'/0'/0/0` | HD derivation path |
+
+## Testing
+
+The tests sign through the wallet's own `ethers`, so install the wallet's dependencies as well as the repository's. From the repository root:
+
+```sh
+npm ci
+npm ci --prefix services/mediators/ethereum-wallet --ignore-scripts
+npm test -- --runTestsByPath tests/mediators/ethereum-wallet-service.test.ts --coverage=false
+```
+
+They run the routes against a simulated JSON-RPC node, check each signed transaction's sender, and check the derived address against the BIP-44 vector of the `abandon … about` mnemonic; they do not spend ETH or contact a public network.

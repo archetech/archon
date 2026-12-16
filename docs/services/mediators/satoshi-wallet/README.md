@@ -358,7 +358,22 @@ Verified end-to-end against:
   stack.
 - The satoshi-mediator anchor + RBF flow.
 
-No isolated unit tests; conformance is observed via the mediator.
+Unit tests run the routes, the startup and the signing, fee and broadcast
+code against a simulated Bitcoin Core and Alchemy API, and check each
+signature and the derived address against the BIP-84 vector of the
+`abandon … about` mnemonic. They sign through the wallet's own
+`bitcoinjs-lib`, so install the wallet's dependencies as well as the
+repository's. From the repository root:
+
+```sh
+npm ci
+npm ci --prefix services/mediators/satoshi-wallet --ignore-scripts
+npm test -- --runTestsByPath tests/mediators/satoshi-wallet-service.test.ts tests/mediators/satoshi-wallet-btc.test.ts --coverage=false
+npm run test:recovery --prefix services/mediators/satoshi-wallet
+```
+
+The last command builds the wallet and checks, against a stand-in for
+Bitcoin Core, that it recovers a wallet that Core unloads.
 
 A conformant third implementation MUST:
 
