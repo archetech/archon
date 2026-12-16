@@ -5,6 +5,7 @@ import pino from 'pino';
 import pinoHttp from 'pino-http';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
 import { readFileSync } from 'fs';
+import { pathToFileURL } from 'url';
 import { Connection } from '@solana/web3.js';
 import config from './config.js';
 import { deriveKeypair } from './derivation.js';
@@ -142,7 +143,9 @@ async function main() {
     process.on('SIGINT', shutdown);
 }
 
-main().catch(err => {
-    logger.error({ err }, 'Fatal error');
-    process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    main().catch(err => {
+        logger.error({ err }, 'Fatal error');
+        process.exit(1);
+    });
+}

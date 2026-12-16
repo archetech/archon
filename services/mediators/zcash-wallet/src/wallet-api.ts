@@ -5,6 +5,7 @@ import pino from 'pino';
 import pinoHttp from 'pino-http';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
 import { readFileSync } from 'fs';
+import { pathToFileURL } from 'url';
 import config from './config.js';
 import { createZcashClient } from './zcash-rpc.js';
 import { deriveAccountKey } from './derivation.js';
@@ -154,7 +155,9 @@ async function main() {
     process.on('SIGTERM', shutdown);
 }
 
-main().catch((error) => {
-    logger.error('Failed to start wallet service:', error);
-    process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    main().catch((error) => {
+        logger.error('Failed to start wallet service:', error);
+        process.exit(1);
+    });
+}
