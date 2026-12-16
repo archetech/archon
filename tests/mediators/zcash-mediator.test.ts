@@ -584,6 +584,15 @@ describe('importing batches', () => {
         expect(await metric('zcash_import_errors_total')).toBe(errors + 1);
     });
 
+    it('records the message of an Error thrown by the Gatekeeper client', async () => {
+        const { db, gatekeeper } = setup({ db: { discovered: [item] } });
+        gatekeeper.importBatchByCids.mockRejectedValue(new Error('Gatekeeper did not respond: timeout of 30000ms exceeded'));
+
+        await mediator.importBatches();
+
+        expect(db.db.discovered[0].error).toContain('Gatekeeper did not respond: timeout of 30000ms exceeded');
+    });
+
     it('records a batch whose asset cannot be read and carries on with the next', async () => {
         const next = { ...item, index: 3, did: OTHER_BATCH };
         const { db, gatekeeper } = setup({ db: { discovered: [item, next] } });
@@ -1026,6 +1035,19 @@ describe('the loops', () => {
 
         expect(logged('Error in importLoop: disk')).toBe(true);
         expect(jest.getTimerCount()).toBe(1);
+    });
+
+    it('logs the message of an Error that ends a pass', async () => {
+        const { db } = setup({ db: { height: 900, hash: 'hash900' } });
+        const load = db.loadDb.bind(db);
+        jest.spyOn(db, 'loadDb').mockImplementation(async () => {
+            if (logs.some(line => line.includes('current block height'))) throw new Error('disk');
+            return load();
+        });
+
+        await mediator.importLoop();
+
+        expect(logged('Error in importLoop: Error: disk')).toBe(true);
     });
 
     it('does not run a second pass while one is running', async () => {

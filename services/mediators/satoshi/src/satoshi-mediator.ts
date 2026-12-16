@@ -375,6 +375,24 @@ let jsonPersister: MediatorDbInterface;
 let importRunning = false;
 let exportRunning = false;
 
+function formatError(error: unknown): string {
+    if (error instanceof Error) {
+        return error.stack || error.message;
+    }
+
+    if (typeof error === 'string') {
+        return error;
+    }
+
+    try {
+        return JSON.stringify(error, (_key, value) => (
+            typeof value === 'bigint' ? value.toString() : value
+        ));
+    } catch {
+        return String(error);
+    }
+}
+
 // --- Prometheus metrics setup ---
 const register = promClient.register;
 promClient.collectDefaultMetrics({ register });
@@ -788,7 +806,7 @@ async function importBatch(item: DiscoveredItem, retry: boolean = false) {
         }
     } catch (error) {
         satoshiImportErrors.inc();
-        update.error = JSON.stringify(error);
+        update.error = formatError(error);
     } finally {
         end();
     }
@@ -1225,7 +1243,7 @@ async function importLoop(): Promise<void> {
         await importBatches();
         await retryFailedImports();
     } catch (error: any) {
-        console.error(`Error in importLoop: ${error.message || error.error || JSON.stringify(error)}`);
+        console.error(`Error in importLoop: ${formatError(error?.error ?? error)}`);
     } finally {
         importRunning = false;
         console.log(`import loop waiting ${config.importInterval} minute(s)...`);
