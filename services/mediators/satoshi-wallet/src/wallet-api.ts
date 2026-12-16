@@ -4,7 +4,8 @@ import morgan from 'morgan';
 import pino from 'pino';
 import pinoHttp from 'pino-http';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
-import { readFile } from 'fs/promises';
+import { readFileSync } from 'fs';
+import { pathToFileURL } from 'url';
 import config from './config.js';
 import { WalletRecovery } from './wallet-recovery.js';
 import { redactUrl } from './url-redaction.js';
@@ -95,13 +96,13 @@ const walletBlockHeight = new Gauge({
 let serviceVersion = 'unknown';
 const serviceCommit = (process.env.GIT_COMMIT || 'unknown').slice(0, 7);
 
-readFile(new URL('../package.json', import.meta.url), 'utf-8').then(data => {
-    const pkg = JSON.parse(data);
-    serviceVersion = pkg.version;
-    walletVersionInfo.set({ version: serviceVersion, commit: serviceCommit }, 1);
-}).catch(() => {
-    walletVersionInfo.set({ version: 'unknown', commit: serviceCommit }, 1);
-});
+// Read synchronously so that the version is known before main() logs it.
+try {
+    serviceVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version;
+} catch {
+    serviceVersion = 'unknown';
+}
+walletVersionInfo.set({ version: serviceVersion, commit: serviceCommit }, 1);
 
 function rpcDescription(): string {
     return config.btcRpcUrl ? redactUrl(config.btcRpcUrl) : `${config.btcHost}:${config.btcPort}`;
@@ -230,7 +231,9 @@ async function main() {
     process.on('SIGTERM', shutdown);
 }
 
-main().catch((error) => {
-    logger.error('Failed to start wallet service:', error);
-    process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    main().catch((error) => {
+        logger.error('Failed to start wallet service:', error);
+        process.exit(1);
+    });
+}
