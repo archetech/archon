@@ -47,7 +47,7 @@ This is inherent to hierarchical-deterministic wallets and is intended — it is
 This is by design: a node has **one** mnemonic, and everything it controls derives from it. The wallet mediators hold no seed of their own — each fetches the Keymaster's over HTTP at startup and derives its chain keys from it:
 
 ```js
-// services/mediators/*/src/wallet-api.ts
+// services/mediators/*/src/wallet-api.ts or wallet-service.ts
 const response = await axios.get(`${config.keymasterURL}/api/v1/wallet/mnemonic`, { headers });
 ```
 
@@ -310,7 +310,7 @@ DIDComm v2 envelopes (`packages/cipher/src/didcomm.ts`; `python/keymaster/src/ke
 | Operation ID, `versionId`, `previd` | The same CID of the operation | As above; `ensure_event_opid` in Rust | Public, permanent |
 | Other JSON stored in IPFS (`POST /ipfs/json`) | The same CID format and hash (CIDv1, `json` codec, SHA-256), but over a different serialization: not RFC 8785. TS `Gatekeeper.addJSON` passes no `canonical` option, so `encodeJSON` uses the `json` codec's own encoding, which keeps the property order it was given; Rust `ipfs_add_json` puts `serde_json`'s serialization with `block/put`. Property order can change such a CID, unlike an operation's. | `packages/ipfs/src/kubo-client.ts`, `utils.ts`; `rust/services/gatekeeper/src/api.rs` | Public |
 | Text and binary stored in IPFS (vault items, files, images) | Kubo `add` with `cidVersion: 1` and no hash option, so Kubo's default (SHA-256) | `kubo-client.ts` | Public |
-| Mediator batches | A batch is an asset `{ batch: { version: 1, ops: [operation CIDs] } }` signed like any asset. Bitcoin and Zcash anchor its DID in an `OP_RETURN`; Ethereum and Solana anchor its DID and `batchHash` = SHA-256 of the DID string. | `services/mediators/*/src/*-mediator.ts`, `*-wallet/src/wallet-api.ts` | Public, permanent |
+| Mediator batches | A batch is an asset `{ batch: { version: 1, ops: [operation CIDs] } }` signed like any asset. Bitcoin and Zcash anchor its DID in an `OP_RETURN`; Ethereum and Solana anchor its DID and `batchHash` = SHA-256 of the DID string. | `services/mediators/*/src/*-mediator.ts`, `*-wallet/src/wallet-api.ts` or `wallet-service.ts` | Public, permanent |
 | Canonicalization | RFC 8785 (JCS) | TS `canonicalize`; Py `rfc8785`; Rust `serde_json_canonicalizer`; shared vectors in `tests/gatekeeper/canonicalization-vectors.json` | — |
 | Digests stored next to ciphertext | SHA-256 of plaintext (`cipher_hash`, vault `sha256`) | See the encryption table | Public |
 | Vault member key IDs, Memepool settings alias | SHA-256 of salt and DID; SHA-256 of the user's DID (first 22 base64url characters) | `generateSaltedId`; `services/memepool/src/feeds.ts` | Public; local |
