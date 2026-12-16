@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, createApi, FeedChanged, FeedConflict, RESPONSES_LIMIT, StillPublished } from '../api';
-import type { Api, FeedDocument, SeenState } from '../api';
+import type {
+    AdminBlocklists, AdminRegistries, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, AttachedFile, FeedAt, FeedDocument,
+    FeedList, FileRef, FoundAuthor, Me, MoveResult, Moves, Publication, PublishedFeed, Reply, Responses, Saved, SeenState, ZapInvoice,
+} from '../api';
 
 // The API client against a fake fetch: each test gives the answers in order
 // and checks what was asked and how each answer is read.
@@ -63,9 +66,19 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
+// A published post as the indexer lists it.
+const POST: Publication = {
+    state: 'published',
+    did: DID,
+    versions: [{ opid: 'v0', type: 'create', outcome: 'attributed', position: { block: 980297, time: '2026-12-15T00:00:00Z' } }],
+    current: 0,
+    memeplex: { kind: 'post', author: OTHER, text: 'Hello.' },
+};
+const ME: Me = { did: DID, grant: OTHER, actions: ['memeplex:post'], registry: 'BTC:mainnet', held: [{ did: OTHER, registry: 'BTC:mainnet' }] };
+
 describe('requests to the Memepool service', () => {
     it('sends the session cookie, and states JSON only for a body', async () => {
-        const { api, asked } = faked([[200, { ok: true }], [200, { did: DID }]]);
+        const { api, asked } = faked([[200, { theme: 'dark' }], [200, { did: OTHER }]]);
 
         await api.preferences();
         await api.publish({ kind: 'tag', tag: 'word', target: OTHER });
@@ -98,37 +111,52 @@ describe('requests to the Memepool service', () => {
     });
 
     it('uses the browser\'s fetch where it is given none', async () => {
-        const fetched = vi.fn(async () => new Response(JSON.stringify({ did: DID }), { status: 200 }));
+        const fetched = vi.fn(async () => new Response(JSON.stringify(ME), { status: 200 }));
 
         vi.stubGlobal('fetch', fetched);
-        expect(await createApi(BASES).me()).toEqual({ did: DID });
+        expect(await createApi(BASES).me()).toEqual(ME);
         expect(fetched).toHaveBeenCalledWith('/memepool/api/v1/me', expect.objectContaining({ credentials: 'same-origin' }));
     });
 });
 
 describe('the admin routes', () => {
-    const cases: [string, (api: Api) => Promise<unknown>, string, string, unknown][] = [
-        ['status', api => api.admin.status(), 'GET', '/admin/status', undefined],
-        ['settings', api => api.admin.settings(), 'GET', '/admin/settings', undefined],
-        ['use', api => api.admin.use(), 'GET', '/admin/use', undefined],
-        ['sessions', api => api.admin.sessions(), 'GET', '/admin/sessions', undefined],
-        ['endSession', api => api.admin.endSession('a/b c'), 'DELETE', '/admin/sessions/a%2Fb%20c', undefined],
-        ['blocklists', api => api.admin.blocklists(), 'GET', '/admin/blocklists', undefined],
-        ['registries', api => api.admin.registries(), 'GET', '/admin/registries', undefined],
-        ['setRegistries', api => api.admin.setRegistries({ post: 'BTC:mainnet' }), 'PUT', '/admin/registries', { chosen: { post: 'BTC:mainnet' } }],
-        ['createBlocklist', api => api.admin.createBlocklist(), 'POST', '/admin/blocklist', undefined],
+    const status: AdminStatus = {
+        did: DID,
+        registries: ['BTC:mainnet'],
+        version: { version: '0.15.0', commit: 'c7b83aa' },
+        indexer: 'ready',
+        failures: [{ time: '2026-12-15T00:00:00Z', method: 'GET', route: '/me', status: 500 }],
+    };
+    const settings: AdminSettings = { feed: '', featured: [DID], labellers: [], blocklists: [OTHER], publicURL: 'https://pool.example', walletURL: '' };
+    const use: AdminUse = { vaults: 2, uploads: { stored: 1, users: 1, atLimit: 0, perUser: 20 }, wallet: { bytes: 4096, aliases: 3 } };
+    const sessions: AdminSession[] = [{ id: 's1', did: DID, started: '2026-12-15T00:00:00Z', used: '2026-12-15T01:00:00Z', current: true }];
+    const blocklists: AdminBlocklists = {
+        site: { did: OTHER, applied: true, members: [{ did: DID, kind: 'agent' }] },
+        others: [{ did: 'did:cid:bagaaieralist', owner: DID, members: 2 }],
+    };
+    const registries: AdminRegistries = { kinds: ['post', 'reply'], registries: ['BTC:mainnet'], chosen: { post: 'BTC:mainnet' } };
+    const cases: [string, (api: Api) => Promise<unknown>, string, string, unknown, unknown][] = [
+        ['status', api => api.admin.status(), 'GET', '/admin/status', undefined, status],
+        ['settings', api => api.admin.settings(), 'GET', '/admin/settings', undefined, settings],
+        ['use', api => api.admin.use(), 'GET', '/admin/use', undefined, use],
+        ['sessions', api => api.admin.sessions(), 'GET', '/admin/sessions', undefined, sessions],
+        ['endSession', api => api.admin.endSession('a/b c'), 'DELETE', '/admin/sessions/a%2Fb%20c', undefined, { self: false }],
+        ['blocklists', api => api.admin.blocklists(), 'GET', '/admin/blocklists', undefined, blocklists],
+        ['registries', api => api.admin.registries(), 'GET', '/admin/registries', undefined, registries],
+        ['setRegistries', api => api.admin.setRegistries({ post: 'BTC:mainnet' }), 'PUT', '/admin/registries', { chosen: { post: 'BTC:mainnet' } }, { chosen: { post: 'BTC:mainnet' } }],
+        ['createBlocklist', api => api.admin.createBlocklist(), 'POST', '/admin/blocklist', undefined, { did: OTHER, applied: false }],
     ];
 
-    it.each(cases)('%s asks the service and gives its answer', async (_, invoke, method, path, body) => {
-        const { api, asked } = faked([[200, { answer: path }]]);
+    it.each(cases)('%s asks the service and gives its answer', async (_, invoke, method, path, body, answer) => {
+        const { api, asked } = faked([[200, answer]]);
 
-        expect(await invoke(api)).toEqual({ answer: path });
+        expect(await invoke(api)).toEqual(answer);
         expect(asked).toHaveLength(1);
         expect(asked[0]).toMatchObject({ url: `/memepool/api/v1${path}`, method, body });
     });
 
     it('blocks and unblocks a DID, and gives nothing back', async () => {
-        const { api, asked } = faked([[200, { members: [DID] }], [200, { members: [] }]]);
+        const { api, asked } = faked([[200, true], [200, true]]);
 
         expect(await api.admin.block(DID)).toBeUndefined();
         expect(await api.admin.unblock(DID)).toBeUndefined();
@@ -139,18 +167,18 @@ describe('the admin routes', () => {
     });
 
     it('passes a refusal on', async () => {
-        const { api } = faked([[403, { error: 'Not an admin' }]]);
+        const { api } = faked([[403, { error: 'for the site\'s admins only' }]]);
         const error = await refusal(api.admin.block(DID)) as ApiError;
 
-        expect([error.status, error.message]).toEqual([403, 'Not an admin']);
+        expect([error.status, error.message]).toEqual([403, 'for the site\'s admins only']);
     });
 });
 
 describe('signing in', () => {
     it('reads the signed-in user, and nobody on a 401', async () => {
-        const { api, asked } = faked([[200, { did: DID }], [401, { error: 'Not signed in' }], [500, {}]]);
+        const { api, asked } = faked([[200, ME], [401, { error: 'not signed in' }], [500, { error: 'the service could not answer' }]]);
 
-        expect(await api.me()).toEqual({ did: DID });
+        expect(await api.me()).toEqual(ME);
         expect(await api.me()).toBeUndefined();
         expect(await refusal(api.me())).toBeInstanceOf(ApiError);
         expect(asked.map(each => each.url)).toEqual(Array(3).fill('/memepool/api/v1/me'));
@@ -158,16 +186,19 @@ describe('signing in', () => {
 
     it('asks for a challenge, signs in with a response and signs out', async () => {
         const { api, asked } = faked([
-            [200, { challenge: DID, link: 'archon://auth?challenge=x' }],
-            [200, { waiting: true }],
-            [200, {}],
+            [200, { challenge: DID, link: `archon://auth?challenge=${encodeURIComponent(DID)}` }],
+            [202, { waiting: true }],
+            [200, { did: OTHER }],
+            [200, true],
         ]);
 
-        expect(await api.challenge()).toEqual({ challenge: DID, link: 'archon://auth?challenge=x' });
-        expect(await api.login({ confirm: OTHER })).toEqual({ waiting: true });
+        expect(await api.challenge()).toEqual({ challenge: DID, link: `archon://auth?challenge=${encodeURIComponent(DID)}` });
+        expect(await api.login()).toEqual({ waiting: true });
+        expect(await api.login({ confirm: OTHER })).toEqual({ did: OTHER });
         expect(await api.logout()).toBeUndefined();
         expect(asked.map(({ url, method, body }) => [url, method, body])).toEqual([
             ['/memepool/api/v1/challenge', 'GET', undefined],
+            ['/memepool/api/v1/login', 'POST', undefined],
             ['/memepool/api/v1/login', 'POST', { confirm: OTHER }],
             ['/memepool/api/v1/logout', 'POST', undefined],
         ]);
@@ -175,9 +206,10 @@ describe('signing in', () => {
 });
 
 describe('publishing and changing objects', () => {
-    it('withdraws through any DID and gives the object changed, or nothing where the answer names none', async () => {
-        const { api, asked } = faked([[200, { did: OTHER, continued: true }], [200, null], [200, { did: 7 }]]);
+    it('withdraws through any DID and gives the object changed, or nothing from a malformed answer', async () => {
+        const { api, asked } = faked([[200, { did: DID }], [200, { did: OTHER, continued: true }], [200, null], [200, { did: 7 }]]);
 
+        expect(await api.withdraw(DID)).toBe(DID);
         expect(await api.withdraw(DID)).toBe(OTHER);
         expect(await api.withdraw(DID)).toBeUndefined();
         expect(await api.withdraw(DID)).toBeUndefined();
@@ -185,11 +217,13 @@ describe('publishing and changing objects', () => {
     });
 
     it('lists moves with or without a DID, and moves objects', async () => {
-        const results = [{ did: DID, moved: true }];
-        const { api, asked } = faked([[200, { destinations: [] }], [200, { destinations: [1] }], [200, { results }]]);
+        const results: MoveResult[] = [{ did: DID, moved: true }, { did: OTHER, moved: false, reason: 'unpublished' }];
+        const all: Moves = { held: 2, destinations: [{ to: 'own', objects: [DID], left: [{ did: OTHER, reason: 'unpublished' }] }] };
+        const one: Moves = { held: 1, destinations: [{ to: OTHER, client: 'did:cid:bagaaieraclient', registry: 'BTC:mainnet', objects: [DID], left: [] }], unlisted: true };
+        const { api, asked } = faked([[200, all], [200, one], [200, { results }]]);
 
-        expect(await api.moves()).toEqual({ destinations: [] });
-        expect(await api.moves(DID)).toEqual({ destinations: [1] });
+        expect(await api.moves()).toEqual(all);
+        expect(await api.moves(DID)).toEqual(one);
         expect(await api.move('own', [DID])).toEqual(results);
         expect(asked.map(({ url, method, body }) => [url, method, body])).toEqual([
             ['/memepool/api/v1/moves', 'GET', undefined],
@@ -199,7 +233,11 @@ describe('publishing and changing objects', () => {
     });
 
     it('reads where an object stands, and nothing where the service does not answer or cannot say', async () => {
-        const { api, asked } = faked([[200, { state: 'pending', registry: 'BTC:mainnet' }], [404, {}], new TypeError('offline')]);
+        const { api, asked } = faked([
+            [200, { state: 'pending', registry: 'BTC:mainnet' }],
+            [404, { error: 'no object of yours that this service published' }],
+            new TypeError('offline'),
+        ]);
 
         expect(await api.state(DID)).toEqual({ state: 'pending', registry: 'BTC:mainnet' });
         expect(await api.state(DID)).toBeUndefined();
@@ -211,7 +249,7 @@ describe('publishing and changing objects', () => {
         const { api, asked } = faked([
             [200, { did: OTHER, continued: true }],
             [200, new Raw('not json')],
-            [403, {}],
+            [404, { error: 'no publication with that DID' }],
             new TypeError('offline'),
         ]);
 
@@ -223,7 +261,7 @@ describe('publishing and changing objects', () => {
     });
 
     it('sends a zap with the publication only where there is one', async () => {
-        const invoice = { bolt11: 'lnbc1', amount: 21, memo: 'Thanks', expires: '2026-12-15T00:00:00Z' };
+        const invoice: ZapInvoice = { bolt11: 'lnbc210n1', amount: 21, memo: 'Thanks', expires: '2026-12-15T00:00:00Z' };
         const { api, asked } = faked([[200, invoice], [200, invoice]]);
 
         expect(await api.zap(DID, 21, 'Thanks', OTHER)).toEqual(invoice);
@@ -238,31 +276,35 @@ describe('publishing and changing objects', () => {
 describe('sending files', () => {
     const bytes = new Blob([new Uint8Array([1, 2, 3])]);
 
-    it.each([
-        ['upload', (api: Api) => api.upload(bytes), '/memepool/api/v1/images'],
-        ['attach', (api: Api) => api.attach(bytes, 'data set.csv', 'text/csv'), '/memepool/api/v1/file-assets?filename=data+set.csv&type=text%2Fcsv'],
-        ['file', (api: Api) => api.file('pdf', bytes), '/memepool/api/v1/files?kind=pdf'],
-    ])('%s sends the bytes as bytes of no stated kind', async (_, invoke, url) => {
-        const { api, asked } = faked([[200, { did: DID, versionId: 'v1' }]]);
+    const image = { did: DID, versionId: 'v1', type: 'image/png', bytes: 3, width: 1, height: 1 };
+    const attached: AttachedFile = { did: DID, versionId: 'v1', filename: 'data set.csv', type: 'text/csv', bytes: 3 };
+    const stored: FileRef = { cid: 'bafkreiabc', type: 'application/pdf', bytes: 3 };
 
-        expect(await invoke(api)).toEqual({ did: DID, versionId: 'v1' });
+    it.each([
+        ['upload', (api: Api) => api.upload(bytes), '/memepool/api/v1/images', image],
+        ['attach', (api: Api) => api.attach(bytes, 'data set.csv', 'text/csv'), '/memepool/api/v1/file-assets?filename=data+set.csv&type=text%2Fcsv', attached],
+        ['file', (api: Api) => api.file('pdf', bytes), '/memepool/api/v1/files?kind=pdf', stored],
+    ])('%s sends the bytes as bytes of no stated kind', async (_, invoke, url, answer) => {
+        const { api, asked } = faked([[200, answer]]);
+
+        expect(await invoke(api)).toEqual(answer);
         expect(asked[0]).toMatchObject({ url, method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes });
         expect(asked[0].init?.credentials).toBe('same-origin');
     });
 
     it('passes on a refusal to store a file', async () => {
-        const { api } = faked([[413, { error: 'Too large' }]]);
+        const { api } = faked([[400, { error: 'not an image' }]]);
         const error = await refusal(api.upload(bytes)) as ApiError;
 
-        expect([error.status, error.message]).toEqual([413, 'Too large']);
+        expect([error.status, error.message]).toEqual([400, 'not an image']);
     });
 });
 
 describe('file assets', () => {
     const file = { filename: 'data.csv', type: 'text/csv', bytes: 12, cid: 'bafkreiabc' };
 
-    it('reads a file asset at a version, keeping only the fields it shows', async () => {
-        const { api, asked } = faked([[200, { ...file, extra: 'dropped' }]]);
+    it('reads a file asset at a version', async () => {
+        const { api, asked } = faked([[200, file]]);
 
         expect(await api.fileAsset(DID, 'v 1')).toEqual(file);
         expect(asked[0].url).toBe(`/memepool/api/v1/file-assets/${encodeURIComponent(DID)}?versionId=v+1`);
@@ -275,14 +317,14 @@ describe('file assets', () => {
         ['no CID', { ...file, cid: undefined }],
         ['a CID with other characters', { ...file, cid: '../ipfs' }],
         ['a CID that is too long', { ...file, cid: 'a'.repeat(129) }],
-    ])('reads nothing from an answer with %s', async (_, answer) => {
+    ])('reads nothing from a malformed answer with %s', async (_, answer) => {
         const { api } = faked([[200, answer]]);
 
         expect(await api.fileAsset(DID, 'v1')).toBeUndefined();
     });
 
     it('reads nothing for a 404, and passes on any other failure', async () => {
-        const { api } = faked([[404, {}], [500, {}]]);
+        const { api } = faked([[404, { error: 'no file asset at that version' }], [500, { error: 'the service could not answer' }]]);
 
         expect(await api.fileAsset(DID, 'v1')).toBeUndefined();
         expect(await refusal(api.fileAsset(DID, 'v1'))).toBeInstanceOf(ApiError);
@@ -313,21 +355,29 @@ describe('file assets', () => {
 });
 
 describe('listed responses', () => {
-    const responses = { boosts: [], tags: [{ tag: 'x' }], replies: 2 };
+    const responses: Responses = { boosts: [POST], tags: [{ tag: 'x', authors: [OTHER], applied: [{ did: OTHER, author: OTHER, version: 'v0' }] }], replies: 2 };
+    const none: Responses = { boosts: [], tags: [], replies: 0 };
+    const each = (dids: string[]) => Object.fromEntries(dids.map(did => [did, none]));
     const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
-    it('reads the DIDs asked for in one turn together, and gives none for a DID the answer leaves out', async () => {
-        const { api, asked } = faked([[200, { [DID]: responses }]]);
+    it('reads the DIDs asked for in one turn together', async () => {
+        const { api, asked } = faked([[200, { [DID]: responses, [OTHER]: none }]]);
         const [one, other] = await Promise.all([api.listedResponses(DID), api.listedResponses(OTHER), api.listedResponses(DID)]);
 
         expect(one).toEqual(responses);
-        expect(other).toEqual({ boosts: [], tags: [], replies: 0 });
-        expect(asked.map(each => each.url)).toEqual([`/memeplex/api/v1/responses?did=${encodeURIComponent(DID)}&did=${encodeURIComponent(OTHER)}`]);
+        expect(other).toEqual(none);
+        expect(asked.map(one => one.url)).toEqual([`/memeplex/api/v1/responses?did=${encodeURIComponent(DID)}&did=${encodeURIComponent(OTHER)}`]);
+    });
+
+    it('gives none for a DID that a malformed answer leaves out', async () => {
+        const { api } = faked([[200, {}]]);
+
+        expect(await api.listedResponses(DID)).toEqual(none);
     });
 
     it('reads at most RESPONSES_LIMIT DIDs a request', async () => {
         const dids = Array.from({ length: RESPONSES_LIMIT + 1 }, (_, at) => `did:cid:b${at}`);
-        const { api, asked } = faked([[200, {}], [200, {}]]);
+        const { api, asked } = faked([[200, each(dids.slice(0, RESPONSES_LIMIT))], [200, each(dids.slice(RESPONSES_LIMIT))]]);
 
         await Promise.all(dids.map(did => api.listedResponses(did)));
         expect(asked).toHaveLength(2);
@@ -336,10 +386,10 @@ describe('listed responses', () => {
     });
 
     it('refuses every DID of a request that failed', async () => {
-        const { api } = faked([[503, { error: 'Unavailable' }]]);
+        const { api } = faked([[503, { error: 'the index is still being built' }]]);
         const errors = await Promise.all([refusal(api.listedResponses(DID)), refusal(api.listedResponses(OTHER))]);
 
-        expect(errors.map(each => (each as ApiError).message)).toEqual(['Unavailable', 'Unavailable']);
+        expect(errors.map(error => (error as ApiError).message)).toEqual(['the index is still being built', 'the index is still being built']);
     });
 
     it('reads through a feed at the service', async () => {
@@ -365,7 +415,7 @@ describe('listed responses', () => {
     });
 
     it('drops a read made ahead once nothing waits for it', async () => {
-        const { api, asked } = faked([[200, {}], [200, {}]]);
+        const { api, asked } = faked([[200, each([DID])], [200, each([DID])]]);
 
         await api.listedResponses(DID, true);
         api.unlisted(DID);
@@ -374,7 +424,7 @@ describe('listed responses', () => {
     });
 
     it('reads again a read made ahead that failed', async () => {
-        const { api, asked } = faked([[500, {}], [200, { [DID]: responses }]]);
+        const { api, asked } = faked([[500, { error: 'the indexer did not answer' }], [200, { [DID]: responses }]]);
 
         expect(await refusal(api.listedResponses(DID, true))).toBeInstanceOf(ApiError);
         await settle();
@@ -385,9 +435,10 @@ describe('listed responses', () => {
 
 describe('reads of publications', () => {
     it('reads relations from the indexer, past an offset, and through a feed', async () => {
-        const { api, asked } = faked([[200, { total: 0 }], [200, { total: 1 }], [200, { total: 2 }]]);
+        const stated = { ...POST, stated: [{ relation: 'uses' as const, targetVersion: 'v0' }] };
+        const { api, asked } = faked([[200, { total: 1, publications: [stated] }], [200, { total: 1, publications: [] }], [200, { total: 1, publications: [stated] }]]);
 
-        await api.relations(DID);
+        expect(await api.relations(DID)).toEqual({ total: 1, publications: [stated] });
         await api.relations(DID, 20);
         await api.through(OTHER).relations(DID, 20);
         expect(asked.map(each => each.url)).toEqual([
@@ -398,15 +449,19 @@ describe('reads of publications', () => {
     });
 
     it('reads nothing for a publication the indexer does not have', async () => {
-        const { api } = faked([[404, { reason: 'no-publication' }], [500, {}]]);
+        const { api } = faked([[404, { error: 'no attributed publication', reason: 'no-publication' }], [502, { error: 'the indexer did not answer' }]]);
 
         expect(await api.publication(DID)).toBeUndefined();
         expect(await refusal(api.publication(DID))).toBeInstanceOf(ApiError);
     });
 
     it('reads a walk through a collection', async () => {
-        const walk = { did: OTHER, title: 'Issue 1', next: 'did:cid:next' };
-        const { api, asked } = faked([[200, { state: 'published', walk }], [200, { state: 'published' }], [404, {}]]);
+        const walk = { did: OTHER, title: 'Issue 1', next: 'did:cid:bagaaieranext', nextVersion: 'v3' };
+        const { api, asked } = faked([
+            [200, { ...POST, walk }],
+            [200, POST],
+            [404, { error: 'no attributed publication', reason: 'no-publication' }],
+        ]);
 
         expect(await api.walk(DID, OTHER)).toEqual(walk);
         expect(await api.walk(DID, OTHER)).toBeUndefined();
@@ -415,14 +470,18 @@ describe('reads of publications', () => {
     });
 
     it('reads a revision only where the answer is that version', async () => {
-        const at = (opid: string, current?: number) => ({ state: 'published', versions: [{ opid: 'v0', type: 'create', outcome: 'ok' }, { opid, type: 'update', outcome: 'ok' }], current });
+        const at = (opid: string, current?: number): Publication => ({
+            ...POST,
+            versions: [...POST.versions, { opid, type: 'update', outcome: 'attributed', position: { block: 980300, time: '2026-12-15T00:30:00Z' } }],
+            current,
+        });
         const { api, asked } = faked([
             [200, at('v1', 1)],
             [200, at('v2', 1)],
             [200, at('v1')],
             [200, { state: 'published' }],
-            [404, { reason: 'no-revision' }],
-            [404, { reason: 'no-publication' }],
+            [404, { error: 'no such attributed version in the history', reason: 'no-revision' }],
+            [404, { error: 'no attributed publication', reason: 'no-publication' }],
             [404, new Raw('not json')],
             [404, null],
         ]);
@@ -439,9 +498,10 @@ describe('reads of publications', () => {
     });
 
     it('carries labellers, and hiding labels only with labellers', async () => {
-        const { api, asked } = faked([[200, {}], [200, {}], [200, {}]]);
+        const replies: Reply[] = [{ publication: POST, depth: 0 }];
+        const { api, asked } = faked([[200, replies], [200, replies], [200, replies]]);
 
-        await api.labelledBy([DID, OTHER], ['spam', 'nsfw']).thread(DID);
+        expect(await api.labelledBy([DID, OTHER], ['spam', 'nsfw']).thread(DID)).toEqual(replies);
         await api.labelledBy([DID]).thread(DID);
         await api.labelledBy([], ['spam']).thread(DID);
 
@@ -454,23 +514,27 @@ describe('reads of publications', () => {
         ]);
     });
 
-    it.each([
-        ['search', (api: Api) => api.search('anchor chain'), (api: Api) => api.search('anchor chain', 20), '/search?q=anchor+chain', '/search?q=anchor+chain&offset=20'],
-        ['tagged', (api: Api) => api.tagged('art'), (api: Api) => api.tagged('art', 20), '/tagged?tag=art', '/tagged?tag=art&offset=20'],
-        ['recent', (api: Api) => api.recent(), (api: Api) => api.recent(20), '/recent', '/recent?offset=20'],
-        ['authors', (api: Api) => api.authors('ali'), (api: Api) => api.authors('ali', 20), '/authors?q=ali', '/authors?q=ali&offset=20'],
-    ])('%s reads the indexer from the start and past an offset', async (_, first, later, path, paged) => {
-        const { api, asked } = faked([[200, { total: 0 }], [200, { total: 1 }]]);
+    const found = { total: 1, publications: [POST] };
+    const author: FoundAuthor = { did: OTHER, name: 'Alice', publications: 3, latest: '2026-12-15T00:00:00Z' };
 
-        expect(await first(api)).toEqual({ total: 0 });
-        expect(await later(api)).toEqual({ total: 1 });
+    it.each([
+        ['search', (api: Api) => api.search('anchor chain'), (api: Api) => api.search('anchor chain', 20), '/search?q=anchor+chain', '/search?q=anchor+chain&offset=20', found],
+        ['tagged', (api: Api) => api.tagged('art'), (api: Api) => api.tagged('art', 20), '/tagged?tag=art', '/tagged?tag=art&offset=20', found],
+        ['recent', (api: Api) => api.recent(), (api: Api) => api.recent(20), '/recent', '/recent?offset=20', found],
+        ['authors', (api: Api) => api.authors('ali'), (api: Api) => api.authors('ali', 20), '/authors?q=ali', '/authors?q=ali&offset=20', { total: 1, authors: [author] }],
+    ])('%s reads the indexer from the start and past an offset', async (_, first, later, path, paged, answer) => {
+        const { api, asked } = faked([[200, answer], [200, { ...answer, total: 21 }]]);
+
+        expect(await first(api)).toEqual(answer);
+        expect(await later(api)).toEqual({ ...answer, total: 21 });
         expect(asked.map(each => each.url)).toEqual([`/memeplex/api/v1${path}`, `/memeplex/api/v1${paged}`]);
     });
 
     it('reads an author\'s feeds and collections from the indexer', async () => {
-        const { api, asked } = faked([[200, { total: 0 }], [200, { total: 0 }], [200, { total: 0 }], [200, { total: 0 }]]);
+        const listed = { total: 1, publications: [{ ...POST, memeplex: { kind: 'feed', author: DID, title: 'Picks' } }] };
+        const { api, asked } = faked([[200, listed], [200, listed], [200, listed], [200, listed]]);
 
-        await api.feedsBy(DID);
+        expect(await api.feedsBy(DID)).toEqual(listed);
         await api.feedsBy(DID, 10);
         await api.collectionsBy(DID);
         await api.collectionsBy(DID, 10);
@@ -609,11 +673,11 @@ describe('reads from the node', () => {
 });
 
 describe('identities, addresses and sites', () => {
-    it('reads an identity, keeping only what has the right type', async () => {
+    it('reads an identity, keeping only its fields that have the right type', async () => {
         const { api, asked } = faked([
-            [200, { name: 'Alice', address: 'alice@example.org', lightning: true, extra: 1 }],
-            [200, { name: 3, address: null, lightning: 'yes' }],
-            [404, {}],
+            [200, { did: DID, name: 'Alice', address: 'alice@example.org', lightning: true }],
+            [200, { did: DID, name: 3, address: null, lightning: 'yes' }],
+            [404, { error: 'no such identity' }],
         ]);
 
         expect(await api.identity(DID)).toEqual({ name: 'Alice', address: 'alice@example.org', lightning: true });
@@ -624,11 +688,11 @@ describe('identities, addresses and sites', () => {
 
     it('finds the DID of an address, nothing for a 404 or an answer that is no DID, and passes on any other failure', async () => {
         const { api, asked } = faked([
-            [200, { did: DID }],
-            [404, { error: 'No such address' }],
-            [200, { did: 'not a did' }],
-            [200, { did: 5 }],
-            [502, { error: 'The domain did not answer' }],
+            [200, { address: 'alice@example.org', did: DID }],
+            [404, { error: 'no DID for that address' }],
+            [200, { address: 'alice@example.org', did: 'not a did' }],
+            [200, { address: 'alice@example.org', did: 5 }],
+            [502, { error: 'the domain did not answer' }],
         ]);
 
         expect(await api.addressOwner('alice@example.org')).toBe(DID);
@@ -638,17 +702,17 @@ describe('identities, addresses and sites', () => {
 
         const error = await refusal(api.addressOwner('alice@example.org')) as ApiError;
 
-        expect([error.status, error.message]).toEqual([502, 'The domain did not answer']);
+        expect([error.status, error.message]).toEqual([502, 'the domain did not answer']);
         expect(asked[0].url).toBe('/memepool/api/v1/addresses/alice%40example.org');
     });
 
     it('reads a client\'s confirmed site, and nothing that is not an https address', async () => {
         const { api, asked } = faked([
-            [200, { site: 'https://pool.example/memepool', here: true }],
-            [200, { site: 'https://pool.example' }],
-            [200, { site: 'http://pool.example' }],
-            [200, { site: 7 }],
-            [404, {}],
+            [200, { did: DID, site: 'https://pool.example/memepool', here: true }],
+            [200, { did: DID, site: 'https://pool.example' }],
+            [200, { did: DID, site: 'http://pool.example' }],
+            [200, { did: DID, site: 7 }],
+            [404, { error: 'no confirmed site' }],
         ]);
 
         expect(await api.site(DID)).toEqual({ site: 'https://pool.example/memepool', here: true });
@@ -663,18 +727,20 @@ describe('identities, addresses and sites', () => {
 describe('feeds', () => {
     const doc: FeedDocument = { feed: 1, title: 'Home', follows: [DID], hides: [], labellers: [], hideLabels: [] };
     const lists = { follows: [DID], hides: [], labellers: [], hideLabels: ['spam'] };
+    const stored: FeedAt = { feed: { ...doc, published: DID }, version: 'f2' };
 
     it('lists, reads, creates, deletes and chooses feeds', async () => {
+        const list: FeedList = { feeds: [{ did: OTHER, title: 'Home', version: 'f1' }, { did: DID, title: null, version: null }], current: OTHER };
         const { api, asked } = faked([
-            [200, { feeds: [] }],
-            [200, { feed: doc, version: 'f1' }],
-            [200, { did: OTHER, version: 'f1', extra: true }],
-            [200, {}],
-            [200, {}],
+            [200, list],
+            [200, { feed: doc, version: 'f1', unavailable: [] }],
+            [200, { did: OTHER, version: 'f1' }],
+            [200, true],
+            [200, true],
         ]);
 
-        expect(await api.feeds()).toEqual({ feeds: [] });
-        expect(await api.feed(OTHER)).toEqual({ feed: doc, version: 'f1' });
+        expect(await api.feeds()).toEqual(list);
+        expect(await api.feed(OTHER)).toEqual({ feed: doc, version: 'f1', unavailable: [] });
         expect(await api.createFeed(doc)).toEqual({ did: OTHER, version: 'f1' });
         expect(await api.deleteFeed(OTHER)).toBeUndefined();
         expect(await api.chooseFeed(OTHER)).toBeUndefined();
@@ -687,7 +753,7 @@ describe('feeds', () => {
         ]);
     });
 
-    it('saves a feed with the version it was made from, and gives the new version where the answer has one', async () => {
+    it('saves a feed with the version it was made from, and gives the new version, or nothing from a malformed answer', async () => {
         const { api, asked } = faked([[200, { version: 'f2' }], [200, {}], [200, null]]);
 
         expect(await api.saveFeed(OTHER, doc, 'f1')).toBe('f2');
@@ -698,10 +764,10 @@ describe('feeds', () => {
 
     it('reads a conflicting save as the feed the service has, where it says so', async () => {
         const { api } = faked([
-            [409, { feed: doc, version: 'f3' }],
-            [409, { feed: doc }],
+            [409, { error: 'the feed has changed since that version', feed: doc, version: 'f3' }],
+            [409, { error: 'the feed has changed since that version', feed: null, version: null }],
             [409, new Raw('conflict')],
-            [500, { error: 'Vault unavailable' }],
+            [500, { error: 'the service could not answer' }],
         ]);
         const conflict = await refusal(api.saveFeed(OTHER, doc, 'f1')) as FeedConflict;
 
@@ -717,18 +783,18 @@ describe('feeds', () => {
 
         const failed = await refusal(api.saveFeed(OTHER, doc, 'f1')) as ApiError;
 
-        expect([failed.status, failed.message]).toEqual([500, 'Vault unavailable']);
+        expect([failed.status, failed.message]).toEqual([500, 'the service could not answer']);
     });
 
     it('publishes a feed\'s lists, and reads a conflict as the lists the service has', async () => {
         const { api, asked } = faked([
-            [200, { did: DID }],
-            [409, { ...lists, hides: [OTHER] }],
-            [409, { follows: [], hides: [], labellers: [], error: 'No grant' }],
+            [200, { did: DID, ...stored }],
+            [409, { error: 'the feed has changed since you reviewed it', ...lists, hides: [OTHER] }],
+            [409, { error: 'this feed is already being published or withdrawn' }],
             [409, new Raw('conflict')],
         ]);
 
-        expect(await api.publishFeed(OTHER, lists)).toEqual({ did: DID });
+        expect(await api.publishFeed(OTHER, lists)).toEqual({ did: DID, ...stored });
         expect(asked[0]).toMatchObject({ url: `/memepool/api/v1/feeds/${encodeURIComponent(OTHER)}/publish`, method: 'POST', body: lists });
 
         const changed = await refusal(api.publishFeed(OTHER, lists)) as FeedChanged;
@@ -739,15 +805,16 @@ describe('feeds', () => {
         const said = await refusal(api.publishFeed(OTHER, lists)) as ApiError;
         const unsaid = await refusal(api.publishFeed(OTHER, lists)) as ApiError;
 
-        expect([said.status, said.message]).toEqual([409, 'No grant']);
+        expect([said.status, said.message]).toEqual([409, 'this feed is already being published or withdrawn']);
         expect([unsaid.status, unsaid.message]).toEqual([409, 'the service answered 409']);
     });
 
     it('withdraws a published feed, and reads one by its DID', async () => {
-        const published = { title: 'Picks', author: DID, ...lists };
-        const { api, asked } = faked([[200, {}], [200, published], [404, {}]]);
+        const published: PublishedFeed = { did: DID, author: OTHER, title: 'Picks', version: 'v0', ...lists, pending: false };
+        const withdrawn: FeedAt = { feed: doc, version: 'f3' };
+        const { api, asked } = faked([[200, withdrawn], [200, published], [404, { error: 'no feed of yours or published feed with that DID' }]]);
 
-        expect(await api.withdrawFeed(OTHER)).toEqual({});
+        expect(await api.withdrawFeed(OTHER)).toEqual(withdrawn);
         expect(await api.published(OTHER)).toEqual(published);
         expect(await api.published(OTHER)).toBeUndefined();
         expect(asked.map(({ url, method }) => [url, method])).toEqual([
@@ -761,7 +828,7 @@ describe('feeds', () => {
 describe('collections', () => {
     const collection = { title: 'Issue 1', entries: [{ did: DID }] };
 
-    it('publishes a collection, with the version where the answer gives one', async () => {
+    it('publishes a collection, with the version, and leaves out a version that is not a string', async () => {
         const { api, asked } = faked([[200, { did: OTHER, version: 'c1' }], [200, { did: OTHER, version: 3 }]]);
 
         expect(await api.publishCollection(collection)).toEqual({ did: OTHER, version: 'c1' });
@@ -769,19 +836,21 @@ describe('collections', () => {
         expect(asked[0]).toMatchObject({ url: '/memepool/api/v1/collections', method: 'POST', body: collection });
     });
 
-    it('edits a collection and gives the object changed, with the version where there is one', async () => {
-        const { api, asked } = faked([[200, { did: DID, continued: true, version: 'c2' }], [200, { did: OTHER }]]);
+    it('edits a collection and gives the object changed, with the version where it is a string', async () => {
+        const { api, asked } = faked([[200, { did: DID, continued: true, version: 'c2' }], [200, { did: OTHER, version: 'c3' }], [200, { did: OTHER, version: null }]]);
 
         expect(await api.editCollection(OTHER, collection)).toEqual({ did: DID, version: 'c2' });
+        expect(await api.editCollection(OTHER, collection)).toEqual({ did: OTHER, version: 'c3' });
         expect(await api.editCollection(OTHER, collection)).toEqual({ did: OTHER });
         expect(asked[0]).toMatchObject({ url: `/memepool/api/v1/collections/${encodeURIComponent(OTHER)}`, method: 'PUT', body: collection });
     });
 
     it('withdraws a collection and reads its stored entries', async () => {
-        const { api, asked } = faked([[200, { did: OTHER }], [200, { entries: collection.entries }]]);
+        const entries = { did: OTHER, entries: collection.entries, text: '# Issue 1' };
+        const { api, asked } = faked([[200, { did: OTHER }], [200, entries]]);
 
         expect(await api.withdrawCollection(OTHER)).toBe(OTHER);
-        expect(await api.collectionEntries(OTHER)).toEqual({ entries: collection.entries });
+        expect(await api.collectionEntries(OTHER)).toEqual(entries);
         expect(asked.map(({ url, method }) => [url, method])).toEqual([
             [`/memepool/api/v1/collections/${encodeURIComponent(OTHER)}`, 'DELETE'],
             [`/memepool/api/v1/collections/${encodeURIComponent(OTHER)}/entries`, 'GET'],
@@ -791,20 +860,21 @@ describe('collections', () => {
 
 describe('settings', () => {
     it('reads and changes preferences', async () => {
-        const { api, asked } = faked([[200, { theme: 'dark' }], [200, { theme: 'light' }]]);
+        const { api, asked } = faked([[200, { theme: 'dark', onlyThisVersion: true }], [200, { theme: 'light' }]]);
 
-        expect(await api.preferences()).toEqual({ theme: 'dark' });
+        expect(await api.preferences()).toEqual({ theme: 'dark', onlyThisVersion: true });
         expect(await api.setPreferences({ theme: 'light', onlyThisVersion: null })).toEqual({ theme: 'light' });
         expect(asked[1]).toMatchObject({ url: '/memepool/api/v1/settings/preferences', method: 'PUT', body: { theme: 'light', onlyThisVersion: null } });
     });
 
     it('reads, saves and removes saved publications', async () => {
-        const saved = [[DID, '2026-12-15T00:00:00Z']];
-        const { api, asked } = faked([[200, { saved }], [200, { saved }], [200, { saved: [] }]]);
+        const before: Saved[] = [{ did: OTHER, at: '2026-12-14T00:00:00Z' }];
+        const saved: Saved[] = [{ did: DID, at: '2026-12-15T00:00:00Z' }, ...before];
+        const { api, asked } = faked([[200, { saved: before }], [200, { saved }], [200, { saved: before }]]);
 
-        expect(await api.saved()).toEqual(saved);
+        expect(await api.saved()).toEqual(before);
         expect(await api.setSaved(DID, true)).toEqual(saved);
-        expect(await api.setSaved(DID, false)).toEqual([]);
+        expect(await api.setSaved(DID, false)).toEqual(before);
         expect(asked.map(({ url, method, body }) => [url, method, body])).toEqual([
             ['/memepool/api/v1/settings/saved', 'GET', undefined],
             [`/memepool/api/v1/settings/saved/${encodeURIComponent(DID)}`, 'PUT', undefined],
@@ -829,7 +899,7 @@ describe('settings', () => {
     });
 
     it('removes everything the service keeps', async () => {
-        const { api, asked } = faked([[200, {}]]);
+        const { api, asked } = faked([[200, true]]);
 
         expect(await api.removeSettings()).toBeUndefined();
         expect(asked[0]).toMatchObject({ url: '/memepool/api/v1/settings', method: 'DELETE', body: undefined });
@@ -837,7 +907,7 @@ describe('settings', () => {
 
     it('reads a refusal to remove them as the feeds still published, keeping only well-formed entries', async () => {
         const published = [{ did: DID, published: OTHER }];
-        const { api } = faked([[409, { published: [...published, { did: DID }, null, { did: 1, published: OTHER }] }]]);
+        const { api } = faked([[409, { error: 'withdraw your published feeds first', published: [...published, { did: DID }, null, { did: 1, published: OTHER }] }]]);
         const error = await refusal(api.removeSettings()) as StillPublished;
 
         expect(error).toBeInstanceOf(StillPublished);
