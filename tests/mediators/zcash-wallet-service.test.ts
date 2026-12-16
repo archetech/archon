@@ -17,7 +17,6 @@ import config, { type AppConfig } from '../../services/mediators/zcash-wallet/sr
 import { createZcashClient, type RpcClient } from '../../services/mediators/zcash-wallet/src/zcash-rpc.ts';
 import { deriveAccountKey, deriveTransparentAddress } from '../../services/mediators/zcash-wallet/src/derivation.ts';
 import { WalletKeys } from '../../services/mediators/zcash-wallet/src/wallet-keys.ts';
-import type { HDKey } from '@scure/bip32';
 import { fixtureUtxo, parseTransaction, spendProblem, utxolib, type FixtureUtxo } from '../wallet/zcash-spends.ts';
 
 const MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -28,6 +27,8 @@ const ADMIN_KEY = 'admin-secret';
 const HEIGHT = 3_339_235;
 const BRANCH = '37a5165b';
 const ACCOUNT = deriveAccountKey(MNEMONIC, 'mainnet');
+// The wallet's own HDKey, which can differ from the root's copy.
+type AccountKey = ReturnType<typeof deriveAccountKey>;
 const RECIPIENT = deriveTransparentAddress(deriveAccountKey(OTHER, 'mainnet'), 'mainnet', 0, 0);
 
 type Answer = unknown | { rpcError: { code: number; message?: string } };
@@ -208,7 +209,7 @@ function build(options: {
     const sleeps: number[] = [];
     let fetches = 0;
     const fetchMnemonic = options.fetchMnemonic ?? (async () => MNEMONIC);
-    const keys = new WalletKeys<HDKey>(async () => {
+    const keys = new WalletKeys<AccountKey>(async () => {
         fetches++;
         return fetchMnemonic();
     }, mnemonic => deriveAccountKey(mnemonic, 'mainnet'));

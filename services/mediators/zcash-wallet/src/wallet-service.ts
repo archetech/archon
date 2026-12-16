@@ -38,6 +38,8 @@ export interface IntervalTimers {
 }
 
 export interface WalletServiceOptions {
+    // The service reads network, adminApiKey and keymasterURL from it; the
+    // wallet operations in zcash-wallet.ts read the module config.
     config: AppConfig;
     zecClient: RpcClient;
     keys: WalletKeys<HDKey>;
