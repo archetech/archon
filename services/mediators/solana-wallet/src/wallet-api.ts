@@ -14,7 +14,7 @@ import {
     createWalletService,
     defaultRegistryKeypair,
     normalizePath,
-    rpcNumber,
+    readsJson,
 } from './wallet-service.js';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
@@ -87,9 +87,7 @@ async function main() {
     } else {
         app.use(morgan('dev'));
     }
-    app.use(express.json());
-    app.set('json replacer', (_key: string, value: unknown) =>
-        typeof value === 'bigint' ? rpcNumber(value) : value);
+    readsJson(app);
 
     app.use((req, res, next) => {
         const start = process.hrtime.bigint();

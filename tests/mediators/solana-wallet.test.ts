@@ -22,6 +22,7 @@ import {
     lamportsToSol,
     normalizePath,
     rpcNumber,
+    readsJson,
 } from '../../services/mediators/solana-wallet/src/wallet-service.ts';
 import type { IntervalTimers } from '../../services/mediators/solana-wallet/src/wallet-service.ts';
 import type { AppConfig } from '../../services/mediators/solana-wallet/src/config.ts';
@@ -249,8 +250,7 @@ async function wallet(options: {
         sleep: async ms => { sleeps.push(ms); },
     });
     const app = express();
-    app.use(express.json());
-    app.set('json replacer', (_key: string, value: unknown) => typeof value === 'bigint' ? rpcNumber(value) : value);
+    readsJson(app);
     app.use('/api/v1', service.router);
     const api = request(app);
     return {
@@ -278,6 +278,15 @@ describe('routes', () => {
         expect((await h.get('address').expect(200)).body).toEqual({ address: walletAddress, network: 'devnet' });
         h.setSlot(Number.MAX_SAFE_INTEGER + 1);
         expect((await h.get('info').expect(500)).body.error).toMatch(/safe number range/);
+    });
+
+    it('reads JSON bodies and writes bigints as numbers', async () => {
+        const app = express();
+        readsJson(app);
+        app.post('/echo', (req, res) => { res.json({ body: req.body, slot: 150n }); });
+        expect((await request(app).post('/echo').send({ amount: 1 }).expect(200)).body).toEqual({ body: { amount: 1 }, slot: 150 });
+        app.get('/large', (_req, res) => { res.json({ slot: BigInt(Number.MAX_SAFE_INTEGER) + 1n }); });
+        await request(app).get('/large').expect(500);
     });
 
     it('answers the version without the admin key', async () => {
@@ -642,16 +651,20 @@ describe('setUp', () => {
         await h.service.setUp();
         const before = h.fetches();
         h.setKeymasterDown(false);
-        let release: (() => void) | undefined;
-        h.answers.getVersion = () => new Promise(resolve => { release = () => resolve(null); }).then(() => ({ 'solana-core': '3.0.0', 'feature-set': 1 }));
+        let release!: () => void;
+        let entered!: () => void;
+        const reached = new Promise<'entered'>(resolve => { entered = () => resolve('entered'); });
+        h.answers.getVersion = () => {
+            entered();
+            return new Promise(resolve => { release = () => resolve(null); }).then(() => ({ 'solana-core': '3.0.0', 'feature-set': 1 }));
+        };
         const [retry] = h.intervals;
-        const first = retry.task() as unknown as Promise<void>;
-        while (!release) {
-            await new Promise(resolve => setImmediate(resolve));
-        }
+        const first = Promise.resolve(retry.task() as unknown as Promise<void>);
+        // A retry that returned without reaching the node fails here.
+        expect(await Promise.race([reached, first.then(() => 'returned')])).toBe('entered');
         await retry.task();
         expect(h.fetches()).toBe(before + 1);
-        release!();
+        release();
         await first;
         expect(h.service.isReady()).toBe(true);
     });

@@ -113,6 +113,14 @@ export function rpcNumber(value: bigint | number): number {
     return number;
 }
 
+// Reads JSON request bodies and writes the bigints that @solana/web3.js v3
+// returns as numbers in responses.
+export function readsJson(app: express.Express) {
+    app.use(express.json());
+    app.set('json replacer', (_key: string, value: unknown) =>
+        typeof value === 'bigint' ? rpcNumber(value) : value);
+}
+
 export function buildMemo(batchDid: string, batchHash: string, opCount: number): string {
     return `${ARCHON_MEMO_PREFIX}${JSON.stringify({ batchHash, batchDid, opCount })}`;
 }
