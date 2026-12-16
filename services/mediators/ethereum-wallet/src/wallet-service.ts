@@ -2,7 +2,8 @@ import express from 'express';
 import { timingSafeEqual, createHash } from 'crypto';
 import axios from 'axios';
 import { Contract, JsonRpcProvider, formatEther, parseEther, isAddress } from 'ethers';
-import type { Logger } from 'pino';
+import pino, { type DestinationStream, type Logger } from 'pino';
+import { redactJsonResponses, redactText } from './url-redaction.js';
 import type { AppConfig } from './config.js';
 import type { WalletKeys } from './wallet-keys.js';
 import type { Wallet } from 'ethers';
@@ -46,6 +47,16 @@ export interface WalletServiceOptions {
     sleep?: (ms: number) => Promise<void>;
 }
 
+
+// A logger that removes the RPC URLs from every line it writes, including the
+// request URL that an RPC client's error can carry in its message and stack.
+export function createLogger(urls: Array<string | undefined>, destination?: DestinationStream): Logger {
+    const options = {
+        level: process.env.LOG_LEVEL || 'info',
+        hooks: { streamWrite: (line: string) => redactText(line, urls) },
+    };
+    return destination ? pino(options, destination) : pino(options);
+}
 
 export function normalizePath(path: string): string {
     return path.replace(/\/wallet\/transaction\/[^/]+/g, '/wallet/transaction/:txid');
@@ -115,6 +126,9 @@ export function createWalletService(options: WalletServiceOptions) {
     const sleep = options.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
     const requireAdminKey = createRequireAdminKey(config);
     const v1router = express.Router();
+
+    // Handlers return the RPC client's error messages, which can contain its URL.
+    v1router.use(redactJsonResponses([config.rpcUrl]));
 
     async function getConnectedWallet(provider: JsonRpcProvider) {
         return (await keys.get()).connect(provider);

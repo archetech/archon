@@ -1407,4 +1407,13 @@ describe('main', () => {
         expect(logged('Exporting operations')).toBe(false);
         expect(jest.getTimerCount()).toBe(0);
     });
+
+    it('logs the RPC URL without its key', async () => {
+        setup({ config: { rpcUrl: 'https://solana-mainnet.g.alchemy.com/v2/SECRETKEY123' } });
+
+        await mediator.main();
+
+        expect(logged('JSON-RPC at https://solana-mainnet.g.alchemy.com/…')).toBe(true);
+        expect(logs.join('\n')).not.toContain('SECRETKEY123');
+    });
 });

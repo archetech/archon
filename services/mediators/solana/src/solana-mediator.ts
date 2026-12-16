@@ -8,6 +8,7 @@ import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem } from './types.js';
 import { waitForWallet } from './wallet-wait.js';
 import { readWalletFunding } from './wallet-funding.js';
+import { redactConsole, redactUrl } from './url-redaction.js';
 import express from 'express';
 import { readFileSync } from 'fs';
 import promClient from 'prom-client';
@@ -1187,7 +1188,7 @@ async function exportLoop(): Promise<void> {
 }
 
 async function waitForChain() {
-    console.log(`Connecting to ${config.chain} JSON-RPC at ${config.rpcUrl}`);
+    console.log(`Connecting to ${config.chain} JSON-RPC at ${redactUrl(config.rpcUrl)}`);
 
     while (true) {
         try {
@@ -1232,6 +1233,7 @@ async function waitForChain() {
 
 async function main() {
     console.log(`Starting Solana mediator v${serviceVersion} (${serviceCommit})`);
+    redactConsole([config.rpcUrl]);
 
     if (!READ_ONLY && !config.nodeID) {
         console.log('solana-mediator must have ARCHON_NODE_ID configured');

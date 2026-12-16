@@ -801,7 +801,7 @@ describe('Alchemy backend', () => {
 
         it('falls back to the second path for a transaction the first does not know', async () => {
             const failure = getTransaction(core(fakeCore()), 'missing');
-            await expect(failure).rejects.toThrow(/^Alchemy UTXO request failed with status 404 at http:\/\/127\.0\.0\.1:\d+\/v2\/<redacted>\/api\/v2\/transaction\/missing\. not found$/);
+            await expect(failure).rejects.toThrow(/^Alchemy UTXO request failed with status 404 at http:\/\/127\.0\.0\.1:\d+\/…\. not found$/);
             expect(hits).toEqual(['/api/v2/tx/missing', '/api/v2/transaction/missing']);
         });
 

@@ -16,6 +16,7 @@ import {
     batchHashForDid,
     buildMemo,
     createFetchMnemonic,
+    createLogger,
     createRequireAdminKey,
     createWalletService,
     defaultRegistryKeypair,
@@ -26,6 +27,7 @@ import {
 } from '../../services/mediators/solana-wallet/src/wallet-service.ts';
 import type { IntervalTimers } from '../../services/mediators/solana-wallet/src/wallet-service.ts';
 import type { AppConfig } from '../../services/mediators/solana-wallet/src/config.ts';
+import { logStartup } from '../../services/mediators/solana-wallet/src/wallet-api.ts';
 
 // The wallet's own packages, which the root does not have.
 const walletRequire = createRequire(new URL('../../services/mediators/solana-wallet/package.json', import.meta.url));
@@ -688,5 +690,18 @@ describe('updateMetrics', () => {
         await expect(h.service.updateMetrics()).resolves.toBeUndefined();
         expect(h.metrics.walletSlotHeight.value).toBe(150);
         expect(h.logger.debug).toHaveBeenCalledWith(expect.anything(), 'Metrics update failed');
+    });
+});
+
+describe('keeping the RPC key out of logs', () => {
+    it('logs the RPC URL at startup without its key', () => {
+        const rpcUrl = 'https://solana-mainnet.g.alchemy.com/v2/SECRETKEY123';
+        const lines: string[] = [];
+        const logger = createLogger([rpcUrl], { write: (line: string) => { lines.push(line); } });
+
+        logStartup(logger, { ...baseConfig, rpcUrl });
+
+        expect(lines.join('')).toContain('RPC: https://solana-mainnet.g.alchemy.com/…');
+        expect(lines.join('')).not.toContain('SECRETKEY123');
     });
 });
