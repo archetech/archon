@@ -77,6 +77,7 @@ const config = {
         'services/node-runner/server/src/**/*.{ts,js}',
         'services/memepool/src/**/*.ts',
         'services/memeplex-indexer/src/**/*.ts',
+        'services/mediators/*/src/**/*.{ts,js}',
 
         '!**/*.d.ts',
         // Type-only modules and barrel re-exports: no meaningful runtime code.
