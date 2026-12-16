@@ -2,6 +2,12 @@ import nock from 'nock';
 import GatekeeperClient from '@didcid/clients/gatekeeper';
 import { ExpectedExceptionError } from '@didcid/common/errors';
 
+// nock patches the http module and the global Headers class, which every test
+// file shares. Restoring them lets this file's module graph be collected.
+afterAll(() => {
+    nock.restore();
+});
+
 // The stream APIs declare AsyncIterable<Uint8Array>; a Buffer is not one, even
 // though the consumer happens to tolerate it. Passing what the signature asks
 // for exercises the declared contract instead of relying on that leniency.
