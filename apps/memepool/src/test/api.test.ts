@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, createApi, FeedChanged, FeedConflict, RESPONSES_LIMIT, StillPublished } from '../api';
-import type { Api, FeedDocument } from '../api';
+import type { Api, FeedDocument, SeenState } from '../api';
 
 // The API client against a fake fetch: each test gives the answers in order
 // and checks what was asked and how each answer is read.
@@ -813,12 +813,16 @@ describe('settings', () => {
     });
 
     it('reads seen state, and sends additions to it, to outlast the page where it is leaving', async () => {
-        const added = { seen: [[DID, '2026-12-15T00:00:00Z']] };
-        const { api, asked } = faked([[200, { notifications: {} }], [200, {}], [200, {}]]);
+        const state: SeenState = {
+            notifications: { seen: [[DID, '2026-12-15T00:00:00Z']], cutoff: '2026-12-01T00:00:00Z' },
+            timeline: { seen: [[OTHER, '2026-12-15T00:00:00Z']] },
+        };
+        const added: Partial<SeenState> = { timeline: { seen: [[OTHER, '2026-12-15T00:00:00Z']] } };
+        const { api, asked } = faked([[200, state], [200, state], [200, state]]);
 
-        expect(await api.seen()).toEqual({ notifications: {} });
-        await api.addSeen(added as never);
-        await api.addSeen(added as never, true);
+        expect(await api.seen()).toEqual(state);
+        expect(await api.addSeen(added)).toEqual(state);
+        await api.addSeen(added, true);
         expect(asked[1]).toMatchObject({ url: '/memepool/api/v1/settings/seen', method: 'POST', body: added, headers: { 'Content-Type': 'application/json' } });
         expect(asked[1].init?.keepalive).toBeUndefined();
         expect(asked[2].init?.keepalive).toBe(true);
