@@ -187,6 +187,23 @@ describe('LNbits checkPayment', () => {
         await expect(checkPayment(LNBITS, 'inkey', 'hash-1')).resolves.toEqual({ paid: true, status: 'success', preimage: 'p1' });
     });
 
+    it('reports a failure of the second request as LNbits being unavailable', async () => {
+        nock(LNBITS).get('/api/v1/payments/hash-1').reply(200, { paid: true, status: 'success' });
+        nock(LNBITS).get('/api/v1/payments/hash-1').reply(500, { detail: 'down' });
+
+        const error = await checkPayment(LNBITS, 'inkey', 'hash-1').catch(e => e);
+        expect(error).toStrictEqual(new LightningUnavailableError('down'));
+        expect(error.message).toBe('Lightning service unavailable: down');
+    });
+
+    it('reports a refusal of the second request as a payment refusal', async () => {
+        nock(LNBITS).get('/api/v1/payments/hash-1').reply(200, { paid: true, status: 'success' });
+        nock(LNBITS).get('/api/v1/payments/hash-1').reply(400, { detail: 'bad hash' });
+
+        await expect(checkPayment(LNBITS, 'inkey', 'hash-1'))
+            .rejects.toStrictEqual(new LightningPaymentError('bad hash'));
+    });
+
     it('reports a failure of the first request', async () => {
         nock(LNBITS).get('/api/v1/payments/hash-1').reply(404, { detail: 'Payment does not exist.' });
 

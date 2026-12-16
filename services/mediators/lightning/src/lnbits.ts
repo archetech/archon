@@ -157,7 +157,7 @@ export async function checkPayment(
         const result = await doCheck();
         if (result.paid && !result.preimage) {
             await new Promise(resolve => setTimeout(resolve, 1000));
-            return doCheck();
+            return await doCheck();
         }
         return result;
     } catch (error: any) {
