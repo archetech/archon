@@ -488,6 +488,34 @@ describe('setting up at start', () => {
         expect(log.lines.at(-1)?.args).toEqual([{ err: new Error('RPC chain ID 11155111 does not match configured chain ID 1') }, 'Wallet setup still failing']);
     });
 
+    it('refuses a node on another chain through a provider built for the configured chain', async () => {
+        // wallet-api.ts builds the provider with config.chainId, so ethers checks
+        // the node's chain ID itself and fails each request before the service's
+        // own comparison runs.
+        node.state.chainId = 11155111n;
+        const { service, metrics, sleeps, log, clock } = harness();
+        const refusal = /^network changed: 1 => 11155111 .*code=NETWORK_ERROR/;
+
+        await service.setUp();
+
+        expect(service.isReady()).toBe(false);
+        expect(sleeps).toHaveLength(11);
+        expect(metrics.walletSetupStatus.values).toEqual([0]);
+        expect(log.lines.filter(line => line.level === 'warn')[0].args[0])
+            .toMatch(/^Wallet setup attempt 1\/12 failed: network changed: 1 => 11155111 .*\. Retrying in 10s\.\.\.$/);
+        expect(log.lines.find(line => line.level === 'error')?.args)
+            .toEqual([{ err: expect.objectContaining({ code: 'NETWORK_ERROR', message: expect.stringMatching(refusal) }) }, 'Wallet setup failed after retries, starting without wallet']);
+        expect(new Set(node.calls.map(call => call.method))).toEqual(new Set(['eth_chainId']));
+        expect(clock.scheduled.map(each => each.ms)).toEqual([30_000]);
+
+        await clock.scheduled[0].task();
+
+        expect(service.isReady()).toBe(false);
+        expect(clock.cleared).toEqual([]);
+        expect(log.lines.at(-1)?.args)
+            .toEqual([{ err: expect.objectContaining({ code: 'NETWORK_ERROR', message: expect.stringMatching(refusal) }) }, 'Wallet setup still failing']);
+    });
+
     describe('after running out of attempts', () => {
         async function exhausted() {
             let up = false;
