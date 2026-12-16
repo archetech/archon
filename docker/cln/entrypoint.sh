@@ -139,18 +139,20 @@ fi
 # `cln` backend. The socket gives full control of the node, and lightningd
 # keeps it root-only in a root-only directory, alongside hsm_secret. Rather
 # than loosen those, a relay serves a second socket for RPC_SHARE_GID alone,
-# in a directory of its own that the other container mounts.
+# in a directory of its own that the other container mounts. The relay is
+# started after lightningd, below.
+# A socket left from an earlier start is removed: it must not stay reachable
+# without RPC_SHARE, and with it, the shared socket must appear only once
+# lightningd's own socket exists, because the mint waits for it.
+rm -f "$LIGHTNING_ROOT/rpc-share/lightning-rpc"
 if [[ "$RPC_SHARE" == true ]]; then
     share=$LIGHTNING_ROOT/rpc-share
     mkdir -p "$share"
     chgrp "$RPC_SHARE_GID" "$share"
     chmod 0750 "$share"
-    socat "UNIX-LISTEN:$share/lightning-rpc,fork,unlink-early,mode=0660,group=$RPC_SHARE_GID" \
-        "UNIX-CONNECT:$dir/$NETWORK/lightning-rpc" &
-    relays+=("$!")
-else
-    # A socket left from an earlier start must not stay reachable.
-    rm -f "$LIGHTNING_ROOT/rpc-share/lightning-rpc"
+    # No lightningd runs in this container yet, so a socket here is left from
+    # an earlier run, and the relay must not take it for lightningd's.
+    rm -f "$dir/$NETWORK/lightning-rpc"
 fi
 
 {
@@ -193,6 +195,19 @@ mv "$config.tmp" "$config"
 lightningd --lightning-dir="$dir" --network="$NETWORK" "$@" &
 lightningd_pid=$!
 trap 'kill -TERM "$lightningd_pid" 2>/dev/null || true' TERM INT
+
+if [[ "$RPC_SHARE" == true ]]; then
+    # Waits for lightningd's socket, then becomes the relay. If lightningd
+    # exits first, the loop below exits with it and the EXIT trap stops this.
+    (
+        until [[ -S "$dir/$NETWORK/lightning-rpc" ]]; do
+            sleep 1
+        done
+        exec socat "UNIX-LISTEN:$share/lightning-rpc,fork,unlink-early,mode=0660,group=$RPC_SHARE_GID" \
+            "UNIX-CONNECT:$dir/$NETWORK/lightning-rpc"
+    ) &
+    relays+=("$!")
+fi
 
 pids=("$lightningd_pid" "${relays[@]}")
 

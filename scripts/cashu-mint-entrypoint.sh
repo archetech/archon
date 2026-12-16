@@ -43,11 +43,13 @@ toml_string() {
 }
 
 # The cln backend reaches the node through the RPC relay that the CLN
-# container opens when ARCHON_CLN_RPC_SHARE=true. cdk-mintd starts without it
-# and then retries every few hundred milliseconds, logging each failure, so the
-# mint waits for the socket first. It does not wait for CLN to be healthy:
-# CLN's health includes reaching its onion through Tor, which can take minutes
-# or fail without affecting the RPC.
+# container opens when ARCHON_CLN_RPC_SHARE=true. The CLN container removes
+# the relay's socket when it starts and creates it again once lightningd's own
+# RPC socket exists. cdk-mintd starts without the socket and then retries every
+# few hundred milliseconds, logging each failure, so the mint waits for it
+# first. It does not wait for CLN to be healthy: CLN's health includes reaching
+# its onion through Tor, which can take minutes or fail without affecting the
+# RPC.
 wait_for_socket() {
     [ -S "$1" ] && return 0
     echo "[cashu-mint] Waiting for the CLN RPC socket at $1; the cln backend needs the lightning profile and ARCHON_CLN_RPC_SHARE=true"
