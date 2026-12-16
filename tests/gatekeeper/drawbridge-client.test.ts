@@ -3,6 +3,12 @@ import nock from 'nock';
 import DrawbridgeClient from '@didcid/clients/drawbridge';
 import { ExpectedExceptionError } from '@didcid/common/errors';
 
+// nock patches the http module and the global Headers class, which every test
+// file shares. Restoring them lets this file's module graph be collected.
+afterAll(() => {
+    nock.restore();
+});
+
 const DrawbridgeURL = 'http://drawbridge.org';
 const ServerError = { message: 'Server error' };
 const Endpoints = {

@@ -8,6 +8,12 @@ import { rescanStart } from '../../services/mediators/zcash/src/rewind.ts';
 import { planScanStart } from '../../services/mediators/zcash/src/reorg.ts';
 import { BlockVerbosity, type MediatorDb } from '../../services/mediators/zcash/src/types.ts';
 
+// nock patches the http module and the global Headers class, which every test
+// file shares. Restoring them lets this file's module graph be collected.
+afterAll(() => {
+    nock.restore();
+});
+
 const height = 3484340;
 const tip = height + 2;
 const did = 'did:cid:bagaaiera2zveaodz3akwumibuyshyj7u6f5hodnjruqa4c4miwdzrh6gdg3a';
