@@ -21,14 +21,15 @@ export function redactUrl(rawUrl: string): string {
 // Replaces each whole occurrence of the URLs in `text` with the form
 // redactUrl shows. RPC clients (ethers, viem) print the URL exactly as it was
 // configured; where JSON escaping changes it, its escaped form is replaced too.
+// Longer URLs go first, so that a URL that begins with another one is not
+// left with its remainder, which can hold the key, after the shorter is replaced.
 export function redactText(text: string, urls: Array<string | undefined>): string {
     let result = text;
+    const longestFirst = urls
+        .filter((url): url is string => Boolean(url))
+        .sort((a, b) => b.length - a.length);
 
-    for (const url of urls) {
-        if (!url) {
-            continue;
-        }
-
+    for (const url of longestFirst) {
         const shown = redactUrl(url);
         const escaped = JSON.stringify(url).slice(1, -1);
         for (const form of escaped === url ? [url] : [url, escaped]) {

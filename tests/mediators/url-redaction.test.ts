@@ -59,6 +59,14 @@ describe('redactText', () => {
         expect(redactText(line, [url])).toBe(line);
     });
 
+    it('removes a URL that begins with another configured URL whole', () => {
+        const primary = 'https://rpc.example/rpc';
+        const fallback = 'https://rpc.example/rpc?api-key=SECRETKEY123';
+
+        expect(redactText(`primary ${primary}, fallback ${fallback}`, [primary, fallback]))
+            .toBe('primary https://rpc.example/…, fallback https://rpc.example/…');
+    });
+
     it('leaves text without the URLs, and URLs that are not set, alone', () => {
         expect(redactText('Connected to chain ID 1', ['https://rpc.example/v2/SECRETKEY123', undefined])).toBe('Connected to chain ID 1');
     });

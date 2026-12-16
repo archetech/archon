@@ -9,7 +9,7 @@ import type { WalletNetwork } from './config.js';
 import { deriveAddress, getBtcNetwork } from './derivation.js';
 import type { BtcKeys } from './derivation.js';
 import { normalizeHostedUtxos, type NormalizedRawUtxo } from './utxo-normalizer.js';
-import { redactUrl } from './url-redaction.js';
+import { redactText, redactUrl } from './url-redaction.js';
 import type { EstimateSmartFeeResult, ListTransactionsEntry, UnspentOutput } from 'bitcoin-core';
 import type BtcClient from 'bitcoin-core';
 
@@ -103,11 +103,42 @@ function requireUtxoUrl(): string {
     return config.utxoUrl.replace(/\/+$/, '');
 }
 
+// Alchemy's error pages echo the request path, as in "Cannot GET
+// /v2/<key>/api/v2/...", so the configured URL's path is removed from the
+// upstream detail as well as the whole URL.
+function sanitizeDetail(detail: unknown): unknown {
+    if (typeof detail !== 'string' || !config.utxoUrl) {
+        return detail;
+    }
+
+    let text = redactText(detail, [config.utxoUrl]);
+    let basePath = '';
+    try {
+        basePath = new URL(config.utxoUrl).pathname.replace(/\/+$/, '');
+    } catch {
+        basePath = '';
+    }
+
+    if (basePath) {
+        let decoded = basePath;
+        try {
+            decoded = decodeURIComponent(basePath);
+        } catch {
+            decoded = basePath;
+        }
+        for (const form of [basePath, decoded]) {
+            text = text.split(form).join('/…');
+        }
+    }
+
+    return text;
+}
+
 function formatAlchemyError(error: any, url: string): Error {
     const status = error.response?.status;
-    const detail = typeof error.response?.data === 'string'
+    const detail = sanitizeDetail(typeof error.response?.data === 'string'
         ? error.response.data
-        : error.response?.data?.message || error.response?.data?.error || error.message;
+        : error.response?.data?.message || error.response?.data?.error || error.message);
 
     if (status === 401) {
         return new Error(`Alchemy UTXO request unauthorized at ${redactUrl(url)}. Check that the API key is valid and enabled for the Bitcoin UTXO API. ${detail || ''}`.trim());

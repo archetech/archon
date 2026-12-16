@@ -19,7 +19,7 @@ import { createHash } from 'crypto';
 import { planScanStart, type ChainReader } from './reorg.js';
 import { waitForWallet } from './wallet-wait.js';
 import { readWalletFunding } from './wallet-funding.js';
-import { redactConsole, redactUrl } from './url-redaction.js';
+import { redactConsole, redactText, redactUrl } from './url-redaction.js';
 
 // The mediator's dependencies, set by configure() before main() runs. The
 // entry point (index.ts) builds the real ones; tests pass their own.
@@ -360,7 +360,7 @@ let jsonPersister: MediatorDbInterface;
 let importRunning = false;
 let exportRunning = false;
 
-function formatError(error: unknown): string {
+function describeError(error: unknown): string {
     if (error instanceof Error) {
         return error.stack || error.message;
     }
@@ -376,6 +376,12 @@ function formatError(error: unknown): string {
     } catch {
         return String(error);
     }
+}
+
+// Errors are logged and stored in discovered items; an RPC client's error can
+// carry the request URL, with its key, in its message and stack.
+function formatError(error: unknown): string {
+    return redactText(describeError(error), [config?.rpcUrl, config?.fallbackRpcUrl]);
 }
 
 // --- Prometheus metrics setup ---

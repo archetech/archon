@@ -9,7 +9,7 @@ import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem } from './types.js';
 import { waitForWallet } from './wallet-wait.js';
 import { readWalletFunding } from './wallet-funding.js';
-import { redactConsole, redactUrl } from './url-redaction.js';
+import { redactConsole, redactText, redactUrl } from './url-redaction.js';
 import express from 'express';
 import { readFileSync } from 'fs';
 import promClient from 'prom-client';
@@ -69,7 +69,7 @@ let jsonPersister: MediatorDbInterface;
 let importRunning = false;
 let exportRunning = false;
 
-function formatError(error: unknown): string {
+function describeError(error: unknown): string {
     if (error instanceof Error) {
         return error.stack || error.message;
     }
@@ -85,6 +85,12 @@ function formatError(error: unknown): string {
     } catch {
         return String(error);
     }
+}
+
+// Errors are logged and stored in discovered items; an RPC client's error can
+// carry the request URL, with its key, in its message and stack.
+function formatError(error: unknown): string {
+    return redactText(describeError(error), [config?.rpcUrl]);
 }
 
 function walletHeaders(): Record<string, string> {

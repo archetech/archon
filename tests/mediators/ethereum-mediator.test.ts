@@ -1264,3 +1264,34 @@ describe('main', () => {
         }
     });
 });
+
+describe('an RPC failure during import', () => {
+    it('stores and logs the error without the key in its request URL', async () => {
+        const server = createServer((_req, res) => {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Must be authenticated!' }));
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+        const rpcUrl = `${origin}/v2/SECRETKEY123`;
+        const { JsonRpcProvider } = await import(serviceRequire.resolve('ethers'));
+        const provider = new JsonRpcProvider(rpcUrl, 1);
+
+        try {
+            // getImportCeiling() asks the node for its height before each batch.
+            const { db } = setup({ config: { rpcUrl }, provider, db: { discovered: [discovered(150, 0, BATCH)] } });
+
+            await mediator.importBatches();
+            await mediator.retryFailedImports();
+
+            const [item] = db.db.discovered;
+            expect(item.error).toContain('server response 401 Unauthorized');
+            expect(item.error).toContain(`"requestUrl": "${origin}/…"`);
+            expect(JSON.stringify(db.db)).not.toContain('SECRETKEY123');
+            expect(logs.join('\n')).not.toContain('SECRETKEY123');
+        } finally {
+            provider.destroy();
+            await new Promise(resolve => server.close(resolve));
+        }
+    });
+});
