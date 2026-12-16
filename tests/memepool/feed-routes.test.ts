@@ -125,17 +125,19 @@ describe('publishing a feed', () => {
     it('refuses to publish or withdraw a feed while it is being published, and publishes it once', async () => {
         let release = () => undefined as void;
         const waiting = new Promise<void>(resolve => { release = resolve; });
+        let reached = () => undefined as void;
+        const entered = new Promise<void>(resolve => { reached = resolve; });
         const published: string[] = [];
         const publisher: FeedPublisher = {
-            publish: async () => { await waiting; published.push(OBJECT); return OBJECT; },
+            publish: async () => { reached(); await waiting; published.push(OBJECT); return OBJECT; },
             withdraw: async () => undefined,
         };
         const app = as(routesWith({ publisher }));
         const home = (await app.post('/feeds').send(feedOf([]))).body.did;
         const first = app.post(`/feeds/${home}/publish`).send(NO_LISTS).then(answer => answer);
 
-        // The first request holds the feed until the object is made.
-        await new Promise(resolve => setTimeout(resolve, 200));
+        // The first request holds the feed from before it asks the publisher until the object is made.
+        await entered;
 
         const second = await app.post(`/feeds/${home}/publish`).send(NO_LISTS);
         const withdrawing = await app.delete(`/feeds/${home}/publish`);
@@ -388,15 +390,34 @@ describe('a read through a feed queued behind a removal', () => {
         const keymaster = vaultsWith({
             revokeDID: async did => { started(); await revoking; return service.revokeDID(did); },
         });
-        const app = as(routesWith({ keymaster, indexer: indexerWith({ timeline: async () => ({ total: 0, publications: [] }) as never }) }));
-        const home = (await app.post('/feeds').send(feedOf([OBJECT]))).body.did;
+        // The read looks for the feed's document in the cache once the removal
+        // has dropped it, and in the same turn queues the read of its vault.
+        let home = '';
+        let queued = () => undefined as void;
+        const reading = new Promise<void>(resolve => { queued = resolve; });
+        let removing = false;
+        const cache = new class extends FeedCache {
+            get<V>(key: string): V | undefined {
+                const held = super.get<V>(key);
+
+                if (removing && key === `feed ${home}` && held === undefined) {
+                    queued();
+                }
+                return held;
+            }
+        }();
+        const app = as(routesWith({ keymaster, cache, indexer: indexerWith({ timeline: async () => ({ total: 0, publications: [] }) as never }) }));
+
+        home = (await app.post('/feeds').send(feedOf([OBJECT]))).body.did;
+
         const removal = app.delete('/settings').then(answer => answer);
 
         await waiting;
+        removing = true;
 
         const read = app.get(`/timeline?feed=${home}`).then(answer => answer);
 
-        await new Promise(resolve => setTimeout(resolve, 100));
+        await reading;
         release();
         expect((await removal).body).toBe(true);
         expect([(await read).status, (await read).body]).toStrictEqual([401, { error: 'not signed in' }]);

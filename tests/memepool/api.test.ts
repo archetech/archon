@@ -457,13 +457,33 @@ describe('signing in with a wallet that sends its answer to the callback', () =>
         const { challenge } = (await browser().get('/api/v1/challenge')).body;
         const response = await alice.createResponse(challenge);
         const held: { answer: (value: never) => void; fail: (error: Error) => void }[] = [];
+        // Resolves once the verifier has been asked `count` times.
+        const waiters: { count: number; resolve: () => void }[] = [];
+        const asked = (count: number) => new Promise<void>(resolve => {
+            if (held.length >= count) {
+                resolve();
+                return;
+            }
+            waiters.push({ count, resolve });
+        });
         const verify = jest.spyOn(service, 'verifyResponse').mockImplementation(
-            () => new Promise((answer, fail) => { held.push({ answer, fail }); }) as never,
+            () => new Promise((answer, fail) => {
+                held.push({ answer, fail });
+                waiters.filter(each => held.length >= each.count).forEach(each => each.resolve());
+            }) as never,
         );
         const callback = () => request(app).post('/api/v1/callback').send({ response });
+        // How many of the requests sent so far have been answered.
+        let answered = 0;
+        const sent = () => callback().then(answer => { answered += 1; return answer.status; });
+        const settled = async (count: number) => {
+            while (answered < count) {
+                await new Promise(resolve => setImmediate(resolve));
+            }
+        };
 
-        const eight = Array.from({ length: 8 }, () => callback().then(sent => sent.status));
-        await new Promise(wait => setTimeout(wait, 100));
+        const eight = Array.from({ length: 8 }, sent);
+        await asked(8);
         expect(verify).toHaveBeenCalledTimes(8);
 
         expect((await callback()).status).toBe(429);
@@ -472,10 +492,10 @@ describe('signing in with a wallet that sends its answer to the callback', () =>
         // One is refused by the verifier, and one fails outright.
         held[0].answer({ match: false, challenge } as never);
         held[1].fail(new Error('node unreachable'));
-        await new Promise(wait => setTimeout(wait, 100));
+        await settled(2);
 
-        const two = [callback().then(sent => sent.status), callback().then(sent => sent.status)];
-        await new Promise(wait => setTimeout(wait, 100));
+        const two = [sent(), sent()];
+        await asked(10);
         expect(verify).toHaveBeenCalledTimes(10);
         expect((await callback()).status).toBe(429);
 
@@ -3005,9 +3025,12 @@ describe('moving what the service holds for a user', () => {
         // Opened by the edit's write, where the edit does not wait for the move, and otherwise after a while.
         const gate = new Promise<void>(resolve => { release = resolve; setTimeout(resolve, 2000); });
         let calls = 0;
+        let writing = () => undefined as void;
+        const moveWrites = new Promise<void>(resolve => { writing = resolve; });
         const update = jest.spyOn(service, 'updateDID').mockImplementation(async (did, doc) => {
             calls += 1;
             if (calls === 1) {
+                writing();
                 await gate;
                 return original(did, doc);
             }
@@ -3020,9 +3043,7 @@ describe('moving what the service holds for a user', () => {
 
         const moving = move(agent, 'own', [post]).then(answer => answer);
 
-        while (calls === 0) {
-            await new Promise(resolve => setTimeout(resolve, 10));
-        }
+        await moveWrites;
 
         const edit = await agent.put(`/api/v1/objects/${post}`).send({ kind: 'post', text: 'Edited.' });
 
