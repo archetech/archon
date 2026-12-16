@@ -52,4 +52,13 @@ describe('filecoin wallet derivation', () => {
         expect(deriveAddress(mnemonic, path)).toMatch(/^0x[0-9a-fA-F]{40}$/);
         expect(deriveAddress(mnemonic, path)).toBe(deriveAddress(mnemonic, path));
     });
+
+    it('matches the key and address that ethers derives at the same path', () => {
+        // Computed with ethers' HDNodeWallet.fromPhrase, independently of this code.
+        const mnemonic = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+        const path = "m/44'/461'/0'/0/0";
+
+        expect(derivePrivateKey(mnemonic, path)).toBe('0xe1808079c6734eff9a187c917455dc1b2c70385e13f1cd6cecc94978e57f7f76');
+        expect(deriveAddress(mnemonic, path)).toBe('0x64e8dbc7ec95c855ed84e7e3e6700f666dc7d23f');
+    });
 });

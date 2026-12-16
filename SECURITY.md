@@ -47,7 +47,7 @@ This is inherent to hierarchical-deterministic wallets and is intended — it is
 This is by design: a node has **one** mnemonic, and everything it controls derives from it. The wallet mediators hold no seed of their own — each fetches the Keymaster's over HTTP at startup and derives its chain keys from it:
 
 ```js
-// services/mediators/*/src/wallet-api.ts
+// services/mediators/*/src/wallet-api.ts or wallet-service.ts
 const response = await axios.get(`${config.keymasterURL}/api/v1/wallet/mnemonic`, { headers });
 ```
 
