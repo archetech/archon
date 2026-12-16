@@ -500,6 +500,11 @@ async function scanBlocks(): Promise<void> {
         return;
     }
 
+    // configure() sets these; the functions created in the loop read them
+    // through constants, which nothing can reassign during a scan.
+    const rpc = provider;
+    const { startBlock } = config;
+
     while (start <= blockCount) {
         const end = Math.min(blockCount, start + config.logChunkSize - 1);
         console.log(`${start}-${end}/${blockCount} blocks (${formatSyncProgress(end, blockCount)}%)`);
@@ -517,7 +522,7 @@ async function scanBlocks(): Promise<void> {
             if (cached) {
                 return cached;
             }
-            const block = await provider.getBlock(height);
+            const block = await rpc.getBlock(height);
             if (!block?.hash) throw new Error(`Block unavailable: ${height}`);
             const value = { hash: block.hash, timestamp: block.timestamp };
             blockCache.set(height, value);
@@ -565,7 +570,7 @@ async function scanBlocks(): Promise<void> {
                 db.height = scannedThrough;
                 db.hash = lastBlock.hash;
                 db.time = new Date(lastBlock.timestamp * 1000).toISOString();
-                db.blocksScanned = scannedThrough - config.startBlock + 1;
+                db.blocksScanned = scannedThrough - startBlock + 1;
                 db.txnsScanned += logs.length;
                 db.blockCount = blockCount;
                 db.blocksPending = blockCount - scannedThrough;
