@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { jest } from '@jest/globals';
 import request from 'supertest';
+import { CID } from 'multiformats/cid';
+import { create as digestOf } from 'multiformats/hashes/digest';
 import sharp from 'sharp';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
@@ -24,6 +27,12 @@ const REGISTRY = 'BTC:mainnet';
 // What /me gives as `kinds` for a user whose grants allow every kind and who has
 // `did` as the grant each new object goes under.
 const everyKind = (did: string) => Object.fromEntries(KINDS.map(kind => [kind, did]));
+// A CIDv1 of the SHA-256 of `text`: `JSON_CODEC` is the codec of a version ID
+// and of a DID's suffix.
+const JSON_CODEC = 0x0200;
+const cidOf = (text: string, codec: number) => CID.create(1, codec, digestOf(0x12, createHash('sha256').update(text).digest())).toString();
+// A DID that names nothing on the node.
+const NOTHING = `did:cid:${cidOf('nothing', JSON_CODEC)}`;
 const blockTime = (block: number) => new Date(Date.UTC(2026, 10, 2, 0, block)).toISOString();
 
 let gatekeeper: Gatekeeper;
@@ -1590,13 +1599,13 @@ describe('a publication another site holds', () => {
         expect(await client.continuationsOf(post)).toStrictEqual([]);
     }, 120_000);
 
-    it('answers what a change would be made to only for a publication, and 502 when the node cannot be read', async () => {
+    it('answers 404 for what a change would be made to through a value that is not a DID or names no publication, and 502 when the node cannot be read', async () => {
         const { agent, theirs } = await readerHolds();
         const post = await reader.publish(theirs, { kind: 'post', text: 'From the reader.' });
         await anchor();
         const target = (did: string) => agent.get(`/api/v1/objects/${encodeURIComponent(did)}/target`);
 
-        for (const did of ['not-a-did', 'did:cid:bagaaieranothingnothingnothingnothingnothingnothingnothi']) {
+        for (const did of ['not-a-did', NOTHING]) {
             const answer = await target(did);
 
             expect([answer.status, answer.body]).toStrictEqual([404, { error: 'no publication with that DID' }]);
@@ -1610,14 +1619,14 @@ describe('a publication another site holds', () => {
         expect((await target(post)).body).toStrictEqual({ did: post });
     }, 120_000);
 
-    it('gives the entries of a collection only to its author, and answers 502 when the collection or its document cannot be read', async () => {
+    it('gives the entries of a collection only to its author, answers 404 for a value that is not a DID or names nothing, and 502 when the collection or its document cannot be read', async () => {
         const { agent } = await readerHolds();
         const { did: collection } = (await agent.post('/api/v1/collections').send({ title: 'A book', entries: [] })).body;
         const entries = (did: string) => agent.get(`/api/v1/collections/${encodeURIComponent(did)}/entries`);
 
         expect((await entries(collection)).body).toStrictEqual({ did: collection, entries: [] });
         expect((await entries('not-a-did')).status).toBe(404);
-        expect((await entries('did:cid:bagaaieranothingnothingnothingnothingnothingnothingnothi')).status).toBe(404);
+        expect((await entries(NOTHING)).status).toBe(404);
 
         // The object a change would be made to cannot be found.
         const finding = jest.spyOn(client, 'grantsFrom').mockRejectedValueOnce(new Error('the node did not answer'));

@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
+import { CID } from 'multiformats/cid';
+import { create as digestOf } from 'multiformats/hashes/digest';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
 import CipherNode from '@didcid/cipher/node';
@@ -17,8 +20,16 @@ import type { FeedContent, FeedIndexer, FeedKeymaster, FeedOptions, FeedPublishe
 // Gatekeeper and the service's Keymaster are the real ones. The signed-in user
 // is named by a header, which stands in for the session.
 
-const PUBLISHED = 'did:cid:bagaaierapublishedpublishedpublishedpublishedpublishedp';
-const OBJECT = 'did:cid:bagaaieraobjectobjectobjectobjectobjectobjectobjectobject';
+// A CIDv1 of the SHA-256 of `text`: `JSON` is the codec of a version ID and
+// of a DID's suffix, and `RAW` that of stored content.
+const JSON_CODEC = 0x0200;
+const RAW = 0x55;
+const cidOf = (text: string, codec: number) => CID.create(1, codec, digestOf(0x12, createHash('sha256').update(text).digest())).toString();
+const PUBLISHED = `did:cid:${cidOf('a published feed', JSON_CODEC)}`;
+const OBJECT = `did:cid:${cidOf('an object', JSON_CODEC)}`;
+// The attributed version of the published feed, and its document.
+const PUBLISHED_VERSION = cidOf('a version of the published feed', JSON_CODEC);
+const DOCUMENT = cidOf('the document of the published feed', RAW);
 
 let gatekeeper: Gatekeeper;
 let service: Keymaster;
@@ -91,8 +102,8 @@ const publishedFeed = (more: { version?: string; cid?: string } = {}) => ({
     did: PUBLISHED,
     state: 'published',
     current: 0,
-    versions: [{ type: 'create', ...('version' in more ? (more.version === undefined ? {} : { opid: more.version }) : { opid: 'bagaaierafirstversion' }) }],
-    memeplex: { v: 1, kind: 'feed', author: ALICE, title: 'Published', content: { ...('cid' in more ? (more.cid === undefined ? {} : { cid: more.cid }) : { cid: 'bagaaieradocument' }), type: 'application/json', bytes: 1 } },
+    versions: [{ type: 'create', ...('version' in more ? (more.version === undefined ? {} : { opid: more.version }) : { opid: PUBLISHED_VERSION }) }],
+    memeplex: { v: 1, kind: 'feed', author: ALICE, title: 'Published', content: { ...('cid' in more ? (more.cid === undefined ? {} : { cid: more.cid }) : { cid: DOCUMENT }), type: 'application/json', bytes: 1 } },
 });
 
 beforeEach(async () => {
