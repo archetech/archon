@@ -3,7 +3,7 @@
   "version": "0.16.0",
   "type": "module",
   "description": "Archon Solana blockchain mediator",
-  "main": "dist/solana-mediator.js",
+  "main": "dist/index.js",
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },

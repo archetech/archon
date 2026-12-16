@@ -1,13 +1,9 @@
 import { rescanStart } from './rewind.js';
 import type { ChainBatchMetadata } from '@didcid/clients/gatekeeper-types';
-import CipherNode from '@didcid/cipher/node';
-import GatekeeperClient from '@didcid/clients/gatekeeper';
-import KeymasterClient from '@didcid/clients/keymaster';
-import JsonFile from './db/jsonfile.js';
-import JsonRedis from './db/redis.js';
-import JsonMongo from './db/mongo.js';
-import JsonSQLite from './db/sqlite.js';
-import config from './config.js';
+import type CipherNode from '@didcid/cipher/node';
+import type GatekeeperClient from '@didcid/clients/gatekeeper';
+import type KeymasterClient from '@didcid/clients/keymaster';
+import type { AppConfig } from './config.js';
 import { planAnchor } from './batch.js';
 import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem } from './types.js';
@@ -16,12 +12,49 @@ import { readWalletFunding } from './wallet-funding.js';
 import express from 'express';
 import { readFile } from 'fs/promises';
 import promClient from 'prom-client';
-import axios from 'axios';
+import type { AxiosStatic } from 'axios';
 import { createHash } from 'crypto';
-import { Interface, JsonRpcProvider, Log, isAddress } from 'ethers';
+import { Interface, isAddress } from 'ethers';
+import type { JsonRpcProvider, Log } from 'ethers';
 
-const REGISTRY = config.chain;
-const READ_ONLY = config.exportInterval === 0;
+// The mediator's dependencies, set by configure() before main() runs. The
+// entry point (index.ts) builds the real ones; tests pass their own.
+export interface EthereumDeps {
+    config: AppConfig;
+    provider: Pick<JsonRpcProvider, 'getBlockNumber' | 'getBlock' | 'getLogs' | 'getNetwork'>;
+    cipher: CipherNode;
+    gatekeeper: GatekeeperClient;
+    keymaster: KeymasterClient;
+    axios: Pick<AxiosStatic, 'get' | 'post'>;
+    openPersister: () => Promise<MediatorDbInterface>;
+    // The database to use before main() opens one with openPersister.
+    persister?: MediatorDbInterface;
+}
+
+let config: AppConfig;
+let REGISTRY: AppConfig['chain'];
+let READ_ONLY: boolean;
+let provider: EthereumDeps['provider'];
+let cipher: CipherNode;
+let gatekeeper: GatekeeperClient;
+let keymaster: KeymasterClient;
+let axios: EthereumDeps['axios'];
+let openPersister: EthereumDeps['openPersister'];
+
+function configure(deps: EthereumDeps): void {
+    config = deps.config;
+    REGISTRY = config.chain;
+    READ_ONLY = config.exportInterval === 0;
+    provider = deps.provider;
+    cipher = deps.cipher;
+    gatekeeper = deps.gatekeeper;
+    keymaster = deps.keymaster;
+    axios = deps.axios;
+    openPersister = deps.openPersister;
+    if (deps.persister) {
+        jsonPersister = deps.persister;
+    }
+}
 const ARCHON_ADMIN_HEADER = 'X-Archon-Admin-Key';
 const CHECKPOINT_BLOCK_INTERVAL = 10;
 
@@ -30,10 +63,6 @@ const ARCHON_REGISTRY_ABI = [
 ];
 
 const registryInterface = new Interface(ARCHON_REGISTRY_ABI);
-const provider = new JsonRpcProvider(config.rpcUrl, config.chainId);
-const cipher = new CipherNode();
-const gatekeeper = new GatekeeperClient();
-const keymaster = new KeymasterClient();
 
 let jsonPersister: MediatorDbInterface;
 let importRunning = false;
@@ -1061,33 +1090,7 @@ async function main() {
         return;
     }
 
-    const jsonFile = new JsonFile(config.dbName);
-
-    if (config.db === 'redis') {
-        jsonPersister = await JsonRedis.create(config.dbName);
-    }
-    else if (config.db === 'mongodb') {
-        jsonPersister = await JsonMongo.create(config.dbName);
-    }
-    else if (config.db === 'sqlite') {
-        jsonPersister = await JsonSQLite.create(config.dbName);
-    }
-    else {
-        jsonPersister = jsonFile;
-    }
-
-    if (config.db !== 'json') {
-        const jsonDb = await jsonPersister.loadDb();
-        const fileDb = await jsonFile.loadDb();
-
-        if (!jsonDb && fileDb) {
-            await jsonPersister.saveDb(fileDb);
-            console.log(`Database upgraded to ${config.db}`);
-        }
-        else {
-            console.log(`Persisting to ${config.db}`);
-        }
-    }
+    jsonPersister = await openPersister();
 
     await dedupeDiscovered();
 
@@ -1138,4 +1141,27 @@ async function main() {
     }
 }
 
-main();
+export {
+    configure,
+    main,
+    formatError,
+    loadDb,
+    updateGauges,
+    startMetricsServer,
+    dedupeDiscovered,
+    shouldRecordBlockCheckpoint,
+    getImportCeiling,
+    resolveScanStart,
+    parseArchonLog,
+    scanBlocks,
+    importBatch,
+    importBatches,
+    retryFailedImports,
+    checkPendingTransactions,
+    checkExportInterval,
+    anchorBatch,
+    importLoop,
+    exportLoop,
+    waitForChain,
+    syncBlocks,
+};

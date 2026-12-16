@@ -1116,12 +1116,17 @@ describe('main', () => {
 
     it('opens the database, connects, serves metrics and schedules both loops', async () => {
         const duplicate = { height: 120, index: 0, time: '', txid: 't', did: BATCH, error: 'x', imported: { queued: 1, processed: 0, rejected: 0, total: 1 } };
-        const { db, gatekeeper, keymaster, openPersister } = setup({ config: { reimport: true, startBlock: 899 }, db: { discovered: [duplicate, duplicate], registered: [{ did: BATCH, txid: 'tx1' }] } });
+        const { db: preloaded, gatekeeper, keymaster, openPersister } = setup({ config: { reimport: true, startBlock: 899 } });
+        // The database the opener returns, not the one configure() was given.
+        const db = new MemoryDb({ discovered: [duplicate, duplicate], registered: [{ did: BATCH, txid: 'tx1' }] });
+        openPersister.mockResolvedValue(db);
+        const before = JSON.stringify(preloaded.db);
 
         await mediator.main();
 
         expect(openPersister).toHaveBeenCalled();
         expect(db.db.discovered).toEqual([{ height: 120, index: 0, time: '', txid: 't', did: BATCH }]);
+        expect(JSON.stringify(preloaded.db)).toBe(before);
         const connection = { apiKey: 'admin-key', waitUntilReady: true, intervalSeconds: 5, chatty: true };
         expect(gatekeeper.connect).toHaveBeenCalledWith({ url: 'http://gatekeeper:4224', ...connection });
         expect(keymaster.connect).toHaveBeenCalledWith({ url: 'http://keymaster:4226', ...connection });
