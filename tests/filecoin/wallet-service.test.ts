@@ -5,6 +5,7 @@ import pino from 'pino';
 import type { Logger } from 'pino';
 import {
     createFetchMnemonic,
+    createLogger,
     createMetricsApp,
     createRequireAdminKey,
     createWalletService,
@@ -456,5 +457,47 @@ describe('filecoin wallet metrics server', () => {
         expect(metrics.status).toBe(200);
         expect(metrics.headers['content-type']).toMatch(/^text\/plain; version=0\.0\.4/);
         expect(metrics.text).toBe('wallet_setup_status 1\n');
+    });
+});
+
+describe('keeping the RPC key out of logs and responses', () => {
+    // The error viem throws, through filecoin-pin's initializeSynapse, when the
+    // RPC endpoint answers 401: its message and stack carry the request URL.
+    // The SDK is not installed for these tests, so the error is built here with
+    // the text viem 2.58 gives.
+    const rpcUrl = 'https://filecoin.example/rpc/v1/SECRETKEY123';
+    const viemError = new Error(
+        `HTTP request failed.\n\nStatus: 401\nURL: ${rpcUrl}\nRequest body: {"method":"eth_chainId"}\n\nDetails: "Must be authenticated!"\nVersion: viem@2.58.10`,
+    );
+
+    it('logs and returns an RPC error without the key', async () => {
+        const lines: string[] = [];
+        const logger = createLogger([rpcUrl], { write: (line: string) => { lines.push(line); } });
+        const wallet = fakeWallet();
+        wallet.getPaymentInfo.mockRejectedValue(viemError);
+        const service = createWalletService({
+            config: { ...baseConfig, rpcUrl },
+            logger,
+            wallet,
+            fetchMnemonic: async () => TEST_MNEMONIC,
+            metrics: { pinsTotal: { inc: jest.fn() }, walletSetupStatus: { set: jest.fn() } },
+            serviceVersion: () => '9.9.9',
+            serviceCommit: 'abcdef1',
+            timers: manualTimers().timers,
+            sleep: async () => {},
+        });
+        const app = express();
+        app.use(express.json());
+        app.use('/api/v1', service.router);
+
+        const res = await request(app).get('/api/v1/wallet/balance').set(admin);
+
+        expect(res.status).toBe(500);
+        expect(res.body.error).toContain('URL: https://filecoin.example/…');
+        expect(JSON.stringify(res.body)).not.toContain('SECRETKEY123');
+        const log = lines.join('');
+        expect(log).toContain('Failed to get Filecoin payment info');
+        expect(log).toContain('https://filecoin.example/…');
+        expect(log).not.toContain('SECRETKEY123');
     });
 });

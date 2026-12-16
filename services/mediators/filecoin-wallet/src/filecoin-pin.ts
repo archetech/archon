@@ -1,5 +1,4 @@
 import axios from 'axios';
-import pino from 'pino';
 import { initializeSynapse, checkUploadReadiness, executeUpload } from 'filecoin-pin';
 import { mainnet, calibration } from 'filecoin-pin/core/synapse';
 import { getPaymentStatus } from 'filecoin-pin/core/payments';
@@ -14,8 +13,9 @@ import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import config from './config.js';
 import { deriveAddress, derivePrivateKey } from './derivation.js';
+import { createLogger } from './wallet-service.js';
 
-const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+const logger = createLogger([config.rpcUrl]);
 
 export interface WalletPinResult {
     requestid: string;
