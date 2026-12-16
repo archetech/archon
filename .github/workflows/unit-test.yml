@@ -63,6 +63,7 @@ jobs:
           npm ci --prefix services/mediators/solana --ignore-scripts
           npm ci --prefix services/mediators/solana-wallet --ignore-scripts
           npm ci --prefix services/mediators/satoshi-wallet --ignore-scripts
+          npm ci --prefix services/mediators/ethereum --ignore-scripts
 
       # Starts the built wallet against a stand-in for Bitcoin Core and checks
       # that it recovers an unloaded wallet through requests and metrics.
