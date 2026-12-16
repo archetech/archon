@@ -42,10 +42,38 @@ toml_string() {
     printf '"%s"' "$(printf '%s' "$2" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 }
 
+# The cln backend reaches the node through the RPC relay that the CLN
+# container opens when ARCHON_CLN_RPC_SHARE=true. The CLN container removes
+# the relay's socket when it starts and creates it again once lightningd's own
+# RPC socket exists. cdk-mintd starts without the socket and then retries every
+# few hundred milliseconds, logging each failure, so the mint waits for it
+# first. It does not wait for CLN to be healthy: CLN's health includes reaching
+# its onion through Tor, which can take minutes or fail without affecting the
+# RPC.
+wait_for_socket() {
+    [ -S "$1" ] && return 0
+    echo "[cashu-mint] Waiting for the CLN RPC socket at $1; the cln backend needs the lightning profile and ARCHON_CLN_RPC_SHARE=true"
+    waited=0
+    until [ -S "$1" ]; do
+        sleep 2
+        waited=$((waited + 2))
+        if [ $((waited % 600)) -eq 0 ]; then
+            echo "[cashu-mint] Still waiting for the CLN RPC socket at $1 after ${waited}s"
+        fi
+    done
+    echo "[cashu-mint] Found the CLN RPC socket at $1 after ${waited}s"
+}
+
+# The value of KEY in [SECTION] of a configuration document, for a quoted
+# string value.
+config_value() {
+    printf '%s\n' "$3" | sed -n "/^\[$1\]\$/,/^\[/s/^$2 *= *\"\(.*\)\"\$/\1/p" | head -n 1
+}
+
 # Secrets and the database are the mint's funds.
 umask 077
 
-state=$(cdk-mintd --work-dir "$DATA" config show 2>&1 >/dev/null) && initialized=true || initialized=false
+state=$(cdk-mintd --work-dir "$DATA" config show 2>&1) && initialized=true || initialized=false
 
 if [ "$initialized" = false ]; then
     # Only a database that was never configured is initialized here. Any other
@@ -62,11 +90,6 @@ if [ "$initialized" = false ]; then
         *) die "ARCHON_CASHU_MINT_BACKEND must be fakewallet or cln, not '$BACKEND'" ;;
     esac
     [ -n "$MINT_URL" ] || die "MINT_URL is required"
-    # The cln backend talks to the node's RPC socket through the relay the CLN
-    # container opens when ARCHON_CLN_RPC_SHARE=true.
-    if [ "$BACKEND" = cln ] && [ ! -S "$CLN_RPC" ]; then
-        die "no CLN RPC socket at $CLN_RPC; the cln backend needs the lightning profile and ARCHON_CLN_RPC_SHARE=true"
-    fi
     for name in MIN_MINT MAX_MINT MIN_MELT MAX_MELT INPUT_FEE_PPK LN_RESERVE_FEE_MIN; do
         eval "positive_int \"ARCHON_CASHU_MINT_$name\" \"\$$name\""
     done
@@ -125,6 +148,16 @@ if [ "$initialized" = false ]; then
     cdk-mintd --work-dir "$DATA" config validate --file "$DATA/mint.toml"
     cdk-mintd --work-dir "$DATA" config init --new-mint --file "$DATA/mint.toml"
     echo "[cashu-mint] Initialized a $BACKEND mint at $MINT_URL"
+    if [ "$BACKEND" = cln ]; then
+        wait_for_socket "$CLN_RPC"
+    fi
+else
+    # A configured mint runs from its database, so the backend and socket
+    # path come from the stored configuration, not the environment.
+    if [ "$(config_value payment_backend backend "$state")" = cln ]; then
+        rpc=$(config_value cln rpc_path "$state")
+        wait_for_socket "${rpc:-$CLN_RPC}"
+    fi
 fi
 
 exec cdk-mintd --work-dir "$DATA"

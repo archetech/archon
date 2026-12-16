@@ -80,6 +80,12 @@ docker exec "$P-cln" test -f /data/lightning/regtest/lightningd.sqlite3 || fail 
 docker exec "$P-cln" test ! -e /data/lightning/regtest/regtest/lightningd.sqlite3 || fail "a second wallet exists in the network directory"
 [[ "$(docker exec "$P-cln" stat -c %a /data/lightning/regtest/config)" == 600 ]] || fail "config is not owner-only"
 
+# The relay socket the Cashu mint mounts appears only once lightningd's own
+# socket exists, and answers RPC.
+share_rpc=/data/lightning/rpc-share/lightning-rpc
+retry 30 docker exec "$P-cln" lightning-cli --rpc-file="$share_rpc" getinfo ||
+    fail "getinfo through the shared RPC socket"
+
 rune=$(docker exec "$P-cln" lightning-cli --rpc-file="$rpc" createrune | jq -er .rune)
 port=$(docker port "$P-cln" 3001 | head -n 1 | cut -d: -f2)
 rest() { curl -skf -X POST "https://127.0.0.1:$port/v1/$1" -H "Rune: $rune" -H 'Content-Type: application/json' -d "${2:-{\}}"; }
@@ -103,6 +109,13 @@ docker exec "$P-cln" lightning-cli --rpc-file="$rpc" listinvoices |
     jq -e --arg request "$request" 'any(.invoices[]; .bolt11 == $request)' >/dev/null ||
     fail "the mint quote's invoice was not created by CLN"
 docker rm -f "$P-mint" >/dev/null
+
+echo "== restart with a shared RPC socket"
+# The socket left by the previous run is replaced by a relay to the new
+# lightningd.
+docker restart "$P-cln" >/dev/null
+retry 120 docker exec "$P-cln" lightning-cli --rpc-file="$share_rpc" getinfo >/dev/null ||
+    fail "getinfo through the shared RPC socket after a restart"
 
 echo "== startup failure"
 docker rm -f "$P-cln" >/dev/null
