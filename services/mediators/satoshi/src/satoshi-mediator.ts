@@ -12,7 +12,7 @@ import { toFeeRate } from './fee.js';
 import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem, BlockVerbosity } from './types.js';
 import express from 'express';
-import { readFile } from 'fs/promises';
+import { readFileSync } from 'fs';
 import promClient from 'prom-client';
 import type { AxiosStatic } from 'axios';
 import { createHash } from 'crypto';
@@ -488,13 +488,13 @@ const serviceVersionInfo = new promClient.Gauge({
 let serviceVersion = 'unknown';
 const serviceCommit = (process.env.GIT_COMMIT || 'unknown').slice(0, 7);
 
-readFile(new URL('../package.json', import.meta.url), 'utf-8').then(data => {
-    const pkg = JSON.parse(data);
-    serviceVersion = pkg.version;
-    serviceVersionInfo.set({ version: serviceVersion, commit: serviceCommit }, 1);
-}).catch(() => {
-    serviceVersionInfo.set({ version: 'unknown', commit: serviceCommit }, 1);
-});
+// Read synchronously so that the version is known before main() logs it.
+try {
+    serviceVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version;
+} catch {
+    serviceVersion = 'unknown';
+}
+serviceVersionInfo.set({ version: serviceVersion, commit: serviceCommit }, 1);
 
 async function updateGauges(): Promise<void> {
     const db = await loadDb();

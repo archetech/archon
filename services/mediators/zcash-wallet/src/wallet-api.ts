@@ -4,7 +4,7 @@ import morgan from 'morgan';
 import pino from 'pino';
 import pinoHttp from 'pino-http';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
-import { readFile } from 'fs/promises';
+import { readFileSync } from 'fs';
 import config from './config.js';
 import { createZcashClient } from './zcash-rpc.js';
 import { deriveAccountKey } from './derivation.js';
@@ -79,13 +79,13 @@ const walletBlockHeight = new Gauge({
 let serviceVersion = 'unknown';
 const serviceCommit = (process.env.GIT_COMMIT || 'unknown').slice(0, 7);
 
-readFile(new URL('../package.json', import.meta.url), 'utf-8').then(data => {
-    const pkg = JSON.parse(data);
-    serviceVersion = pkg.version;
-    walletVersionInfo.set({ version: serviceVersion, commit: serviceCommit }, 1);
-}).catch(() => {
-    walletVersionInfo.set({ version: 'unknown', commit: serviceCommit }, 1);
-});
+// Read synchronously so that the version is known before main() logs it.
+try {
+    serviceVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version;
+} catch {
+    serviceVersion = 'unknown';
+}
+walletVersionInfo.set({ version: serviceVersion, commit: serviceCommit }, 1);
 
 export const requireAdminKey = createRequireAdminKey(config);
 
