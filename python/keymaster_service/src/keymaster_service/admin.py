@@ -79,33 +79,32 @@ def check_passphrase(
             )
         )
 
+    # A warning, not a refusal: an existing wallet encrypted with the
+    # placeholder can only be re-encrypted through a running Keymaster
+    # (change-passphrase), so refusing to start would lock it out.
+    placeholder = (
+        f"Warning: ARCHON_PASSPHRASE is still the sample placeholder {SAMPLE_PLACEHOLDER}, "
+        "which anyone can read in sample.env, and it encrypts the wallet and protects "
+        "POST /login. Re-encrypt the wallet with the CLI's change-passphrase command, "
+        "then set ARCHON_PASSPHRASE to the new passphrase and restart Keymaster."
+    ) if passphrase == SAMPLE_PLACEHOLDER else None
+
     # Both names set to different values means one of them is wrong, and
     # nothing here can tell which. Worth saying out loud because the usual
     # cause is invisible: ``docker compose`` substitutes an exported shell
     # variable in preference to the same name in .env, so a stale export can
     # displace a correct file without either being edited (#1121).
     if shadowed:
-        return StartupCheck(
-            warning=(
-                "Warning: ARCHON_PASSPHRASE and ARCHON_ENCRYPTED_PASSPHRASE hold "
-                "different values, and the wallet is encrypted with only one of them. "
-                "ARCHON_PASSPHRASE is the one in use, and a value exported in the shell "
-                "displaces the one in .env."
-            )
+        mismatch = (
+            "Warning: ARCHON_PASSPHRASE and ARCHON_ENCRYPTED_PASSPHRASE hold "
+            "different values, and the wallet is encrypted with only one of them. "
+            "ARCHON_PASSPHRASE is the one in use, and a value exported in the shell "
+            "displaces the one in .env."
         )
+        return StartupCheck(warning=f"{mismatch}\n{placeholder}" if placeholder else mismatch)
 
-    # A warning, not a refusal: an existing wallet encrypted with the
-    # placeholder can only be re-encrypted through a running Keymaster
-    # (change-passphrase), so refusing to start would lock it out.
-    if passphrase == SAMPLE_PLACEHOLDER:
-        return StartupCheck(
-            warning=(
-                f"Warning: ARCHON_PASSPHRASE is still the sample placeholder {SAMPLE_PLACEHOLDER}, "
-                "which anyone can read in sample.env, and it encrypts the wallet and protects "
-                "POST /login. Re-encrypt the wallet with the CLI's change-passphrase command, "
-                "then set ARCHON_PASSPHRASE to the new passphrase and restart Keymaster."
-            )
-        )
+    if placeholder:
+        return StartupCheck(warning=placeholder)
 
     if from_old_name:
         return StartupCheck(

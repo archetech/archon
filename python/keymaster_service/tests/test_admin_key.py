@@ -64,6 +64,14 @@ def test_sample_placeholder_passphrase_warns_but_starts():
     assert "change-passphrase" in result.warning
 
 
+def test_mismatch_and_placeholder_are_both_reported():
+    result = check_passphrase("CHANGE_ME", shadowed=True)
+
+    assert result.fatal is None
+    assert "hold different values" in result.warning
+    assert "sample placeholder CHANGE_ME" in result.warning
+
+
 def test_old_name_is_reported_without_refusing_to_start():
     # The old name still works, so the only thing to say is which name to move
     # to -- and it has to start, not stop the service (#1020).

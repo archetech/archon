@@ -52,14 +52,15 @@ chmod 600 .env
 To try a node out before configuring the full stack, use the minimal compose
 file instead — see [§3](#3-core-node-did-only).
 
-Set your user and group IDs, so containers run with the correct permissions,
-and generate the admin API key, which the services refuse to start without
+Make `.env` readable only by you, set your user and group IDs, so containers
+run with the correct permissions, and generate the admin API key, which the services refuse to start without
 replacing. These commands write the values into `.env`
 without printing the key. The key goes through a shell variable and the
 `printf` builtin, so it never appears in a command's arguments, which other
 users on the host can read with `ps`:
 
 ```bash
+chmod 600 .env
 sed -i "s/^ARCHON_UID=.*/ARCHON_UID=$(id -u)/; s/^ARCHON_GID=.*/ARCHON_GID=$(id -g)/" .env
 key=$(openssl rand -hex 32)
 sed -i '/^ARCHON_ADMIN_API_KEY=/d' .env && printf 'ARCHON_ADMIN_API_KEY=%s\n' "$key" >> .env
@@ -161,9 +162,8 @@ compose file and its own env sample:
 git clone https://github.com/archetech/archon.git
 cd archon
 cp minimal-sample.env .env
-key=$(openssl rand -hex 32)
-sed -i '/^ARCHON_ADMIN_API_KEY=/d' .env && printf 'ARCHON_ADMIN_API_KEY=%s\n' "$key" >> .env
-unset key
+chmod 600 .env
+for name in ARCHON_ADMIN_API_KEY ARCHON_PASSPHRASE; do sed -i "/^$name=/d" .env && printf '%s=%s\n' "$name" "$(openssl rand -hex 32)" >> .env; done
 docker compose --env-file .env -f docker/compose/minimal.yml up
 ```
 
@@ -172,9 +172,11 @@ mediator, and the CLI container — and nothing else. `minimal-sample.env`
 carries only the variables that stack reads, with `CHANGE_ME` placeholders
 where a value is mandatory. `ARCHON_ADMIN_API_KEY` gates the API, and Gatekeeper
 and Keymaster refuse to start while it is the placeholder, so the commands above
-replace it with a generated key. `ARCHON_PASSPHRASE` encrypts the wallet
-mnemonic. Keymaster starts with the placeholder but warns at every start; replace
-it before the node holds anything you care about. Editing it later re-encrypts
+make `.env` readable only by you and replace it with a generated key.
+`ARCHON_PASSPHRASE` encrypts the wallet mnemonic and is what `POST /login` checks
+before it returns the admin key, so the commands generate it too; keep it, because
+the wallet cannot be opened without it. Keymaster still starts with the
+placeholder, for wallets already encrypted with it, but warns at every start. Editing it later re-encrypts
 nothing: it leaves the existing wallet undecryptable, so rotate it with the CLI's
 `change-passphrase` first (see below) and then update the variable.
 

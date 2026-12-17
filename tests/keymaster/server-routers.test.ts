@@ -819,6 +819,14 @@ describe('keymaster admin key startup check', () => {
         expect(warning).toContain('change-passphrase');
     });
 
+    it('reports both the mismatch and the placeholder when both apply', () => {
+        const { fatal, warning } = checkPassphrase('CHANGE_ME', false, true);
+
+        expect(fatal).toBeUndefined();
+        expect(warning).toContain('hold different values');
+        expect(warning).toContain('sample placeholder CHANGE_ME');
+    });
+
     it('says nothing when the two names agree', () => {
         expect(checkPassphrase('correct horse battery staple', false, false).warning).toBeUndefined();
     });
