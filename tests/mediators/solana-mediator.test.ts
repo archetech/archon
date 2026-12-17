@@ -1048,7 +1048,7 @@ describe('anchoring', () => {
 
         await mediator.anchorBatch();
 
-        expect(logged(`Anchor attempt failed for batch ${BATCH}: Request failed with status code 500. Retrying it unchanged.`)).toBe(true);
+        expect(logged(`Anchor attempt failed for batch ${BATCH}: Wallet anchor request failed: Request failed with status code 500. Retrying it unchanged.`)).toBe(true);
         expect(await metric('solana_anchor_failures_total')).toBe(failures + 1);
         expect(db.db.pendingBatch).toEqual({ did: BATCH, opids: ['cid-1', 'cid-2'] });
         expect(gatekeeper.clearQueue).not.toHaveBeenCalled();

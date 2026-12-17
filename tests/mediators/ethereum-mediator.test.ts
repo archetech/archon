@@ -780,7 +780,7 @@ describe('anchoring', () => {
 
         await mediator.anchorBatch();
 
-        expect(logged(`Anchor attempt failed for batch ${BATCH}: insufficient funds for gas. Retrying it unchanged.`)).toBe(true);
+        expect(logged(`Anchor attempt failed for batch ${BATCH}: Wallet anchor request failed: insufficient funds for gas. Retrying it unchanged.`)).toBe(true);
         expect(await metric('ethereum_anchor_failures_total')).toBe(failures + 1);
         expect(db.db.pendingBatch).toEqual({ did: BATCH, opids: ['cid-{"op":1}'] });
         expect(gatekeeper.clearQueue).not.toHaveBeenCalled();
@@ -921,7 +921,7 @@ describe('anchoring', () => {
 
             await mediator.anchorBatch();
 
-            expect(logged(`Unable to re-anchor stale ETH:mainnet batch ${BATCH}: Error: no gas for 0`)).toBe(true);
+            expect(logged(`Unable to re-anchor stale ETH:mainnet batch ${BATCH}: RequestFailedError: Wallet anchor request failed: no gas for 0`)).toBe(true);
             expect(db.db.pending!.txids).toEqual(['0xanchor1']);
             expect(gatekeeper.getQueue).not.toHaveBeenCalled();
         });

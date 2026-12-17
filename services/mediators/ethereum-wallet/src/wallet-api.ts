@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
 import pinoHttp from 'pino-http';
+import { requestLogOptions } from '@didcid/mediator-kit/admin-requests';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
 import { readFileSync } from 'fs';
 import { pathToFileURL } from 'url';
@@ -90,7 +91,7 @@ async function main() {
 
     app.use(cors());
     if (process.env.NODE_ENV === 'production') {
-        app.use((pinoHttp as any)({ logger }));
+        app.use((pinoHttp as any)(requestLogOptions(logger)));
     } else {
         app.use(morgan('dev'));
     }
@@ -146,7 +147,7 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     main().catch((error) => {
-        logger.error('Failed to start wallet service:', error);
+        logger.error({ err: error }, 'Failed to start wallet service');
         process.exit(1);
     });
 }

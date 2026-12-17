@@ -744,7 +744,7 @@ describe('anchoring', () => {
         await mediator.anchorBatch();
 
         expect(await metric('satoshi_anchor_failures_total')).toBe(failures + 1);
-        expect(logged(`Anchor attempt failed for batch ${BATCH}: Request failed with status code 500. Retrying it unchanged.`)).toBe(true);
+        expect(logged(`Anchor attempt failed for batch ${BATCH}: Wallet anchor request failed: Request failed with status code 500. Retrying it unchanged.`)).toBe(true);
         expect(db.db.pendingBatch).toEqual({ did: BATCH, opids: ['cid-{"a":1}'] });
         expect(db.db.registered).toEqual([]);
         expect(gatekeeper.clearQueue).not.toHaveBeenCalled();

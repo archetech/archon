@@ -177,6 +177,19 @@ describe('connect and custom headers', () => {
 
         await expect(keymaster.getVersion()).rejects.toBe(boom);
     });
+
+    it('rethrows a request that got no answer without the request or its admin key', async () => {
+        const keymaster = new KeymasterClient();
+        // Nothing listens on port 1 of loopback, so the connection is refused.
+        await keymaster.connect({ url: 'http://127.0.0.1:1', apiKey: 'secret-key' });
+        const error = await keymaster.getVersion().then(() => undefined, (failure: unknown) => failure) as any;
+
+        expect(error).toBeInstanceOf(Error);
+        expect(error.code).toBe('ECONNREFUSED');
+        expect(error.config).toBeUndefined();
+        expect(error.request).toBeUndefined();
+        expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain('secret-key');
+    });
 });
 
 describe('isReady', () => {

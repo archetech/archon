@@ -1,6 +1,7 @@
 import express, { type Express } from 'express';
 import morgan from 'morgan';
 import pino from 'pino';
+import { secretFreeLogOptions } from '@didcid/mediator-kit/admin-requests';
 import { timingSafeEqual } from 'crypto';
 import { Counter, Gauge, collectDefaultMetrics, register } from 'prom-client';
 import { socksDispatcher } from 'fetch-socks';
@@ -25,7 +26,8 @@ import type {
     ReadinessStatus,
 } from './types.js';
 
-const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
+// Keeps the admin key and credentials out of logged errors and requests.
+const logger = pino({ level: process.env.LOG_LEVEL || 'info', ...secretFreeLogOptions(pino.stdSerializers.err) });
 
 collectDefaultMetrics();
 

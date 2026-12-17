@@ -3,6 +3,7 @@ import type CipherNode from '@didcid/cipher/node';
 import type GatekeeperClient from '@didcid/clients/gatekeeper';
 import type KeymasterClient from '@didcid/clients/keymaster';
 import type { AppConfig } from './config.js';
+import { adminRequest } from '@didcid/mediator-kit/admin-requests';
 import { planAnchor } from '@didcid/mediator-kit/batch';
 import { isValidDID } from '@didcid/ipfs/utils';
 import { MediatorDb, MediatorDbInterface, DiscoveredItem } from './types.js';
@@ -116,21 +117,21 @@ function walletHeaders(): Record<string, string> {
 }
 
 async function walletGetBalance(): Promise<{ balance: number; balanceLamports: string }> {
-    const { data } = await axios.get(`${config.walletURL}/api/v1/wallet/balance`, { headers: walletHeaders() });
+    const { data } = await adminRequest('Wallet balance request failed', () => axios.get(`${config.walletURL}/api/v1/wallet/balance`, { headers: walletHeaders() }));
     return data;
 }
 
 async function walletGetAddress(): Promise<string> {
-    const { data } = await axios.get(`${config.walletURL}/api/v1/wallet/address`, { headers: walletHeaders() });
+    const { data } = await adminRequest('Wallet address request failed', () => axios.get(`${config.walletURL}/api/v1/wallet/address`, { headers: walletHeaders() }));
     return data.address;
 }
 
 async function walletAnchor(batchDid: string, batchHash: string, opCount: number): Promise<string> {
-    const { data } = await axios.post(
+    const { data } = await adminRequest('Wallet anchor request failed', () => axios.post(
         `${config.walletURL}/api/v1/wallet/anchor`,
         { batchDid, batchHash, opCount },
         { headers: walletHeaders() }
-    );
+    ));
 
     // Announced for the same reason a failure is counted: without it a
     // successful anchor and a cycle that did nothing look identical in the log.

@@ -840,7 +840,7 @@ describe('anchoring', () => {
 
         await mediator.anchorBatch();
 
-        expect(logged(`Anchor attempt failed for batch ${BATCH}: Request failed with status code 500. Retrying it unchanged.`)).toBe(true);
+        expect(logged(`Anchor attempt failed for batch ${BATCH}: Wallet anchor request failed: Request failed with status code 500. Retrying it unchanged.`)).toBe(true);
         expect(await metric('zcash_anchor_failures_total')).toBe(failures + 1);
         expect(db.db.pendingBatch).toMatchObject({ did: BATCH });
         expect(db.db.registered).toEqual([]);

@@ -1,3 +1,4 @@
+import { adminRequest } from '@didcid/mediator-kit/admin-requests';
 import { rescanStart } from '@didcid/mediator-kit/rewind';
 import type { ChainBatchMetadata } from '@didcid/clients/gatekeeper-types';
 import type ZecRpcClient from './rpc.js';
@@ -69,17 +70,17 @@ function walletHeaders(): Record<string, string> {
 }
 
 async function walletGetBalance(): Promise<{ balance: number; unconfirmed_balance: number }> {
-    const { data } = await axios.get(`${config.walletURL}/api/v1/wallet/balance`, { headers: walletHeaders() });
+    const { data } = await adminRequest('Wallet balance request failed', () => axios.get(`${config.walletURL}/api/v1/wallet/balance`, { headers: walletHeaders() }));
     return data;
 }
 
 async function walletGetAddress(): Promise<string> {
-    const { data } = await axios.get(`${config.walletURL}/api/v1/wallet/address`, { headers: walletHeaders() });
+    const { data } = await adminRequest('Wallet address request failed', () => axios.get(`${config.walletURL}/api/v1/wallet/address`, { headers: walletHeaders() }));
     return data.address;
 }
 
 async function walletAnchor(opReturnData: string, feeRate?: number): Promise<string> {
-    const { data } = await axios.post(`${config.walletURL}/api/v1/wallet/anchor`, { data: opReturnData, feeRate }, { headers: walletHeaders() });
+    const { data } = await adminRequest('Wallet anchor request failed', () => axios.post(`${config.walletURL}/api/v1/wallet/anchor`, { data: opReturnData, feeRate }, { headers: walletHeaders() }));
     return data.txid;
 }
 

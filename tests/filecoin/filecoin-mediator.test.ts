@@ -243,9 +243,9 @@ describe('importQueue', () => {
 
         expect(axios.post).toHaveBeenCalledTimes(2);
         expect(gatekeeper.clearQueue).toHaveBeenCalledWith('pin', [ops[0]]);
-        expect(store.get(fingerprintOperation(cipher, ops[1]))).toMatchObject({ status: 'failed', lastError: 'provider refused', attempts: 1 });
+        expect(store.get(fingerprintOperation(cipher, ops[1]))).toMatchObject({ status: 'failed', lastError: 'Wallet pin request failed: provider refused', attempts: 1 });
         expect(store.get(fingerprintOperation(cipher, ops[2]))).toBeUndefined();
-        expect(errors()).toContain('Filecoin pin failed: provider refused; leaving remaining operation(s) queued');
+        expect(errors()).toContain('Filecoin pin failed: Wallet pin request failed: provider refused; leaving remaining operation(s) queued');
         expect(axios.get).not.toHaveBeenCalled();
         expect(await metric('filecoin_mediator_pins_total', { status: 'failed' })).toBe(before + 1);
         expect(await metric('filecoin_mediator_pin_records', { status: 'failed' })).toBe(1);
@@ -319,7 +319,7 @@ describe('importQueue', () => {
 
         await mediator.importQueue();
 
-        expect(errors()).toContain('Unable to fetch Filecoin wallet funding address: wallet offline');
+        expect(errors()).toContain('Unable to fetch Filecoin wallet funding address: Wallet version request failed: wallet offline');
     });
 
     it('logs a funding lookup failure that is not an Error', async () => {
@@ -329,7 +329,7 @@ describe('importQueue', () => {
 
         await mediator.importQueue();
 
-        expect(errors()).toContain('Unable to fetch Filecoin wallet funding address: refused');
+        expect(errors()).toContain('Unable to fetch Filecoin wallet funding address: Wallet version request failed: refused');
     });
 
     it('ignores a second run while one is in progress', async () => {
