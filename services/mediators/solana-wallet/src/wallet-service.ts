@@ -1,6 +1,7 @@
 import express from 'express';
 import { timingSafeEqual, createHash } from 'crypto';
 import axios from 'axios';
+import { createFetchMnemonic as fetchMnemonicFrom, secretFreeLogOptions, type HttpGet } from '@didcid/mediator-kit/admin-requests';
 import {
     Connection,
     Finality,
@@ -53,10 +54,12 @@ export interface WalletServiceOptions {
 }
 
 // A logger that removes the RPC URLs from every line it writes, including the
-// request URL that an RPC client's error can carry in its message and stack.
+// request URL that an RPC client's error can carry in its message and stack,
+// and keeps the admin key and credentials out of logged errors and requests.
 export function createLogger(urls: Array<string | undefined>, destination?: DestinationStream): Logger {
     const options = {
         level: process.env.LOG_LEVEL || 'info',
+        ...secretFreeLogOptions(pino.stdSerializers.err),
         hooks: { streamWrite: (line: string) => redactText(line, urls) },
     };
     return destination ? pino(options, destination) : pino(options);
@@ -97,15 +100,8 @@ export function createRequireAdminKey(config: Pick<AppConfig, 'adminApiKey'>) {
     };
 }
 
-export function createFetchMnemonic(config: Pick<AppConfig, 'adminApiKey' | 'keymasterURL'>) {
-    return async function fetchMnemonic(): Promise<string> {
-        const headers: Record<string, string> = {};
-        if (config.adminApiKey) {
-            headers[ARCHON_ADMIN_HEADER] = config.adminApiKey;
-        }
-        const response = await axios.get(`${config.keymasterURL}/api/v1/wallet/mnemonic`, { headers });
-        return response.data.mnemonic;
-    };
+export function createFetchMnemonic(config: Pick<AppConfig, 'adminApiKey' | 'keymasterURL'>, http: HttpGet = axios) {
+    return fetchMnemonicFrom(config, http);
 }
 
 export function batchHashForDid(batchDid: string): string {

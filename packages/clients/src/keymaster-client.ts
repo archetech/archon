@@ -108,6 +108,17 @@ function throwError(error: AxiosError | any): never {
         throw data;
     }
 
+    // A request that got no answer. The axios error carries the request,
+    // including the admin key header, and printing it would log the key, so
+    // only its message and code are passed on.
+    if (error?.isAxiosError) {
+        const failure = new Error(error.message) as Error & { code?: string };
+        if (error.code) {
+            failure.code = error.code;
+        }
+        throw failure;
+    }
+
     throw error;
 }
 

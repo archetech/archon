@@ -3,6 +3,7 @@ import cors from 'cors';
 import morgan from 'morgan';
 import pinoHttp from 'pino-http';
 import axios from 'axios';
+import { createFetchMnemonic as fetchMnemonicFrom, requestLogOptions, secretFreeLogOptions, type HttpGet } from '@didcid/mediator-kit/admin-requests';
 import pino, { type DestinationStream, type Logger } from 'pino';
 import type { AppConfig } from './config.js';
 import { requireAdminKeyFor } from './auth.js';
@@ -53,10 +54,12 @@ export interface WalletServiceOptions {
 }
 
 // A logger that removes the RPC URLs from every line it writes, including the
-// request URL that an RPC client's error can carry in its message and stack.
+// request URL that an RPC client's error can carry in its message and stack,
+// and keeps the admin key and credentials out of logged errors and requests.
 export function createLogger(urls: Array<string | undefined>, destination?: DestinationStream): Logger {
     const options = {
         level: process.env.LOG_LEVEL || 'info',
+        ...secretFreeLogOptions(pino.stdSerializers.err),
         hooks: { streamWrite: (line: string) => redactText(line, urls) },
     };
     return destination ? pino(options, destination) : pino(options);
@@ -72,15 +75,8 @@ export function createRequireAdminKey(config: Pick<AppConfig, 'adminApiKey'>) {
     };
 }
 
-export function createFetchMnemonic(config: Pick<AppConfig, 'adminApiKey' | 'keymasterURL'>, http: Pick<typeof axios, 'get'> = axios) {
-    return async function fetchMnemonic(): Promise<string> {
-        const headers: Record<string, string> = {};
-        if (config.adminApiKey) {
-            headers['X-Archon-Admin-Key'] = config.adminApiKey;
-        }
-        const response = await http.get(`${config.keymasterURL}/api/v1/wallet/mnemonic`, { headers });
-        return response.data.mnemonic;
-    };
+export function createFetchMnemonic(config: Pick<AppConfig, 'adminApiKey' | 'keymasterURL'>, http: HttpGet = axios) {
+    return fetchMnemonicFrom(config, http);
 }
 
 // The middleware every request passes through before the routes: CORS, request
@@ -90,7 +86,7 @@ export function prepareApp(app: express.Express, logger: Logger, metrics: HttpMe
 
     app.use(cors());
     if (production) {
-        app.use((pinoHttp as any)({ logger }));
+        app.use((pinoHttp as any)(requestLogOptions(logger)));
     } else {
         app.use(morgan('dev'));
     }

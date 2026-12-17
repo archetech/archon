@@ -95,8 +95,8 @@ const READY_CACHE_MS = 60_000;
 // stalled Keymaster must not hold up a challenge Lightning could answer.
 const READY_TIMEOUT_MS = 5_000;
 
-// A diagnostic safe to log. KeymasterClient rethrows transport failures as the
-// axios error, whose request config carries the outbound admin key.
+// A diagnostic safe to log: only the error's code and message, never the error
+// itself, which can be an HTTP client error that carries the outbound admin key.
 function describeError(error: unknown): string {
     if (error instanceof Error) {
         const code = (error as { code?: unknown }).code;

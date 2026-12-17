@@ -5,6 +5,7 @@ import promClient from 'prom-client';
 
 import type CipherNode from '@didcid/cipher/node';
 import type GatekeeperClient from '@didcid/clients/gatekeeper';
+import { adminRequest } from '@didcid/mediator-kit/admin-requests';
 import type { AppConfig } from './config.js';
 import type { JsonPinStore } from './state.js';
 import { processFilecoinQueue } from './sync.js';
@@ -81,19 +82,19 @@ function adminHeaders(): Record<string, string> {
 }
 
 async function walletPin(cid: string, fingerprint: string, registry?: string): Promise<unknown> {
-    const response = await axios.post(
+    const response = await adminRequest('Wallet pin request failed', () => axios.post(
         `${config.walletURL}/api/v1/wallet/pin`,
         { cid, fingerprint, registry },
         { headers: adminHeaders(), timeout: 300_000 }
-    );
+    ));
     return response.data;
 }
 
 async function walletGetVersion(): Promise<any> {
-    const response = await axios.get(`${config.walletURL}/api/v1/wallet/version`, {
+    const response = await adminRequest('Wallet version request failed', () => axios.get(`${config.walletURL}/api/v1/wallet/version`, {
         headers: adminHeaders(),
         timeout: 30_000,
-    });
+    }));
     return response.data;
 }
 

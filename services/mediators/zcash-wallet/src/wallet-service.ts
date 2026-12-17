@@ -1,7 +1,8 @@
 import express from 'express';
 import { timingSafeEqual } from 'crypto';
 import axios from 'axios';
-import type { Logger } from 'pino';
+import { createFetchMnemonic as fetchMnemonicFrom, secretFreeLogOptions, type HttpGet } from '@didcid/mediator-kit/admin-requests';
+import pino, { type DestinationStream, type Logger } from 'pino';
 import type { AppConfig } from './config.js';
 import type { RpcClient } from './zcash-rpc.js';
 import type { WalletKeys } from '@didcid/mediator-kit/wallet-keys';
@@ -63,6 +64,16 @@ export interface WalletServiceOptions {
 
 export const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';
 
+// A logger that keeps the admin key and credentials out of logged errors and
+// requests.
+export function createLogger(destination?: DestinationStream): Logger {
+    const options = {
+        level: process.env.LOG_LEVEL || 'info',
+        ...secretFreeLogOptions(pino.stdSerializers.err),
+    };
+    return destination ? pino(options, destination) : pino(options);
+}
+
 export function normalizePath(path: string): string {
     return path.replace(/\/wallet\/transaction\/[^/]+/g, '/wallet/transaction/:txid');
 }
@@ -98,15 +109,8 @@ export function createRequireAdminKey(config: Pick<AppConfig, 'adminApiKey'>) {
     };
 }
 
-export function createFetchMnemonic(config: Pick<AppConfig, 'adminApiKey' | 'keymasterURL'>) {
-    return async function fetchMnemonic(): Promise<string> {
-        const headers: Record<string, string> = {};
-        if (config.adminApiKey) {
-            headers[ARCHON_ADMIN_HEADER] = config.adminApiKey;
-        }
-        const response = await axios.get(`${config.keymasterURL}/api/v1/wallet/mnemonic`, { headers });
-        return response.data.mnemonic;
-    };
+export function createFetchMnemonic(config: Pick<AppConfig, 'adminApiKey' | 'keymasterURL'>, http: HttpGet = axios) {
+    return fetchMnemonicFrom(config, http);
 }
 
 // Reads JSON bodies and records each request in the HTTP metrics. The entry
