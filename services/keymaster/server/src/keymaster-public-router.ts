@@ -1,6 +1,7 @@
 import express from 'express';
 import type { CreateKeymasterRouterOptions } from './keymaster-router-types.js';
 import { sendError } from './keymaster-error-status.js';
+import { secretMatches } from './keymaster-admin.js';
 
 export function createPublicRouter(options: CreateKeymasterRouterOptions): express.Router {
     const { config, isReady, getServiceVersion, serviceCommit } = options;
@@ -119,7 +120,7 @@ export function createPublicRouter(options: CreateKeymasterRouterOptions): expre
             return;
         }
 
-        if (passphrase !== config.keymasterPassphrase) {
+        if (!secretMatches(passphrase, config.keymasterPassphrase)) {
             res.status(401).json({ error: 'Incorrect passphrase' });
             return;
         }

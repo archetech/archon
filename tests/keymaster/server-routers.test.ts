@@ -688,6 +688,16 @@ describe('keymaster public router', () => {
         expect(right.body).toEqual({ adminApiKey: adminKey });
     });
 
+    it('rejects a login passphrase that is not a string', async () => {
+        const { app } = mount({ keymasterPassphrase: 's3cret' });
+
+        for (const passphrase of [['s3cret'], { s3cret: true }, 123, null]) {
+            const response = await request(app).post('/login').send({ passphrase });
+            expect(response.status).toBe(401);
+            expect(response.body).toEqual({ error: 'Incorrect passphrase' });
+        }
+    });
+
     it('reports readiness from the injected probe', async () => {
         const { app } = mount();
 
