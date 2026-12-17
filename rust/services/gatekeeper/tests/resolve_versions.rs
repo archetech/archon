@@ -185,3 +185,40 @@ async fn versions_reject_a_body_that_is_not_a_list_of_dids() -> Result<()> {
     }
     Ok(())
 }
+
+// A request names at most a fixed number of DIDs, counting repeats, by
+// `tests/gatekeeper/versions-request-vectors.json`.
+#[tokio::test]
+async fn versions_answer_requests_by_the_shared_vectors() -> Result<()> {
+    let vectors: Value = serde_json::from_str(&std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/gatekeeper/versions-request-vectors.json"
+    ))?)?;
+    let temp_dir = tempfile::tempdir()?;
+    let service = respawn_service("json", path_buf(temp_dir.path()), &[]).await?;
+    let limit = vectors["limit"].as_u64().unwrap();
+    for vector in vectors["vectors"].as_array().unwrap() {
+        let entries = vector["entries"].as_u64().unwrap();
+        let distinct = vector["distinct"].as_u64().unwrap();
+        let dids: Vec<String> = (0..entries)
+            .map(|i| format!("did:cid:missing-{}", i % distinct))
+            .collect();
+        let (status, body) = versions(&service, json!({ "dids": dids })).await?;
+        let expected = if vector["status"] == 200 {
+            json!(dids.iter().map(|_| json!([])).collect::<Vec<_>>())
+        } else {
+            json!({ "error": "Invalid parameter: dids" })
+        };
+        assert_eq!(
+            (status as u64, body),
+            (vector["status"].as_u64().unwrap(), expected),
+            "{vector}"
+        );
+    }
+    assert!(vectors["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|vector| vector["entries"] == limit + 1 && vector["status"] == 400));
+    Ok(())
+}

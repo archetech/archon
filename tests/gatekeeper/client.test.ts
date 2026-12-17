@@ -543,6 +543,25 @@ describe('resolveVersions', () => {
         expect(await gatekeeper.resolveVersions(['did:cid:abc', 'did:cid:mock'])).toStrictEqual(versions);
     });
 
+    it('should send more than 100 DIDs in batches, and join the answers in order', async () => {
+        const dids = Array.from({ length: 250 }, (_, i) => `did:cid:d${i}`);
+        const sent: string[][] = [];
+        nock(GatekeeperURL)
+            .post('/api/v1/dids/versions')
+            .times(3)
+            .reply(200, (_uri, body: any) => {
+                sent.push(body.dids);
+                return body.dids.map((did: string) => [{ didDocument: { id: did } }]);
+            });
+
+        const gatekeeper = await GatekeeperClient.create({ url: GatekeeperURL });
+        const result = await gatekeeper.resolveVersions(dids);
+
+        expect(sent.map(batch => batch.length)).toStrictEqual([100, 100, 50]);
+        expect(sent.flat()).toStrictEqual(dids);
+        expect(result).toStrictEqual(dids.map(did => [{ didDocument: { id: did } }]));
+    });
+
     it('should throw exception on resolveVersions server error', async () => {
         nock(GatekeeperURL)
             .post('/api/v1/dids/versions')

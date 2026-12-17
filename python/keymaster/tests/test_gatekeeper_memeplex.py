@@ -66,6 +66,15 @@ def test_the_versions_of_dids_are_asked_for_in_one_request(server):
     assert seen == [{"method": "POST", "path": "/api/v1/dids/versions", "body": '{"dids":["did:cid:a","did:cid:b"]}'}]
 
 
+def test_more_than_100_dids_are_asked_for_in_batches(server):
+    url, seen, replies = server
+    dids = [f"did:cid:d{i}" for i in range(200)]
+    replies["/api/v1/dids/versions"] = (200, "application/json", json.dumps([[]] * 100).encode())
+
+    assert call(url, lambda client: client.resolve_versions(dids)) == [[]] * 200
+    assert [json.loads(request["body"])["dids"] for request in seen] == [dids[:100], dids[100:]]
+
+
 @pytest.mark.parametrize("status, kind, body, expected", [
     (200, "application/json", b'{"state":"published"}', {"state": "published"}),
     (404, "application/json", b'{"error":"Not found","reason":"no-publication"}', {"error": "Not found", "reason": "no-publication"}),

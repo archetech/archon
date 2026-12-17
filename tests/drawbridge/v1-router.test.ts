@@ -470,6 +470,17 @@ describe('drawbridge v1 gatekeeper proxy routes', () => {
         expect(rejected.status).toBe(400);
         expect(rejected.body).toStrictEqual({ error: 'Invalid parameter: dids' });
 
+        // The client would send a longer list in batches, so Drawbridge refuses it.
+        gatekeeper.resolveVersions.mockClear();
+        const tooMany = await request(app).post('/api/v1/dids/versions')
+            .send({ dids: Array.from({ length: 101 }, (_, i) => `did:cid:d${i}`) });
+        expect([tooMany.status, tooMany.body]).toStrictEqual([400, { error: 'Invalid parameter: dids' }]);
+        expect(gatekeeper.resolveVersions).not.toHaveBeenCalled();
+
+        const atLimit = Array.from({ length: 100 }, (_, i) => `did:cid:d${i}`);
+        await request(app).post('/api/v1/dids/versions').send({ dids: atLimit });
+        expect(gatekeeper.resolveVersions).toHaveBeenLastCalledWith(atLimit);
+
         gatekeeper.resolveVersions.mockRejectedValueOnce('connect ECONNREFUSED');
         expect((await request(app).post('/api/v1/dids/versions').send({ dids: [] })).status).toBe(502);
     });

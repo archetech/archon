@@ -33,7 +33,7 @@ export interface SyncOptions {
     index: MemeplexIndex;
     /** Changes read in one request. The Gatekeeper allows 1 to 1000. */
     pageSize?: number;
-    /** DIDs whose versions are asked for in one request. */
+    /** DIDs whose versions are asked for in one request. The Gatekeeper allows at most 100. */
     exportSize?: number;
     /** Requests for versions that are in flight at once. */
     concurrency?: number;

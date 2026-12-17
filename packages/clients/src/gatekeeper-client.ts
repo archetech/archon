@@ -30,6 +30,9 @@ export * from './gatekeeper-types.js';
 
 const VERSION = '/api/v1';
 const ARCHON_ADMIN_HEADER = 'X-Archon-Admin-Key';
+// The most DIDs, counting repeats, that a Gatekeeper accepts in one request of
+// `POST /api/v1/dids/versions`.
+export const MAX_VERSIONS_DIDS = 100;
 
 // Raised when Gatekeeper accepted the request but did not answer in time.
 export class GatekeeperTimeoutError extends Error {
@@ -318,7 +321,23 @@ export default class GatekeeperClient implements GatekeeperInterface {
         }
     }
 
+    // Sends a longer list in batches of MAX_VERSIONS_DIDS, and anything that is
+    // not an array as it is, so that the Gatekeeper refuses it.
     async resolveVersions(dids: string[]): Promise<DidCidDocument[][]> {
+        if (!Array.isArray(dids) || dids.length <= MAX_VERSIONS_DIDS) {
+            return this.postVersions(dids);
+        }
+
+        const all: DidCidDocument[][] = [];
+
+        for (let start = 0; start < dids.length; start += MAX_VERSIONS_DIDS) {
+            all.push(...await this.postVersions(dids.slice(start, start + MAX_VERSIONS_DIDS)));
+        }
+
+        return all;
+    }
+
+    private async postVersions(dids: string[]): Promise<DidCidDocument[][]> {
         try {
             const response = await this.axios.post(`${this.API}/dids/versions`, { dids });
             return response.data;
