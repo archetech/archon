@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from copy import deepcopy
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -646,6 +647,28 @@ def test_remove_lightning_names_a_revoked_identity_as_deactivated(testbed):
     assert "lightning" not in run(testbed.keymaster.load_wallet())["ids"]["Bob"]
     assert testbed.gatekeeper.lightning_unpublications == [{"deactivated": did}]
     assert testbed.gatekeeper.lightning_proofs == []
+
+
+def test_unpublish_lightning_signs_while_a_revocation_waits_to_be_confirmed(testbed):
+    did = run(testbed.keymaster.create_id("Bob"))
+    run(testbed.keymaster.add_lightning())
+    confirmed = run(testbed.gatekeeper.resolve_did(did))
+    run(testbed.keymaster.revoke_did(did))
+    resolve_latest = testbed.gatekeeper.resolve_did
+
+    async def resolve_did(target, options=None):
+        if target == did and (options or {}).get("confirm"):
+            return deepcopy(confirmed)
+        return await resolve_latest(target, options)
+
+    testbed.gatekeeper.resolve_did = resolve_did
+    assert run(testbed.keymaster.resolve_did(did))["didDocumentMetadata"].get("deactivated")
+
+    run(testbed.keymaster.unpublish_lightning())
+
+    [authority] = testbed.gatekeeper.lightning_unpublications
+    assert list(authority) == ["proof"]
+    assert _proved_by(testbed, authority["proof"], "unpublish", did)
 
 
 def test_unpublish_lightning_sends_a_proof_for_a_live_identity(testbed):

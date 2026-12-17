@@ -1123,9 +1123,12 @@ class Keymaster:
         drawbridge = self.require_drawbridge()
         # A deactivated DID has no key to sign with; the mediator accepts its
         # full DID instead, once the DID's confirmed document is deactivated.
+        # The choice follows the confirmed document, as the mediator's check
+        # does: while a revocation waits to be confirmed, the proof is signed
+        # with the confirmed key.
         did_suffix = did.split(":")[-1]
-        current = await self.resolve_did(did)
-        if (current.get("didDocumentMetadata") or {}).get("deactivated"):
+        confirmed = await self.resolve_did(did, {"confirm": True})
+        if (confirmed.get("didDocumentMetadata") or {}).get("deactivated"):
             authority: dict[str, Any] = {"deactivated": did}
         else:
             authority = {

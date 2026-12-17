@@ -601,7 +601,8 @@ describe('removeLightning', () => {
     });
 
     it('removes an empty wallet from a revoked identity with no DID update', async () => {
-        const did = await keymaster.createId('Bob');
+        // On `local` the revocation is confirmed at once, as the mediator requires.
+        const did = await keymaster.createId('Bob', { registry: 'local' });
         await keymaster.addLightning();
         emptyWallet();
         await keymaster.revokeDID(did);
@@ -1015,6 +1016,22 @@ describe('proof of control sent to the Lightning mediator', () => {
             deactivated: did,
             now: Date.now(),
         })).resolves.toBe(did);
+    });
+
+    it('signs with the confirmed key while a revocation waits to be confirmed', async () => {
+        const did = await keymaster.createId('Bob', { registry: 'BTC:signet' });
+        await keymaster.addLightning();
+        await keymaster.revokeDID(did);
+        const suffix = did.split(':').pop()!;
+
+        expect((await keymaster.resolveDID(did)).didDocumentMetadata?.deactivated).toBe(true);
+        expect((await keymaster.resolveDID(did, { confirm: true })).didDocumentMetadata?.deactivated).toBeFalsy();
+
+        await keymaster.unpublishLightning();
+
+        expect(unpublications).toHaveLength(1);
+        expect(Object.keys(unpublications[0])).toStrictEqual(['proof']);
+        await expect(verify('unpublish', suffix, unpublications[0].proof)).resolves.toBe(did);
     });
 
     it('signs as the named identity, not the current one', async () => {

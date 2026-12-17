@@ -328,10 +328,13 @@ export class Lightning {
 
         // Unregister from Drawbridge using DID suffix as key. A deactivated DID
         // has no key to sign with; the mediator accepts its full DID instead,
-        // once the DID's confirmed document is deactivated.
+        // once the DID's confirmed document is deactivated. The choice follows
+        // the confirmed document, as the mediator's check does: while a
+        // revocation waits to be confirmed, the proof is signed with the
+        // confirmed key.
         const didSuffix = did.split(':').pop()!;
-        const current = await this.keymaster.resolveDID(did);
-        const authority = current.didDocumentMetadata?.deactivated
+        const confirmed = await this.keymaster.resolveDID(did, { confirm: true });
+        const authority = confirmed.didDocumentMetadata?.deactivated
             ? { deactivated: did }
             : { proof: await this.publicationProof(did, { service: 'Lightning', action: 'unpublish', did }) };
         if (!await drawbridge.unpublishLightning(didSuffix, authority)) {
