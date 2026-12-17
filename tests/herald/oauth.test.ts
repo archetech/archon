@@ -253,6 +253,9 @@ describe('authorize endpoint', () => {
         // The QR code is drawn on the server; the page loads no third-party script.
         expect(response.text).toContain('<svg');
         expect(response.text).not.toMatch(/<script[^>]*\ssrc=/);
+        // Relative to the page, so it also works under Drawbridge's /names mount.
+        expect(response.text).toContain("fetch('poll?challenge='");
+        expect(response.text).not.toContain("fetch('/oauth/poll");
     });
 
     it('escapes the client name on the consent page', async () => {

@@ -384,10 +384,11 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                     <p class="status"><span class="spinner">⏳</span> Waiting for response...</p>
                     
                     <script>
-                        // Poll for completion (separate from QR to ensure it runs)
+                        // Poll for completion. The URL is relative to this page, so it
+                        // reaches Herald both directly and under Drawbridge's /names mount.
                         setInterval(async () => {
                             try {
-                                const res = await fetch('/oauth/poll?challenge=' + encodeURIComponent(${scriptJson(challenge)}));
+                                const res = await fetch('poll?challenge=' + encodeURIComponent(${scriptJson(challenge)}));
                                 const data = await res.json();
                                 if (data.redirect) {
                                     window.location.href = data.redirect;
