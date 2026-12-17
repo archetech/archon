@@ -8,20 +8,20 @@
 
 ---
 
-## Status on `main` — October 23, 2026
+## Status on `main` — December 17, 2026
 
-The sections below describe the audited commit, `daf2c2ac`, and their file and line citations refer to that commit. This section records what has changed since, as verified against `main` @ `34192f66`.
+The sections below describe the audited commit, `daf2c2ac`, and their file and line citations refer to that commit. This section records what has changed since, as verified against `main` @ `51fb710d`.
 
 | ID | Status on `main` | Changed by |
 |----|------------------|------------|
 | C-01 | ✅ Fixed | #866 |
 | H-01 | ✅ Fixed: both Keymaster ports fail closed, refuse to start without a key, and compare it in constant time | #1048 |
 | H-02 | ✅ Key disclosure fixed in both ports: `/login` answers 403 when no passphrase is configured, and both services refuse to start without one. ⚠️ Still open: the TS service compares the passphrase with `!==`, and neither port rate-limits `/login` | #1048 |
-| H-03 | ❌ Still present: `cors()` with all origins on TS Keymaster and Gatekeeper, `CorsLayer` with `Any` on the Rust Gatekeeper | — |
-| H-04 | ⚠️ Changed: `sqlite3`, and the `node-gyp`/`tar` chain under it, are gone from the runtime tree (`node:sqlite`); `@hono/node-server` is now 2.x. `ip` remains a runtime dependency of `@didcid/ipfs` with no fixed release | #963 |
+| H-03 | ❌ Still present: `cors()` with all origins on TS Keymaster and Gatekeeper, `CorsLayer` with `Any` on the Rust Gatekeeper. Services added since the audit do the same: the DIDComm service and the HTTP APIs of the Satoshi, Zcash, Ethereum, Solana and Filecoin wallets | — |
+| H-04 | ✅ Fixed: `sqlite3`, and the `node-gyp`/`tar` chain under it, are gone from the runtime tree (`node:sqlite`); `@hono/node-server` is now 2.x; `ip` is no longer a dependency, and the IPFS peering guard uses `isPrivateHostname` from `@didcid/common/net` | #963, #1674 |
 | M-01 | ❌ Still present: `X-DID` is unauthenticated, and no service sets `trust proxy` | — |
 | M-02 | ❌ Still present: usage is still incremented on `finish`, after the check | — |
-| M-03 | ⚠️ Reduced, not fixed: 40 `error.toString()` sites (was 182), and Keymaster's shared error helper still sends raw error text; the Python service's exception handlers return `str(exc)` | #1111 |
+| M-03 | ⚠️ Reduced, not fixed: 42 `error.toString()` sites (was 182), and Keymaster's shared error helper still sends raw error text; the Python service's exception handlers return `str(exc)` | #1111 |
 | M-04 | ❌ Still present: the webhook still fails open when the secret is unset, and the secret is still a query parameter | — |
 | M-05 | ⚠️ Partially fixed: `sample.env` now ships `CHANGE_ME` placeholders for `ARCHON_ADMIN_API_KEY` and `ARCHON_PASSPHRASE`, though nothing rejects the placeholder itself; the `bitcoin.conf` test-network credentials are unchanged | #1017, #1070 |
 | M-06 | ❌ Still present in both ports | — |
@@ -173,13 +173,13 @@ Additionally, on both ports: passphrase comparison is non-constant-time (`!==` /
 ### H-04: Vulnerable dependencies in runtime paths
 
 **Severity:** 🟠 High
-**Status:** ⚠️ Changed on `main`: the `tar` chain came in through `sqlite3`, which [#963](https://github.com/archetech/archon/pull/963) removed in favour of `node:sqlite`, and `@hono/node-server` is now 2.x. `ip` is still a runtime dependency of `@didcid/ipfs`, with no fixed release.
+**Status:** ✅ Fixed on `main`: the `tar` chain came in through `sqlite3`, which [#963](https://github.com/archetech/archon/pull/963) removed in favour of `node:sqlite`, and `@hono/node-server` is now 2.x. [#1674](https://github.com/archetech/archon/pull/1674) removed `ip`; the IPFS peering guard uses `isPrivateHostname` from `@didcid/common/net`.
 **Source:** `npm audit` (30 total: 1 critical / 17 high / 5 moderate / 7 low)
 
 Runtime-relevant (selection):
 - **`tar` (CRITICAL)** — arbitrary file creation/overwrite; reached via `sqlite3` → `node-gyp` → `cacache`/`make-fetch-happen` (WalletSQLite build chain)
 - ~~**`@libp2p/kad-dht` (HIGH)** — unvalidated PUT_VALUE records allow unbounded storage; reached via `helia` (packages/ipfs — Gatekeeper's IPFS layer)~~ ✅ Resolved (#1078): the Helia backend was only ever used by tests and is gone, so `@didcid/ipfs` no longer pulls the affected `@libp2p/kad-dht`. Helia still reaches `services/mediators/filecoin-wallet` through `filecoin-pin`, at `@libp2p/kad-dht` 16.3.0 — above the 16.2.6 the advisory fixes.
-- **`ip` (HIGH)** — SSRF improper categorization in `isPublic`; no fix available
+- ~~**`ip` (HIGH)** — SSRF improper categorization in `isPublic`; no fix available~~ ✅ Resolved (#1674): `ip` is no longer a dependency.
 - **`@hono/node-server` (MODERATE)** — path traversal in `serve-static`; reached via `@modelcontextprotocol/sdk` (packages/mcp-server)
 - **`nanoid`, `image-size`, `brace-expansion`, `js-yaml` (HIGH)** — DoS classes; mostly dev/build chains (metro/react-native/lerna)
 
