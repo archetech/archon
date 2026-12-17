@@ -3,7 +3,9 @@ import crypto from 'crypto';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import path from 'path';
 import { SignJWT, exportJWK, generateKeyPair, importJWK } from 'jose';
+import QRCode from 'qrcode';
 import { WALLET_URL } from '../config.js';
+import { escapeHtml, scriptJson } from '../poppy/pages.js';
 
 const DATA_DIR = process.env.ARCHON_HERALD_DATA_DIR || '/app/server/data';
 const JWT_KEY_PATH = process.env.ARCHON_HERALD_JWT_KEY_PATH || path.join(DATA_DIR, 'oauth-signing-key.json');
@@ -306,13 +308,21 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                 });
             }
 
-            // Otherwise redirect to consent page (or return simple HTML)
+            // Otherwise return the consent page. The client's name is set at
+            // registration and is escaped like every other value on the page.
+            const heraldName = escapeHtml(process.env.ARCHON_HERALD_NAME || 'Name Service');
+            const qrSvg = await QRCode.toString(challengeURL, {
+                type: 'svg',
+                width: 240,
+                margin: 2,
+                errorCorrectionLevel: 'M',
+                color: { dark: '#1f2937', light: '#ffffff' },
+            });
             res.send(`
                 <!DOCTYPE html>
                 <html>
                 <head>
-                    <title>Sign in with ${process.env.ARCHON_HERALD_NAME || 'Name Service'}</title>
-                    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+                    <title>Sign in with ${heraldName}</title>
                     <style>
                         body { 
                             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; 
@@ -327,11 +337,11 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                             margin: 20px auto;
                             cursor: pointer;
                         }
-                        .qr-container canvas {
+                        .qr-container svg {
                             border-radius: 12px;
                             box-shadow: 0 4px 12px rgba(0,0,0,0.1);
                         }
-                        .qr-container:hover canvas {
+                        .qr-container:hover svg {
                             box-shadow: 0 6px 20px rgba(0,0,0,0.15);
                         }
                         .open-wallet {
@@ -360,16 +370,16 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                     </style>
                 </head>
                 <body>
-                    <h1>Sign in with ${process.env.ARCHON_HERALD_NAME || 'Name Service'}</h1>
-                    <p class="subtitle"><strong>${client.name}</strong> wants to access your profile</p>
+                    <h1>Sign in with ${heraldName}</h1>
+                    <p class="subtitle"><strong>${escapeHtml(client.name)}</strong> wants to access your profile</p>
                     
-                    <a href="${challengeURL}" target="_blank" class="qr-container" title="Click to open in wallet">
-                        <canvas id="qr"></canvas>
+                    <a href="${escapeHtml(challengeURL)}" target="_blank" rel="noopener noreferrer" class="qr-container" title="Click to open in wallet">
+                        ${qrSvg}
                     </a>
                     
-                    <p><a href="${challengeURL}" target="_blank" class="open-wallet">📱 Open in Wallet</a></p>
+                    <p><a href="${escapeHtml(challengeURL)}" target="_blank" rel="noopener noreferrer" class="open-wallet">📱 Open in Wallet</a></p>
                     
-                    <p class="did">${challenge}</p>
+                    <p class="did">${escapeHtml(challenge)}</p>
                     
                     <p class="status"><span class="spinner">⏳</span> Waiting for response...</p>
                     
@@ -377,7 +387,7 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                         // Poll for completion (separate from QR to ensure it runs)
                         setInterval(async () => {
                             try {
-                                const res = await fetch('/oauth/poll?challenge=${challenge}');
+                                const res = await fetch('/oauth/poll?challenge=' + encodeURIComponent(${scriptJson(challenge)}));
                                 const data = await res.json();
                                 if (data.redirect) {
                                     window.location.href = data.redirect;
@@ -386,19 +396,6 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                                 console.error('Poll error:', e);
                             }
                         }, 2000);
-                    </script>
-                    <script>
-                        // Generate QR code (optional, may fail)
-                        try {
-                            QRCode.toCanvas(document.getElementById('qr'), '${challengeURL}', {
-                                width: 240,
-                                margin: 2,
-                                color: { dark: '#1f2937', light: '#ffffff' }
-                            });
-                        } catch (e) {
-                            console.warn('QR code generation failed:', e);
-                            document.getElementById('qr').outerHTML = '<p style="color:#666;font-size:12px;">QR code unavailable</p>';
-                        }
                     </script>
                 </body>
                 </html>

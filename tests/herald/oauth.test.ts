@@ -250,6 +250,26 @@ describe('authorize endpoint', () => {
 
         expect(response.status).toBe(200);
         expect(response.text).toContain('<!DOCTYPE html>');
+        // The QR code is drawn on the server; the page loads no third-party script.
+        expect(response.text).toContain('<svg');
+        expect(response.text).not.toMatch(/<script[^>]*\ssrc=/);
+    });
+
+    it('escapes the client name on the consent page', async () => {
+        keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:challenge-escape') };
+        const registered = await request(app)
+            .post('/oauth/clients')
+            .set('X-Archon-Admin-Key', adminKey)
+            .send({ name: '<img src=x onerror=alert(1)>', redirect_uris: ['https://app.test/cb'] });
+        expect(registered.status).toBe(200);
+
+        const response = await request(app).get(
+            `/oauth/authorize?client_id=${registered.body.client_id}&redirect_uri=https://app.test/cb&response_type=code`,
+        );
+
+        expect(response.status).toBe(200);
+        expect(response.text).toContain('<strong>&lt;img src=x onerror=alert(1)&gt;</strong>');
+        expect(response.text).not.toContain('<img src=x');
     });
 
     it('reports a challenge-creation failure as a server error', async () => {

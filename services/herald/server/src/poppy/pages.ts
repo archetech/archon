@@ -15,7 +15,7 @@ export function escapeHtml(value: unknown): string {
 }
 
 // JSON for a <script> block; escapes the characters that could end it.
-function scriptJson(value: unknown): string {
+export function scriptJson(value: unknown): string {
     return JSON.stringify(value)
         .replace(/</g, '\\u003c')
         .replace(/>/g, '\\u003e')
