@@ -25,7 +25,7 @@ import { isForwardedResponseHeader } from './response-headers.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { loadPricingFromEnv } from './pricing.js';
 import { createV1Router } from './v1-router.js';
-import { ARCHON_ADMIN_HEADER } from './v1-admin.js';
+import { ARCHON_ADMIN_HEADER, adminApiKeyProblem } from './v1-admin.js';
 import { OnionReachability } from './onion-reachability.js';
 import type { L402Options, DrawbridgeStore } from './types.js';
 
@@ -226,6 +226,12 @@ async function main() {
     });
 
     // Validate required config
+    const adminKeyProblem = adminApiKeyProblem(config.adminApiKey);
+    if (adminKeyProblem) {
+        logger.error(adminKeyProblem);
+        process.exit(1);
+    }
+
     if (!config.macaroonSecret || config.macaroonSecret.length < 32) {
         logger.error('ARCHON_DRAWBRIDGE_MACAROON_SECRET must be set (32+ characters)');
         process.exit(1);

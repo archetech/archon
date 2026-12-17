@@ -36,8 +36,16 @@ Recommended system requirements:
 $ git clone https://github.com/archetech/archon
 $ cd archon
 $ cp sample.env .env
+$ chmod 600 .env
+$ for name in ARCHON_ADMIN_API_KEY ARCHON_PASSPHRASE; do sed -i "/^$name=/d" .env && printf '%s=%s\n' "$name" "$(openssl rand -hex 32)" >> .env; done
 $ ./start-node
 ```
+
+The services refuse to start while `ARCHON_ADMIN_API_KEY` is still the
+`CHANGE_ME` placeholder from the sample, so the lines after `cp` make `.env`
+readable only by you and replace the admin key and the wallet passphrase with
+generated values. Keep `.env`, or at least `ARCHON_PASSPHRASE`: it encrypts the
+wallet, and the wallet cannot be opened without it.
 
 To run only the core services -- a gatekeeper, a keymaster and the hyperswarm
 mediator that publishes DIDs to peers -- use the minimal compose file and its
@@ -45,6 +53,8 @@ own env sample, which carries just the variables that stack reads:
 
 ```bash
 $ cp minimal-sample.env .env
+$ chmod 600 .env
+$ for name in ARCHON_ADMIN_API_KEY ARCHON_PASSPHRASE; do sed -i "/^$name=/d" .env && printf '%s=%s\n' "$name" "$(openssl rand -hex 32)" >> .env; done
 $ docker compose --env-file .env -f docker/compose/minimal.yml up
 ```
 

@@ -17,6 +17,10 @@ const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';
 // by an upgrade. `openssl rand -hex 32` (the documented generator) yields 64.
 export const MIN_ADMIN_API_KEY_LENGTH = 32;
 
+// The value sample.env and minimal-sample.env ship for ARCHON_ADMIN_API_KEY.
+// It is published, so a node that keeps it has an admin key anyone can read.
+export const ADMIN_API_KEY_PLACEHOLDER = 'CHANGE_ME';
+
 export interface AdminApiKeyCheck {
     // Set when the key is unusable and the process must not start.
     fatal?: string;
@@ -39,6 +43,12 @@ export function checkAdminApiKey(adminApiKey: string): AdminApiKeyCheck {
     if (!adminApiKey) {
         return {
             fatal: 'ARCHON_ADMIN_API_KEY must be set — admin routes would otherwise be unauthenticated. Generate one with: openssl rand -hex 32',
+        };
+    }
+
+    if (adminApiKey === ADMIN_API_KEY_PLACEHOLDER) {
+        return {
+            fatal: `ARCHON_ADMIN_API_KEY is still the sample placeholder ${ADMIN_API_KEY_PLACEHOLDER}, which anyone can read in sample.env. Generate one with: openssl rand -hex 32`,
         };
     }
 

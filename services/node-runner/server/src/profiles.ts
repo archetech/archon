@@ -144,13 +144,14 @@ export function requiredWarnings(values: Map<string, string>, ids: { uid: number
             });
         }
     }
-    // An unset secret stops its service at startup; the placeholder does not,
-    // so the service runs on a value anyone can read in sample.env.
+    // An unset secret stops its service at startup. The placeholder admin key
+    // does too; the placeholder passphrase does not, because a wallet already
+    // encrypted with it is re-encrypted through a running Keymaster.
     const secrets = [
         {
             key: 'ARCHON_ADMIN_API_KEY',
             unset: 'Gatekeeper will not start without it.',
-            placeholder: 'Gatekeeper accepts it, so its admin routes are protected by a published key.',
+            placeholder: 'Gatekeeper, Keymaster, Drawbridge and Herald will not start with it, because anyone can read it in sample.env.',
             // Random bytes, so the browser generates it: secrets never travel
             // from node-runner to the client.
             fix: { key: 'ARCHON_ADMIN_API_KEY', generate: 'hex-32' as const, label: 'Generate a key' },

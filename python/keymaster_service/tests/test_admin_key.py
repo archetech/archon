@@ -20,6 +20,15 @@ def test_unset_key_is_fatal():
     assert result.warning is None
 
 
+def test_sample_placeholder_key_is_fatal():
+    result = check_admin_api_key("CHANGE_ME")
+
+    assert result.fatal is not None
+    assert "sample placeholder CHANGE_ME" in result.fatal
+    assert "openssl rand -hex 32" in result.fatal
+    assert result.warning is None
+
+
 def test_short_key_warns_but_starts():
     result = check_admin_api_key("short-key")
 
@@ -45,6 +54,22 @@ def test_unset_passphrase_is_fatal():
 
 def test_any_non_empty_passphrase_is_accepted():
     assert check_passphrase("correct horse battery staple").fatal is None
+
+
+def test_sample_placeholder_passphrase_warns_but_starts():
+    result = check_passphrase("CHANGE_ME")
+
+    assert result.fatal is None
+    assert "sample placeholder CHANGE_ME" in result.warning
+    assert "change-passphrase" in result.warning
+
+
+def test_mismatch_and_placeholder_are_both_reported():
+    result = check_passphrase("CHANGE_ME", shadowed=True)
+
+    assert result.fatal is None
+    assert "hold different values" in result.warning
+    assert "sample placeholder CHANGE_ME" in result.warning
 
 
 def test_old_name_is_reported_without_refusing_to_start():

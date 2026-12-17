@@ -52,13 +52,15 @@ chmod 600 .env
 To try a node out before configuring the full stack, use the minimal compose
 file instead — see [§3](#3-core-node-did-only).
 
-Set your user and group IDs, so containers run with the correct permissions,
-and generate the admin API key. These commands write the values into `.env`
+Make `.env` readable only by you, set your user and group IDs, so containers
+run with the correct permissions, and generate the admin API key, which the services refuse to start without
+replacing. These commands write the values into `.env`
 without printing the key. The key goes through a shell variable and the
 `printf` builtin, so it never appears in a command's arguments, which other
 users on the host can read with `ps`:
 
 ```bash
+chmod 600 .env
 sed -i "s/^ARCHON_UID=.*/ARCHON_UID=$(id -u)/; s/^ARCHON_GID=.*/ARCHON_GID=$(id -g)/" .env
 key=$(openssl rand -hex 32)
 sed -i '/^ARCHON_ADMIN_API_KEY=/d' .env && printf 'ARCHON_ADMIN_API_KEY=%s\n' "$key" >> .env
@@ -74,7 +76,7 @@ and `$` escaped by a backslash.
 
 | Setting | Sample value | What it is |
 |---|---|---|
-| `ARCHON_PASSPHRASE` | `CHANGE_ME` | Encrypts the node's wallet. Keymaster runs with any non-empty value, including the published `CHANGE_ME` |
+| `ARCHON_PASSPHRASE` | `CHANGE_ME` | Encrypts the node's wallet. Keymaster runs with any non-empty value; with the published `CHANGE_ME` it logs a warning at every start |
 | `ARCHON_NODE_ID` | `mynodeID` | The name of the node's own agent, created on first start. Changing it later creates a new agent rather than renaming this one |
 | `ARCHON_NODE_NAME` | `mynodeName` | The node's name on the Hyperswarm network |
 
@@ -160,18 +162,23 @@ compose file and its own env sample:
 git clone https://github.com/archetech/archon.git
 cd archon
 cp minimal-sample.env .env
+chmod 600 .env
+for name in ARCHON_ADMIN_API_KEY ARCHON_PASSPHRASE; do sed -i "/^$name=/d" .env && printf '%s=%s\n' "$name" "$(openssl rand -hex 32)" >> .env; done
 docker compose --env-file .env -f docker/compose/minimal.yml up
 ```
 
 That starts six services — IPFS, Redis, Gatekeeper, Keymaster, the hyperswarm
 mediator, and the CLI container — and nothing else. `minimal-sample.env`
-carries only the variables that stack reads, with placeholders where a value is
-mandatory, so the node runs as copied. Replace both `CHANGE_ME` placeholders before the node
-holds anything you care about. `ARCHON_ADMIN_API_KEY` gates the API — generate
-one with `openssl rand -hex 32`. `ARCHON_PASSPHRASE` encrypts the
-wallet mnemonic, and editing it later re-encrypts nothing: it leaves the
-existing wallet undecryptable, so rotate it with the CLI's `change-passphrase`
-first (see below) and then update the variable.
+carries only the variables that stack reads, with `CHANGE_ME` placeholders
+where a value is mandatory. `ARCHON_ADMIN_API_KEY` gates the API, and Gatekeeper
+and Keymaster refuse to start while it is the placeholder, so the commands above
+make `.env` readable only by you and replace it with a generated key.
+`ARCHON_PASSPHRASE` encrypts the wallet mnemonic and is what `POST /login` checks
+before it returns the admin key, so the commands generate it too; keep it, because
+the wallet cannot be opened without it. Keymaster still starts with the
+placeholder, for wallets already encrypted with it, but warns at every start. Editing it later re-encrypts
+nothing: it leaves the existing wallet undecryptable, so rotate it with the CLI's
+`change-passphrase` first (see below) and then update the variable.
 
 ### Driving the Node
 
@@ -223,8 +230,14 @@ knowing:
 
 Everything below describes the full `docker-compose.yml`, which is where to go
 once you want registries, a gateway, or the UIs. `minimal.yml` will not gain
-those, so moving on means copying `sample.env` and running plain
-`docker compose up` — the data directories and volumes carry over.
+those, so moving on means starting a new `.env` from `sample.env` and running
+plain `docker compose up`. The data directories and volumes carry over, but the
+wallet does not open without its passphrase, so carry over the values from the
+old `.env` rather than copying over it: `ARCHON_ADMIN_API_KEY`,
+`ARCHON_PASSPHRASE`, `ARCHON_NODE_ID`, `ARCHON_NODE_NAME`, `ARCHON_UID`,
+`ARCHON_GID` and any other value you changed. For example, keep the old file as
+`.env.minimal`, copy `sample.env` to `.env`, run `chmod 600 .env`, and set those
+values from `.env.minimal`.
 
 ### The Full Compose File
 
@@ -250,7 +263,7 @@ Available profiles: `hyperswarm`, `cli`, `explorer`, `gatekeeper-client`, `keyma
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ARCHON_ADMIN_API_KEY` | *(empty)* | **Required.** Protects admin API routes, and on Keymaster the whole v1 API. Gatekeeper and Keymaster both refuse to start without it; mediators and the CLI use the same value to authenticate against it |
+| `ARCHON_ADMIN_API_KEY` | *(empty)* | **Required.** Protects admin API routes, and on Keymaster the whole v1 API. Gatekeeper and Keymaster both refuse to start without it, and Gatekeeper, Keymaster, Drawbridge and Herald refuse the sample value `CHANGE_ME`; mediators and the CLI use the same value to authenticate against it |
 | `ARCHON_PASSPHRASE` | *(empty)* | **Required.** Passphrase for encrypting the wallet, and the value the CLIs and MCP server read. Keymaster won't start without it |
 | `ARCHON_ENCRYPTED_PASSPHRASE` | *(empty)* | Older name for `ARCHON_PASSPHRASE`, still read so existing deployments keep working |
 | `ARCHON_NODE_ID` | `mynodeID` | **Choose one.** Alias for the node's agent DID, created on first run; the chain mediators register batches under it. Changing it later creates a new agent rather than renaming this one |

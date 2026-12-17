@@ -23,7 +23,7 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | M-02 | ❌ Still present: usage is still incremented on `finish`, after the check | — |
 | M-03 | ⚠️ Reduced, not fixed: 42 `error.toString()` sites (was 182), and Keymaster's shared error helper still sends raw error text; the Python service's exception handlers return `str(exc)` | #1111 |
 | M-04 | ❌ Still present: the webhook still fails open when the secret is unset, and the secret is still a query parameter | — |
-| M-05 | ⚠️ Partially fixed: `sample.env` now ships `CHANGE_ME` placeholders for `ARCHON_ADMIN_API_KEY` and `ARCHON_PASSPHRASE`, though nothing rejects the placeholder itself; the `bitcoin.conf` test-network credentials are unchanged | #1017, #1070 |
+| M-05 | ⚠️ Partially fixed: `sample.env` ships `CHANGE_ME` placeholders for `ARCHON_ADMIN_API_KEY` and `ARCHON_PASSPHRASE`. Both Gatekeepers, both Keymasters, Drawbridge and Herald refuse to start with the placeholder admin key; both Keymasters only warn about the placeholder passphrase, because a wallet already encrypted with it is re-encrypted through a running Keymaster. The `bitcoin.conf` test-network credentials are unchanged | #1017, #1070, #2209 |
 | M-06 | ❌ Still present in both ports | — |
 | M-07 | ✅ Fixed: the consent page escapes `client.name` and every other value it shows, and draws its QR code on the server, so it loads no third-party script | #2208 |
 | L-01–L-04 | ❌ Still present (L-04 also applies to the Python Keymaster's `/metrics`) | — |
@@ -293,7 +293,7 @@ other tracking surface.
 | M-02 | Error message leaks | ❌ Still present — 182 sites (M-03) |
 | M-03 | NoSQL injection | ✅ Fixed — `$in`-only custom matcher |
 | M-04 | Empty passphrase fallback in Keymaster | ✅ Fixed — both Keymaster services refuse to start without a passphrase (#1048) |
-| M-05 | Default creds in sample.env | ⚠️ Partially fixed — `CHANGE_ME` placeholders for the admin key and passphrase (#1017, #1070); `bitcoin.conf` test credentials unchanged (M-05) |
+| M-05 | Default creds in sample.env | ⚠️ Partially fixed — `CHANGE_ME` placeholders for the admin key and passphrase (#1017, #1070); the services refuse the placeholder admin key and warn on the placeholder passphrase (#2209); `bitcoin.conf` test credentials unchanged (M-05) |
 | M-06 | No container health checks | ✅ Fixed — healthchecks on core and Drawbridge-stack services |
 | M-07 | No resource limits | ❌ Still present — no `mem_limit` / `cpus` / `deploy.resources` in any compose file |
 | M-08 | No network segmentation | ❌ Still present — flat default network, no `networks:` definitions |

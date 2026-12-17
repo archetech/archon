@@ -276,6 +276,15 @@ describe('required settings', () => {
         expect(warning.fix).toEqual({ key: 'ARCHON_ADMIN_API_KEY', generate: 'hex-32', label: 'Generate a key' });
     });
 
+    it('says the services refuse the placeholder admin key, offering to generate one', async () => {
+        writeFileSync(join(nodeDir, '.env'), 'ARCHON_UID=1000\nARCHON_GID=1000\nARCHON_ADMIN_API_KEY=CHANGE_ME\nARCHON_PASSPHRASE=a-long-passphrase\n');
+
+        const [warning] = (await config.view()).warnings;
+
+        expect(warning.message).toMatch(/^ARCHON_ADMIN_API_KEY is still the sample placeholder CHANGE_ME\. Gatekeeper, Keymaster, Drawbridge and Herald will not start with it/);
+        expect(warning.fix).toEqual({ key: 'ARCHON_ADMIN_API_KEY', generate: 'hex-32', label: 'Generate a key' });
+    });
+
     it('says the placeholder passphrase runs Keymaster on a published value, offering no fix', async () => {
         writeFileSync(join(nodeDir, '.env'), 'ARCHON_UID=1000\nARCHON_GID=1000\nARCHON_ADMIN_API_KEY=key\nARCHON_PASSPHRASE=CHANGE_ME\n');
 
