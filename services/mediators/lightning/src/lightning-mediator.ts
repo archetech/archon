@@ -17,6 +17,7 @@ import { isPrivateHostname } from '@didcid/common/net';
 import { fetchPublicHttpsOnce } from '@didcid/common/net-node';
 import type { probeOnion } from '@didcid/common/tor-node';
 import { InvoiceRefusedError, LightningPaymentError } from './errors.js';
+import { PublicationProofError, verifyPublicationProof, type PublicationAction } from './publication-proof.js';
 import type * as clnModule from './lightning.js';
 import type * as lnbitsModule from './lnbits.js';
 import type {
@@ -167,7 +168,7 @@ function parsePositiveInteger(value: unknown): number | null {
 // before it, main() built the app, the store and the listener in one function
 // and exported nothing, so all 17 routes were untestable (#909).
 export interface Resolver {
-    resolveDID(did: string): Promise<any>;
+    resolveDID(did: string, options?: { confirm?: boolean }): Promise<any>;
 }
 
 export interface AppDeps {
@@ -188,6 +189,8 @@ export interface AppDeps {
     // How long an invoice request to a recipient's endpoint may take. Tests
     // shorten it.
     invoiceTimeoutMs?: number;
+    // The clock that publication proofs are dated against. Tests set it.
+    now?: () => number;
 }
 
 // SOCKS-dispatched requests deliberately bypass globalThis.fetch, so a test
@@ -597,11 +600,46 @@ export function createApp(deps: AppDeps): Express {
         }
     });
 
+    // Drawbridge forwards every request with the admin key, so the key does
+    // not show that the caller controls the DID; the proof does. A Gatekeeper
+    // that does not answer is not a refusal: its error reaches the route's
+    // catch and is logged as a 500.
+    async function provePublication(
+        res: express.Response,
+        action: PublicationAction,
+        key: string,
+        body: { proof?: unknown; deactivated?: unknown; invoiceKey?: string },
+    ): Promise<boolean> {
+        try {
+            await verifyPublicationProof({
+                getResolver: deps.getResolver,
+                action,
+                key,
+                invoiceKey: body.invoiceKey,
+                proof: body.proof,
+                deactivated: body.deactivated,
+                now: deps.now ? deps.now() : Date.now(),
+            });
+            return true;
+        }
+        catch (error: any) {
+            if (error instanceof PublicationProofError) {
+                res.status(error.status).json({ error: error.message });
+                return false;
+            }
+            throw error;
+        }
+    }
+
     v1router.post('/lightning/publish', async (req, res) => {
         try {
-            const { did, invoiceKey } = req.body;
-            if (!did || !invoiceKey) {
+            const { did, invoiceKey, proof } = req.body ?? {};
+            if (typeof did !== 'string' || !did || typeof invoiceKey !== 'string' || !invoiceKey) {
                 res.status(400).json({ error: 'did and invoiceKey are required' });
+                return;
+            }
+
+            if (!await provePublication(res, 'publish', did, { proof, invoiceKey })) {
                 return;
             }
 
@@ -635,6 +673,9 @@ export function createApp(deps: AppDeps): Express {
     v1router.delete('/lightning/publish/:did', async (req, res) => {
         try {
             const did = req.params.did as string;
+            if (!await provePublication(res, 'unpublish', did, { proof: req.body?.proof, deactivated: req.body?.deactivated })) {
+                return;
+            }
             await store.deletePublishedLightning(did);
             res.json({ ok: true });
         } catch (error: any) {

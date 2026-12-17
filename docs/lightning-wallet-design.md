@@ -76,9 +76,9 @@ Wallet creation is idempotent — calling it again for a DID that already has cr
 
 ## Receiving Payments
 
-`publishLightning()` registers the DID's `invoiceKey` with the mediator (via Drawbridge `POST /api/v1/lightning/publish`) and adds a `#lightning` service of type `Lightning` to the DID document, pointing at `<public host>/invoice/<DID suffix>`. The public host is the node's configured public address or Tor onion, as reported by the mediator, falling back to the Drawbridge URL Keymaster uses.
+`publishLightning()` registers the DID's `invoiceKey` with the mediator (via Drawbridge `POST /api/v1/lightning/publish`), with a proof signed by the DID's key that the caller controls the DID (see the mediator's [publish routes](services/mediators/lightning/README.md#211-proof-of-control-of-the-did)), and adds a `#lightning` service of type `Lightning` to the DID document, pointing at `<public host>/invoice/<DID suffix>`. The public host is the node's configured public address or Tor onion, as reported by the mediator, falling back to the Drawbridge URL Keymaster uses.
 
-Anyone can then `GET /invoice/<DID suffix>?amount=<sats>` on Drawbridge. That route requires no authentication; Drawbridge forwards it to the mediator, which looks up the published `invoiceKey` and asks LNbits for an invoice. Zaps to a DID use this endpoint. `unpublishLightning()` removes both the registration and the service entry.
+Anyone can then `GET /invoice/<DID suffix>?amount=<sats>` on Drawbridge. That route requires no authentication; Drawbridge forwards it to the mediator, which looks up the published `invoiceKey` and asks LNbits for an invoice. Zaps to a DID use this endpoint. `unpublishLightning()` removes both the registration and the service entry, and sends a proof in the same way.
 
 ## Graceful Degradation
 

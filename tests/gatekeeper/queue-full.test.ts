@@ -60,6 +60,7 @@ beforeAll(async () => {
         getServiceVersion: () => '9.9.9',
         serviceCommit: 'abc1234',
         resolveDidCommEndpoint: async () => null,
+        lightningRateLimit: (_req: any, _res: any, next: any) => next(),
         proxyLightningMediatorRequest: jest.fn<any>(),
     }));
     viaDrawbridge = await GatekeeperClient.create({ url: await serve(drawbridge) });

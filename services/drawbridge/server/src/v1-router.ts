@@ -8,7 +8,7 @@ import {
     handlePaymentCompletion,
     handleRevokeMacaroon,
 } from './middleware/l402-auth.js';
-import { createRequireAdminKey } from './v1-admin.js';
+import { ARCHON_ADMIN_HEADER, createRequireAdminKey, matchesAdminKey } from './v1-admin.js';
 import { publicCashuMintUrl } from './cashu-proxy.js';
 import type { CreateV1RouterOptions } from './v1-router-types.js';
 
@@ -22,6 +22,7 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
         getServiceVersion,
         serviceCommit,
         resolveDidCommEndpoint,
+        lightningRateLimit,
         proxyLightningMediatorRequest,
     } = options;
 
@@ -489,7 +490,17 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
 
     // --- Lightning routes proxied to lightning-mediator ---
 
-    v1router.use('/lightning', async (req, res) => {
+    // This node's server-side Keymaster carries the admin key and serves every
+    // identity on the node, so its requests are not limited, as on /cashu.
+    const limitLightning: express.RequestHandler = (req, res, next) => {
+        if (matchesAdminKey(req.headers[ARCHON_ADMIN_HEADER], config.adminApiKey)) {
+            next();
+            return;
+        }
+        lightningRateLimit(req, res, next);
+    };
+
+    v1router.use('/lightning', limitLightning, async (req, res) => {
         if (config.lightningMediatorURL === '') {
             res.status(501).json({ error: 'Lightning is not enabled on this node' });
             return;

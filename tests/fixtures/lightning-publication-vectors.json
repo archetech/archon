@@ -1,0 +1,87 @@
+{
+    "did": "did:cid:bagaaieratn3qejd6mr4y2bk3nliriafoyeftt2abqbyh5tqgjjsmwzfdsz2a",
+    "keypair": {
+        "publicJwk": {
+            "kty": "EC",
+            "crv": "secp256k1",
+            "x": "mJwLdstWOXH9yb7zHsBsNWDzJJ1u6eXYPFdiVZbgX28",
+            "y": "Yx9NBbOuUYd27gh1WncD5ksuvDJUdQTeC1WhQtTs34A"
+        },
+        "privateJwk": {
+            "kty": "EC",
+            "crv": "secp256k1",
+            "x": "mJwLdstWOXH9yb7zHsBsNWDzJJ1u6eXYPFdiVZbgX28",
+            "y": "Yx9NBbOuUYd27gh1WncD5ksuvDJUdQTeC1WhQtTs34A",
+            "d": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+        }
+    },
+    "didDocument": {
+        "@context": [
+            "https://www.w3.org/ns/did/v1"
+        ],
+        "id": "did:cid:bagaaieratn3qejd6mr4y2bk3nliriafoyeftt2abqbyh5tqgjjsmwzfdsz2a",
+        "verificationMethod": [
+            {
+                "id": "#key-1",
+                "controller": "did:cid:bagaaieratn3qejd6mr4y2bk3nliriafoyeftt2abqbyh5tqgjjsmwzfdsz2a",
+                "type": "EcdsaSecp256k1VerificationKey2019",
+                "publicKeyJwk": {
+                    "kty": "EC",
+                    "crv": "secp256k1",
+                    "x": "mJwLdstWOXH9yb7zHsBsNWDzJJ1u6eXYPFdiVZbgX28",
+                    "y": "Yx9NBbOuUYd27gh1WncD5ksuvDJUdQTeC1WhQtTs34A"
+                }
+            }
+        ],
+        "authentication": [
+            "#key-1"
+        ],
+        "assertionMethod": [
+            "#key-1"
+        ],
+        "capabilityInvocation": [
+            "#key-1"
+        ]
+    },
+    "created": "2026-12-17T12:00:00.000Z",
+    "cases": [
+        {
+            "name": "publish",
+            "action": "publish",
+            "invoiceKey": "a3f1c0de5e7b4d2f9e8c7b6a5d4c3b2a",
+            "document": {
+                "service": "Lightning",
+                "action": "publish",
+                "did": "did:cid:bagaaieratn3qejd6mr4y2bk3nliriafoyeftt2abqbyh5tqgjjsmwzfdsz2a",
+                "invoiceKey": "a3f1c0de5e7b4d2f9e8c7b6a5d4c3b2a"
+            },
+            "digest": "9457488019f9b68a62e7ff6b2da1c04adb161d2c488e81781a170e7b4f38d133",
+            "proof": {
+                "type": "DataIntegrityProof",
+                "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+                "created": "2026-12-17T12:00:00.000Z",
+                "verificationMethod": "did:cid:bagaaieratn3qejd6mr4y2bk3nliriafoyeftt2abqbyh5tqgjjsmwzfdsz2a#key-1",
+                "proofPurpose": "authentication",
+                "proofValue": "_s4R0hm2dYlcixkA1V9HpzcRm4BKY3JEOGibdnnvMGsT5srLaGzmZE83_z3KcRuJjZ1_Fl8mSrZz1uO54r6k-Q"
+            }
+        },
+        {
+            "name": "unpublish",
+            "action": "unpublish",
+            "document": {
+                "service": "Lightning",
+                "action": "unpublish",
+                "did": "did:cid:bagaaieratn3qejd6mr4y2bk3nliriafoyeftt2abqbyh5tqgjjsmwzfdsz2a"
+            },
+            "digest": "e3828b6f3a877997e3cf312db8feb7335072e413a574767f852af77921ff6c75",
+            "proof": {
+                "type": "DataIntegrityProof",
+                "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+                "created": "2026-12-17T12:00:00.000Z",
+                "verificationMethod": "did:cid:bagaaieratn3qejd6mr4y2bk3nliriafoyeftt2abqbyh5tqgjjsmwzfdsz2a#key-1",
+                "proofPurpose": "authentication",
+                "proofValue": "AfD8VpRxmuOz2Mh4vrXAvbJA4XovXO9WNXnaO8Mtr8p-Ys22EMH00FLhojF_8SIdEv1o17OVIzt2pEpVcdsd4w"
+            }
+        }
+    ]
+}

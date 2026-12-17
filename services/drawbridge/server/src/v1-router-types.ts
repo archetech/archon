@@ -15,6 +15,8 @@ export interface CreateV1RouterOptions {
     getServiceVersion: () => string;
     serviceCommit: string;
     resolveDidCommEndpoint: () => Promise<string | null>;
+    // Bounds /lightning, which is open to anyone and forwarded with the admin key.
+    lightningRateLimit: express.RequestHandler;
     proxyLightningMediatorRequest: (
         req: express.Request,
         res: express.Response,

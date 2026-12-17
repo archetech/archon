@@ -7,6 +7,7 @@ import {
     LightningUnavailableError,
 } from '@didcid/common/errors';
 import type {
+    DataIntegrityProof,
     DrawbridgeInterface,
     GatekeeperInterface,
 } from '@didcid/clients/gatekeeper-types';
@@ -270,7 +271,8 @@ export class Lightning {
 
         // Register invoiceKey on Drawbridge using DID suffix as key
         const didSuffix = did.split(':').pop()!;
-        const result = await drawbridge.publishLightning(didSuffix, config.invoiceKey);
+        const proof = await this.publicationProof(did, { service: 'Lightning', action: 'publish', did, invoiceKey: config.invoiceKey });
+        const result = await drawbridge.publishLightning(didSuffix, config.invoiceKey, proof);
 
         // Add service endpoint to DID document
         const doc = await this.keymaster.resolveDID(did);
@@ -295,6 +297,24 @@ export class Lightning {
         return true;
     }
 
+    // Shows the Lightning mediator that the caller controls the DID it
+    // publishes or unpublishes: an authentication proof by the DID's key over
+    // the action, the full DID and, to publish, the invoice key. The mediator
+    // rebuilds the same document and accepts the proof for five minutes after
+    // `created`. tests/fixtures/lightning-publication-vectors.json fixes the
+    // format for both Keymaster ports.
+    private async publicationProof(did: string, publication: Record<string, string>): Promise<DataIntegrityProof> {
+        const signed = await this.keymaster.addProof(publication, did, 'authentication');
+        const proofs = Array.isArray(signed.proof) ? signed.proof : [signed.proof];
+        const proof = proofs.find(p => p.type === 'DataIntegrityProof' && p.cryptosuite === 'archon-ecdsa-secp256k1-jcs-2026');
+
+        if (!proof) {
+            throw new KeymasterError('no authentication proof for the DID');
+        }
+
+        return proof as DataIntegrityProof;
+    }
+
     async unpublishLightning(name?: string): Promise<boolean> {
         const id = await this.keymaster.fetchIdInfo(name);
         await this.withdrawLightning(id.did);
@@ -306,9 +326,18 @@ export class Lightning {
     private async withdrawLightning(did: string): Promise<void> {
         const drawbridge = this.requireDrawbridge();
 
-        // Unregister from Drawbridge using DID suffix as key
+        // Unregister from Drawbridge using DID suffix as key. A deactivated DID
+        // has no key to sign with; the mediator accepts its full DID instead,
+        // once the DID's confirmed document is deactivated. The choice follows
+        // the confirmed document, as the mediator's check does: while a
+        // revocation waits to be confirmed, the proof is signed with the
+        // confirmed key.
         const didSuffix = did.split(':').pop()!;
-        if (!await drawbridge.unpublishLightning(didSuffix)) {
+        const confirmed = await this.keymaster.resolveDID(did, { confirm: true });
+        const authority = confirmed.didDocumentMetadata?.deactivated
+            ? { deactivated: did }
+            : { proof: await this.publicationProof(did, { service: 'Lightning', action: 'unpublish', did }) };
+        if (!await drawbridge.unpublishLightning(didSuffix, authority)) {
             throw new KeymasterError('Drawbridge did not unpublish the DID');
         }
 
