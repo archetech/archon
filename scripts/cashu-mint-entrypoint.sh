@@ -66,9 +66,9 @@ wait_for_socket() {
 }
 
 # The value of KEY in [SECTION] of a configuration document, for a quoted
-# string value.
+# string value. Anything after the closing quote, such as a comment, is ignored.
 config_value() {
-    printf '%s\n' "$3" | sed -n "/^\[$1\]\$/,/^\[/s/^$2 *= *\"\(.*\)\"\$/\1/p" | head -n 1
+    printf '%s\n' "$3" | sed -n "/^\[$1\]\$/,/^\[/s/^$2 *= *\"\([^\"]*\)\".*\$/\1/p" | head -n 1
 }
 
 # Secrets and the database are the mint's funds.
