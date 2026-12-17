@@ -58,7 +58,7 @@ Report anything new privately per [`SECURITY.md`](SECURITY.md).
 | D-11 | 🔵 Low | The node's Keymaster reaches its own mint through Drawbridge without the admin key, so it shares the public `/cashu` rate limit; a mint the user added is trusted for its fees and response sizes. | ❌ Open |
 | D-12 | 🔵 Low | The Lightning mediator's port is published on all interfaces, unlike the other mediators. | ❌ Open |
 | D-13 | 🔵 Low | The Python Keymaster's schema reader checks `uniqueItems` before `items`, so a grant whose `actions` list holds thousands of entries takes tens of seconds to validate; a grant request with a very large integer `v` gives 500 instead of 400. | ❌ Open |
-| D-14 | 🔵 Low | A signed DIDComm message's `from` is not compared with its signer; the wallets show the authenticated envelope sender, not `from`. | ❌ Open |
+| D-14 | 🔵 Low | In an anonymously encrypted (ECDH-ES) message that is signed, `from` is not compared with the signer, so the message can claim another sender while it reports `nonRepudiation`. Authenticated (ECDH-1PU) messages are compared with the envelope sender, and the wallets show that sender, not `from`. | ❌ Open |
 | D-15 | 🔵 Low | node-runner counts failed logins globally, so repeated failures delay the operator's own login. Its port is bound to localhost by default. | ❌ Open |
 | D-16 | 🔵 Low | Mint quote IDs appear in Drawbridge's request logs; a third-party wallet that does not use NUT-20 could have its paid quote claimed by someone who reads the logs. | ❌ Open |
 | D-17 | ℹ️ Hardening | The Memepool pages send no `Content-Security-Policy` or `frame-ancestors`; `/avatars` and `/images` do not send the `sandbox` policy that other routes serving stored bytes send. | ❌ Open |
@@ -70,7 +70,7 @@ Report anything new privately per [`SECURITY.md`](SECURITY.md).
 - **Grants and attribution:** the requester is read from a request's first version; the wallet creates only what it showed; a grant goes to the request's controller; creations are bounded by the grant's position, registry, scope and expiry; handovers and continuations cannot take attribution from another client.
 - **Cashu:** no path to theft, double counting or lost proofs was found: operations are journaled before requests, recovery covers lost responses, DLEQ proofs are checked, and a token or message cannot point Keymaster at an unknown mint.
 - **Public surfaces:** the private-address guard and public HTTPS transport check every connection and redirect; Drawbridge's proxies keep requests under their mounts; stored bytes are served only with the listed types and sandbox headers; Poppy's client assertions, DPoP, PKCE and redirect checks hold; DIDComm accepts only ECDH-ES and ECDH-1PU and authenticates the sender.
-- **Wallet services:** every route but `/version` requires the admin key, compared in constant time; no route returns key material; their ports are bound to localhost.
+- **Wallet services:** every route requires the admin key, compared in constant time, except `/wallet/version` on the Satoshi, Zcash, Ethereum and Solana wallets; no route returns key material; their ports are bound to localhost.
 
 ---
 
