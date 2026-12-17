@@ -228,8 +228,17 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .markdown input[type="checkbox"] { display: inline; width: auto; margin: 0 0.35rem 0 0; }
 .post .article { border-top: 1px solid var(--line); padding-top: 0.75rem; }
 .draft .adding { margin: 0.25rem 0 0; font-size: 0.9rem; }
-/* Math set apart scrolls where it is wider than the page. */
-.markdown .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.25rem 0; margin: 0.5rem 0; }
+/* Math is written by authors, and KaTeX limits only positive sizes: a negative
+   \kern, \hspace or \rule, or a box lowered or raised inside \smash, \rlap
+   or \llap, is drawn outside the box KaTeX lays out for it, over other posts
+   and the header. Each box KaTeX lays out (`katex-base`) is clipped to its
+   own size, with a margin for accents and italic overhang. Inline math is no
+   wider than the line that holds it, in a body as in a title or a link, and
+   math set apart scrolls where it is wider than the page. */
+.katex .katex-base { overflow: clip; overflow-clip-margin: 0.25em; max-width: 100%; }
+.katex-display .katex-base { max-width: none; }
+.katex-display { overflow-x: auto; overflow-y: hidden; }
+.markdown .katex-display { padding: 0.25rem 0; margin: 0.5rem 0; }
 .markdown .katex-error { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; color: inherit; }
 .post.failed .badge { border: 1px solid var(--soft); color: var(--soft); border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.8rem; white-space: nowrap; align-self: center; }
 .post .answered { margin: 0 0 0.6rem; }

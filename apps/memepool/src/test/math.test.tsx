@@ -74,6 +74,41 @@ $$`;
             expect(styles).toContain('.' + name);
         }
     });
+
+    // KaTeX limits only positive sizes, so a negative \kern, \hspace or \rule,
+    // or a box moved inside \smash, \rlap or \llap, is drawn outside the boxes
+    // it lays out, over other posts and the header. Each box is clipped, inline
+    // math is no wider than its line, and math set apart scrolls, in a body as
+    // in a title, subtitle or summary.
+    it('is drawn only inside the boxes it lays out', () => {
+        const rules = new Map([...readFileSync(join(process.cwd(), 'src', 'styles.css'), 'utf8')
+            .replace(/\/\*[\s\S]*?\*\//g, '')
+            .matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+            .flatMap(([, list, body]) => list.split(',').map(each => [each.trim(), body] as const)));
+        const declared = (selector: string, property: string) =>
+            new RegExp(`(^|;)\\s*${property}\\s*:\\s*([^;]+)`).exec(rules.get(selector) ?? '')?.[2].trim();
+
+        expect(declared('.katex .katex-base', 'overflow')).toBe('clip');
+        expect(declared('.katex .katex-base', 'max-width')).toBe('100%');
+        expect(parseFloat(declared('.katex .katex-base', 'overflow-clip-margin') ?? '')).toBeLessThanOrEqual(0.5);
+        expect(declared('.katex-display .katex-base', 'max-width')).toBe('none');
+        expect(declared('.katex-display', 'overflow-x')).toBe('auto');
+        expect(declared('.katex-display', 'overflow-y')).toBe('hidden');
+
+        // Those are the boxes KaTeX draws every formula in: nothing it draws
+        // is outside one, apart from an equation's tag, which is inside what
+        // is set apart.
+        const page = shown(String.raw`Inline $\kern{-50em}\colorbox{red}{x} + \frac{a}{b}$ and
+
+$$\smash{\rule[-10em]{30em}{2em}} \tag{1}$$`);
+        for (const html of page.querySelectorAll('.katex-html')) {
+            for (const child of html.children) {
+                expect(['katex-base', 'katex-tag', 'katex-newline'].some(name => child.classList.contains(name))).toBe(true);
+            }
+        }
+        expect(page.querySelectorAll('.katex-base')).not.toHaveLength(0);
+        expect(page.querySelector('.katex-tag')?.closest('.katex-display')).not.toBeNull();
+    });
 });
 
 describe('math', () => {
