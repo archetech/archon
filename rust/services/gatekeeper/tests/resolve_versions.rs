@@ -124,17 +124,16 @@ async fn versions_are_each_sequence_as_resolution_returns_it() -> Result<()> {
     // Aligned with the request; a DID the node cannot resolve has no versions.
     let (status, body) = versions(
         &service,
-        json!({ "dids": ["did:cid:mock", first, "not a did", second, first] }),
+        json!({ "dids": ["did:cid:mock", first, "not a did", second] }),
     )
     .await?;
     assert_eq!(status, 200);
     let listed = body.as_array().unwrap();
-    assert_eq!(listed.len(), 5);
+    assert_eq!(listed.len(), 4);
     assert_eq!(listed[0], json!([]));
     assert_eq!(listed[2], json!([]));
     assert_eq!(listed[1], json!(expected(&service, &first).await?));
     assert_eq!(listed[3], json!(expected(&service, &second).await?));
-    assert_eq!(listed[4], listed[1]);
 
     let of_first = listed[1].as_array().unwrap();
     assert_eq!(of_first.len(), 3);
@@ -186,7 +185,7 @@ async fn versions_reject_a_body_that_is_not_a_list_of_dids() -> Result<()> {
     Ok(())
 }
 
-// A request names at most a fixed number of DIDs, counting repeats, by
+// A request names at most a fixed number of DIDs, each once, by
 // `tests/gatekeeper/versions-request-vectors.json`.
 #[tokio::test]
 async fn versions_answer_requests_by_the_shared_vectors() -> Result<()> {
@@ -220,5 +219,11 @@ async fn versions_answer_requests_by_the_shared_vectors() -> Result<()> {
         .unwrap()
         .iter()
         .any(|vector| vector["entries"] == limit + 1 && vector["status"] == 400));
+    assert!(vectors["vectors"].as_array().unwrap().iter().any(|vector| {
+        let entries = vector["entries"].as_u64().unwrap();
+        entries <= limit
+            && vector["distinct"].as_u64().unwrap() < entries
+            && vector["status"] == 400
+    }));
     Ok(())
 }

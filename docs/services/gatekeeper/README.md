@@ -91,7 +91,7 @@ unhandled paths.
 | `POST` | `/api/v1/dids/` | no | List DIDs. Body: `GetDIDOptions`. Only `/dids/` is registered explicitly; Express matches both `/dids` and `/dids/`. |
 | `POST` | `/api/v1/dids/remove` | yes | Body: array of DIDs. Returns boolean. |
 | `POST` | `/api/v1/dids/export` | no | Body: `{ "dids": string[] | undefined }`. Returns `GatekeeperEvent[][]` (one inner array per DID). |
-| `POST` | `/api/v1/dids/versions` | no | Body: `{ "dids": string[] }`, at most 100. Returns `DidCidDocument[][]`, every version of each DID, oldest first, each as resolution returns it for that `versionSequence`. See [§9.5](#95-post-apiv1didsversions). |
+| `POST` | `/api/v1/dids/versions` | no | Body: `{ "dids": string[] }`, at most 100, each once. Returns `DidCidDocument[][]`, every version of each DID, oldest first, each as resolution returns it for that `versionSequence`. See [§9.5](#95-post-apiv1didsversions). |
 | `POST` | `/api/v1/dids/import` | yes | Body: `GatekeeperEvent[][]`. Flattens into a batch and queues for processing. Returns `ImportBatchResult`. |
 | `GET` | `/api/v1/versions/:versionId` | no | Resolve the version an operation CID names: what `GET /api/v1/did/:did?versionId=` returns for the DID the operation targets. Takes no query params. See [§9.6](#96-get-apiv1versionsversionid). |
 | `POST` | `/api/v1/batch/export` | yes | Body: `{ "dids": string[] | undefined }`. Returns a single `GatekeeperEvent[]`, sorted by `proof.created`, holding the full history of every chosen DID that is gossip-eligible. Eligibility is per DID, not per event, and an eligible DID exports its `local` operations too — see [§8.7](#87-batch-export-eligibility). |
@@ -1490,11 +1490,15 @@ DID's history, as an indexer does, takes the versions from here and applies its
 own rules to them. It does not read the node's events and apply their operations
 itself, which would repeat what resolution does and could come to differ from it.
 
-The body is `{ "dids": string[] }`, with at most 100 entries, counting repeats.
-A body without `dids`, with `dids` that is not an array of strings, or with more
-than 100 entries MUST return HTTP 400 `{"error":"Invalid parameter: dids"}`. A
-reader with more DIDs asks for them in batches; the Gatekeeper clients do this
-themselves, and Drawbridge refuses more than 100 before it calls its client.
+The body is `{ "dids": string[] }`, with at most 100 entries, each a different
+DID. A body without `dids`, with `dids` that is not an array of strings, with
+more than 100 entries, or that names a DID more than once MUST return HTTP 400
+`{"error":"Invalid parameter: dids"}`. A response therefore holds at most 100
+distinct histories. A reader with more DIDs asks for them in batches. The
+Gatekeeper clients do this themselves: they take the distinct DIDs of the whole
+call, send them in batches of 100 and answer each position with the history read
+for its DID. Drawbridge refuses more than 100 entries, or a repeated DID, before
+it calls its client.
 Both ports answer requests by
 `tests/gatekeeper/versions-request-vectors.json`.
 
@@ -1513,10 +1517,9 @@ unknown or not a valid DID. Version *n* of a DID is exactly what
 The versions of one DID are read from one accepted history: the node holds its
 history lock while it reads them. It takes the lock for one DID at a time, so a
 request does not hold off other reads and imports for longer than one DID's
-history takes to resolve. Two DIDs in one answer may therefore be read from
-before and after an import. A DID that appears more than once is resolved once, and
-its versions are returned at each position where it appears. When a DID's history changes, the
-DID is listed by `GET /api/v1/changes` ([§9.4](#94-get-apiv1changes)) and its
+history takes to resolve, and it lets other work run between two DIDs. Two DIDs
+in one answer may therefore be read from before and after an import. When a
+DID's history changes, the DID is listed by `GET /api/v1/changes` ([§9.4](#94-get-apiv1changes)) and its
 versions are to be read again.
 
 ### 9.6 `GET /api/v1/versions/:versionId`

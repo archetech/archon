@@ -477,6 +477,12 @@ describe('drawbridge v1 gatekeeper proxy routes', () => {
         expect([tooMany.status, tooMany.body]).toStrictEqual([400, { error: 'Invalid parameter: dids' }]);
         expect(gatekeeper.resolveVersions).not.toHaveBeenCalled();
 
+        // The client would ask for a repeated DID once, so Drawbridge refuses it.
+        const repeated = await request(app).post('/api/v1/dids/versions')
+            .send({ dids: ['did:cid:d0', 'did:cid:d1', 'did:cid:d0'] });
+        expect([repeated.status, repeated.body]).toStrictEqual([400, { error: 'Invalid parameter: dids' }]);
+        expect(gatekeeper.resolveVersions).not.toHaveBeenCalled();
+
         const atLimit = Array.from({ length: 100 }, (_, i) => `did:cid:d${i}`);
         await request(app).post('/api/v1/dids/versions').send({ dids: atLimit });
         expect(gatekeeper.resolveVersions).toHaveBeenLastCalledWith(atLimit);

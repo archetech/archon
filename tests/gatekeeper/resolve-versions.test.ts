@@ -98,10 +98,10 @@ describe('resolveVersions', () => {
         // another prefix: neither is the DID, and neither has versions.
         const suffix = first.did.split(':').pop()!;
         const result = await gatekeeper.resolveVersions([
-            'did:cid:mock', second.did, 'not a did', first.did, second.did, suffix, `not-a-did:${suffix}`,
+            'did:cid:mock', second.did, 'not a did', first.did, suffix, `not-a-did:${suffix}`,
         ]);
 
-        expect(result.map(versions => versions.length)).toStrictEqual([0, 2, 0, 1, 2, 0, 0]);
+        expect(result.map(versions => versions.length)).toStrictEqual([0, 2, 0, 1, 0, 0]);
         expect(result[1]).toStrictEqual(await expected(second.did));
         expect(result[3]).toStrictEqual(await expected(first.did));
         expect(await gatekeeper.resolveVersions([])).toStrictEqual([]);
@@ -185,10 +185,9 @@ describe('resolveVersions', () => {
         }
     });
 
-    it('resolves a DID named more than once once, and answers it at each place', async () => {
+    it('refuses a request that names a DID more than once, before reading anything', async () => {
         const first = await createAgent();
         const second = await createAgent();
-        await update(first.did, first.keypair, { n: 1 });
         const db = (gatekeeper as unknown as { db: { getEvents(did: string): Promise<unknown[]> } }).db;
         const getEvents = db.getEvents.bind(db);
         const reads: string[] = [];
@@ -198,12 +197,8 @@ describe('resolveVersions', () => {
             return getEvents(asked);
         };
 
-        const result = await gatekeeper.resolveVersions([first.did, second.did, first.did, first.did, second.did]);
-
-        expect(reads).toStrictEqual([first.did, second.did]);
-        expect(result.map(versions => versions.length)).toStrictEqual([2, 1, 2, 2, 1]);
-        expect(result[2]).toStrictEqual(await expected(first.did));
-        expect(result[4]).toStrictEqual(await expected(second.did));
+        await expect(gatekeeper.resolveVersions([first.did, second.did, first.did])).rejects.toThrow('Invalid parameter: dids');
+        expect(reads).toStrictEqual([]);
     });
 
     it('takes the history lock for one DID at a time', async () => {
@@ -271,6 +266,7 @@ describe('resolveVersions', () => {
         }
         expect(requests.vectors.some(vector => vector.entries === requests.limit && vector.status === 200)).toBe(true);
         expect(requests.vectors.some(vector => vector.entries === requests.limit + 1 && vector.status === 400)).toBe(true);
+        expect(requests.vectors.some(vector => vector.entries <= requests.limit && vector.distinct < vector.entries && vector.status === 400)).toBe(true);
     });
 
     it('is served over HTTP, with 400 for a body that is not a list of DIDs', async () => {

@@ -231,9 +231,11 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
     });
 
     v1router.post('/dids/versions', ...authMiddleware, async (req, res) => {
-        // The client sends a longer list in batches, so the limit is applied here,
-        // where the request arrives.
-        if (Array.isArray(req.body?.dids) && req.body.dids.length > MAX_VERSIONS_DIDS) {
+        // The client sends a longer list in batches and asks for a repeated DID
+        // once, so the Gatekeeper's limits are applied here, where the request
+        // arrives.
+        const dids = req.body?.dids;
+        if (Array.isArray(dids) && (dids.length > MAX_VERSIONS_DIDS || new Set(dids).size !== dids.length)) {
             res.status(400).json({ error: 'Invalid parameter: dids' });
             return;
         }

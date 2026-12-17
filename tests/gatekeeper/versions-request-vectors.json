@@ -1,13 +1,15 @@
 {
-  "description": "How both Gatekeepers answer POST /api/v1/dids/versions for a request of `entries` DIDs of which `distinct` are different. The request is built as entry i = `did:cid:missing-<i mod distinct>`, strings that name no DID this node holds. `limit` is the most entries, counting repeats, one request may name. `status` 200 answers an array of `entries` empty arrays; `status` 400 answers {\"error\":\"Invalid parameter: dids\"}. Read by resolveVersions in packages/gatekeeper/src/gatekeeper.ts and resolve_versions in rust/services/gatekeeper/src/api.rs.",
+  "description": "How both Gatekeepers answer POST /api/v1/dids/versions for a request of `entries` DIDs of which `distinct` are different. The request is built as entry i = `did:cid:missing-<i mod distinct>`, strings that name no DID this node holds. `limit` is the most DIDs one request may name, and a request that names a DID more than once is refused. `status` 200 answers an array of `entries` empty arrays; `status` 400 answers {\"error\":\"Invalid parameter: dids\"}. Read by resolveVersions in packages/gatekeeper/src/gatekeeper.ts and resolve_versions in rust/services/gatekeeper/src/api.rs.",
   "limit": 100,
   "vectors": [
     { "entries": 0, "distinct": 0, "status": 200 },
     { "entries": 1, "distinct": 1, "status": 200 },
-    { "entries": 100, "distinct": 1, "status": 200 },
+    { "entries": 2, "distinct": 1, "status": 400 },
     { "entries": 100, "distinct": 100, "status": 200 },
-    { "entries": 101, "distinct": 1, "status": 400 },
+    { "entries": 100, "distinct": 99, "status": 400 },
+    { "entries": 100, "distinct": 1, "status": 400 },
     { "entries": 101, "distinct": 101, "status": 400 },
+    { "entries": 101, "distinct": 1, "status": 400 },
     { "entries": 10000, "distinct": 1, "status": 400 }
   ]
 }

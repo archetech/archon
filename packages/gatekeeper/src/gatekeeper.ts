@@ -134,7 +134,7 @@ const OPERATION_PROOF_PURPOSES = ['capabilityInvocation', 'authentication', 'ass
 const ValidVersions = [1];
 // The most heads one page of `listHeads`, or one `lookupHeads`, returns.
 const MAX_HEADS = 10_000;
-// The most DIDs, counting repeats, that one request of resolveVersions may name.
+// The most DIDs that one request of resolveVersions may name.
 const MAX_VERSIONS_DIDS = 100;
 const ValidTypes = ['agent', 'asset'];
 
@@ -1376,28 +1376,35 @@ export default class Gatekeeper implements GatekeeperInterface {
 
     // Every version of each DID, oldest first, each as resolution returns it
     // when asked for that versionSequence. A DID this node cannot resolve has
-    // none. A request may list at most MAX_VERSIONS_DIDS DIDs, and a DID that
-    // appears more than once is resolved once and returned at each position.
+    // none. A request may list at most MAX_VERSIONS_DIDS DIDs, each once.
     async resolveVersions(dids: string[]): Promise<DidCidDocument[][]> {
-        if (!Array.isArray(dids) || dids.length > MAX_VERSIONS_DIDS || dids.some(did => typeof did !== 'string')) {
+        if (
+            !Array.isArray(dids)
+            || dids.length > MAX_VERSIONS_DIDS
+            || dids.some(did => typeof did !== 'string')
+            || new Set(dids).size !== dids.length
+        ) {
             throw new InvalidParameterError('dids');
         }
 
-        const resolved = new Map<string, DidCidDocument[]>();
+        const all: DidCidDocument[][] = [];
 
         for (const did of dids) {
-            if (!resolved.has(did)) {
-                // Readiness is checked for each DID, as resolveDID checks it,
-                // because a failed import or rewind between two DIDs clears it.
-                await this.ensureHistoryReady();
-                // The lock is held for one DID at a time, so that the versions of
-                // a DID are of one history without holding off other readers and
-                // imports for the whole request.
-                resolved.set(did, isValidDID(did) ? await this.withHistoryLock(() => this.versionsOf(did)) : []);
+            if (all.length > 0) {
+                // Each DID can take a whole history to resolve, so other work
+                // runs between two of them.
+                await new Promise(resolve => setTimeout(resolve, 0));
             }
+            // Readiness is checked for each DID, as resolveDID checks it,
+            // because a failed import or rewind between two DIDs clears it.
+            await this.ensureHistoryReady();
+            // The lock is held for one DID at a time, so that the versions of
+            // a DID are of one history without holding off other readers and
+            // imports for the whole request.
+            all.push(isValidDID(did) ? await this.withHistoryLock(() => this.versionsOf(did)) : []);
         }
 
-        return dids.map(did => resolved.get(did)!);
+        return all;
     }
 
     private async versionsOf(did: string): Promise<DidCidDocument[]> {

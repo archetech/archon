@@ -1142,14 +1142,12 @@ pub(crate) async fn list_events(
     Json(json!({ "total": total, "events": events })).into_response()
 }
 
-// The most DIDs, counting repeats, that one request of `POST /dids/versions`
-// may name.
+// The most DIDs that one request of `POST /dids/versions` may name.
 const MAX_VERSIONS_DIDS: usize = 100;
 
 /// Every version of each requested DID, oldest first, each as resolution
 /// returns it for that `versionSequence`. A DID this node cannot resolve has
-/// none. A DID that appears more than once is resolved once and returned at
-/// each position.
+/// none. A request may name at most `MAX_VERSIONS_DIDS` DIDs, each once.
 pub(crate) async fn resolve_versions(State(state): State<AppState>, body: Bytes) -> Response {
     let start = Instant::now();
     let invalid = || {
@@ -1166,17 +1164,18 @@ pub(crate) async fn resolve_versions(State(state): State<AppState>, body: Bytes)
         return invalid();
     }
     let mut dids = Vec::with_capacity(items.len());
+    let mut named = HashSet::with_capacity(items.len());
     for item in items {
         let Some(did) = item.as_str() else { return invalid() };
+        if !named.insert(did) {
+            return invalid();
+        }
         dids.push(did.to_string());
     }
 
-    let mut resolved: HashMap<&str, Value> = HashMap::with_capacity(dids.len());
+    let mut all: Vec<Vec<Value>> = Vec::with_capacity(dids.len());
     let mut first = true;
     for did in &dids {
-        if resolved.contains_key(did.as_str()) {
-            continue;
-        }
         // With the JSON and SQLite stores a history is read and resolved without
         // awaiting, so the task yields between DIDs to let other requests run on
         // the same worker.
@@ -1192,7 +1191,7 @@ pub(crate) async fn resolve_versions(State(state): State<AppState>, body: Bytes)
         // The store finds a history by the last part of the name it is given, so
         // what is not a DID is turned away here and has no versions.
         if !is_valid_did(did) {
-            resolved.insert(did.as_str(), Value::Array(Vec::new()));
+            all.push(Vec::new());
             continue;
         }
         // The locks are held for one DID at a time and released at the end of
@@ -1231,17 +1230,11 @@ pub(crate) async fn resolve_versions(State(state): State<AppState>, body: Bytes)
             }
             versions.push(doc);
         }
-        resolved.insert(did.as_str(), Value::Array(versions));
+        all.push(versions);
     }
-    let all: Vec<&Value> = dids
-        .iter()
-        .map(|did| resolved.get(did.as_str()).unwrap_or(&EMPTY_VERSIONS))
-        .collect();
     record_metrics(&state, "POST", "/dids/versions", 200, start.elapsed().as_secs_f64());
     Json(all).into_response()
 }
-
-static EMPTY_VERSIONS: Value = Value::Array(Vec::new());
 
 pub(crate) async fn list_changes(
     State(state): State<AppState>,

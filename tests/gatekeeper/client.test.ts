@@ -562,6 +562,35 @@ describe('resolveVersions', () => {
         expect(result).toStrictEqual(dids.map(did => [{ didDocument: { id: did } }]));
     });
 
+    it('should ask for each distinct DID once across batches, and answer every position', async () => {
+        const distinct = Array.from({ length: 150 }, (_, i) => `did:cid:d${i}`);
+        // Repeats within what would be one batch and across batches.
+        const dids = [...distinct, distinct[0], distinct[120], distinct[0], distinct[5]];
+        const sent: string[][] = [];
+        nock(GatekeeperURL)
+            .post('/api/v1/dids/versions')
+            .times(2)
+            .reply(200, (_uri, body: any) => {
+                sent.push(body.dids);
+                return body.dids.map((did: string) => [{ didDocument: { id: did } }]);
+            });
+
+        const gatekeeper = await GatekeeperClient.create({ url: GatekeeperURL });
+        const result = await gatekeeper.resolveVersions(dids);
+
+        expect(sent.map(batch => batch.length)).toStrictEqual([100, 50]);
+        expect(sent.flat()).toStrictEqual(distinct);
+        expect(result).toStrictEqual(dids.map(did => [{ didDocument: { id: did } }]));
+        expect(result[150]).toBe(result[0]);
+        expect(result[151]).toBe(result[120]);
+    });
+
+    it('should send nothing for an empty list', async () => {
+        const gatekeeper = await GatekeeperClient.create({ url: GatekeeperURL });
+
+        expect(await gatekeeper.resolveVersions([])).toStrictEqual([]);
+    });
+
     it('should throw exception on resolveVersions server error', async () => {
         nock(GatekeeperURL)
             .post('/api/v1/dids/versions')
