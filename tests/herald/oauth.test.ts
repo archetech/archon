@@ -254,8 +254,25 @@ describe('authorize endpoint', () => {
         expect(response.text).toContain('<svg');
         expect(response.text).not.toMatch(/<script[^>]*\ssrc=/);
         // Relative to the page, so it also works under Drawbridge's /names mount.
-        expect(response.text).toContain("fetch('poll?challenge='");
+        expect(response.text).toContain(`fetch("poll" + '?challenge='`);
         expect(response.text).not.toContain("fetch('/oauth/poll");
+    });
+
+    it('polls from one level up when the consent page has a trailing slash', async () => {
+        keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:challenge-slash') };
+
+        const response = await request(app).get(`/oauth/authorize/${validQuery}`);
+
+        expect(response.status).toBe(200);
+        expect(response.text).toContain(`fetch("../poll" + '?challenge='`);
+    });
+
+    it('follows the redirect only to an http or https address', async () => {
+        keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:challenge-scheme') };
+
+        const response = await request(app).get(`/oauth/authorize${validQuery}`);
+
+        expect(response.text).toContain("target.protocol === 'http:' || target.protocol === 'https:'");
     });
 
     it('escapes the client name on the consent page', async () => {
@@ -571,6 +588,18 @@ describe('client registration', () => {
             .send({ name: 'App', redirect_uris: ['https://app.test/cb'] });
 
         expect(response.status).toBe(401);
+    });
+
+    it('rejects a redirect URI that is not an http or https address', async () => {
+        for (const redirect_uris of [[['javascript', 'alert(1)'].join(':')], ['data:text/html,x'], ['not a url'], [], 'https://app.test/cb', [42]]) {
+            const response = await request(app)
+                .post('/oauth/clients')
+                .set('X-Archon-Admin-Key', adminKey)
+                .send({ name: 'App', redirect_uris });
+
+            expect(response.status).toBe(400);
+            expect(response.body).toEqual({ error: 'redirect_uris must be a non-empty list of http or https URLs' });
+        }
     });
 
     it('issues credentials for a new client when authorized', async () => {

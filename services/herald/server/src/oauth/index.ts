@@ -310,6 +310,9 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
 
             // Otherwise return the consent page. The client's name is set at
             // registration and is escaped like every other value on the page.
+            // The poll route is a sibling of /authorize. A relative URL keeps it
+            // under Drawbridge's /names mount; a trailing slash needs one more level.
+            const pollPath = req.path.endsWith('/') ? '../poll' : 'poll';
             const heraldName = escapeHtml(process.env.ARCHON_HERALD_NAME || 'Name Service');
             const qrSvg = await QRCode.toString(challengeURL, {
                 type: 'svg',
@@ -384,14 +387,16 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                     <p class="status"><span class="spinner">⏳</span> Waiting for response...</p>
                     
                     <script>
-                        // Poll for completion. The URL is relative to this page, so it
-                        // reaches Herald both directly and under Drawbridge's /names mount.
+                        // Poll for completion, then follow the redirect only to a web address.
                         setInterval(async () => {
                             try {
-                                const res = await fetch('poll?challenge=' + encodeURIComponent(${scriptJson(challenge)}));
+                                const res = await fetch(${scriptJson(pollPath)} + '?challenge=' + encodeURIComponent(${scriptJson(challenge)}));
                                 const data = await res.json();
                                 if (data.redirect) {
-                                    window.location.href = data.redirect;
+                                    const target = new URL(data.redirect, window.location.href);
+                                    if (target.protocol === 'http:' || target.protocol === 'https:') {
+                                        window.location.href = target.href;
+                                    }
                                 }
                             } catch (e) {
                                 console.error('Poll error:', e);
@@ -730,13 +735,31 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
      * POST /oauth/clients (admin only - for future)
      * Register a new OAuth client
      */
+    // A redirect URI is navigated to by the consent page, so it must be a web
+    // address: a javascript: URI would run on Herald's origin.
+    function isHttpUrl(value: unknown): boolean {
+        if (typeof value !== 'string') {
+            return false;
+        }
+        try {
+            const { protocol } = new URL(value);
+            return protocol === 'http:' || protocol === 'https:';
+        } catch {
+            return false;
+        }
+    }
+
     router.post('/clients', (req: Request, res: Response) => {
         if (!requireAdminKey(req, res)) {
             return;
         }
 
         const { name, redirect_uris } = req.body;
-        
+        if (!Array.isArray(redirect_uris) || redirect_uris.length === 0 || !redirect_uris.every(isHttpUrl)) {
+            res.status(400).json({ error: 'redirect_uris must be a non-empty list of http or https URLs' });
+            return;
+        }
+
         const client_id = crypto.randomBytes(16).toString('hex');
         const client_secret = crypto.randomBytes(32).toString('hex');
         
