@@ -33,6 +33,10 @@ const config = {
     explorerURL: upstreamURL(UPSTREAMS.explorer),
     didcommURL: upstreamURL(UPSTREAMS.didcomm),
     cashuMintURL: upstreamURL(UPSTREAMS.cashuMint),
+    // The backend the node mint was initialized with
+    // (ARCHON_CASHU_MINT_BACKEND). Drawbridge accepts Cashu payment only from
+    // a cln mint: a fakewallet mint issues tokens without being paid.
+    cashuMintBackend: process.env.ARCHON_CASHU_MINT_BACKEND || '',
     memeplexIndexerURL: upstreamURL(UPSTREAMS.memeplexIndexer),
     memepoolURL: upstreamURL(UPSTREAMS.memepool),
     // Public base URL this node is reachable at (clearnet host or Tor onion).
@@ -47,7 +51,8 @@ const config = {
     // identity ARCHON_NODE_ID. Its admin key is given explicitly rather than
     // taken from ARCHON_ADMIN_API_KEY, so the local secret is never sent to a
     // configured URL by default. Cashu payment is offered only when all three
-    // are set and the node has a public https mint.
+    // are set, the node has a public https mint, and that mint's backend is
+    // cln (see cashuMintBackend).
     keymasterURL: process.env.ARCHON_DRAWBRIDGE_KEYMASTER_URL || '',
     keymasterAdminKey: process.env.ARCHON_DRAWBRIDGE_KEYMASTER_ADMIN_KEY || '',
     nodeId: process.env.ARCHON_NODE_ID || '',
