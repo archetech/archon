@@ -70,7 +70,10 @@ wait_for_socket() {
 # reader allows indentation, either quote and a comment after the section
 # header or the value.
 config_value() {
-    printf '%s\n' "$3" | sed -nE "/^[[:space:]]*\\[$1\\][[:space:]]*(#.*)?\$/,/^[[:space:]]*\\[/s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*[\"']([^\"']*)[\"'].*\$/\\1/p" | head -n 1
+    printf '%s\n' "$3" | sed -nE "/^[[:space:]]*\\[$1\\][[:space:]]*(#.*)?\$/,/^[[:space:]]*\\[/{
+        s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*\"([^\"]*)\".*\$/\\1/p
+        s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*'([^']*)'.*\$/\\1/p
+    }" | head -n 1
 }
 
 # Secrets and the database are the mint's funds.
