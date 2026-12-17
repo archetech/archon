@@ -757,6 +757,14 @@ describe('keymaster admin key startup check', () => {
         expect(result.warning).toBeUndefined();
     });
 
+    it('is fatal when the admin key is the sample.env placeholder', () => {
+        const result = checkAdminApiKey('CHANGE_ME');
+
+        expect(result.fatal).toContain('sample placeholder CHANGE_ME');
+        expect(result.fatal).toContain('openssl rand -hex 32');
+        expect(result.warning).toBeUndefined();
+    });
+
     it('warns but does not block startup for a short key', () => {
         const result = checkAdminApiKey('short-key');
 
@@ -799,6 +807,16 @@ describe('keymaster admin key startup check', () => {
         // service's stderr is the wrong place to maintain them, and the obvious
         // one -- docker compose config -- prints the secret into scrollback.
         expect(warning).not.toContain('docker compose');
+    });
+
+    // A wallet encrypted with the placeholder is re-encrypted through a running
+    // Keymaster, so the placeholder is reported rather than refused.
+    it('warns but does not block startup for the sample.env passphrase', () => {
+        const { fatal, warning } = checkPassphrase('CHANGE_ME');
+
+        expect(fatal).toBeUndefined();
+        expect(warning).toContain('sample placeholder CHANGE_ME');
+        expect(warning).toContain('change-passphrase');
     });
 
     it('says nothing when the two names agree', () => {

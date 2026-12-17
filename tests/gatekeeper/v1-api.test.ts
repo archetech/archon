@@ -714,6 +714,14 @@ describe('startup admin key validation', () => {
         expect(result.warning).toBeUndefined();
     });
 
+    it('is fatal when the admin key is the sample.env placeholder', () => {
+        const result = checkAdminApiKey('CHANGE_ME');
+
+        expect(result.fatal).toContain('sample placeholder CHANGE_ME');
+        expect(result.fatal).toContain('openssl rand -hex 32');
+        expect(result.warning).toBeUndefined();
+    });
+
     it('warns but does not block startup for a short key', () => {
         const result = checkAdminApiKey('short-key');
 

@@ -4,6 +4,21 @@ import type { DrawbridgeApiConfig } from './v1-router-types.js';
 
 export const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';
 
+// The value sample.env and minimal-sample.env ship for ARCHON_ADMIN_API_KEY.
+// It is published, and Drawbridge is public: with it, anyone could call the
+// admin routes and skip L402 payment.
+export const ADMIN_API_KEY_PLACEHOLDER = 'CHANGE_ME';
+
+// Startup check of ARCHON_ADMIN_API_KEY. Returns the reason Drawbridge must not
+// start, or null. An unset key is allowed: it authenticates nothing, so the
+// admin routes are refused and every request pays.
+export function adminApiKeyProblem(adminApiKey: string): string | null {
+    if (adminApiKey === ADMIN_API_KEY_PLACEHOLDER) {
+        return `ARCHON_ADMIN_API_KEY is still the sample placeholder ${ADMIN_API_KEY_PLACEHOLDER}, which anyone can read in sample.env. Generate one with: openssl rand -hex 32`;
+    }
+    return null;
+}
+
 // Shared by admin routes and the L402 exemption. An unset key never authenticates.
 export function matchesAdminKey(header: string | string[] | undefined, expected?: string): boolean {
     const key = Array.isArray(header) ? header[0] : header;

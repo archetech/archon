@@ -53,7 +53,8 @@ To try a node out before configuring the full stack, use the minimal compose
 file instead — see [§3](#3-core-node-did-only).
 
 Set your user and group IDs, so containers run with the correct permissions,
-and generate the admin API key. These commands write the values into `.env`
+and generate the admin API key, which the services refuse to start without
+replacing. These commands write the values into `.env`
 without printing the key. The key goes through a shell variable and the
 `printf` builtin, so it never appears in a command's arguments, which other
 users on the host can read with `ps`:
@@ -74,7 +75,7 @@ and `$` escaped by a backslash.
 
 | Setting | Sample value | What it is |
 |---|---|---|
-| `ARCHON_PASSPHRASE` | `CHANGE_ME` | Encrypts the node's wallet. Keymaster runs with any non-empty value, including the published `CHANGE_ME` |
+| `ARCHON_PASSPHRASE` | `CHANGE_ME` | Encrypts the node's wallet. Keymaster runs with any non-empty value; with the published `CHANGE_ME` it logs a warning at every start |
 | `ARCHON_NODE_ID` | `mynodeID` | The name of the node's own agent, created on first start. Changing it later creates a new agent rather than renaming this one |
 | `ARCHON_NODE_NAME` | `mynodeName` | The node's name on the Hyperswarm network |
 
@@ -160,18 +161,22 @@ compose file and its own env sample:
 git clone https://github.com/archetech/archon.git
 cd archon
 cp minimal-sample.env .env
+key=$(openssl rand -hex 32)
+sed -i '/^ARCHON_ADMIN_API_KEY=/d' .env && printf 'ARCHON_ADMIN_API_KEY=%s\n' "$key" >> .env
+unset key
 docker compose --env-file .env -f docker/compose/minimal.yml up
 ```
 
 That starts six services — IPFS, Redis, Gatekeeper, Keymaster, the hyperswarm
 mediator, and the CLI container — and nothing else. `minimal-sample.env`
-carries only the variables that stack reads, with placeholders where a value is
-mandatory, so the node runs as copied. Replace both `CHANGE_ME` placeholders before the node
-holds anything you care about. `ARCHON_ADMIN_API_KEY` gates the API — generate
-one with `openssl rand -hex 32`. `ARCHON_PASSPHRASE` encrypts the
-wallet mnemonic, and editing it later re-encrypts nothing: it leaves the
-existing wallet undecryptable, so rotate it with the CLI's `change-passphrase`
-first (see below) and then update the variable.
+carries only the variables that stack reads, with `CHANGE_ME` placeholders
+where a value is mandatory. `ARCHON_ADMIN_API_KEY` gates the API, and Gatekeeper
+and Keymaster refuse to start while it is the placeholder, so the commands above
+replace it with a generated key. `ARCHON_PASSPHRASE` encrypts the wallet
+mnemonic. Keymaster starts with the placeholder but warns at every start; replace
+it before the node holds anything you care about. Editing it later re-encrypts
+nothing: it leaves the existing wallet undecryptable, so rotate it with the CLI's
+`change-passphrase` first (see below) and then update the variable.
 
 ### Driving the Node
 
@@ -250,7 +255,7 @@ Available profiles: `hyperswarm`, `cli`, `explorer`, `gatekeeper-client`, `keyma
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ARCHON_ADMIN_API_KEY` | *(empty)* | **Required.** Protects admin API routes, and on Keymaster the whole v1 API. Gatekeeper and Keymaster both refuse to start without it; mediators and the CLI use the same value to authenticate against it |
+| `ARCHON_ADMIN_API_KEY` | *(empty)* | **Required.** Protects admin API routes, and on Keymaster the whole v1 API. Gatekeeper and Keymaster both refuse to start without it, and Gatekeeper, Keymaster, Drawbridge and Herald refuse the sample value `CHANGE_ME`; mediators and the CLI use the same value to authenticate against it |
 | `ARCHON_PASSPHRASE` | *(empty)* | **Required.** Passphrase for encrypting the wallet, and the value the CLIs and MCP server read. Keymaster won't start without it |
 | `ARCHON_ENCRYPTED_PASSPHRASE` | *(empty)* | Older name for `ARCHON_PASSPHRASE`, still read so existing deployments keep working |
 | `ARCHON_NODE_ID` | `mynodeID` | **Choose one.** Alias for the node's agent DID, created on first run; the chain mediators register batches under it. Changing it later creates a new agent rather than renaming this one |

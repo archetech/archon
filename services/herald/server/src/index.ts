@@ -20,6 +20,7 @@ import { SendGridEmailService } from './email/sendgrid.js';
 import { createHeraldRoutes, type HeraldContext } from './routes.js';
 import {
     ADMIN_API_KEY,
+    adminApiKeyProblem,
     DATA_DIR,
     GATEKEEPER_URL,
     HERALD_DATABASE_TYPE,
@@ -60,6 +61,12 @@ if (!SESSION_SECRET) {
 
 if (SESSION_SECRET_PLACEHOLDERS.has(SESSION_SECRET)) {
     throw new Error('ARCHON_HERALD_SESSION_SECRET must be set to a non-placeholder value');
+}
+
+const adminKeyProblem = adminApiKeyProblem(ADMIN_API_KEY);
+
+if (adminKeyProblem) {
+    throw new Error(adminKeyProblem);
 }
 
 const app = express();

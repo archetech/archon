@@ -74,28 +74,50 @@ pub(crate) struct AppState {
 // by an upgrade. `openssl rand -hex 32` (the documented generator) yields 64.
 const MIN_ADMIN_API_KEY_LENGTH: usize = 32;
 
-pub async fn run() -> Result<()> {
-    dotenvy::dotenv().ok();
-    init_tracing();
+// The value sample.env and minimal-sample.env ship for ARCHON_ADMIN_API_KEY.
+// It is published, so a node that keeps it has an admin key anyone can read.
+const ADMIN_API_KEY_PLACEHOLDER: &str = "CHANGE_ME";
 
-    let config = Config::from_env()?;
-
-    // Fail closed: admin routes (db/reset, dids/remove, batch import/export,
-    // queue management) must never be reachable unauthenticated. Refuse to
-    // start rather than serve them open. Mediators read the same
-    // ARCHON_ADMIN_API_KEY, so an unset key would otherwise mean they silently
-    // 403 against the admin routes they depend on.
-    if config.admin_api_key.is_empty() {
+// Validates ARCHON_ADMIN_API_KEY at startup, as the TypeScript Gatekeeper's
+// checkAdminApiKey does. An error means the service must not start; `Some` is
+// a warning to log.
+//
+// Fail closed: admin routes (db/reset, dids/remove, batch import/export,
+// queue management) must never be reachable unauthenticated. Mediators read
+// the same ARCHON_ADMIN_API_KEY, so an unset key would otherwise mean they
+// silently 403 against the admin routes they depend on.
+pub(crate) fn check_admin_api_key(admin_api_key: &str) -> Result<Option<String>> {
+    if admin_api_key.is_empty() {
         anyhow::bail!(
             "ARCHON_ADMIN_API_KEY must be set — admin routes would otherwise be unauthenticated. \
              Generate one with: openssl rand -hex 32"
         );
     }
 
-    if config.admin_api_key.len() < MIN_ADMIN_API_KEY_LENGTH {
-        warn!(
-            "Warning: ARCHON_ADMIN_API_KEY is shorter than {MIN_ADMIN_API_KEY_LENGTH} characters - regenerate it with: openssl rand -hex 32"
+    if admin_api_key == ADMIN_API_KEY_PLACEHOLDER {
+        anyhow::bail!(
+            "ARCHON_ADMIN_API_KEY is still the sample placeholder {ADMIN_API_KEY_PLACEHOLDER}, \
+             which anyone can read in sample.env. Generate one with: openssl rand -hex 32"
         );
+    }
+
+    if admin_api_key.len() < MIN_ADMIN_API_KEY_LENGTH {
+        return Ok(Some(format!(
+            "Warning: ARCHON_ADMIN_API_KEY is shorter than {MIN_ADMIN_API_KEY_LENGTH} characters - regenerate it with: openssl rand -hex 32"
+        )));
+    }
+
+    Ok(None)
+}
+
+pub async fn run() -> Result<()> {
+    dotenvy::dotenv().ok();
+    init_tracing();
+
+    let config = Config::from_env()?;
+
+    if let Some(warning) = check_admin_api_key(&config.admin_api_key)? {
+        warn!("{warning}");
     }
 
     info!(
@@ -328,4 +350,34 @@ fn init_tracing() {
         .with_level(false)
         .with_target(false)
         .init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_admin_api_key, MIN_ADMIN_API_KEY_LENGTH};
+
+    #[test]
+    fn unset_admin_key_is_fatal() {
+        let error = check_admin_api_key("").unwrap_err().to_string();
+        assert!(error.contains("ARCHON_ADMIN_API_KEY must be set"));
+        assert!(error.contains("openssl rand -hex 32"));
+    }
+
+    #[test]
+    fn sample_placeholder_admin_key_is_fatal() {
+        let error = check_admin_api_key("CHANGE_ME").unwrap_err().to_string();
+        assert!(error.contains("sample placeholder CHANGE_ME"));
+        assert!(error.contains("openssl rand -hex 32"));
+    }
+
+    #[test]
+    fn short_admin_key_warns_but_starts() {
+        let warning = check_admin_api_key("short-key").unwrap().unwrap();
+        assert!(warning.contains(&format!("shorter than {MIN_ADMIN_API_KEY_LENGTH}")));
+    }
+
+    #[test]
+    fn generated_admin_key_is_accepted_silently() {
+        assert!(check_admin_api_key(&"0".repeat(64)).unwrap().is_none());
+    }
 }

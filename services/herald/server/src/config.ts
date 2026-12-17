@@ -29,6 +29,20 @@ export const DEFAULT_MEMBERSHIP_SCHEMA_DID = 'did:cid:bagaaieravnv5onsflewvrz6ur
 export const MEMBERSHIP_SCHEMA_DID = process.env.ARCHON_HERALD_MEMBERSHIP_SCHEMA_DID || DEFAULT_MEMBERSHIP_SCHEMA_DID;
 export const TOR_PROXY = process.env.ARCHON_HERALD_TOR_PROXY || '';
 export const ADMIN_API_KEY = process.env.ARCHON_ADMIN_API_KEY || process.env.ARCHON_HERALD_ADMIN_API_KEY || '';
+
+// The value sample.env and minimal-sample.env ship for ARCHON_ADMIN_API_KEY.
+// It is published, so with it anyone could call Herald's admin routes, which
+// Drawbridge serves publicly.
+export const ADMIN_API_KEY_PLACEHOLDER = 'CHANGE_ME';
+
+// Startup check of the admin key. Returns the reason Herald must not start, or
+// null. An unset key is allowed: the admin routes are then refused.
+export function adminApiKeyProblem(adminApiKey: string): string | null {
+    if (adminApiKey === ADMIN_API_KEY_PLACEHOLDER) {
+        return `ARCHON_ADMIN_API_KEY is still the sample placeholder ${ADMIN_API_KEY_PLACEHOLDER}, which anyone can read in sample.env. Generate one with: openssl rand -hex 32`;
+    }
+    return null;
+}
 export const SENDGRID_API_KEY = process.env.ARCHON_HERALD_SENDGRID_API_KEY || '';
 export const SENDGRID_FROM_EMAIL = process.env.ARCHON_HERALD_SENDGRID_FROM_EMAIL || `dmail@${SERVICE_DOMAIN}`;
 export const SENDGRID_PARSE_DOMAIN = process.env.ARCHON_HERALD_SENDGRID_PARSE_DOMAIN || `parse.${SERVICE_DOMAIN}`;

@@ -36,8 +36,15 @@ Recommended system requirements:
 $ git clone https://github.com/archetech/archon
 $ cd archon
 $ cp sample.env .env
+$ key=$(openssl rand -hex 32)
+$ sed -i '/^ARCHON_ADMIN_API_KEY=/d' .env && printf 'ARCHON_ADMIN_API_KEY=%s\n' "$key" >> .env
+$ unset key
 $ ./start-node
 ```
+
+The services refuse to start while `ARCHON_ADMIN_API_KEY` is still the
+`CHANGE_ME` placeholder from the sample, so the three lines after `cp` replace
+it with a generated key.
 
 To run only the core services -- a gatekeeper, a keymaster and the hyperswarm
 mediator that publishes DIDs to peers -- use the minimal compose file and its
@@ -45,6 +52,9 @@ own env sample, which carries just the variables that stack reads:
 
 ```bash
 $ cp minimal-sample.env .env
+$ key=$(openssl rand -hex 32)
+$ sed -i '/^ARCHON_ADMIN_API_KEY=/d' .env && printf 'ARCHON_ADMIN_API_KEY=%s\n' "$key" >> .env
+$ unset key
 $ docker compose --env-file .env -f docker/compose/minimal.yml up
 ```
 

@@ -7,6 +7,11 @@ from dataclasses import dataclass
 # by an upgrade. `openssl rand -hex 32` (the documented generator) yields 64.
 MIN_ADMIN_API_KEY_LENGTH = 32
 
+# The value sample.env and minimal-sample.env ship for ARCHON_ADMIN_API_KEY
+# and ARCHON_PASSPHRASE. It is published, so a node that keeps it protects the
+# API, or the wallet, with a secret anyone can read.
+SAMPLE_PLACEHOLDER = "CHANGE_ME"
+
 
 @dataclass
 class StartupCheck:
@@ -30,6 +35,14 @@ def check_admin_api_key(admin_api_key: str) -> StartupCheck:
             fatal=(
                 "ARCHON_ADMIN_API_KEY must be set — the API would otherwise be "
                 "unauthenticated. Generate one with: openssl rand -hex 32"
+            )
+        )
+
+    if admin_api_key == SAMPLE_PLACEHOLDER:
+        return StartupCheck(
+            fatal=(
+                f"ARCHON_ADMIN_API_KEY is still the sample placeholder {SAMPLE_PLACEHOLDER}, "
+                "which anyone can read in sample.env. Generate one with: openssl rand -hex 32"
             )
         )
 
@@ -78,6 +91,19 @@ def check_passphrase(
                 "different values, and the wallet is encrypted with only one of them. "
                 "ARCHON_PASSPHRASE is the one in use, and a value exported in the shell "
                 "displaces the one in .env."
+            )
+        )
+
+    # A warning, not a refusal: an existing wallet encrypted with the
+    # placeholder can only be re-encrypted through a running Keymaster
+    # (change-passphrase), so refusing to start would lock it out.
+    if passphrase == SAMPLE_PLACEHOLDER:
+        return StartupCheck(
+            warning=(
+                f"Warning: ARCHON_PASSPHRASE is still the sample placeholder {SAMPLE_PLACEHOLDER}, "
+                "which anyone can read in sample.env, and it encrypts the wallet and protects "
+                "POST /login. Re-encrypt the wallet with the CLI's change-passphrase command, "
+                "then set ARCHON_PASSPHRASE to the new passphrase and restart Keymaster."
             )
         )
 

@@ -701,7 +701,7 @@ shared with the reference TypeScript service.
 | `ARCHON_DRAWBRIDGE_TOR_HOSTNAME_FILE` | `/data/tor/hostname` | When `PUBLIC_HOST` is empty, `/didcomm-endpoint` falls back to the Tor onion read from this shared hidden-service hostname file. |
 | `ARCHON_DRAWBRIDGE_TOR_PROXY` | `tor:9050` | SOCKS5 proxy used to check that the published hidden service is reachable. Set to the Docker network address for bundled Tor. |
 | `ARCHON_REDIS_URL` | `redis://localhost:6379` | Macaroon/payment/rate-limit store. |
-| `ARCHON_ADMIN_API_KEY` | empty | Required for L402 admin routes. Empty → admin routes 403. |
+| `ARCHON_ADMIN_API_KEY` | empty | Required for L402 admin routes. Empty → admin routes 403. Drawbridge refuses to start with the sample value `CHANGE_ME`. |
 | `ARCHON_DRAWBRIDGE_L402_ENABLED` | `false` | When `false`, all proxy routes open. |
 | `ARCHON_DRAWBRIDGE_SUBSCRIPTIONS_ENABLED` | `false` | **Insecure dev stub (#121).** When `true`, any request carrying an `X-Subscription-DID` header bypasses L402 payment verification with no credential check. See [§3.1](#31-subscription-auth-insecure-dev-stub-off-by-default). |
 | `ARCHON_DRAWBRIDGE_MACAROON_SECRET` | empty (**required**) | HMAC root secret. ≥ 32 chars. |
