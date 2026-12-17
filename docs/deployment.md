@@ -230,8 +230,14 @@ knowing:
 
 Everything below describes the full `docker-compose.yml`, which is where to go
 once you want registries, a gateway, or the UIs. `minimal.yml` will not gain
-those, so moving on means copying `sample.env` and running plain
-`docker compose up` — the data directories and volumes carry over.
+those, so moving on means starting a new `.env` from `sample.env` and running
+plain `docker compose up`. The data directories and volumes carry over, but the
+wallet does not open without its passphrase, so carry over the values from the
+old `.env` rather than copying over it: `ARCHON_ADMIN_API_KEY`,
+`ARCHON_PASSPHRASE`, `ARCHON_NODE_ID`, `ARCHON_NODE_NAME`, `ARCHON_UID`,
+`ARCHON_GID` and any other value you changed. For example, keep the old file as
+`.env.minimal`, copy `sample.env` to `.env`, run `chmod 600 .env`, and set those
+values from `.env.minimal`.
 
 ### The Full Compose File
 
