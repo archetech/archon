@@ -25,7 +25,7 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | M-04 | ❌ Still present: the webhook still fails open when the secret is unset, and the secret is still a query parameter | — |
 | M-05 | ⚠️ Partially fixed: `sample.env` now ships `CHANGE_ME` placeholders for `ARCHON_ADMIN_API_KEY` and `ARCHON_PASSPHRASE`, though nothing rejects the placeholder itself; the `bitcoin.conf` test-network credentials are unchanged | #1017, #1070 |
 | M-06 | ❌ Still present in both ports | — |
-| M-07 | ❌ Still present: `client.name` unescaped, no SRI on the CDN script | — |
+| M-07 | ✅ Fixed: the consent page escapes `client.name` and every other value it shows, and draws its QR code on the server, so it loads no third-party script | #2208 |
 | L-01–L-04 | ❌ Still present (L-04 also applies to the Python Keymaster's `/metrics`) | — |
 | L-05 | ✅ Fixed: `/invoice/:did` is rate-limited | #1046 |
 | L-06 | ✅ Fixed for the admin key in both Keymaster ports. The TS `/login` passphrase comparison (H-02) is constant-time since #2207; Herald's webhook secret comparison (M-04) is still not | #1048 |
