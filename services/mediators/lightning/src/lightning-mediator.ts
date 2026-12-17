@@ -599,21 +599,23 @@ export function createApp(deps: AppDeps): Express {
     });
 
     // Drawbridge forwards every request with the admin key, so the key does
-    // not show that the caller controls the DID; the proof does.
+    // not show that the caller controls the DID; the proof does. A Gatekeeper
+    // that does not answer is not a refusal: its error reaches the route's
+    // catch and is logged as a 500.
     async function provePublication(
         res: express.Response,
         action: PublicationAction,
         key: string,
-        proof: unknown,
-        invoiceKey?: string,
+        body: { proof?: unknown; deactivated?: unknown; invoiceKey?: string },
     ): Promise<boolean> {
         try {
             await verifyPublicationProof({
-                resolver: await deps.getResolver(),
+                getResolver: deps.getResolver,
                 action,
                 key,
-                invoiceKey,
-                proof,
+                invoiceKey: body.invoiceKey,
+                proof: body.proof,
+                deactivated: body.deactivated,
                 now: deps.now ? deps.now() : Date.now(),
             });
             return true;
@@ -635,7 +637,7 @@ export function createApp(deps: AppDeps): Express {
                 return;
             }
 
-            if (!await provePublication(res, 'publish', did, proof, invoiceKey)) {
+            if (!await provePublication(res, 'publish', did, { proof, invoiceKey })) {
                 return;
             }
 
@@ -669,7 +671,7 @@ export function createApp(deps: AppDeps): Express {
     v1router.delete('/lightning/publish/:did', async (req, res) => {
         try {
             const did = req.params.did as string;
-            if (!await provePublication(res, 'unpublish', did, req.body?.proof)) {
+            if (!await provePublication(res, 'unpublish', did, { proof: req.body?.proof, deactivated: req.body?.deactivated })) {
                 return;
             }
             await store.deletePublishedLightning(did);

@@ -234,8 +234,10 @@ class GatekeeperClient:
         response.raise_for_status()
         return response.json()
 
-    async def unpublish_lightning(self, did: str, proof: dict[str, Any]) -> bool:
-        response = await self._client.delete_json(f"/lightning/publish/{_segment(did)}", {"proof": proof})
+    # `authority` is `{"proof": ...}`, or `{"deactivated": <full DID>}` for a
+    # DID whose confirmed document is deactivated.
+    async def unpublish_lightning(self, did: str, authority: dict[str, Any]) -> bool:
+        response = await self._client.delete_json(f"/lightning/publish/{_segment(did)}", authority)
         response.raise_for_status()
         return bool(response.json().get("ok"))
 

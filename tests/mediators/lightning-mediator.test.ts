@@ -2,6 +2,7 @@ import { jest } from '@jest/globals';
 import request from 'supertest';
 import { createApp, socksEgress, type AppDeps } from '../../services/mediators/lightning/src/lightning-mediator.ts';
 import { LightningPaymentError } from '../../services/mediators/lightning/src/errors.ts';
+import { GatekeeperTimeoutError, GatekeeperUnavailableError } from '@didcid/clients/gatekeeper';
 import CipherNode from '@didcid/cipher/node';
 import type { EcdsaJwkPair, EcdsaJwkPublic } from '@didcid/cipher/types';
 import { readFileSync } from 'fs';
@@ -684,6 +685,114 @@ describe('proof of control of the DID', () => {
         const response = await publish(app, { did: ALICE, invoiceKey: 'inkey', proof: { ...proof, proofValue: `${proof.proofValue}==` } });
 
         expect(response.status).toBe(403);
+        expect(store.published.size).toBe(0);
+    });
+
+    it('removes a deactivated DID\'s entry when the request names it, without a proof', async () => {
+        const { app, store, resolveDID } = build({ config: publicHost() });
+        const did = 'did:cid:bagaaierasuffix';
+        resolveDID.mockResolvedValue({ didDocument: {}, didDocumentMetadata: { deactivated: true } });
+        store.published.set('bagaaierasuffix', 'inkey');
+
+        const response = await unpublish(app, 'bagaaierasuffix', { deactivated: did });
+
+        expect(response.status).toBe(200);
+        expect(store.published.size).toBe(0);
+        expect(resolveDID).toHaveBeenCalledWith(did, { confirm: true });
+    });
+
+    it('removes a deactivated DID\'s entry with a proof made before it was deactivated', async () => {
+        const { app, store, resolveDID } = build({ config: publicHost() });
+        resolveDID.mockResolvedValue({ didDocument: {}, didDocumentMetadata: { deactivated: true } });
+        store.published.set(ALICE, 'inkey');
+
+        const response = await unpublish(app, ALICE, unpublishBody(ALICE));
+
+        expect(response.status).toBe(200);
+        expect(store.published.size).toBe(0);
+    });
+
+    it('refuses an unpublish that names a live DID as deactivated', async () => {
+        const { app, store } = build({ config: publicHost() });
+        store.published.set(ALICE, 'inkey');
+
+        const response = await unpublish(app, ALICE, { deactivated: ALICE });
+
+        expect(response.status).toBe(401);
+        expect(response.body.error).toBe('The DID is not deactivated; a proof of control of the DID is required');
+        expect(store.published.get(ALICE)).toBe('inkey');
+    });
+
+    it('refuses an unpublish that names another DID as deactivated, without resolving it', async () => {
+        const { app, store, resolveDID } = build({ config: publicHost() });
+        store.published.set(ALICE, 'inkey');
+
+        const other = await unpublish(app, ALICE, { deactivated: 'did:cid:mallory' });
+        const malformed = await unpublish(app, ALICE, { deactivated: ['did:cid:alice'] });
+
+        expect(other.status).toBe(403);
+        expect(other.body.error).toBe('The deactivated DID named is not the DID being unpublished');
+        expect(malformed.status).toBe(403);
+        expect(resolveDID).not.toHaveBeenCalled();
+        expect(store.published.get(ALICE)).toBe('inkey');
+    });
+
+    it('does not accept a deactivated DID in place of a proof to publish', async () => {
+        const { app, store, resolveDID } = build({ config: publicHost() });
+        resolveDID.mockResolvedValue({ didDocument: {}, didDocumentMetadata: { deactivated: true } });
+
+        const response = await publish(app, { did: ALICE, invoiceKey: 'inkey', deactivated: ALICE });
+
+        expect(response.status).toBe(401);
+        expect(store.published.size).toBe(0);
+    });
+
+    it('refuses a request it cannot accept without waiting for the Gatekeeper', async () => {
+        const getResolver = jest.fn<any>(() => new Promise(() => {}));
+        const { app, store } = build({ config: publicHost(), getResolver });
+        store.published.set(ALICE, 'inkey');
+
+        const missing = await publish(app, { did: ALICE, invoiceKey: 'inkey' });
+        const unproved = await unpublish(app, ALICE);
+        const expired = await publish(app, { did: ALICE, invoiceKey: 'inkey', proof: proofFor('publish', ALICE, 'inkey', { created: minutesAgo(6) }) });
+        const another = await publish(app, { did: ALICE, invoiceKey: 'inkey', proof: proofFor('publish', 'did:cid:mallory', 'inkey') });
+
+        expect(missing.status).toBe(401);
+        expect(unproved.status).toBe(401);
+        expect(expired.status).toBe(403);
+        expect(another.status).toBe(403);
+        expect(getResolver).not.toHaveBeenCalled();
+        expect(store.published.get(ALICE)).toBe('inkey');
+    });
+
+    it.each([
+        ['unavailable', new GatekeeperUnavailableError('Gatekeeper unavailable: connect ECONNREFUSED')],
+        ['slow', new GatekeeperTimeoutError('Gatekeeper did not respond: timeout of 5000ms exceeded')],
+    ])('answers 500 when the Gatekeeper is %s, not a refusal', async (_name, error) => {
+        const { app, store, resolveDID } = build({ config: publicHost() });
+        resolveDID.mockRejectedValue(error);
+        store.published.set(ALICE, 'inkey');
+
+        const published = await publish(app, publishBody('did:cid:bob', 'inkey'));
+        const unpublished = await unpublish(app, ALICE, unpublishBody(ALICE));
+        const deactivated = await unpublish(app, ALICE, { deactivated: ALICE });
+
+        expect(published.status).toBe(500);
+        expect(published.body.error).toBe(error.message);
+        expect(unpublished.status).toBe(500);
+        expect(deactivated.status).toBe(500);
+        expect(store.published.get(ALICE)).toBe('inkey');
+        expect(store.published.has('did:cid:bob')).toBe(false);
+    });
+
+    it('refuses a DID the Gatekeeper does not find', async () => {
+        const { app, store, resolveDID } = build({ config: publicHost() });
+        resolveDID.mockRejectedValue({ error: 'DID not found' });
+
+        const response = await publish(app, publishBody(ALICE, 'inkey'));
+
+        expect(response.status).toBe(403);
+        expect(response.body.error).toBe('The DID could not be resolved');
         expect(store.published.size).toBe(0);
     });
 

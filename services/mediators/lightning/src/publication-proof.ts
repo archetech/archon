@@ -1,5 +1,6 @@
 import CipherNode from '@didcid/cipher/node';
 import type { EcdsaJwkPublic } from '@didcid/cipher/types';
+import { GatekeeperTimeoutError, GatekeeperUnavailableError } from '@didcid/clients/gatekeeper';
 
 // Publishing a DID's Lightning endpoint stores the invoice key that its
 // invoices are made with, so only the DID's controller may publish or
@@ -13,6 +14,11 @@ import type { EcdsaJwkPublic } from '@didcid/cipher/types';
 // it from the route and the request, so a proof made for one action, DID or
 // invoice key does not verify for another. `tests/fixtures/lightning-publication-vectors.json`
 // holds signed examples that both Keymaster ports and this verifier check.
+//
+// A deactivated DID has no key to sign with, and nobody can publish for it, so
+// anyone may remove its entry: an unpublish with no proof that names the full
+// DID as `deactivated` is accepted when the DID's confirmed document is
+// deactivated.
 
 export const PUBLICATION_PROOF_SUITE = 'archon-ecdsa-secp256k1-jcs-2026';
 
@@ -48,19 +54,55 @@ function suffixOf(did: string): string {
 
 const cipher = new CipherNode();
 
-// Checks the proof and returns the DID it proves control of. `key` is the
-// directory key the request names: the full DID or its suffix, which is what
-// the Keymaster publishes under.
+// Resolves the confirmed document, whose key the Keymaster signs with. A DID
+// that does not resolve is refused; a Gatekeeper that does not answer is the
+// node's failure, not the caller's, so that error is passed on.
+async function confirmedDocument(resolver: PublicationResolver, did: string): Promise<any> {
+    try {
+        return await resolver.resolveDID(did, { confirm: true });
+    }
+    catch (error) {
+        if (error instanceof GatekeeperUnavailableError || error instanceof GatekeeperTimeoutError) {
+            throw error;
+        }
+        throw new PublicationProofError(403, 'The DID could not be resolved');
+    }
+}
+
+function namesKey(key: string, did: string): boolean {
+    return key === did || key === suffixOf(did);
+}
+
+// Checks the request and returns the DID it may publish or unpublish. `key` is
+// the directory key the request names: the full DID or its suffix, which is
+// what the Keymaster publishes under. Everything that can be checked without
+// the DID's document is checked before `getResolver` is called, so a request
+// that cannot succeed is refused without waiting for the Gatekeeper.
 export async function verifyPublicationProof(options: {
-    resolver: PublicationResolver;
+    getResolver: () => Promise<PublicationResolver>;
     action: PublicationAction;
     key: string;
     invoiceKey?: string;
     proof: unknown;
+    deactivated?: unknown;
     now: number;
 }): Promise<string> {
-    const { resolver, action, key, invoiceKey, now } = options;
+    const { getResolver, action, key, invoiceKey, deactivated, now } = options;
     const proof = options.proof as Record<string, unknown> | undefined;
+
+    if (proof === undefined && action === 'unpublish' && deactivated !== undefined) {
+        if (typeof deactivated !== 'string' || !deactivated.startsWith('did:') || !namesKey(key, deactivated)) {
+            throw new PublicationProofError(403, 'The deactivated DID named is not the DID being unpublished');
+        }
+
+        const doc = await confirmedDocument(await getResolver(), deactivated);
+
+        if (!doc?.didDocumentMetadata?.deactivated) {
+            throw new PublicationProofError(401, 'The DID is not deactivated; a proof of control of the DID is required');
+        }
+
+        return deactivated;
+    }
 
     if (!proof || typeof proof !== 'object' || Array.isArray(proof)) {
         throw new PublicationProofError(401, 'A proof of control of the DID is required');
@@ -84,7 +126,7 @@ export async function verifyPublicationProof(options: {
         throw new PublicationProofError(403, 'The proof does not name a key of a DID');
     }
 
-    if (key !== did && key !== suffixOf(did)) {
+    if (!namesKey(key, did)) {
         throw new PublicationProofError(403, 'The proof is not by the DID being published');
     }
 
@@ -99,16 +141,16 @@ export async function verifyPublicationProof(options: {
         throw new PublicationProofError(403, 'The proof signature is malformed');
     }
 
-    let doc: any;
-    try {
-        // The confirmed document, whose key the Keymaster signs with.
-        doc = await resolver.resolveDID(did, { confirm: true });
-    }
-    catch {
-        throw new PublicationProofError(403, 'The DID could not be resolved');
+    const doc = await confirmedDocument(await getResolver(), did);
+
+    if (doc?.didDocumentMetadata?.deactivated) {
+        if (action === 'unpublish') {
+            return did;
+        }
+        throw new PublicationProofError(403, 'The DID is deactivated');
     }
 
-    if (doc?.didDocumentMetadata?.deactivated || doc?.didDocument?.id !== did) {
+    if (doc?.didDocument?.id !== did) {
         throw new PublicationProofError(403, 'The DID could not be resolved');
     }
 

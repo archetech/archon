@@ -3,6 +3,7 @@ import {
     DrawbridgeInterface,
     GatekeeperClientOptions,
     LightningBalance,
+    LightningUnpublication,
     LightningConfig,
     LightningInvoice,
     LightningPayment,
@@ -111,9 +112,9 @@ export default class DrawbridgeClient extends GatekeeperClient implements Drawbr
         }
     }
 
-    async unpublishLightning(did: string, proof: DataIntegrityProof): Promise<boolean> {
+    async unpublishLightning(did: string, authority: LightningUnpublication): Promise<boolean> {
         try {
-            const response = await this.axios.delete(`${this.API}/lightning/publish/${segment(did)}`, { data: { proof } });
+            const response = await this.axios.delete(`${this.API}/lightning/publish/${segment(did)}`, { data: authority });
             return response.data.ok;
         } catch (error) {
             throwError(error);

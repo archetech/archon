@@ -52,6 +52,7 @@ class FakeGatekeeper:
         self.url = "http://test-drawbridge"
         # The proof sent with each Lightning publish and unpublish, in order.
         self.lightning_proofs: list[dict[str, Any]] = []
+        self.lightning_unpublications: list[dict[str, Any]] = []
         self.docs: dict[str, dict[str, Any]] = {}
         self.data_blobs: dict[str, bytes] = {}
         self.text_blobs: dict[str, str] = {}
@@ -282,9 +283,11 @@ class FakeGatekeeper:
         self.lightning_proofs.append(proof)
         return {"ok": True, "publicHost": self.url, "did": did, "invoiceKey": invoice_key}
 
-    async def unpublish_lightning(self, did: str, proof: dict[str, Any]) -> bool:
+    async def unpublish_lightning(self, did: str, authority: dict[str, Any]) -> bool:
         _ = did
-        self.lightning_proofs.append(proof)
+        self.lightning_unpublications.append(authority)
+        if "proof" in authority:
+            self.lightning_proofs.append(authority["proof"])
         return True
 
     async def zap_lightning(self, admin_key: str, did: str, amount: int, memo: str | None = None) -> dict[str, Any]:

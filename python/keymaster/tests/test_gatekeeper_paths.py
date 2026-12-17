@@ -134,7 +134,8 @@ def test_lightning_publish_and_unpublish_send_their_proofs(monkeypatch):
         client = GatekeeperClient("http://drawbridge:4222")
         try:
             await client.publish_lightning("bagaaierasuffix", "invoice", proof)
-            assert await client.unpublish_lightning("bagaaierasuffix", proof) is True
+            assert await client.unpublish_lightning("bagaaierasuffix", {"proof": proof}) is True
+            assert await client.unpublish_lightning("bagaaierasuffix", {"deactivated": "did:cid:bagaaierasuffix"}) is True
         finally:
             await client.close()
 
@@ -143,4 +144,5 @@ def test_lightning_publish_and_unpublish_send_their_proofs(monkeypatch):
     assert sent == [
         ("POST", "/api/v1/lightning/publish", {"did": "bagaaierasuffix", "invoiceKey": "invoice", "proof": proof}),
         ("DELETE", "/api/v1/lightning/publish/bagaaierasuffix", {"proof": proof}),
+        ("DELETE", "/api/v1/lightning/publish/bagaaierasuffix", {"deactivated": "did:cid:bagaaierasuffix"}),
     ]

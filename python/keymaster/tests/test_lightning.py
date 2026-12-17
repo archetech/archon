@@ -633,3 +633,27 @@ def test_publish_lightning_signs_as_the_named_identity(testbed):
     run(testbed.keymaster.publish_lightning("Alice"))
 
     assert _proved_by(testbed, testbed.gatekeeper.lightning_proofs[0], "publish", alice, invoice_key)
+
+
+def test_remove_lightning_names_a_revoked_identity_as_deactivated(testbed):
+    did = run(testbed.keymaster.create_id("Bob"))
+    run(testbed.keymaster.add_lightning())
+    _empty_wallet(testbed)
+    run(testbed.keymaster.revoke_did(did))
+
+    assert run(testbed.keymaster.remove_lightning()) is True
+
+    assert "lightning" not in run(testbed.keymaster.load_wallet())["ids"]["Bob"]
+    assert testbed.gatekeeper.lightning_unpublications == [{"deactivated": did}]
+    assert testbed.gatekeeper.lightning_proofs == []
+
+
+def test_unpublish_lightning_sends_a_proof_for_a_live_identity(testbed):
+    did = run(testbed.keymaster.create_id("Bob"))
+    run(testbed.keymaster.add_lightning())
+
+    run(testbed.keymaster.unpublish_lightning())
+
+    [authority] = testbed.gatekeeper.lightning_unpublications
+    assert list(authority) == ["proof"]
+    assert _proved_by(testbed, authority["proof"], "unpublish", did)

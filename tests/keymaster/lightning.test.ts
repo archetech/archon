@@ -19,6 +19,7 @@ let keymaster: Keymaster;
 let calls: Array<{ method: string; args: any[] }>;
 // The proof sent with each publish and unpublish, in order.
 let proofs: any[];
+let unpublications: any[];
 
 function trackCall(method: string, ...args: any[]) {
     calls.push({ method, args });
@@ -43,6 +44,7 @@ beforeEach(async () => {
 
     calls = [];
     proofs = [];
+    unpublications = [];
 
     // Create a gatekeeper proxy that adds DrawbridgeInterface Lightning methods
     gatekeeper = Object.create(baseGatekeeper);
@@ -79,9 +81,12 @@ beforeEach(async () => {
         return Promise.resolve({ ok: true });
     };
 
-    gatekeeper.unpublishLightning = (did: string, proof: any) => {
+    gatekeeper.unpublishLightning = (did: string, authority: any) => {
         trackCall('unpublishLightning', did);
-        proofs.push(proof);
+        unpublications.push(authority);
+        if (authority.proof) {
+            proofs.push(authority.proof);
+        }
         return Promise.resolve(true);
     };
 
@@ -603,6 +608,7 @@ describe('removeLightning', () => {
 
         expect(await keymaster.removeLightning()).toBe(true);
         expect(await keysOf()).toBeUndefined();
+        expect(unpublications).toStrictEqual([{ deactivated: did }]);
     });
 });
 
@@ -957,7 +963,7 @@ describe('unpublishLightning', () => {
 
 describe('proof of control sent to the Lightning mediator', () => {
     const verify = (action: 'publish' | 'unpublish', key: string, proof: any, invoiceKey?: string) =>
-        verifyPublicationProof({ resolver: gatekeeper, action, key, invoiceKey, proof, now: Date.now() });
+        verifyPublicationProof({ getResolver: async () => gatekeeper, action, key, invoiceKey, proof, now: Date.now() });
 
     it('signs publish and unpublish with the identity the mediator verifies', async () => {
         const did = await keymaster.createId('Bob');
@@ -988,6 +994,27 @@ describe('proof of control sent to the Lightning mediator', () => {
 
         await expect(verify('unpublish', suffix, published)).rejects.toThrow('The proof signature does not verify');
         await expect(verify('publish', suffix, published, 'invoice2')).rejects.toThrow('The proof signature does not verify');
+    });
+
+    it('names a revoked identity as deactivated, which the mediator accepts without a proof', async () => {
+        // On `local` the revocation is confirmed at once, as the mediator requires.
+        const did = await keymaster.createId('Bob', { registry: 'local' });
+        await keymaster.addLightning();
+        await keymaster.publishLightning();
+        await keymaster.revokeDID(did);
+        const suffix = did.split(':').pop()!;
+
+        await keymaster.unpublishLightning();
+
+        expect(unpublications).toStrictEqual([{ deactivated: did }]);
+        await expect(verifyPublicationProof({
+            getResolver: async () => gatekeeper,
+            action: 'unpublish',
+            key: suffix,
+            proof: undefined,
+            deactivated: did,
+            now: Date.now(),
+        })).resolves.toBe(did);
     });
 
     it('signs as the named identity, not the current one', async () => {

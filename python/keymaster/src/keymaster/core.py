@@ -223,7 +223,7 @@ class GatekeeperProtocol(Protocol):
     async def pay_lightning_invoice(self, admin_key: str, bolt11: str) -> dict[str, Any]: ...
     async def check_lightning_payment(self, invoice_key: str, payment_hash: str) -> dict[str, Any]: ...
     async def publish_lightning(self, did: str, invoice_key: str, proof: dict[str, Any]) -> dict[str, Any]: ...
-    async def unpublish_lightning(self, did: str, proof: dict[str, Any]) -> bool: ...
+    async def unpublish_lightning(self, did: str, authority: dict[str, Any]) -> bool: ...
     async def zap_lightning(self, admin_key: str, did: str, amount: int, memo: str | None = None) -> dict[str, Any]: ...
     async def get_lightning_payments(self, admin_key: str) -> list[dict[str, Any]]: ...
 
@@ -1121,9 +1121,17 @@ class Keymaster:
     # the DID document. Needs no Lightning keys, so it can be retried after they go.
     async def _withdraw_lightning(self, did: str) -> None:
         drawbridge = self.require_drawbridge()
+        # A deactivated DID has no key to sign with; the mediator accepts its
+        # full DID instead, once the DID's confirmed document is deactivated.
         did_suffix = did.split(":")[-1]
-        proof = await self._publication_proof(did, {"service": "Lightning", "action": "unpublish", "did": did})
-        if not await drawbridge.unpublish_lightning(did_suffix, proof):
+        current = await self.resolve_did(did)
+        if (current.get("didDocumentMetadata") or {}).get("deactivated"):
+            authority: dict[str, Any] = {"deactivated": did}
+        else:
+            authority = {
+                "proof": await self._publication_proof(did, {"service": "Lightning", "action": "unpublish", "did": did})
+            }
+        if not await drawbridge.unpublish_lightning(did_suffix, authority):
             raise KeymasterError("Drawbridge did not unpublish the DID")
 
         doc = await self.resolve_did(did)

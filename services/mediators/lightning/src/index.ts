@@ -67,14 +67,21 @@ async function readVersion(commit: string): Promise<{ version: string; commit: s
     }
 }
 
+// How long a Gatekeeper request may take. Drawbridge gives up on the mediator
+// after 10 seconds (LIGHTNING_MEDIATOR_TIMEOUT_MS), so a Gatekeeper that does
+// not answer is reported before then.
+const GATEKEEPER_TIMEOUT_MS = 5_000;
+
 let gatekeeperPromise: Promise<Resolver> | undefined;
 
+// The client does not wait for the Gatekeeper to be ready: a route that needs
+// it while it is down fails at once with GatekeeperUnavailableError, or after
+// GATEKEEPER_TIMEOUT_MS with GatekeeperTimeoutError, instead of waiting for it.
 function getResolver(): Promise<Resolver> {
     if (!gatekeeperPromise) {
         gatekeeperPromise = GatekeeperClient.create({
             url: config.gatekeeperUrl,
-            waitUntilReady: true,
-            chatty: false,
+            timeoutMs: GATEKEEPER_TIMEOUT_MS,
         });
     }
 

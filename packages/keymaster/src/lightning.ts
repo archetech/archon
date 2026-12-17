@@ -326,10 +326,15 @@ export class Lightning {
     private async withdrawLightning(did: string): Promise<void> {
         const drawbridge = this.requireDrawbridge();
 
-        // Unregister from Drawbridge using DID suffix as key
+        // Unregister from Drawbridge using DID suffix as key. A deactivated DID
+        // has no key to sign with; the mediator accepts its full DID instead,
+        // once the DID's confirmed document is deactivated.
         const didSuffix = did.split(':').pop()!;
-        const proof = await this.publicationProof(did, { service: 'Lightning', action: 'unpublish', did });
-        if (!await drawbridge.unpublishLightning(didSuffix, proof)) {
+        const current = await this.keymaster.resolveDID(did);
+        const authority = current.didDocumentMetadata?.deactivated
+            ? { deactivated: did }
+            : { proof: await this.publicationProof(did, { service: 'Lightning', action: 'unpublish', did }) };
+        if (!await drawbridge.unpublishLightning(didSuffix, authority)) {
             throw new KeymasterError('Drawbridge did not unpublish the DID');
         }
 

@@ -64,7 +64,7 @@ public endpoint (`/invoice/:did`).
 | `POST` | `/api/v1/lightning/payment` | yes | `{ invoiceKey, paymentHash }` → `LightningPaymentStatus & { paymentHash }`. |
 | `POST` | `/api/v1/lightning/payments` | yes | `{ adminKey }` → `{ payments: LnbitsPayment[] }`. |
 | `POST` | `/api/v1/lightning/publish` | yes, and a proof | `{ did, invoiceKey, proof }` — checks `proof` ([§2.1.1](#211-proof-of-control-of-the-did)), then stores the mapping via `store.savePublishedLightning(did, invoiceKey)`. Returns `{ ok: true, publicHost }`. Does NOT modify the DID document (the DID-document service entry is added client-side by Keymaster). Returns HTTP 503 if `publicHost` is unavailable, including when its persisted Tor hostname cannot be reached through the SOCKS proxy. |
-| `DELETE` | `/api/v1/lightning/publish/:did` | yes, and a proof | Body `{ proof }`. Checks the proof, then removes the mapping. |
+| `DELETE` | `/api/v1/lightning/publish/:did` | yes, and a proof | Body `{ proof }`, or `{ deactivated: "<full DID>" }` for a deactivated DID. Checks it, then removes the mapping. |
 | `POST` | `/api/v1/lightning/zap` | yes | `{ adminKey, did, amount, memo? }`. Resolves recipient (DID or LUD-16 address), requests an invoice, and pays it via LNbits. See [§4](#4-zap-flow). |
 | `POST` | `/api/v1/lightning/recipient-invoice` | invoice key | `{ did, amount, memo? }` → `{ paymentRequest }`. Fetches an invoice from the DID's Lightning service as a zap does ([§4.2](#42-did-didcid)), and pays nothing. For internal clients such as Memepool; see below. |
 | `POST` | `/api/v1/l402/invoice` | yes | `{ amountSat, memo? }` — creates a CLN invoice for L402. Returns the full `LightningInvoice` shape `{ paymentRequest, paymentHash, amountSat, expiry, label }`. |
@@ -132,8 +132,23 @@ for another. It accepts the proof when:
 - the signature verifies over the proof configuration and the rebuilt document,
   as for any proof of this cryptosuite.
 
-A missing proof is refused with 401, and any other failure with 403, each with
-an `error` naming the reason. `tests/fixtures/lightning-publication-vectors.json`
+A deactivated DID has no key to sign with, and nobody can publish for it, so
+anyone may remove its entry. An unpublish with no proof and the body
+`{ "deactivated": "<full DID>" }`, whose full form or suffix is the route's
+`:did`, is accepted when the DID's confirmed document is deactivated; so is an
+unpublish with a well-formed proof by such a DID. A publish for a deactivated DID
+is refused. The Keymaster sends `deactivated` when its own resolution of the DID
+is deactivated.
+
+The mediator checks everything that does not need the DID's document (that a
+proof is present, its shape, its DID, its date and the form of its signature)
+before it asks the Gatekeeper, so such a request is refused at once. A missing
+proof is refused with 401, as is a `deactivated` unpublish for a DID that is not
+deactivated, and any other failure with 403, each with an `error` naming the
+reason. A DID that the Gatekeeper does not find or that is invalid is a 403. A
+Gatekeeper that cannot be reached or does not answer within 5 seconds is the
+node's failure: the request gets 500 and the error is logged. The mediator does
+not wait for the Gatekeeper to be ready. `tests/fixtures/lightning-publication-vectors.json`
 holds signed examples that the mediator and both Keymaster ports are tested
 against. Entries published before the mediator checked proofs stay as they are;
 there is no way to check them now.

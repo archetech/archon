@@ -122,12 +122,15 @@ describe('DrawbridgeClient', () => {
             .post(Endpoints.lightning.publish, { did: 'did:cid:alice', invoiceKey: 'invoice', proof })
             .reply(200, { ok: true, publicHost: 'https://example.com' })
             .delete(`${Endpoints.lightning.publish}/did:cid:alice`, { proof })
+            .reply(200, { ok: true })
+            .delete(`${Endpoints.lightning.publish}/did:cid:alice`, { deactivated: 'did:cid:alice' })
             .reply(200, { ok: true });
 
         const client = await DrawbridgeClient.create({ url: DrawbridgeURL });
 
         expect(await client.publishLightning('did:cid:alice', 'invoice', proof)).toStrictEqual({ ok: true, publicHost: 'https://example.com' });
-        expect(await client.unpublishLightning('did:cid:alice', proof)).toBe(true);
+        expect(await client.unpublishLightning('did:cid:alice', { proof })).toBe(true);
+        expect(await client.unpublishLightning('did:cid:alice', { deactivated: 'did:cid:alice' })).toBe(true);
     });
 
     it('returns the DIDComm endpoint when available and undefined otherwise', async () => {
