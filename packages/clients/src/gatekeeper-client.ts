@@ -30,6 +30,9 @@ export * from './gatekeeper-types.js';
 
 const VERSION = '/api/v1';
 const ARCHON_ADMIN_HEADER = 'X-Archon-Admin-Key';
+// The most DIDs that a Gatekeeper accepts in one request of
+// `POST /api/v1/dids/versions`, which refuses a DID named twice.
+export const MAX_VERSIONS_DIDS = 100;
 
 // Raised when Gatekeeper accepted the request but did not answer in time.
 export class GatekeeperTimeoutError extends Error {
@@ -318,7 +321,28 @@ export default class GatekeeperClient implements GatekeeperInterface {
         }
     }
 
+    // Asks for each distinct DID once, in batches of MAX_VERSIONS_DIDS, and
+    // answers each position with the history read for its DID, so that a DID
+    // named more than once gets the same answer everywhere. Anything that is
+    // not an array of strings is sent as it is, so that the Gatekeeper refuses it.
     async resolveVersions(dids: string[]): Promise<DidCidDocument[][]> {
+        if (!Array.isArray(dids) || dids.some(did => typeof did !== 'string')) {
+            return this.postVersions(dids);
+        }
+
+        const distinct = [...new Set(dids)];
+        const histories = new Map<string, DidCidDocument[]>();
+
+        for (let start = 0; start < distinct.length; start += MAX_VERSIONS_DIDS) {
+            const batch = distinct.slice(start, start + MAX_VERSIONS_DIDS);
+            const answer = await this.postVersions(batch);
+            batch.forEach((did, index) => histories.set(did, answer[index]));
+        }
+
+        return dids.map(did => histories.get(did)!);
+    }
+
+    private async postVersions(dids: string[]): Promise<DidCidDocument[][]> {
         try {
             const response = await this.axios.post(`${this.API}/dids/versions`, { dids });
             return response.data;

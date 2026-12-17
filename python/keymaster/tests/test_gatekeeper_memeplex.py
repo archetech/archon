@@ -18,13 +18,15 @@ from keymaster.gatekeeper_client import GatekeeperClient, GatekeeperUnavailableE
 @pytest.fixture
 def server():
     seen: list[dict] = []
-    replies: dict[str, tuple[int, str, bytes]] = {}
+    replies: dict = {}
 
     class Handler(BaseHTTPRequestHandler):
         def _answer(self) -> None:
             length = int(self.headers.get("content-length") or 0)
             seen.append({"method": self.command, "path": self.path, "body": self.rfile.read(length).decode() if length else None})
-            status, kind, body = replies.get(self.path, (404, "application/json", b'{"error":"no route"}'))
+            reply = replies.get(self.path, (404, "application/json", b'{"error":"no route"}'))
+            # A reply may be a function of the request body.
+            status, kind, body = reply(seen[-1]["body"]) if callable(reply) else reply
             self.send_response(status)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(body)))
@@ -64,6 +66,38 @@ def test_the_versions_of_dids_are_asked_for_in_one_request(server):
 
     assert call(url, lambda client: client.resolve_versions(["did:cid:a", "did:cid:b"])) == versions
     assert seen == [{"method": "POST", "path": "/api/v1/dids/versions", "body": '{"dids":["did:cid:a","did:cid:b"]}'}]
+
+
+def test_more_than_100_dids_are_asked_for_in_batches(server):
+    url, seen, replies = server
+    dids = [f"did:cid:d{i}" for i in range(200)]
+    replies["/api/v1/dids/versions"] = (200, "application/json", json.dumps([[]] * 100).encode())
+
+    assert call(url, lambda client: client.resolve_versions(dids)) == [[]] * 200
+    assert [json.loads(request["body"])["dids"] for request in seen] == [dids[:100], dids[100:]]
+
+
+def test_each_distinct_did_is_asked_for_once_across_batches(server):
+    url, seen, replies = server
+    distinct = [f"did:cid:d{i}" for i in range(150)]
+    dids = distinct + [distinct[0], distinct[120], distinct[0], distinct[5]]
+    replies["/api/v1/dids/versions"] = lambda body: (
+        200,
+        "application/json",
+        json.dumps([[{"didDocument": {"id": did}}] for did in json.loads(body)["dids"]]).encode(),
+    )
+
+    result = call(url, lambda client: client.resolve_versions(dids))
+
+    assert [json.loads(request["body"])["dids"] for request in seen] == [distinct[:100], distinct[100:]]
+    assert result == [[{"didDocument": {"id": did}}] for did in dids]
+
+
+def test_an_empty_list_sends_nothing(server):
+    url, seen, _ = server
+
+    assert call(url, lambda client: client.resolve_versions([])) == []
+    assert seen == []
 
 
 @pytest.mark.parametrize("status, kind, body, expected", [

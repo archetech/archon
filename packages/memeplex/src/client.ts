@@ -100,7 +100,8 @@ export class MemeplexClientError extends Error {
     }
 }
 
-// How many histories are asked of a Gatekeeper at once.
+// How many histories are asked of a Gatekeeper at once: no more than a
+// Gatekeeper answers in one request of `POST /api/v1/dids/versions`.
 const BATCH = 100;
 
 // Where a grant request is made, and how long it stays valid. A request is not
@@ -474,8 +475,9 @@ export class MemeplexClient {
                 const named = namedGrants(versions);
                 const unread = named.filter(grant => !grants.has(grant));
 
-                if (unread.length > 0) {
-                    (await this.gatekeeper.resolveVersions(unread)).forEach((history, index) => grants.set(unread[index], history));
+                for (let from = 0; from < unread.length; from += BATCH) {
+                    const batch = unread.slice(from, from + BATCH);
+                    (await this.gatekeeper.resolveVersions(batch)).forEach((history, index) => grants.set(batch[index], history));
                 }
                 found.push({ versions, publication: attribute(versions, named.map(grant => grants.get(grant)!)) });
             }

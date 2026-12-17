@@ -1041,7 +1041,7 @@
     "/api/v1/dids/versions": {
       "post": {
         "summary": "Resolve every version of one or more DIDs",
-        "description": "Returns, for each requested DID, every version in its accepted history, oldest first. Each version is what resolving the DID at that `versionSequence` returns, without `didResolutionMetadata`: the document, the data, the registration and the document metadata, including the version's `versionId` and, where the node knows the block that anchored it, its `timestamp`. The result is aligned with the request, and a DID this node cannot resolve has no versions.\n",
+        "description": "Returns, for each requested DID, every version in its accepted history, oldest first. Each version is what resolving the DID at that `versionSequence` returns, without `didResolutionMetadata`: the document, the data, the registration and the document metadata, including the version's `versionId` and, where the node knows the block that anchored it, its `timestamp`. The result is aligned with the request, and a DID this node cannot resolve has no versions. A request may list at most 100 DIDs, and may name each DID only once.\n",
         "requestBody": {
           "required": true,
           "content": {
@@ -1054,10 +1054,12 @@
                 "properties": {
                   "dids": {
                     "type": "array",
+                    "maxItems": 100,
+                    "uniqueItems": true,
                     "items": {
                       "type": "string"
                     },
-                    "description": "The DIDs whose versions to resolve."
+                    "description": "The DIDs whose versions to resolve, at most 100, each once."
                   }
                 }
               }
@@ -1097,7 +1099,7 @@
             }
           },
           "400": {
-            "description": "The body has no `dids`, or `dids` is not an array of strings."
+            "description": "The body has no `dids`, `dids` is not an array of strings, it holds more than 100 entries, or it names a DID more than once."
           },
           "500": {
             "description": "Internal Server Error."

@@ -1,3 +1,4 @@
+import { readFileSync } from 'fs';
 import express from 'express';
 import request from 'supertest';
 import CipherNode from '@didcid/cipher/node';
@@ -9,6 +10,15 @@ import { createV1Router } from '../../services/gatekeeper/server/src/v1-router.t
 import defaultConfig from '../../services/gatekeeper/server/src/config.js';
 
 // `resolveVersions` returns every version of a DID as this node resolves it.
+
+const requests = JSON.parse(readFileSync('tests/gatekeeper/versions-request-vectors.json', 'utf8')) as {
+    limit: number;
+    vectors: { entries: number; distinct: number; status: number }[];
+};
+
+function requested({ entries, distinct }: { entries: number; distinct: number }): string[] {
+    return Array.from({ length: entries }, (_, i) => `did:cid:missing-${i % distinct}`);
+}
 
 const mockConsole = {
     log: (): void => { },
@@ -88,10 +98,10 @@ describe('resolveVersions', () => {
         // another prefix: neither is the DID, and neither has versions.
         const suffix = first.did.split(':').pop()!;
         const result = await gatekeeper.resolveVersions([
-            'did:cid:mock', second.did, 'not a did', first.did, second.did, suffix, `not-a-did:${suffix}`,
+            'did:cid:mock', second.did, 'not a did', first.did, suffix, `not-a-did:${suffix}`,
         ]);
 
-        expect(result.map(versions => versions.length)).toStrictEqual([0, 2, 0, 1, 2, 0, 0]);
+        expect(result.map(versions => versions.length)).toStrictEqual([0, 2, 0, 1, 0, 0]);
         expect(result[1]).toStrictEqual(await expected(second.did));
         expect(result[3]).toStrictEqual(await expected(first.did));
         expect(await gatekeeper.resolveVersions([])).toStrictEqual([]);
@@ -175,9 +185,93 @@ describe('resolveVersions', () => {
         }
     });
 
+    it('refuses a request that names a DID more than once, before reading anything', async () => {
+        const first = await createAgent();
+        const second = await createAgent();
+        const db = (gatekeeper as unknown as { db: { getEvents(did: string): Promise<unknown[]> } }).db;
+        const getEvents = db.getEvents.bind(db);
+        const reads: string[] = [];
+
+        db.getEvents = async (asked: string) => {
+            reads.push(asked);
+            return getEvents(asked);
+        };
+
+        await expect(gatekeeper.resolveVersions([first.did, second.did, first.did])).rejects.toThrow('Invalid parameter: dids');
+        expect(reads).toStrictEqual([]);
+    });
+
+    it('takes the history lock for one DID at a time', async () => {
+        const first = await createAgent();
+        const other = await createAgent();
+        const last = await createAgent();
+        const db = (gatekeeper as unknown as { db: { getEvents(did: string): Promise<unknown[]> } }).db;
+        const getEvents = db.getEvents.bind(db);
+        const order: string[] = [];
+        let waiting: Promise<unknown> | undefined;
+
+        db.getEvents = async (asked: string) => {
+            if (asked === first.did && !waiting) {
+                // A resolution asked for while the first DID is read waits for
+                // that DID only, not for the rest of the request.
+                waiting = gatekeeper.resolveDID(other.did);
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            if (asked === other.did) order.push('other');
+            if (asked === last.did) order.push('last');
+            return getEvents(asked);
+        };
+
+        await gatekeeper.resolveVersions([first.did, last.did]);
+        await waiting;
+
+        expect(order).toStrictEqual(['other', 'last']);
+    });
+
+    it('checks readiness before each DID it reads', async () => {
+        const first = await createAgent();
+        const last = await createAgent();
+        const internals = gatekeeper as unknown as {
+            historyReady?: Promise<unknown>;
+            db: { getEvents(did: string): Promise<unknown[]>; getCandidateDIDs(): Promise<string[]> };
+        };
+        const db = internals.db;
+        const getEvents = db.getEvents.bind(db);
+        const reads: string[] = [];
+
+        db.getEvents = async (asked: string) => {
+            reads.push(asked);
+            if (asked === first.did) {
+                // A failed import between two DIDs clears readiness, and the
+                // recovery that follows fails too.
+                internals.historyReady = undefined;
+                db.getCandidateDIDs = async () => { throw new Error('recovery failed'); };
+            }
+            return getEvents(asked);
+        };
+
+        await expect(gatekeeper.resolveVersions([first.did, last.did])).rejects.toThrow('recovery failed');
+        expect(reads).toStrictEqual([first.did]);
+    });
+
+    it('answers requests by the shared vectors', async () => {
+        for (const vector of requests.vectors) {
+            const dids = requested(vector);
+
+            if (vector.status === 200) {
+                expect([vector, await gatekeeper.resolveVersions(dids)]).toStrictEqual([vector, dids.map(() => [])]);
+            } else {
+                await expect(gatekeeper.resolveVersions(dids)).rejects.toThrow('Invalid parameter: dids');
+            }
+        }
+        expect(requests.vectors.some(vector => vector.entries === requests.limit && vector.status === 200)).toBe(true);
+        expect(requests.vectors.some(vector => vector.entries === requests.limit + 1 && vector.status === 400)).toBe(true);
+        expect(requests.vectors.some(vector => vector.entries <= requests.limit && vector.distinct < vector.entries && vector.status === 400)).toBe(true);
+    });
+
     it('is served over HTTP, with 400 for a body that is not a list of DIDs', async () => {
         const app = express();
-        app.use(express.json());
+        app.use(express.json({ limit: '4mb' }));
         app.use('/api/v1', createV1Router({
             gatekeeper,
             config: { ...defaultConfig, adminApiKey: 'test-admin-key', fallbackURL: '', confirmFallbackURL: '' } as any,
@@ -196,6 +290,14 @@ describe('resolveVersions', () => {
             const refused = await request(app).post('/api/v1/dids/versions').send(body);
             expect([body, refused.status]).toStrictEqual([body, 400]);
             expect(refused.body).toStrictEqual({ error: 'Invalid parameter: dids' });
+        }
+
+        for (const vector of requests.vectors) {
+            const dids = requested(vector);
+            const answer = await request(app).post('/api/v1/dids/versions').send({ dids });
+
+            expect([vector, answer.status]).toStrictEqual([vector, vector.status]);
+            expect(answer.body).toStrictEqual(vector.status === 200 ? dids.map(() => []) : { error: 'Invalid parameter: dids' });
         }
     });
 });

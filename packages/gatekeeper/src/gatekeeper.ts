@@ -134,6 +134,8 @@ const OPERATION_PROOF_PURPOSES = ['capabilityInvocation', 'authentication', 'ass
 const ValidVersions = [1];
 // The most heads one page of `listHeads`, or one `lookupHeads`, returns.
 const MAX_HEADS = 10_000;
+// The most DIDs that one request of resolveVersions may name.
+const MAX_VERSIONS_DIDS = 100;
 const ValidTypes = ['agent', 'asset'];
 
 // RFC 3339 proofs may contain :60, which Date does not parse. Match chrono's
@@ -1374,41 +1376,57 @@ export default class Gatekeeper implements GatekeeperInterface {
 
     // Every version of each DID, oldest first, each as resolution returns it
     // when asked for that versionSequence. A DID this node cannot resolve has
-    // none.
+    // none. A request may list at most MAX_VERSIONS_DIDS DIDs, each once.
     async resolveVersions(dids: string[]): Promise<DidCidDocument[][]> {
-        if (!Array.isArray(dids) || dids.some(did => typeof did !== 'string')) {
+        if (
+            !Array.isArray(dids)
+            || dids.length > MAX_VERSIONS_DIDS
+            || dids.some(did => typeof did !== 'string')
+            || new Set(dids).size !== dids.length
+        ) {
             throw new InvalidParameterError('dids');
         }
 
-        await this.ensureHistoryReady();
-        // One lock for them all, so that the versions of a DID are of one history.
-        return this.withHistoryLock(async () => {
-            const all: DidCidDocument[][] = [];
+        const all: DidCidDocument[][] = [];
 
-            for (const did of dids) {
-                const versions: DidCidDocument[] = [];
-                // One read of the history serves every version of the DID.
-                const history = isValidDID(did) ? await this.db.getEvents(did) : [];
+        for (const did of dids) {
+            if (all.length > 0) {
+                // Each DID can take a whole history to resolve, so other work
+                // runs between two of them.
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+            // Readiness is checked for each DID, as resolveDID checks it,
+            // because a failed import or rewind between two DIDs clears it.
+            await this.ensureHistoryReady();
+            // The lock is held for one DID at a time, so that the versions of
+            // a DID are of one history without holding off other readers and
+            // imports for the whole request.
+            all.push(isValidDID(did) ? await this.withHistoryLock(() => this.versionsOf(did)) : []);
+        }
 
-                for (let sequence = 1; sequence <= history.length; sequence++) {
-                    // A failure here is not the end of the history. It is thrown,
-                    // so that a reader is never handed part of one as the whole.
-                    const doc = await this.resolveDIDAt(did, { versionSequence: sequence }, history);
+        return all;
+    }
 
-                    if (doc.didResolutionMetadata?.error || doc.didDocumentMetadata?.versionSequence !== String(sequence)) {
-                        throw new Error(`version ${sequence} of ${did} did not resolve`);
-                    }
+    private async versionsOf(did: string): Promise<DidCidDocument[]> {
+        const versions: DidCidDocument[] = [];
+        // One read of the history serves every version of the DID.
+        const history = await this.db.getEvents(did);
 
-                    // When it was read is not part of what the version is.
-                    delete doc.didResolutionMetadata;
-                    versions.push(doc);
-                }
+        for (let sequence = 1; sequence <= history.length; sequence++) {
+            // A failure here is not the end of the history. It is thrown,
+            // so that a reader is never handed part of one as the whole.
+            const doc = await this.resolveDIDAt(did, { versionSequence: sequence }, history);
 
-                all.push(versions);
+            if (doc.didResolutionMetadata?.error || doc.didDocumentMetadata?.versionSequence !== String(sequence)) {
+                throw new Error(`version ${sequence} of ${did} did not resolve`);
             }
 
-            return all;
-        });
+            // When it was read is not part of what the version is.
+            delete doc.didResolutionMetadata;
+            versions.push(doc);
+        }
+
+        return versions;
     }
 
     // The version that a version ID names, as resolveDID returns it for the DID

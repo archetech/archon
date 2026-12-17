@@ -8,6 +8,9 @@ import httpx
 
 
 GATEKEEPER_TIMEOUT_SECONDS = 30.0
+# The most DIDs that a Gatekeeper accepts in one request of
+# ``POST /api/v1/dids/versions``, which refuses a DID named twice.
+MAX_VERSIONS_DIDS = 100
 
 
 def _segment(value: Any) -> str:
@@ -141,7 +144,21 @@ class GatekeeperClient:
 
     async def resolve_versions(self, dids: list[str]) -> list[list[dict[str, Any]]]:
         """Every version of each DID, oldest first, each as resolution
-        returns it at that version (``POST /api/v1/dids/versions``)."""
+        returns it at that version (``POST /api/v1/dids/versions``). Each
+        distinct DID is asked for once, in batches of ``MAX_VERSIONS_DIDS``,
+        and each position gets the history read for its DID. Anything that is
+        not a list of strings is sent as it is, so that the Gatekeeper
+        refuses it."""
+        if not isinstance(dids, list) or not all(isinstance(did, str) for did in dids):
+            return await self._post_versions(dids)
+        distinct = list(dict.fromkeys(dids))
+        histories: dict[str, list[dict[str, Any]]] = {}
+        for start in range(0, len(distinct), MAX_VERSIONS_DIDS):
+            batch = distinct[start:start + MAX_VERSIONS_DIDS]
+            histories.update(zip(batch, await self._post_versions(batch)))
+        return [histories[did] for did in dids]
+
+    async def _post_versions(self, dids: list[str]) -> list[list[dict[str, Any]]]:
         response = await self._client.post("/dids/versions", json={"dids": dids})
         response.raise_for_status()
         return response.json()

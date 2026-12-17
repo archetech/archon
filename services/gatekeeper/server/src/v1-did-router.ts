@@ -822,6 +822,8 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
      *       including the version's `versionId` and, where the node knows the
      *       block that anchored it, its `timestamp`. The result is aligned with
      *       the request, and a DID this node cannot resolve has no versions.
+     *       A request may list at most 100 DIDs, and may name each DID only
+     *       once.
      *     requestBody:
      *       required: true
      *       content:
@@ -833,9 +835,11 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
      *             properties:
      *               dids:
      *                 type: array
+     *                 maxItems: 100
+     *                 uniqueItems: true
      *                 items:
      *                   type: string
-     *                 description: The DIDs whose versions to resolve.
+     *                 description: The DIDs whose versions to resolve, at most 100, each once.
      *     responses:
      *       200:
      *         description: One array of versions for each requested DID, in the order requested.
@@ -858,7 +862,7 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
      *                     didDocumentMetadata:
      *                       type: object
      *       400:
-     *         description: The body has no `dids`, or `dids` is not an array of strings.
+     *         description: The body has no `dids`, `dids` is not an array of strings, it holds more than 100 entries, or it names a DID more than once.
      *       500:
      *         description: Internal Server Error.
      */

@@ -1,6 +1,6 @@
 import express from 'express';
 import { servedType, STORED_BYTES_HEADERS } from '@didcid/common/utils';
-import { GatekeeperQueueFullError } from '@didcid/clients/gatekeeper';
+import { GatekeeperQueueFullError, MAX_VERSIONS_DIDS } from '@didcid/clients/gatekeeper';
 
 import {
     handleGetPayments,
@@ -232,6 +232,14 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
     });
 
     v1router.post('/dids/versions', ...authMiddleware, async (req, res) => {
+        // The client sends a longer list in batches and asks for a repeated DID
+        // once, so the Gatekeeper's limits are applied here, where the request
+        // arrives.
+        const dids = req.body?.dids;
+        if (Array.isArray(dids) && (dids.length > MAX_VERSIONS_DIDS || new Set(dids).size !== dids.length)) {
+            res.status(400).json({ error: 'Invalid parameter: dids' });
+            return;
+        }
         try {
             const result = await gatekeeper.resolveVersions(req.body?.dids);
             res.json(result);

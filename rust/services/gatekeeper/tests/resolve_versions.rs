@@ -124,17 +124,16 @@ async fn versions_are_each_sequence_as_resolution_returns_it() -> Result<()> {
     // Aligned with the request; a DID the node cannot resolve has no versions.
     let (status, body) = versions(
         &service,
-        json!({ "dids": ["did:cid:mock", first, "not a did", second, first] }),
+        json!({ "dids": ["did:cid:mock", first, "not a did", second] }),
     )
     .await?;
     assert_eq!(status, 200);
     let listed = body.as_array().unwrap();
-    assert_eq!(listed.len(), 5);
+    assert_eq!(listed.len(), 4);
     assert_eq!(listed[0], json!([]));
     assert_eq!(listed[2], json!([]));
     assert_eq!(listed[1], json!(expected(&service, &first).await?));
     assert_eq!(listed[3], json!(expected(&service, &second).await?));
-    assert_eq!(listed[4], listed[1]);
 
     let of_first = listed[1].as_array().unwrap();
     assert_eq!(of_first.len(), 3);
@@ -183,5 +182,48 @@ async fn versions_reject_a_body_that_is_not_a_list_of_dids() -> Result<()> {
             "{body}"
         );
     }
+    Ok(())
+}
+
+// A request names at most a fixed number of DIDs, each once, by
+// `tests/gatekeeper/versions-request-vectors.json`.
+#[tokio::test]
+async fn versions_answer_requests_by_the_shared_vectors() -> Result<()> {
+    let vectors: Value = serde_json::from_str(&std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/gatekeeper/versions-request-vectors.json"
+    ))?)?;
+    let temp_dir = tempfile::tempdir()?;
+    let service = respawn_service("json", path_buf(temp_dir.path()), &[]).await?;
+    let limit = vectors["limit"].as_u64().unwrap();
+    for vector in vectors["vectors"].as_array().unwrap() {
+        let entries = vector["entries"].as_u64().unwrap();
+        let distinct = vector["distinct"].as_u64().unwrap();
+        let dids: Vec<String> = (0..entries)
+            .map(|i| format!("did:cid:missing-{}", i % distinct))
+            .collect();
+        let (status, body) = versions(&service, json!({ "dids": dids })).await?;
+        let expected = if vector["status"] == 200 {
+            json!(dids.iter().map(|_| json!([])).collect::<Vec<_>>())
+        } else {
+            json!({ "error": "Invalid parameter: dids" })
+        };
+        assert_eq!(
+            (status as u64, body),
+            (vector["status"].as_u64().unwrap(), expected),
+            "{vector}"
+        );
+    }
+    assert!(vectors["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|vector| vector["entries"] == limit + 1 && vector["status"] == 400));
+    assert!(vectors["vectors"].as_array().unwrap().iter().any(|vector| {
+        let entries = vector["entries"].as_u64().unwrap();
+        entries <= limit
+            && vector["distinct"].as_u64().unwrap() < entries
+            && vector["status"] == 400
+    }));
     Ok(())
 }
