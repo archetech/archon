@@ -10,7 +10,7 @@
 
 ## Status on `main` — December 17, 2026
 
-The sections below describe the audited commit, `daf2c2ac`, and their file and line citations refer to that commit. This section records what has changed since, as verified against `main` @ `51fb710d`.
+The sections below describe the audited commit, `daf2c2ac`, and their file and line citations refer to that commit. This section records what has changed since, as verified against `main` @ `f7bb557a`. Code added since the audit was reviewed separately; see [Review of code added since the audit](#review-of-code-added-since-the-audit--december-17-2026).
 
 | ID | Status on `main` | Changed by |
 |----|------------------|------------|
@@ -28,11 +28,49 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | M-07 | ✅ Fixed: the consent page escapes `client.name` and every other value it shows, and draws its QR code on the server, so it loads no third-party script | #2208 |
 | L-01–L-04 | ❌ Still present (L-04 also applies to the Python Keymaster's `/metrics`) | — |
 | L-05 | ✅ Fixed: `/invoice/:did` is rate-limited | #1046 |
-| L-06 | ✅ Fixed for the admin key in both Keymaster ports. The TS `/login` passphrase comparison (H-02) is constant-time since #2207; Herald's webhook secret comparison (M-04) is still not | #1048 |
+| L-06 | ✅ Fixed for the admin key in both Keymaster ports. The TS `/login` passphrase comparison (H-02) is constant-time since #2207; Herald's webhook secret comparison (M-04) is still not | #1048, #2207 |
 | L-07 | ❌ Still present (`apps/browser-extension/src/contentScript/contentScript.ts`) | — |
 | L-08 | ⚠️ Corrected: `.npmrc` already set `minimum-release-age` and Dependabot already had a cooldown at the audited commit, and `@capacitor/core` was `^7.4.4`, not an alpha; all services have since moved to Express 5 (#1024). `@noble/ciphers` is still 0.x | #1024 |
 
 Report anything new privately per [`SECURITY.md`](SECURITY.md).
+
+---
+
+## Review of code added since the audit — December 17, 2026
+
+**Scope:** code added or substantially changed after the audited commit, reviewed at `main` @ `dc26d012`, with the fixes below verified at `f7bb557a`: the Memepool service and pages, the Memeplex indexer and verifier, grants and the Memeplex commands in both Keymaster ports and the wallets, the Cashu wallet in both ports with the node's mint and Drawbridge's Cashu proxy, the chain wallet services, chain mediators, the Lightning mediator and node-runner, and Drawbridge's newer routes, the public HTTPS transport, the Gatekeepers' newer endpoints, DIDComm, Herald's Poppy provider and the Hyperswarm mediator.
+**Method:** manual review of each area against the attacks that apply to it, with each finding traced to the code and, where marked, reproduced. Severity is for a node running the shipped compose files.
+
+### Findings
+
+| ID | Severity | Finding | Status |
+|----|----------|---------|--------|
+| D-01 | 🟠 High | Drawbridge's public `/api/v1/lightning` proxy adds the node's admin key to every request, and the Lightning mediator's publish and unpublish routes did not check that the caller controls the DID. Anyone could replace or remove the invoice key published for any DID, so that DID's invoices, zaps included, paid another wallet. Reproduced. | ✅ Fixed in #2210: publish and unpublish carry an authentication proof by the DID's current key over the action, the DID and the invoice key, made within five minutes, which the mediator verifies; Drawbridge rate-limits the mount |
+| D-02 | 🟠 High | `POST /api/v1/dids/versions` (both Gatekeepers, public through Drawbridge) took a list of DIDs of any length, repeats included, and resolved all of them under one global history lock. One request could stall every read and import for minutes and exhaust memory. Reproduced: a 144 KB request held the lock for 11.7 s and used 476 MB. | ✅ Fixed in #2211: at most 100 distinct DIDs per request, a repeated DID refused, the lock taken per DID |
+| D-03 | 🟡 Medium | Drawbridge accepted Cashu (NUT-24) payment from the node's mint whatever its backend, and the default backend, `fakewallet`, marks every quote paid without receiving sats. With L402 and Cashu enabled on the defaults, priced routes cost nothing. | ✅ Fixed in #2212: Cashu payment is offered only for a `cln` mint, and the mint refuses to start under that setting if it was set up with another backend |
+| D-04 | 🟡 Medium | The chain wallet services logged a failed Keymaster request as the whole axios error, whose request headers include the admin key; pino-http's own error serializer did the same for request logs. Reproduced. | ✅ Fixed in #2213: failures are rethrown without the request, and every wallet logger redacts the key |
+| D-05 | 🟡 Medium | KaTeX caps only positive sizes, so author math with negative `\raisebox`, `\kern`, `\hspace` or `\rule` could paint over other posts and the page header in the Memepool pages. Reproduced in a browser. | ✅ Fixed in #2214: each formula's boxes clip their contents |
+| D-06 | 🟡 Medium | A Hyperswarm peer can grow the mediator's import queue, its set of seen batches and its peer table without limit (each queued message up to about 8 MB), and the peers a node is told about become IPFS peering entries. | ❌ Open |
+| D-07 | 🟡 Medium | The Lightning mediator's Lightning Address path (`/lightning/zap` with an address) reads the remote LNURL answers with no size limit or deadline; the DID path has both. | ❌ Open |
+| D-08 | 🟡 Medium | Memepool service resource limits: assets that name the service as a grant's client are read on each signed-in request; a signed-in user with no grant can store unlimited feed and settings data; a feed's `includes` can turn one read into many indexer requests; a user with a grant has no publishing quota. | ❌ Open |
+| D-09 | 🟡 Medium | The Memeplex indexer serializes each member of a collection in full, and a collection may list one publication up to 2,000 times, so one public read can produce a response of tens of megabytes. Search and large timelines cost time proportional to the index. | ❌ Open |
+| D-10 | 🔵 Low | The TypeScript Gatekeeper's `/ipfs/stream/:cid` reads an unknown CID with no deadline once the size lookup fails. | ❌ Open |
+| D-11 | 🔵 Low | The node's Keymaster reaches its own mint through Drawbridge without the admin key, so it shares the public `/cashu` rate limit; a mint the user added is trusted for its fees and response sizes. | ❌ Open |
+| D-12 | 🔵 Low | The Lightning mediator's port is published on all interfaces, unlike the other mediators. | ❌ Open |
+| D-13 | 🔵 Low | The Python Keymaster's schema reader checks `uniqueItems` before `items`, so a grant whose `actions` list holds thousands of entries takes tens of seconds to validate; a grant request with a very large integer `v` gives 500 instead of 400. | ❌ Open |
+| D-14 | 🔵 Low | A signed DIDComm message's `from` is not compared with its signer; the wallets show the authenticated envelope sender, not `from`. | ❌ Open |
+| D-15 | 🔵 Low | node-runner counts failed logins globally, so repeated failures delay the operator's own login. Its port is bound to localhost by default. | ❌ Open |
+| D-16 | 🔵 Low | Mint quote IDs appear in Drawbridge's request logs; a third-party wallet that does not use NUT-20 could have its paid quote claimed by someone who reads the logs. | ❌ Open |
+| D-17 | ℹ️ Hardening | The Memepool pages send no `Content-Security-Policy` or `frame-ancestors`; `/avatars` and `/images` do not send the `sandbox` policy that other routes serving stored bytes send. | ❌ Open |
+
+### Areas checked and found sound
+
+- **Memepool service:** sign-in binds a challenge response to the browser that asked; session cookies are `HttpOnly` and `SameSite=Strict`; feed, settings, edit, move and continuation routes act only on the signed-in user's data and grants; uploads check their type and size; outbound requests use the public HTTPS transport; page heads escape what they include.
+- **Memepool pages:** Markdown renders no raw HTML, follows only `https:` links, loads no remote image, and KaTeX runs with `trust` off; embedded files and PDFs are fetched only on request from the node's stream route, which sends `nosniff` and a sandbox policy.
+- **Grants and attribution:** the requester is read from a request's first version; the wallet creates only what it showed; a grant goes to the request's controller; creations are bounded by the grant's position, registry, scope and expiry; handovers and continuations cannot take attribution from another client.
+- **Cashu:** no path to theft, double counting or lost proofs was found: operations are journaled before requests, recovery covers lost responses, DLEQ proofs are checked, and a token or message cannot point Keymaster at an unknown mint.
+- **Public surfaces:** the private-address guard and public HTTPS transport check every connection and redirect; Drawbridge's proxies keep requests under their mounts; stored bytes are served only with the listed types and sandbox headers; Poppy's client assertions, DPoP, PKCE and redirect checks hold; DIDComm accepts only ECDH-ES and ECDH-1PU and authenticates the sender.
+- **Wallet services:** every route but `/version` requires the admin key, compared in constant time; no route returns key material; their ports are bound to localhost.
 
 ---
 
@@ -134,7 +172,7 @@ How far that reaches depends on the service's host binding, which differs:
 ### H-02: `/api/v1/login` discloses the admin API key when passphrase is unset
 
 **Severity:** 🟠 High on the Python service (fresh deployments); 🔵 Low (startup window only) on the TS service — see "Reachability" below
-**Status:** ✅ Key disclosure fixed on `main` by [PR #1048](https://github.com/archetech/archon/pull/1048): `/login` answers 403 when no passphrase is configured, and both services refuse to start without one, which also closes the TS startup window. ⚠️ Still open: the TS service compares the passphrase with `!==`, and neither port rate-limits `/login`. The text below describes the audited commit.
+**Status:** ✅ Key disclosure fixed on `main` by [PR #1048](https://github.com/archetech/archon/pull/1048): `/login` answers 403 when no passphrase is configured, and both services refuse to start without one, which also closes the TS startup window. Both ports compare the passphrase in constant time since [PR #2207](https://github.com/archetech/archon/pull/2207). ⚠️ Still open: neither port rate-limits `/login`. The text below describes the audited commit.
 **Locations:** `python/keymaster_service/src/keymaster_service/app.py:148-157`; same source shape in `services/keymaster/server/src/keymaster-public-router.ts:100-115`
 
 ```ts
@@ -319,12 +357,15 @@ other tracking surface.
 ## 8. Remediation Priorities
 
 1. **C-01** — ✅ Done: PR #866, merged 2026-08-08. Any L402 deployment running a build older than that merge is still bypassable and should be updated.
-2. **H-02** — ✅ Key disclosure done: #1048. Remaining: constant-time passphrase comparison in the TS service, and rate limiting on `/login`.
+2. **H-02** — ✅ Key disclosure done: #1048; constant-time passphrase comparison: #2207. Remaining: rate limiting on `/login`.
 3. **H-01** — ✅ Done: Gatekeeper in #868, Keymaster in #1048. Do **not** "fix" this by host-binding Gatekeeper's compose port — that port is public by design for DID resolution; the admin key is the control.
 4. **H-03** — CORS allowlist.
-5. **H-04** — `tar` override; `@hono/node-server` pin. The vulnerable `@libp2p/kad-dht` no longer ships: `@didcid/ipfs` dropped Helia (#1078), and the copy `filecoin-pin` brings to the Filecoin wallet is 16.3.0 (#1078).
+5. **H-04** — ✅ Done: `sqlite3` removed (#963), `ip` removed (#1674), `@hono/node-server` on 2.x. The vulnerable `@libp2p/kad-dht` no longer ships: `@didcid/ipfs` dropped Helia (#1078), and the copy `filecoin-pin` brings to the Filecoin wallet is 16.3.0 (#1078).
 6. **M-01/M-02** — Stop trusting `X-DID`; atomic check-and-increment for macaroon uses.
 7. **M-03** — Generic client-facing error messages; log internals server-side only.
+8. **M-05** — ⚠️ Partly done: the services refuse the placeholder admin key (#2209). Remaining: the `bitcoin.conf` test credentials.
+9. **M-07** — ✅ Done: #2208.
+10. The open findings of the [December review](#review-of-code-added-since-the-audit--december-17-2026), all resource limits or hardening.
 
 ---
 
