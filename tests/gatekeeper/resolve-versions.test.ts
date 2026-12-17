@@ -233,6 +233,32 @@ describe('resolveVersions', () => {
         expect(order).toStrictEqual(['other', 'last']);
     });
 
+    it('checks readiness before each DID it reads', async () => {
+        const first = await createAgent();
+        const last = await createAgent();
+        const internals = gatekeeper as unknown as {
+            historyReady?: Promise<unknown>;
+            db: { getEvents(did: string): Promise<unknown[]>; getCandidateDIDs(): Promise<string[]> };
+        };
+        const db = internals.db;
+        const getEvents = db.getEvents.bind(db);
+        const reads: string[] = [];
+
+        db.getEvents = async (asked: string) => {
+            reads.push(asked);
+            if (asked === first.did) {
+                // A failed import between two DIDs clears readiness, and the
+                // recovery that follows fails too.
+                internals.historyReady = undefined;
+                db.getCandidateDIDs = async () => { throw new Error('recovery failed'); };
+            }
+            return getEvents(asked);
+        };
+
+        await expect(gatekeeper.resolveVersions([first.did, last.did])).rejects.toThrow('recovery failed');
+        expect(reads).toStrictEqual([first.did]);
+    });
+
     it('answers requests by the shared vectors', async () => {
         for (const vector of requests.vectors) {
             const dids = requested(vector);

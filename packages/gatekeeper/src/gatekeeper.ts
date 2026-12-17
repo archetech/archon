@@ -1383,11 +1383,13 @@ export default class Gatekeeper implements GatekeeperInterface {
             throw new InvalidParameterError('dids');
         }
 
-        await this.ensureHistoryReady();
         const resolved = new Map<string, DidCidDocument[]>();
 
         for (const did of dids) {
             if (!resolved.has(did)) {
+                // Readiness is checked for each DID, as resolveDID checks it,
+                // because a failed import or rewind between two DIDs clears it.
+                await this.ensureHistoryReady();
                 // The lock is held for one DID at a time, so that the versions of
                 // a DID are of one history without holding off other readers and
                 // imports for the whole request.

@@ -1171,19 +1171,33 @@ pub(crate) async fn resolve_versions(State(state): State<AppState>, body: Bytes)
         dids.push(did.to_string());
     }
 
-    if let Err(error) = crate::history::ensure_history_ready(&state).await {
-        return text_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-    }
     let mut resolved: HashMap<&str, Value> = HashMap::with_capacity(dids.len());
+    let mut first = true;
     for did in &dids {
-        // The store finds a history by the last part of the name it is given, so
-        // what is not a DID is turned away here and has no versions.
-        if resolved.contains_key(did.as_str()) || !is_valid_did(did) {
+        if resolved.contains_key(did.as_str()) {
             continue;
         }
-        // The locks are held for one DID at a time, so that the versions of a
-        // DID are of one history without holding off other readers and imports
-        // for the whole request.
+        // With the JSON and SQLite stores a history is read and resolved without
+        // awaiting, so the task yields between DIDs to let other requests run on
+        // the same worker.
+        if !first {
+            tokio::task::yield_now().await;
+        }
+        first = false;
+        // Readiness is checked for each DID, as `resolve_did` checks it, because
+        // a failed import or rewind between two DIDs clears it.
+        if let Err(error) = crate::history::ensure_history_ready(&state).await {
+            return text_error_response(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        }
+        // The store finds a history by the last part of the name it is given, so
+        // what is not a DID is turned away here and has no versions.
+        if !is_valid_did(did) {
+            resolved.insert(did.as_str(), Value::Array(Vec::new()));
+            continue;
+        }
+        // The locks are held for one DID at a time and released at the end of
+        // its iteration, so that the versions of a DID are of one history
+        // without holding off other readers and imports for the whole request.
         let _history_guard = state.history_lock.lock().await;
         let store = state.store.lock().await;
         // One read of the history serves every version of the DID.
