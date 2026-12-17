@@ -6,6 +6,7 @@ import {
     cashuPaymentRequest,
     checkCashuToken,
     keymasterCashuPayments,
+    nodeCashuPayments,
     normalizeMintUrl,
 } from '../../services/drawbridge/server/src/cashu-payment.ts';
 
@@ -207,5 +208,63 @@ describe('keymasterCashuPayments', () => {
         keymasterDown.receiveCashu.mockRejectedValue(Object.assign(new Error('connect ECONNREFUSED'), { request: {} }));
         await expect(keymasterCashuPayments(keymasterDown, 'node-id', MINT).redeem('cashuBtoken'))
             .rejects.toThrow(CashuPaymentUnavailableError);
+    });
+});
+
+describe('nodeCashuPayments', () => {
+    const settings = {
+        mintUrl: MINT,
+        mintBackend: 'cln',
+        keymasterURL: 'http://keymaster:4226',
+        keymasterAdminKey: 'admin-key',
+        nodeId: 'node',
+    };
+
+    function keymaster() {
+        return {
+            listCashuMints: jest.fn(async () => [{ url: MINT }]),
+            receiveCashu: jest.fn(async () => ({ amount: 10 })),
+        };
+    }
+
+    function logger() {
+        return { info: jest.fn(), warn: jest.fn() };
+    }
+
+    it('offers payment from a mint with the cln backend', async () => {
+        const km = keymaster();
+        const connect = jest.fn(async () => km);
+        const log = logger();
+        const payments = await nodeCashuPayments(settings, connect, log);
+
+        expect(payments?.mintUrl).toBe(MINT);
+        await expect(payments!.ready()).resolves.toBe(true);
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(log.warn).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['fakewallet', "'fakewallet'"],
+        ['', 'not set'],
+        ['lnbits', "'lnbits'"],
+    ])('is off for a mint whose backend is %j, and says why once', async (mintBackend, shown) => {
+        const connect = jest.fn(async () => keymaster());
+        const log = logger();
+        const payments = await nodeCashuPayments({ ...settings, mintBackend }, connect, log);
+
+        expect(payments).toBeUndefined();
+        expect(connect).not.toHaveBeenCalled();
+        expect(log.warn).toHaveBeenCalledTimes(1);
+        expect(log.warn.mock.calls[0][0]).toContain(`ARCHON_CASHU_MINT_BACKEND is ${shown}`);
+    });
+
+    it('is off without a public mint, a Keymaster or a node identity', async () => {
+        const connect = jest.fn(async () => keymaster());
+        const log = logger();
+        for (const missing of [{ mintUrl: null }, { keymasterURL: '' }, { keymasterAdminKey: '' }, { nodeId: '' }]) {
+            await expect(nodeCashuPayments({ ...settings, ...missing }, connect, log)).resolves.toBeUndefined();
+        }
+        expect(connect).not.toHaveBeenCalled();
+        expect(log.warn).not.toHaveBeenCalled();
     });
 });

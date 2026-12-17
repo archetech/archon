@@ -180,3 +180,47 @@ export function keymasterCashuPayments(
         },
     };
 }
+
+// Mint backends that settle a mint quote only when a Lightning payment
+// arrives. Any other backend, such as cdk-mintd's fakewallet, marks quotes paid
+// without moving sats, so its tokens are free to mint and cannot pay for a
+// request.
+const LIGHTNING_BACKENDS = ['cln'];
+
+export interface NodeCashuSettings {
+    /** The node mint's public URL, or null when the node offers none. */
+    mintUrl: string | null;
+    /** The mint's payment backend, from ARCHON_CASHU_MINT_BACKEND. */
+    mintBackend: string;
+    keymasterURL: string;
+    keymasterAdminKey: string;
+    nodeId: string;
+}
+
+/**
+ * The node's Cashu payments, or undefined when Cashu is not offered as a 402
+ * payment method. It is offered only for a public mint whose backend settles
+ * quotes over Lightning, and only when the node's Keymaster and identity are
+ * configured. A mint with any other backend is reported once in the log.
+ */
+export async function nodeCashuPayments(
+    settings: NodeCashuSettings,
+    connect: () => Promise<CashuKeymaster>,
+    logger?: { info?: (...args: any[]) => void; warn?: (...args: any[]) => void },
+): Promise<CashuPayments | undefined> {
+    const { mintUrl } = settings;
+    if (!mintUrl) {
+        return undefined;
+    }
+    if (!LIGHTNING_BACKENDS.includes(settings.mintBackend)) {
+        const backend = settings.mintBackend === '' ? 'not set' : `'${settings.mintBackend}'`;
+        logger?.warn?.(`Cashu payment (NUT-24) is off: ARCHON_CASHU_MINT_BACKEND is ${backend}, and only a mint with the cln backend issues tokens that are paid for`);
+        return undefined;
+    }
+    if (!settings.keymasterURL || !settings.keymasterAdminKey || !settings.nodeId) {
+        return undefined;
+    }
+    const keymaster = await connect();
+    logger?.info?.(`Cashu payment (NUT-24) is available for ${mintUrl}`);
+    return keymasterCashuPayments(keymaster, settings.nodeId, mintUrl, logger);
+}

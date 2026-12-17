@@ -547,6 +547,10 @@ Cashu is offered only while all of these hold:
 
 - the node has a mint (the `cashu` profile) and an https
   `ARCHON_DRAWBRIDGE_PUBLIC_HOST`;
+- `ARCHON_CASHU_MINT_BACKEND` is `cln`. A `fakewallet` mint marks every
+  quote paid without receiving sats, so its tokens cost nothing to mint and
+  cannot pay for a request. With any other value, or none, Drawbridge logs at
+  startup that Cashu payment is off and offers Lightning only;
 - Drawbridge is configured with `ARCHON_DRAWBRIDGE_KEYMASTER_URL`,
   `ARCHON_DRAWBRIDGE_KEYMASTER_ADMIN_KEY` and `ARCHON_NODE_ID`. The bundled
   Compose sets these for the node's own Keymaster;
@@ -697,6 +701,7 @@ shared with the reference TypeScript service.
 | `ARCHON_DIDCOMM_URL` | `http://localhost:4236` | Upstream DIDComm relay proxied at `/didcomm`; container `http://didcomm:4236`, profile `didcomm`. Off: capability `didcomm:false`, `/didcomm` → 501. |
 | `ARCHON_CASHU_MINT_URL` | empty | Upstream Cashu mint proxied at `/cashu`; container `http://cashu-mint:8085`, profile `cashu`. Off: capability `cashu:false`, `/cashu` → 501. |
 | `ARCHON_DRAWBRIDGE_PUBLIC_HOST` | empty | Public base URL this node is reachable at (clearnet host or Tor onion). Used by `/didcomm-endpoint` to advertise `<host>/didcomm`. |
+| `ARCHON_CASHU_MINT_BACKEND` | empty (Compose: `fakewallet`) | The node mint's backend. Cashu payment ([§4.5](#45-cashu-payment-nut-24)) is accepted only when it is `cln`. |
 | `ARCHON_DRAWBRIDGE_KEYMASTER_URL` | empty | The node's Keymaster, which redeems Cashu payments ([§4.5](#45-cashu-payment-nut-24)). The bundled Compose fixes it to `http://keymaster:4226`. |
 | `ARCHON_DRAWBRIDGE_KEYMASTER_ADMIN_KEY` | empty | Admin key for that Keymaster. Given explicitly, not taken from `ARCHON_ADMIN_API_KEY`; the bundled Compose passes the node's admin key. |
 | `ARCHON_NODE_ID` | empty | The node identity whose Cashu wallet receives payments. |

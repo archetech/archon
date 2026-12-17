@@ -5,7 +5,8 @@
 # script generates the mint's seed, writes a TOML document from the
 # environment and imports it with `config init`; later starts run the mint as
 # configured, and changing the environment has no effect (see
-# docs/deployment.md for changing a running mint).
+# docs/deployment.md for changing a running mint), except that a mint
+# initialized with another backend refuses to start when BACKEND is cln.
 set -eu
 
 DATA=${CDK_MINTD_WORK_DIR:-/data}
@@ -65,9 +66,14 @@ wait_for_socket() {
 }
 
 # The value of KEY in [SECTION] of a configuration document, for a quoted
-# string value.
+# string value. `config show` prints the document as it was applied, so the
+# reader allows indentation, either quote and a comment after the section
+# header or the value.
 config_value() {
-    printf '%s\n' "$3" | sed -n "/^\[$1\]\$/,/^\[/s/^$2 *= *\"\(.*\)\"\$/\1/p" | head -n 1
+    printf '%s\n' "$3" | sed -nE "/^[[:space:]]*\\[$1\\][[:space:]]*(#.*)?\$/,/^[[:space:]]*\\[/{
+        s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*\"([^\"]*)\".*\$/\\1/p
+        s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*'([^']*)'.*\$/\\1/p
+    }" | head -n 1
 }
 
 # Secrets and the database are the mint's funds.
@@ -153,8 +159,14 @@ if [ "$initialized" = false ]; then
     fi
 else
     # A configured mint runs from its database, so the backend and socket
-    # path come from the stored configuration, not the environment.
-    if [ "$(config_value payment_backend backend "$state")" = cln ]; then
+    # path come from the stored configuration, not the environment. Drawbridge
+    # accepts this mint's tokens as payment only when ARCHON_CASHU_MINT_BACKEND
+    # is cln, so a mint with another stored backend must not run under it.
+    stored=$(config_value payment_backend backend "$state")
+    if [ "$BACKEND" = cln ] && [ "$stored" != cln ]; then
+        die "ARCHON_CASHU_MINT_BACKEND is cln, but this mint was initialized with the '${stored:-unknown}' backend; set it to the mint's backend (see docs/deployment.md)"
+    fi
+    if [ "$stored" = cln ]; then
         rpc=$(config_value cln rpc_path "$state")
         wait_for_socket "${rpc:-$CLN_RPC}"
     fi

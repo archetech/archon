@@ -881,7 +881,7 @@ COMPOSE_PROFILES=...,drawbridge,cashu
 
 With the profile, Drawbridge offers the mint (the `cashu` capability); without it, `/cashu` answers 501. Set `ARCHON_CASHU_MINT_URL` only to offer a mint that runs elsewhere.
 
-**Paying the API with ecash.** With L402 enabled, Drawbridge also accepts Cashu tokens from this mint as payment for priced routes (NUT-24). Payments are redeemed into the node identity's Cashu wallet, so add the mint to that identity once: `./archon add-cashu <ARCHON_NODE_ID>`. Until then, Drawbridge offers Lightning only and logs a warning. See the [Drawbridge README §4.5](services/drawbridge/README.md#45-cashu-payment-nut-24).
+**Paying the API with ecash.** With L402 enabled and a mint with the `cln` backend, Drawbridge also accepts Cashu tokens from this mint as payment for priced routes (NUT-24). A `fakewallet` mint issues tokens without being paid, so with any backend other than `cln` Drawbridge logs at startup that Cashu payment is off and offers Lightning only. Payments are redeemed into the node identity's Cashu wallet, so add the mint to that identity once: `./archon add-cashu <ARCHON_NODE_ID>`. Until then, Drawbridge offers Lightning only and logs a warning. See the [Drawbridge README §4.5](services/drawbridge/README.md#45-cashu-payment-nut-24).
 
 **Backends.** `ARCHON_CASHU_MINT_BACKEND` defaults to `fakewallet`, which marks every quote paid without moving sats: use it to try the mint out. `cln` pays and receives through the bundled CLN node and needs the `lightning` profile and `ARCHON_CLN_RPC_SHARE=true`. That makes the CLN container open a second RPC socket in `./data/cln-mainnet/rpc-share/` for `ARCHON_GID`, which the mint mounts. **The RPC socket gives full control of the node**: a bug in or compromise of the mint could spend the node's whole Lightning balance, not only what the mint has issued. The other bundled services use CLN REST with restricted runes instead.
 
@@ -891,7 +891,7 @@ With the profile, Drawbridge offers the mint (the `cashu` capability); without i
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ARCHON_CASHU_MINT_BACKEND` | `fakewallet` | `fakewallet` or `cln` |
+| `ARCHON_CASHU_MINT_BACKEND` | `fakewallet` | `fakewallet` or `cln`. Drawbridge reads it too and accepts Cashu payment only from a `cln` mint; keep it set to the mint's backend |
 | `ARCHON_CASHU_MINT_NAME` / `_DESCRIPTION` | `Archon mint` / empty | Shown to wallets (NUT-06) |
 | `ARCHON_CASHU_MINT_MIN_MINT` / `_MAX_MINT` | `1` / `10000` | Sats per mint quote |
 | `ARCHON_CASHU_MINT_MIN_MELT` / `_MAX_MELT` | `1` / `10000` | Sats per melt quote |
@@ -909,7 +909,7 @@ docker compose run --rm --entrypoint cdk-mintd cashu-mint --work-dir /data confi
 docker compose start cashu-mint
 ```
 
-**Never switch a `fakewallet` mint to `cln`.** Its ecash was issued without payment, and would become redeemable for the node's real sats. Start a new mint instead: stop it, move `./data/cashu-mint/` aside (keeping its `.gitkeep`), set the backend and start again.
+**Never switch a `fakewallet` mint to `cln`.** Its ecash was issued without payment, and would become redeemable for the node's real sats. A mint initialized with another backend refuses to start while `ARCHON_CASHU_MINT_BACKEND` is `cln`, because Drawbridge would then accept its tokens as payment. Start a new mint instead: stop it, move `./data/cashu-mint/` aside (keeping its `.gitkeep`), set the backend and start again.
 
 **Back up `./data/cashu-mint/`.** `seed` derives the mint's keys and `cdk-mintd.sqlite` records which ecash has been spent; restoring a mint needs both. Losing them leaves the mint unable to honour ecash it issued.
 

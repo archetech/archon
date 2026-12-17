@@ -126,6 +126,9 @@ services:
       - ARCHON_LIGHTNING_MEDIATOR_URL=${ARCHON_LIGHTNING_MEDIATOR_URL-}
       - ARCHON_DIDCOMM_URL=${ARCHON_DIDCOMM_URL-}
       - ARCHON_CASHU_MINT_URL=${ARCHON_CASHU_MINT_URL-}
+      # The mint's backend, with the mint's own default. Cashu payment for
+      # priced routes is accepted only from a cln mint.
+      - ARCHON_CASHU_MINT_BACKEND=${ARCHON_CASHU_MINT_BACKEND:-fakewallet}
       - ARCHON_MEMEPLEX_INDEXER_URL=${ARCHON_MEMEPLEX_INDEXER_URL-}
       - ARCHON_MEMEPOOL_URL=${ARCHON_MEMEPOOL_URL-}
       # Public base URL advertised by GET /api/v1/didcomm-endpoint (used by

@@ -191,6 +191,7 @@ services:
       ARCHON_LIGHTNING_MEDIATOR_URL: http://lightning-mediator:4235
       ARCHON_DIDCOMM_URL: http://didcomm:4236
       ARCHON_CASHU_MINT_URL: http://cashu-mint:8085
+      ARCHON_CASHU_MINT_BACKEND: cln
       ARCHON_DRAWBRIDGE_PUBLIC_HOST: https://mint.invalid
       ARCHON_DRAWBRIDGE_TOR_PROXY: ""
       ARCHON_DRAWBRIDGE_L402_ENABLED: "false"

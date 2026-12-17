@@ -44,7 +44,7 @@ jest.unstable_mockModule('../../services/drawbridge/server/src/lightning-mediato
 
 const { createL402Middleware } = await import('../../services/drawbridge/server/src/middleware/l402-auth.ts');
 const { LightningUnavailableError } = await import('../../services/drawbridge/server/src/errors.ts');
-const { CashuPaymentRefusedError, CashuPaymentUnavailableError } =
+const { CashuPaymentRefusedError, CashuPaymentUnavailableError, nodeCashuPayments } =
     await import('../../services/drawbridge/server/src/cashu-payment.ts');
 
 const MINT = 'https://node.example/cashu';
@@ -277,5 +277,51 @@ describe('paying with X-Cashu', () => {
         expect(res.statusCode).toBe(402);
         expect(next).not.toHaveBeenCalled();
         expect(res.body.acceptedMethods).toEqual(['lightning']);
+    });
+});
+
+describe('a node mint without a Lightning backend', () => {
+    async function paymentsFor(mintBackend: string) {
+        const keymaster = {
+            listCashuMints: jest.fn(async () => [{ url: MINT }]),
+            receiveCashu: jest.fn(async () => ({ amount: 10 })),
+        };
+        const payments = await nodeCashuPayments(
+            { mintUrl: MINT, mintBackend, keymasterURL: 'http://keymaster:4226', keymasterAdminKey: 'k', nodeId: 'node' },
+            async () => keymaster,
+            { warn: jest.fn() },
+        );
+        return { payments, keymaster };
+    }
+
+    it.each(['fakewallet', ''])('is not offered in the 402 challenge when the backend is %j', async (backend) => {
+        const { payments } = await paymentsFor(backend);
+        const { res } = await call(options(store(), { cashu: payments }));
+
+        expect(res.statusCode).toBe(402);
+        expect(res.headers.has('X-Cashu')).toBe(false);
+        expect(res.body.acceptedMethods).toEqual(['lightning']);
+        expect(res.body.cashu).toBeUndefined();
+    });
+
+    it('does not take its tokens as payment', async () => {
+        const { payments, keymaster } = await paymentsFor('fakewallet');
+        const s = store();
+        const { res, next } = await call(options(s, { cashu: payments }), { 'x-cashu': token() });
+
+        expect(res.statusCode).toBe(402);
+        expect(next).not.toHaveBeenCalled();
+        expect(keymaster.receiveCashu).not.toHaveBeenCalled();
+        expect(s.payments).toEqual([]);
+    });
+
+    it('is offered and paid with when the backend is cln', async () => {
+        const { payments, keymaster } = await paymentsFor('cln');
+        const challenge = await call(options(store(), { cashu: payments }));
+        expect(challenge.res.body.acceptedMethods).toEqual(['lightning', 'cashu']);
+
+        const { next } = await call(options(store(), { cashu: payments }), { 'x-cashu': token() });
+        expect(next).toHaveBeenCalled();
+        expect(keymaster.receiveCashu).toHaveBeenCalledWith(token(), 'node');
     });
 });

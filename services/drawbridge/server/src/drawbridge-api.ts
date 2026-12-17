@@ -18,7 +18,7 @@ import { proxyRequest } from './proxy.js';
 import { memeplexProxy } from './memeplex-proxy.js';
 import { memepoolProxy } from './memepool-proxy.js';
 import { cashuProxyHandlers, publicCashuMintUrl } from './cashu-proxy.js';
-import { keymasterCashuPayments, type CashuPayments } from './cashu-payment.js';
+import { nodeCashuPayments } from './cashu-payment.js';
 import { DEFAULT_CORS_OPTIONS } from './cors-options.js';
 import { resolveUpstreamUrl } from './upstream-url.js';
 import { isForwardedResponseHeader } from './response-headers.js';
@@ -252,14 +252,21 @@ async function main() {
 
     // Cashu as a 402 payment method: the node's public mint, redeemed through
     // the node's Keymaster.
-    const cashuMintUrl = publicCashuMintUrl(config);
-    let cashuPayments: CashuPayments | undefined;
-    if (cashuMintUrl && config.keymasterURL && config.keymasterAdminKey && config.nodeId) {
-        const keymaster = new KeymasterClient();
-        await keymaster.connect({ url: config.keymasterURL, apiKey: config.keymasterAdminKey });
-        cashuPayments = keymasterCashuPayments(keymaster, config.nodeId, cashuMintUrl, logger);
-        logger.info(`Cashu payment (NUT-24) is available for ${cashuMintUrl}`);
-    }
+    const cashuPayments = await nodeCashuPayments(
+        {
+            mintUrl: publicCashuMintUrl(config),
+            mintBackend: config.cashuMintBackend,
+            keymasterURL: config.keymasterURL,
+            keymasterAdminKey: config.keymasterAdminKey,
+            nodeId: config.nodeId,
+        },
+        async () => {
+            const keymaster = new KeymasterClient();
+            await keymaster.connect({ url: config.keymasterURL, apiKey: config.keymasterAdminKey });
+            return keymaster;
+        },
+        logger,
+    );
 
     // Initialize L402 options
     const l402Options: L402Options = {
