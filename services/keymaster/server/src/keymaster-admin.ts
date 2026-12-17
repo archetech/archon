@@ -90,6 +90,20 @@ export function checkPassphrase(passphrase: string, fromOldName = false, shadowe
 // opened. The server entry point additionally refuses to start without
 // ARCHON_ADMIN_API_KEY, so a 403 here means the app was constructed
 // programmatically without one.
+/**
+ * Compare a caller-supplied secret with the configured one in constant time.
+ * A value that is not a string never matches. The length check returns early,
+ * as timingSafeEqual requires equal lengths; it reveals only the length.
+ */
+export function secretMatches(supplied: unknown, expected: string): boolean {
+    if (typeof supplied !== 'string') {
+        return false;
+    }
+    const suppliedBuf = Buffer.from(supplied, 'utf8');
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    return suppliedBuf.length === expectedBuf.length && timingSafeEqual(suppliedBuf, expectedBuf);
+}
+
 export function createRequireAdminKey(config: KeymasterApiConfig): express.RequestHandler {
     return function requireAdminKey(req: express.Request, res: express.Response, next: express.NextFunction): void {
         if (!config.adminApiKey) {
@@ -109,10 +123,7 @@ export function createRequireAdminKey(config: KeymasterApiConfig): express.Reque
             return;
         }
 
-        const keyBuf = Buffer.from(key);
-        const expectedBuf = Buffer.from(config.adminApiKey);
-
-        if (keyBuf.length !== expectedBuf.length || !timingSafeEqual(keyBuf, expectedBuf)) {
+        if (!secretMatches(key, config.adminApiKey)) {
             res.status(401).json({ error: 'Unauthorized — send a valid admin API key in the X-Archon-Admin-Key header' });
             return;
         }

@@ -16,7 +16,7 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 |----|------------------|------------|
 | C-01 | ✅ Fixed | #866 |
 | H-01 | ✅ Fixed: both Keymaster ports fail closed, refuse to start without a key, and compare it in constant time | #1048 |
-| H-02 | ✅ Key disclosure fixed in both ports: `/login` answers 403 when no passphrase is configured, and both services refuse to start without one. ⚠️ Still open: the TS service compares the passphrase with `!==`, and neither port rate-limits `/login` | #1048 |
+| H-02 | ✅ Key disclosure fixed in both ports: `/login` answers 403 when no passphrase is configured, and both services refuse to start without one. Both ports compare the passphrase in constant time. ⚠️ Still open: neither port rate-limits `/login` | #1048, #2207 |
 | H-03 | ❌ Still present: `cors()` with all origins on TS Keymaster and Gatekeeper, `CorsLayer` with `Any` on the Rust Gatekeeper. Services added since the audit do the same: the DIDComm service and the HTTP APIs of the Satoshi, Zcash, Ethereum, Solana and Filecoin wallets | — |
 | H-04 | ✅ Fixed: `sqlite3`, and the `node-gyp`/`tar` chain under it, are gone from the runtime tree (`node:sqlite`); `@hono/node-server` is now 2.x; `ip` is no longer a dependency, and the IPFS peering guard uses `isPrivateHostname` from `@didcid/common/net` | #963, #1674 |
 | M-01 | ❌ Still present: `X-DID` is unauthenticated, and no service sets `trust proxy` | — |
@@ -28,7 +28,7 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | M-07 | ❌ Still present: `client.name` unescaped, no SRI on the CDN script | — |
 | L-01–L-04 | ❌ Still present (L-04 also applies to the Python Keymaster's `/metrics`) | — |
 | L-05 | ✅ Fixed: `/invoice/:did` is rate-limited | #1046 |
-| L-06 | ✅ Fixed for the admin key in both Keymaster ports. The TS `/login` passphrase comparison (H-02) and Herald's webhook secret comparison (M-04) are still not constant-time | #1048 |
+| L-06 | ✅ Fixed for the admin key in both Keymaster ports. The TS `/login` passphrase comparison (H-02) is constant-time since #2207; Herald's webhook secret comparison (M-04) is still not | #1048 |
 | L-07 | ❌ Still present (`apps/browser-extension/src/contentScript/contentScript.ts`) | — |
 | L-08 | ⚠️ Corrected: `.npmrc` already set `minimum-release-age` and Dependabot already had a cooldown at the audited commit, and `@capacitor/core` was `^7.4.4`, not an alpha; all services have since moved to Express 5 (#1024). `@noble/ciphers` is still 0.x | #1024 |
 
