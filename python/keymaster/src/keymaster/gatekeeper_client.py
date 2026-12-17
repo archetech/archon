@@ -72,6 +72,13 @@ class _GatekeeperHTTP:
     async def delete(self, url: str, **kwargs: Any) -> httpx.Response:
         return await self._send(self._client.delete, url, **kwargs)
 
+    # httpx's delete takes no body, which the Lightning unpublish route needs.
+    async def delete_json(self, url: str, body: Any) -> httpx.Response:
+        async def delete(target: str, **kwargs: Any) -> httpx.Response:
+            return await self._client.request("DELETE", target, **kwargs)
+
+        return await self._send(delete, url, json=body)
+
     async def aclose(self) -> None:
         await self._client.aclose()
 
@@ -222,13 +229,13 @@ class GatekeeperClient:
         response.raise_for_status()
         return response.json()
 
-    async def publish_lightning(self, did: str, invoice_key: str) -> dict[str, Any]:
-        response = await self._client.post("/lightning/publish", json={"did": did, "invoiceKey": invoice_key})
+    async def publish_lightning(self, did: str, invoice_key: str, proof: dict[str, Any]) -> dict[str, Any]:
+        response = await self._client.post("/lightning/publish", json={"did": did, "invoiceKey": invoice_key, "proof": proof})
         response.raise_for_status()
         return response.json()
 
-    async def unpublish_lightning(self, did: str) -> bool:
-        response = await self._client.delete(f"/lightning/publish/{_segment(did)}")
+    async def unpublish_lightning(self, did: str, proof: dict[str, Any]) -> bool:
+        response = await self._client.delete_json(f"/lightning/publish/{_segment(did)}", {"proof": proof})
         response.raise_for_status()
         return bool(response.json().get("ok"))
 

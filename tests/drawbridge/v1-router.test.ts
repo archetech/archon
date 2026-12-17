@@ -7,10 +7,27 @@ import { createAuthMiddleware } from '../../services/drawbridge/server/src/middl
 import type { L402Options } from '../../services/drawbridge/server/src/types.ts';
 import defaultConfig from '../../services/drawbridge/server/src/config.ts';
 import { labelLimiter, requestLabel } from '../../services/drawbridge/server/src/metrics-path.ts';
+import { publicRateLimit } from '../../services/drawbridge/server/src/middleware/public-rate-limit.ts';
+import { buildProxyBody } from '../../services/drawbridge/server/src/herald-proxy.ts';
+import type { DrawbridgeStore } from '../../services/drawbridge/server/src/types.ts';
 
 type Method = 'GET' | 'POST';
 
 const adminKey = 'test-admin-key';
+
+// A rate-limit store that counts requests in memory.
+function countingStore(): DrawbridgeStore {
+    const spent = new Map<string, number>();
+    const charge = async (key: string, cost: number, max: number, windowSeconds: number) => {
+        const used = (spent.get(key) ?? 0) + cost;
+        spent.set(key, used);
+        return { allowed: used <= max, remaining: Math.max(0, max - used), resetAt: Math.floor(Date.now() / 1000) + windowSeconds };
+    };
+    return {
+        checkAndRecordRequest: (key: string, max: number, windowSeconds: number) => charge(key, 1, max, windowSeconds),
+        checkAndRecordCost: charge,
+    } as unknown as DrawbridgeStore;
+}
 
 function createMockGatekeeper() {
     return {
@@ -53,6 +70,7 @@ function mount(overrides: {
     config?: Record<string, unknown>;
     didCommEndpoint?: string | null;
     l402Options?: L402Options;
+    lightningRateLimit?: express.RequestHandler;
 } = {}) {
     const gatekeeper = createMockGatekeeper();
     const config = { ...defaultConfig, adminApiKey: adminKey, ...overrides.config };
@@ -84,6 +102,7 @@ function mount(overrides: {
         resolveDidCommEndpoint: async () => ('didCommEndpoint' in overrides
             ? overrides.didCommEndpoint!
             : 'https://drawbridge.test/didcomm'),
+        lightningRateLimit: overrides.lightningRateLimit ?? ((_req, _res, next) => next()),
         proxyLightningMediatorRequest,
     }));
 
@@ -588,6 +607,65 @@ describe('drawbridge v1 lightning proxy', () => {
         expect(response.status).toBe(200);
         expect(response.body).toEqual({ proxied: true });
         expect(proxyLightningMediatorRequest).toHaveBeenCalled();
+    });
+
+    // The mediator reads the proof of control of the DID from the body of an
+    // unpublish, so a DELETE has to carry its JSON body upstream.
+    it('passes on the body of an unpublish request', async () => {
+        const { app, proxyLightningMediatorRequest } = mount({
+            config: { lightningMediatorURL: 'http://lightning-mediator:4224' },
+        });
+        const proof = { type: 'DataIntegrityProof', proofValue: 'signature' };
+
+        const response = await request(app).delete('/api/v1/lightning/publish/bagaaierasuffix').send({ proof });
+
+        expect(response.status).toBe(200);
+        const [req] = proxyLightningMediatorRequest.mock.calls[0] as [express.Request];
+        expect(req.method).toBe('DELETE');
+        expect(JSON.parse(buildProxyBody(req) as string)).toEqual({ proof });
+    });
+
+    it('refuses requests over the rate limit before they reach the mediator', async () => {
+        const { app, proxyLightningMediatorRequest } = mount({
+            config: { lightningMediatorURL: 'http://lightning-mediator:4224' },
+            lightningRateLimit: publicRateLimit({
+                store: countingStore(),
+                name: 'lightning',
+                readPerSourceMax: 2,
+                readGlobalMax: 2,
+                windowSeconds: 60,
+            }),
+        });
+        const publish = () => request(app).post('/api/v1/lightning/publish').send({ did: 'did:cid:alice', invoiceKey: 'k' });
+
+        expect((await publish()).status).toBe(200);
+        expect((await publish()).status).toBe(200);
+        const refused = await publish();
+
+        expect(refused.status).toBe(429);
+        expect(refused.headers['retry-after']).toBeDefined();
+        expect(proxyLightningMediatorRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not limit requests that carry the admin key, and limits a wrong key', async () => {
+        const { app, proxyLightningMediatorRequest } = mount({
+            config: { lightningMediatorURL: 'http://lightning-mediator:4224' },
+            lightningRateLimit: publicRateLimit({
+                store: countingStore(),
+                name: 'lightning',
+                readPerSourceMax: 1,
+                readGlobalMax: 1,
+                windowSeconds: 60,
+            }),
+        });
+        const balance = (key: string) => request(app).get('/api/v1/lightning/balance').set('x-archon-admin-key', key);
+
+        for (let i = 0; i < 3; i++) {
+            expect((await balance(adminKey)).status).toBe(200);
+        }
+        expect((await balance('wrong-key')).status).toBe(200);
+        expect((await balance('wrong-key')).status).toBe(429);
+        expect(proxyLightningMediatorRequest).toHaveBeenCalledTimes(4);
     });
 
     it('reports a proxy failure as 502', async () => {

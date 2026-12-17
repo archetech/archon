@@ -121,6 +121,12 @@ const config = {
         process.env.ARCHON_DRAWBRIDGE_POPPY_AUTH_PER_SOURCE, 120),
     poppyAuthGlobal: positiveInt('ARCHON_DRAWBRIDGE_POPPY_AUTH_GLOBAL',
         process.env.ARCHON_DRAWBRIDGE_POPPY_AUTH_GLOBAL, 1200),
+    // /api/v1/lightning. Wallets reach it from browsers with no other
+    // credential, and its writes create LNbits wallets and publish invoice keys.
+    lightningPerSource: positiveInt('ARCHON_DRAWBRIDGE_LIGHTNING_PER_SOURCE',
+        process.env.ARCHON_DRAWBRIDGE_LIGHTNING_PER_SOURCE, 120),
+    lightningGlobal: positiveInt('ARCHON_DRAWBRIDGE_LIGHTNING_GLOBAL',
+        process.env.ARCHON_DRAWBRIDGE_LIGHTNING_GLOBAL, 1200),
     publicRateLimitWindow: positiveInt('ARCHON_DRAWBRIDGE_PUBLIC_RATE_LIMIT_WINDOW',
         process.env.ARCHON_DRAWBRIDGE_PUBLIC_RATE_LIMIT_WINDOW, 60),
     // The Cashu mint's API is public too, for outside wallets as well as this

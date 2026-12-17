@@ -109,17 +109,25 @@ describe('DrawbridgeClient', () => {
         expect(await client.zapLightning('admin', 'did:cid:alice', 21, 'zap')).toStrictEqual({ paymentHash: 'zap-hash' });
     });
 
-    it('publishes and unpublishes lightning service endpoints', async () => {
+    it('publishes and unpublishes lightning service endpoints with their proofs', async () => {
+        const proof = {
+            type: 'DataIntegrityProof' as const,
+            cryptosuite: 'archon-ecdsa-secp256k1-jcs-2026',
+            created: '2026-12-17T12:00:00.000Z',
+            verificationMethod: 'did:cid:alice#key-1',
+            proofPurpose: 'authentication' as const,
+            proofValue: 'signature',
+        };
         nock(DrawbridgeURL)
-            .post(Endpoints.lightning.publish, { did: 'did:cid:alice', invoiceKey: 'invoice' })
+            .post(Endpoints.lightning.publish, { did: 'did:cid:alice', invoiceKey: 'invoice', proof })
             .reply(200, { ok: true, publicHost: 'https://example.com' })
-            .delete(`${Endpoints.lightning.publish}/did%3Acid%3Aalice`)
+            .delete(`${Endpoints.lightning.publish}/did:cid:alice`, { proof })
             .reply(200, { ok: true });
 
         const client = await DrawbridgeClient.create({ url: DrawbridgeURL });
 
-        expect(await client.publishLightning('did:cid:alice', 'invoice')).toStrictEqual({ ok: true, publicHost: 'https://example.com' });
-        expect(await client.unpublishLightning('did:cid:alice')).toBe(true);
+        expect(await client.publishLightning('did:cid:alice', 'invoice', proof)).toStrictEqual({ ok: true, publicHost: 'https://example.com' });
+        expect(await client.unpublishLightning('did:cid:alice', proof)).toBe(true);
     });
 
     it('returns the DIDComm endpoint when available and undefined otherwise', async () => {

@@ -337,8 +337,11 @@ export interface DrawbridgeInterface extends GatekeeperInterface {
     createLightningInvoice(invoiceKey: string, amount: number, memo: string): Promise<LightningInvoice>;
     payLightningInvoice(adminKey: string, bolt11: string): Promise<LightningPayment>;
     checkLightningPayment(invoiceKey: string, paymentHash: string): Promise<LightningPaymentStatus>;
-    publishLightning(did: string, invoiceKey: string): Promise<{ ok: boolean; publicHost?: string }>;
-    unpublishLightning(did: string): Promise<boolean>;
+    // `proof` shows that the caller controls the DID: an `authentication`
+    // proof by its key over `{ service: 'Lightning', action, did, invoiceKey? }`
+    // with the full DID, as Keymaster's publishLightning makes it.
+    publishLightning(did: string, invoiceKey: string, proof: DataIntegrityProof): Promise<{ ok: boolean; publicHost?: string }>;
+    unpublishLightning(did: string, proof: DataIntegrityProof): Promise<boolean>;
     getDidCommEndpoint(): Promise<string | undefined>;
     getCashuMint(): Promise<string | undefined>;
     zapLightning(adminKey: string, did: string, amount: number, memo?: string): Promise<LightningPayment>;

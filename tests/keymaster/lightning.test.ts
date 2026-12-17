@@ -8,6 +8,7 @@ import WalletJsonMemory from '@didcid/keymaster/wallet/json-memory';
 import { UnknownIDError, InvalidParameterError, LightningNotConfiguredError, LightningStateError, LightningUnavailableError } from '@didcid/common/errors';
 import MemoryClient from '@didcid/ipfs/memory';
 import { createLightningRouter } from '../../services/keymaster/server/src/keymaster-lightning-router.ts';
+import { verifyPublicationProof } from '../../services/mediators/lightning/src/publication-proof.ts';
 
 let ipfs: MemoryClient;
 let gatekeeper: any;
@@ -16,6 +17,8 @@ let cipher: CipherNode;
 let keymaster: Keymaster;
 
 let calls: Array<{ method: string; args: any[] }>;
+// The proof sent with each publish and unpublish, in order.
+let proofs: any[];
 
 function trackCall(method: string, ...args: any[]) {
     calls.push({ method, args });
@@ -39,6 +42,7 @@ beforeEach(async () => {
     cipher = new CipherNode();
 
     calls = [];
+    proofs = [];
 
     // Create a gatekeeper proxy that adds DrawbridgeInterface Lightning methods
     gatekeeper = Object.create(baseGatekeeper);
@@ -69,13 +73,15 @@ beforeEach(async () => {
         return Promise.resolve({ paid: true, preimage: 'preimage123', paymentHash });
     };
 
-    gatekeeper.publishLightning = (did: string, invoiceKey: string) => {
+    gatekeeper.publishLightning = (did: string, invoiceKey: string, proof: any) => {
         trackCall('publishLightning', did, invoiceKey);
+        proofs.push(proof);
         return Promise.resolve({ ok: true });
     };
 
-    gatekeeper.unpublishLightning = (did: string) => {
+    gatekeeper.unpublishLightning = (did: string, proof: any) => {
         trackCall('unpublishLightning', did);
+        proofs.push(proof);
         return Promise.resolve(true);
     };
 
@@ -946,6 +952,52 @@ describe('unpublishLightning', () => {
 
         const ok = await keymaster.unpublishLightning();
         expect(ok).toBe(true);
+    });
+});
+
+describe('proof of control sent to the Lightning mediator', () => {
+    const verify = (action: 'publish' | 'unpublish', key: string, proof: any, invoiceKey?: string) =>
+        verifyPublicationProof({ resolver: gatekeeper, action, key, invoiceKey, proof, now: Date.now() });
+
+    it('signs publish and unpublish with the identity the mediator verifies', async () => {
+        const did = await keymaster.createId('Bob');
+        await keymaster.addLightning();
+        const suffix = did.split(':').pop()!;
+
+        await keymaster.publishLightning();
+        await keymaster.unpublishLightning();
+
+        const [published, unpublished] = proofs;
+        expect(published).toMatchObject({
+            type: 'DataIntegrityProof',
+            cryptosuite: 'archon-ecdsa-secp256k1-jcs-2026',
+            proofPurpose: 'authentication',
+            verificationMethod: `${did}#key-1`,
+        });
+        await expect(verify('publish', suffix, published, 'invoice1')).resolves.toBe(did);
+        await expect(verify('unpublish', suffix, unpublished)).resolves.toBe(did);
+    });
+
+    it('binds the proof to the action and the invoice key', async () => {
+        const did = await keymaster.createId('Bob');
+        await keymaster.addLightning();
+        const suffix = did.split(':').pop()!;
+
+        await keymaster.publishLightning();
+        const [published] = proofs;
+
+        await expect(verify('unpublish', suffix, published)).rejects.toThrow('The proof signature does not verify');
+        await expect(verify('publish', suffix, published, 'invoice2')).rejects.toThrow('The proof signature does not verify');
+    });
+
+    it('signs as the named identity, not the current one', async () => {
+        const alice = await keymaster.createId('Alice');
+        await keymaster.addLightning('Alice');
+        await keymaster.createId('Bob');
+
+        await keymaster.publishLightning('Alice');
+
+        await expect(verify('publish', alice.split(':').pop()!, proofs[0], 'invoice1')).resolves.toBe(alice);
     });
 });
 

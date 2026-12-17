@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -114,3 +115,32 @@ def test_a_version_id_is_asked_for_as_it_was(monkeypatch):
     paths = _asked(monkeypatch, lambda client: client.resolve_version_id("bagaaieraexample"))
 
     assert paths == ["/api/v1/versions/bagaaieraexample"]
+
+
+def test_lightning_publish_and_unpublish_send_their_proofs(monkeypatch):
+    proof = {"type": "DataIntegrityProof", "proofValue": "signature"}
+    sent = []
+
+    def respond(request):
+        sent.append((request.method, request.url.raw_path.decode(), json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original_client(
+        **kwargs, transport=httpx.MockTransport(respond),
+    ))
+
+    async def run():
+        client = GatekeeperClient("http://drawbridge:4222")
+        try:
+            await client.publish_lightning("bagaaierasuffix", "invoice", proof)
+            assert await client.unpublish_lightning("bagaaierasuffix", proof) is True
+        finally:
+            await client.close()
+
+    asyncio.run(run())
+
+    assert sent == [
+        ("POST", "/api/v1/lightning/publish", {"did": "bagaaierasuffix", "invoiceKey": "invoice", "proof": proof}),
+        ("DELETE", "/api/v1/lightning/publish/bagaaierasuffix", {"proof": proof}),
+    ]

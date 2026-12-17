@@ -159,6 +159,9 @@ services:
       - ARCHON_DRAWBRIDGE_CASHU_PER_SOURCE=${ARCHON_DRAWBRIDGE_CASHU_PER_SOURCE:-120}
       - ARCHON_DRAWBRIDGE_CASHU_GLOBAL=${ARCHON_DRAWBRIDGE_CASHU_GLOBAL:-1200}
       - ARCHON_DRAWBRIDGE_CASHU_RATE_LIMIT_WINDOW=${ARCHON_DRAWBRIDGE_CASHU_RATE_LIMIT_WINDOW:-60}
+      # The Lightning mediator's API, which wallets reach with no other credential.
+      - ARCHON_DRAWBRIDGE_LIGHTNING_PER_SOURCE=${ARCHON_DRAWBRIDGE_LIGHTNING_PER_SOURCE:-120}
+      - ARCHON_DRAWBRIDGE_LIGHTNING_GLOBAL=${ARCHON_DRAWBRIDGE_LIGHTNING_GLOBAL:-1200}
       # The remaining public passthroughs. Reads of Herald, the resolver and
       # the invoice endpoint share one budget; the explorer gets its own
       # because a page load is dozens of asset requests; Herald's writes get a

@@ -1,8 +1,14 @@
 from __future__ import annotations
 
+import base64
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
 import pytest
 
 from keymaster import Keymaster, KeymasterError, LightningStateError, UnknownIDError
+from keymaster.crypto import hash_message, verify_sig
 
 from .helpers import FakeWalletStore, run, make_testbed
 
@@ -135,9 +141,9 @@ def test_remove_lightning_unpublishes_an_empty_wallet_keeping_other_services(tes
     unpublished = []
     real = testbed.gatekeeper.unpublish_lightning
 
-    async def unpublish(suffix):
+    async def unpublish(suffix, proof):
         unpublished.append(suffix)
-        return await real(suffix)
+        return await real(suffix, proof)
 
     testbed.gatekeeper.unpublish_lightning = unpublish
 
@@ -200,7 +206,7 @@ def test_a_refused_unpublish_reply_is_a_failure(testbed):
     did = _published(testbed)
     _empty_wallet(testbed)
 
-    async def refused(_suffix):
+    async def refused(_suffix, _proof):
         return False
 
     testbed.gatekeeper.unpublish_lightning = refused
@@ -226,7 +232,7 @@ def test_remove_lightning_keeps_a_wallet_added_during_an_overlapping_removal(tes
     async def create(_name):
         return {"walletId": "w2", "adminKey": "admin2", "invoiceKey": "invoice2"}
 
-    async def overlap(suffix):
+    async def overlap(_suffix, _proof):
         testbed.gatekeeper.unpublish_lightning = real
         testbed.gatekeeper.create_lightning_wallet = create
         await testbed.keymaster.remove_lightning()
@@ -248,7 +254,7 @@ def test_remove_lightning_succeeds_when_an_overlapping_removal_went_first(testbe
     _empty_wallet(testbed)
     real = testbed.gatekeeper.unpublish_lightning
 
-    async def overlap(suffix):
+    async def overlap(_suffix, _proof):
         testbed.gatekeeper.unpublish_lightning = real
         await testbed.keymaster.remove_lightning()
         return True
@@ -438,7 +444,7 @@ def test_lightning_config_is_scoped_to_current_url(testbed):
 
 
 def test_publish_lightning_uses_public_host_and_replaces_existing_service(testbed):
-    async def publish_with_public_host(did: str, invoice_key: str):
+    async def publish_with_public_host(did: str, invoice_key: str, _proof: dict):
         return {"ok": True, "publicHost": "http://abc123.onion:4222", "did": did, "invoiceKey": invoice_key}
 
     testbed.gatekeeper.publish_lightning = publish_with_public_host
@@ -556,3 +562,74 @@ def test_lightning_validation_and_unavailable_gateway(testbed):
 
     with pytest.raises(KeymasterError, match="Gateway does not support Lightning"):
         run(plain_keymaster.add_lightning())
+
+
+VECTORS = json.loads(
+    (Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "lightning-publication-vectors.json").read_text()
+)
+
+
+def _publication(action, did, invoice_key=None):
+    """The document the Lightning mediator rebuilds and checks the proof against."""
+    if action == "publish":
+        return {"service": "Lightning", "action": action, "did": did, "invoiceKey": invoice_key}
+    return {"service": "Lightning", "action": action, "did": did}
+
+
+def _digest(keymaster, document, proof):
+    config = {key: value for key, value in proof.items() if key != "proofValue"}
+    return hash_message(keymaster._data_integrity_payload(document, config))
+
+
+def _signature(proof):
+    return base64.urlsafe_b64decode(proof["proofValue"] + "==").hex()
+
+
+@pytest.mark.parametrize("case", VECTORS["cases"], ids=lambda case: case["name"])
+def test_lightning_publication_vectors_hash_and_verify_as_in_typescript(testbed, case):
+    document = _publication(case["action"], VECTORS["did"], case.get("invoiceKey"))
+
+    assert document == case["document"]
+    assert _digest(testbed.keymaster, document, case["proof"]) == case["digest"]
+    assert verify_sig(case["digest"], _signature(case["proof"]), VECTORS["keypair"]["publicJwk"])
+
+
+def _proved_by(testbed, proof, action, did, invoice_key=None):
+    doc = run(testbed.keymaster.resolve_did(did, {"confirm": "true"}))
+    jwk = doc["didDocument"]["verificationMethod"][0]["publicKeyJwk"]
+    created = datetime.fromisoformat(proof["created"].replace("Z", "+00:00"))
+
+    assert proof["type"] == "DataIntegrityProof"
+    assert proof["cryptosuite"] == "archon-ecdsa-secp256k1-jcs-2026"
+    assert proof["proofPurpose"] == "authentication"
+    assert proof["verificationMethod"] == f"{did}#key-1"
+    assert "=" not in proof["proofValue"]
+    assert abs((datetime.now(timezone.utc) - created).total_seconds()) < 300
+    digest = _digest(testbed.keymaster, _publication(action, did, invoice_key), proof)
+    return verify_sig(digest, _signature(proof), jwk)
+
+
+def test_publish_and_unpublish_send_a_proof_of_control_of_the_did(testbed):
+    did = run(testbed.keymaster.create_id("Bob"))
+    run(testbed.keymaster.add_lightning())
+    invoice_key = _keys(testbed)["http://test-drawbridge"]["invoiceKey"]
+
+    run(testbed.keymaster.publish_lightning())
+    run(testbed.keymaster.unpublish_lightning())
+
+    published, unpublished = testbed.gatekeeper.lightning_proofs
+    assert _proved_by(testbed, published, "publish", did, invoice_key)
+    assert _proved_by(testbed, unpublished, "unpublish", did)
+    assert not _proved_by(testbed, published, "unpublish", did)
+    assert not _proved_by(testbed, published, "publish", did, "another-key")
+
+
+def test_publish_lightning_signs_as_the_named_identity(testbed):
+    alice = run(testbed.keymaster.create_id("Alice"))
+    run(testbed.keymaster.add_lightning("Alice"))
+    run(testbed.keymaster.create_id("Bob"))
+    invoice_key = _keys(testbed, "Alice")["http://test-drawbridge"]["invoiceKey"]
+
+    run(testbed.keymaster.publish_lightning("Alice"))
+
+    assert _proved_by(testbed, testbed.gatekeeper.lightning_proofs[0], "publish", alice, invoice_key)

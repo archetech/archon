@@ -138,6 +138,8 @@ Each surface therefore carries a bucket of its own, on the same middleware
 | | `ARCHON_DRAWBRIDGE_POPPY_AUTH_GLOBAL` | 1200 | requests, whole bucket |
 | other `POST\|PUT\|DELETE /names/*` | `ARCHON_DRAWBRIDGE_NAME_WRITE_PER_SOURCE` | 10 | requests, per source |
 | | `ARCHON_DRAWBRIDGE_NAME_WRITE_GLOBAL` | 60 | requests, whole bucket |
+| `/api/v1/lightning/**` without the admin key | `ARCHON_DRAWBRIDGE_LIGHTNING_PER_SOURCE` | 120 | requests, per source |
+| | `ARCHON_DRAWBRIDGE_LIGHTNING_GLOBAL` | 1200 | requests, whole bucket |
 | all of the above | `ARCHON_DRAWBRIDGE_PUBLIC_RATE_LIMIT_WINDOW` | 60s | window |
 
 **The explorer is separate because it is chatty.** One page load is dozens of

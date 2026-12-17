@@ -222,8 +222,8 @@ class GatekeeperProtocol(Protocol):
     async def create_lightning_invoice(self, invoice_key: str, amount: int, memo: str) -> dict[str, Any]: ...
     async def pay_lightning_invoice(self, admin_key: str, bolt11: str) -> dict[str, Any]: ...
     async def check_lightning_payment(self, invoice_key: str, payment_hash: str) -> dict[str, Any]: ...
-    async def publish_lightning(self, did: str, invoice_key: str) -> dict[str, Any]: ...
-    async def unpublish_lightning(self, did: str) -> bool: ...
+    async def publish_lightning(self, did: str, invoice_key: str, proof: dict[str, Any]) -> dict[str, Any]: ...
+    async def unpublish_lightning(self, did: str, proof: dict[str, Any]) -> bool: ...
     async def zap_lightning(self, admin_key: str, did: str, amount: int, memo: str | None = None) -> dict[str, Any]: ...
     async def get_lightning_payments(self, admin_key: str) -> list[dict[str, Any]]: ...
 
@@ -1076,7 +1076,10 @@ class Keymaster:
         id_info = await self.fetch_id_info(name)
         did = id_info["did"]
         did_suffix = did.split(":")[-1]
-        result = await drawbridge.publish_lightning(did_suffix, config["invoiceKey"])
+        proof = await self._publication_proof(
+            did, {"service": "Lightning", "action": "publish", "did": did, "invoiceKey": config["invoiceKey"]}
+        )
+        result = await drawbridge.publish_lightning(did_suffix, config["invoiceKey"], proof)
 
         doc = await self.resolve_did(did)
         did_document = dict(doc.get("didDocument") or {})
@@ -1095,6 +1098,20 @@ class Keymaster:
             raise KeymasterError("the DID update was rejected")
         return True
 
+    async def _publication_proof(self, did: str, publication: dict[str, str]) -> dict[str, Any]:
+        """Shows the Lightning mediator that the caller controls the DID it
+        publishes or unpublishes: an authentication proof by the DID's key over
+        the action, the full DID and, to publish, the invoice key. The mediator
+        rebuilds the same document and accepts the proof for five minutes after
+        `created`. tests/fixtures/lightning-publication-vectors.json fixes the
+        format for both Keymaster ports."""
+        signed = await self.add_proof(publication, did, "authentication")
+        proofs = signed["proof"] if isinstance(signed["proof"], list) else [signed["proof"]]
+        for proof in proofs:
+            if proof.get("type") == "DataIntegrityProof" and proof.get("cryptosuite") == ARCHON_SECP256K1_CRYPTOSUITE:
+                return proof
+        raise KeymasterError("no authentication proof for the DID")
+
     async def unpublish_lightning(self, name: str | None = None) -> bool:
         id_info = await self.fetch_id_info(name)
         await self._withdraw_lightning(id_info["did"])
@@ -1105,7 +1122,8 @@ class Keymaster:
     async def _withdraw_lightning(self, did: str) -> None:
         drawbridge = self.require_drawbridge()
         did_suffix = did.split(":")[-1]
-        if not await drawbridge.unpublish_lightning(did_suffix):
+        proof = await self._publication_proof(did, {"service": "Lightning", "action": "unpublish", "did": did})
+        if not await drawbridge.unpublish_lightning(did_suffix, proof):
             raise KeymasterError("Drawbridge did not unpublish the DID")
 
         doc = await self.resolve_did(did)

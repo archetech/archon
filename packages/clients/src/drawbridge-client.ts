@@ -1,4 +1,5 @@
 import {
+    DataIntegrityProof,
     DrawbridgeInterface,
     GatekeeperClientOptions,
     LightningBalance,
@@ -76,9 +77,9 @@ export default class DrawbridgeClient extends GatekeeperClient implements Drawbr
         }
     }
 
-    async publishLightning(did: string, invoiceKey: string): Promise<{ ok: boolean; publicHost?: string }> {
+    async publishLightning(did: string, invoiceKey: string, proof: DataIntegrityProof): Promise<{ ok: boolean; publicHost?: string }> {
         try {
-            const response = await this.axios.post(`${this.API}/lightning/publish`, { did, invoiceKey });
+            const response = await this.axios.post(`${this.API}/lightning/publish`, { did, invoiceKey, proof });
             return response.data;
         } catch (error) {
             throwError(error);
@@ -110,9 +111,9 @@ export default class DrawbridgeClient extends GatekeeperClient implements Drawbr
         }
     }
 
-    async unpublishLightning(did: string): Promise<boolean> {
+    async unpublishLightning(did: string, proof: DataIntegrityProof): Promise<boolean> {
         try {
-            const response = await this.axios.delete(`${this.API}/lightning/publish/${encodeURIComponent(did)}`);
+            const response = await this.axios.delete(`${this.API}/lightning/publish/${segment(did)}`, { data: { proof } });
             return response.data.ok;
         } catch (error) {
             throwError(error);

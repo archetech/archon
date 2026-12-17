@@ -299,6 +299,15 @@ async function main() {
         logger.info('L402 paywall disabled (ARCHON_DRAWBRIDGE_L402_ENABLED=false)');
     }
 
+    const lightningRateLimit = publicRateLimit({
+        store,
+        name: 'lightning',
+        readPerSourceMax: config.lightningPerSource,
+        readGlobalMax: config.lightningGlobal,
+        windowSeconds: config.publicRateLimitWindow,
+        logger,
+    });
+
     v1router.use(createV1Router({
         gatekeeper,
         config,
@@ -308,6 +317,7 @@ async function main() {
         getServiceVersion: () => serviceVersion,
         serviceCommit,
         resolveDidCommEndpoint,
+        lightningRateLimit,
         proxyLightningMediatorRequest,
     }));
 

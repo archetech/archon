@@ -63,8 +63,8 @@ public endpoint (`/invoice/:did`).
 | `POST` | `/api/v1/lightning/pay` | yes | `{ adminKey, bolt11 }` → `{ paymentHash }`. |
 | `POST` | `/api/v1/lightning/payment` | yes | `{ invoiceKey, paymentHash }` → `LightningPaymentStatus & { paymentHash }`. |
 | `POST` | `/api/v1/lightning/payments` | yes | `{ adminKey }` → `{ payments: LnbitsPayment[] }`. |
-| `POST` | `/api/v1/lightning/publish` | yes | `{ did, invoiceKey }` — stores the mapping via `store.savePublishedLightning(did, invoiceKey)`. Returns `{ ok: true, publicHost }`. Does NOT modify the DID document (the DID-document service entry is added client-side by Keymaster). Returns HTTP 503 if `publicHost` is unavailable, including when its persisted Tor hostname cannot be reached through the SOCKS proxy. |
-| `DELETE` | `/api/v1/lightning/publish/:did` | yes | Removes the mapping. |
+| `POST` | `/api/v1/lightning/publish` | yes, and a proof | `{ did, invoiceKey, proof }` — checks `proof` ([§2.1.1](#211-proof-of-control-of-the-did)), then stores the mapping via `store.savePublishedLightning(did, invoiceKey)`. Returns `{ ok: true, publicHost }`. Does NOT modify the DID document (the DID-document service entry is added client-side by Keymaster). Returns HTTP 503 if `publicHost` is unavailable, including when its persisted Tor hostname cannot be reached through the SOCKS proxy. |
+| `DELETE` | `/api/v1/lightning/publish/:did` | yes, and a proof | Body `{ proof }`. Checks the proof, then removes the mapping. |
 | `POST` | `/api/v1/lightning/zap` | yes | `{ adminKey, did, amount, memo? }`. Resolves recipient (DID or LUD-16 address), requests an invoice, and pays it via LNbits. See [§4](#4-zap-flow). |
 | `POST` | `/api/v1/lightning/recipient-invoice` | invoice key | `{ did, amount, memo? }` → `{ paymentRequest }`. Fetches an invoice from the DID's Lightning service as a zap does ([§4.2](#42-did-didcid)), and pays nothing. For internal clients such as Memepool; see below. |
 | `POST` | `/api/v1/l402/invoice` | yes | `{ amountSat, memo? }` — creates a CLN invoice for L402. Returns the full `LightningInvoice` shape `{ paymentRequest, paymentHash, amountSat, expiry, label }`. |
@@ -102,6 +102,41 @@ in the header `X-Archon-Invoice-Key`, and never the admin key. Drawbridge passes
 every public request under `/api/v1/lightning` on to the mediator with the admin
 key added, and forwards no other key, so a route that took the admin key would be
 public. With the invoice key empty, the route refuses every request with 401.
+
+#### 2.1.1 Proof of control of the DID
+
+The admin key does not show who is asking: Drawbridge adds it to every public
+request under `/api/v1/lightning`. Publishing stores the invoice key that the
+DID's invoices are made with, so whoever publishes a DID receives its payments.
+The publish and unpublish routes therefore also require a proof that the caller
+controls the DID.
+
+The proof is a Data Integrity proof made by the Keymaster
+(`addProof(document, did, 'authentication')`), with the cryptosuite
+`archon-ecdsa-secp256k1-jcs-2026` and the purpose `authentication`, over
+
+```json
+{ "service": "Lightning", "action": "publish", "did": "<full DID>", "invoiceKey": "<invoiceKey>" }
+{ "service": "Lightning", "action": "unpublish", "did": "<full DID>" }
+```
+
+Only the proof is sent. The mediator rebuilds the document from the route and
+the request, so a proof made for one action, DID or invoice key does not verify
+for another. It accepts the proof when:
+
+- its `verificationMethod` names a key of a DID whose full form or suffix is the
+  request's `did` (the Keymaster publishes under the suffix);
+- `created` is within 5 minutes of the mediator's clock, either way;
+- the DID's confirmed document, resolved through the mediator's Gatekeeper, is
+  not deactivated and lists that key under `authentication`, as a secp256k1 JWK;
+- the signature verifies over the proof configuration and the rebuilt document,
+  as for any proof of this cryptosuite.
+
+A missing proof is refused with 401, and any other failure with 403, each with
+an `error` naming the reason. `tests/fixtures/lightning-publication-vectors.json`
+holds signed examples that the mediator and both Keymaster ports are tested
+against. Entries published before the mediator checked proofs stay as they are;
+there is no way to check them now.
 
 ### 2.2 Error shape
 

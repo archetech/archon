@@ -263,6 +263,8 @@ describe('drawbridge rate limit config validation', () => {
         'ARCHON_DRAWBRIDGE_NAME_WRITE_GLOBAL',
         'ARCHON_DRAWBRIDGE_POPPY_AUTH_PER_SOURCE',
         'ARCHON_DRAWBRIDGE_POPPY_AUTH_GLOBAL',
+        'ARCHON_DRAWBRIDGE_LIGHTNING_PER_SOURCE',
+        'ARCHON_DRAWBRIDGE_LIGHTNING_GLOBAL',
         'ARCHON_DRAWBRIDGE_PUBLIC_RATE_LIMIT_WINDOW',
     ];
 
@@ -331,6 +333,13 @@ describe('public route mounts', () => {
 
         expect(mount).not.toBeNull();
         expect(mount![1]).toBe(middleware);
+    });
+
+    // /api/v1/lightning is inside the v1 router but open to anyone, and the
+    // proxy behind it adds the admin key.
+    it('rate-limits the Lightning mediator API in the v1 router', () => {
+        expect(source).toMatch(/const lightningRateLimit = publicRateLimit\(\{\s*store,\s*name: 'lightning',/);
+        expect(source).toMatch(/createV1Router\(\{[^}]*\blightningRateLimit,/);
     });
 
     it('knows every route mounted on the app', () => {
