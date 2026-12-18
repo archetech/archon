@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.8.0](https://github.com/archetech/archon/compare/@didcid/cipher@0.7.0...@didcid/cipher@0.8.0) (2026-12-18)
+
+**Note:** Version bump only for package @didcid/cipher
+
+
+
+
+
 # [0.7.0](https://github.com/archetech/archon/compare/@didcid/cipher@0.1.3...@didcid/cipher@0.7.0) (2026-11-27)
 
 

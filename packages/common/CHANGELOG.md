@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.7.0](https://github.com/archetech/archon/compare/@didcid/common@0.6.0...@didcid/common@0.7.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* **gatekeeper:** never serve stored bytes as a web page ([#2046](https://github.com/archetech/archon/issues/2046)) ([4ea2bba](https://github.com/archetech/archon/commit/4ea2bba35a45a24cfee5a0b385f6506c1405d1f4))
+* **gatekeeper:** refuse a full registry queue with 503 and keep the registry listed ([#2116](https://github.com/archetech/archon/issues/2116)) ([b9b791c](https://github.com/archetech/archon/commit/b9b791ca719659b77f8f1cf70643f2790e72536a)), closes [#2113](https://github.com/archetech/archon/issues/2113)
+
+
+### Features
+
+* **keymaster:** add Memeplex commands to the Keymaster, its CLI and the MCP server ([#1999](https://github.com/archetech/archon/issues/1999)) ([4e17ed7](https://github.com/archetech/archon/commit/4e17ed7d423bd6b5de33991435ff41beff349aa7))
+
+
+
+
+
 # [0.6.0](https://github.com/archetech/archon/compare/@didcid/common@0.1.3...@didcid/common@0.6.0) (2026-11-27)
 
 

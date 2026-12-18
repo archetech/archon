@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.7.0](https://github.com/archetech/archon/compare/@didcid/mcp-server@0.6.0...@didcid/mcp-server@0.7.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* **keymaster:** report an empty --alias given to accept-credential ([#1872](https://github.com/archetech/archon/issues/1872)) ([f3bc2d5](https://github.com/archetech/archon/commit/f3bc2d5985a20b697e3db34baeb8571127d65c42))
+
+
+### Features
+
+* **keymaster:** act as a named identity in the Memeplex commands ([#2112](https://github.com/archetech/archon/issues/2112)) ([945e027](https://github.com/archetech/archon/commit/945e02754681fc5567a6f156f648bec18ee43b6f))
+* **keymaster:** add Memeplex commands to the Keymaster, its CLI and the MCP server ([#1999](https://github.com/archetech/archon/issues/1999)) ([4e17ed7](https://github.com/archetech/archon/commit/4e17ed7d423bd6b5de33991435ff41beff349aa7))
+* **keymaster:** continue a Memeplex publication ([#2026](https://github.com/archetech/archon/issues/2026)) ([71bd2a5](https://github.com/archetech/archon/commit/71bd2a5c61e78ef83177c62490493bb7e1d6bba7)), closes [#2022](https://github.com/archetech/archon/issues/2022)
+* **keymaster:** let a client state its site address on its DID ([#2003](https://github.com/archetech/archon/issues/2003)) ([c7363e1](https://github.com/archetech/archon/commit/c7363e1641c43ba3612ee686b38f406c0f3e60ca))
+* **memeplex:** add collections, for books, periodicals and lists ([#2033](https://github.com/archetech/archon/issues/2033)) ([4929edb](https://github.com/archetech/archon/commit/4929edb3917422dc16824762f7a72c3aac46d1be))
+
+
+
+
+
 # 0.6.0 (2026-11-27)
 
 
