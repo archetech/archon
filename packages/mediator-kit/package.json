@@ -1,6 +1,6 @@
 {
   "name": "@didcid/mediator-kit",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "Helpers shared by the Archon mediators and their wallet services",
   "license": "MIT",
   "type": "module",

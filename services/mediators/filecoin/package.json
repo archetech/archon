@@ -1,6 +1,6 @@
 {
   "name": "filecoin-mediator",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "type": "module",
   "description": "Archon Filecoin storage mediator",
   "main": "dist/index.js",
