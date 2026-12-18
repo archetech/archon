@@ -3,6 +3,32 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.10.0](https://github.com/archetech/archon/compare/@didcid/keymaster@0.9.0...@didcid/keymaster@0.10.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* **cashu:** say a claim is pending when the quote was paid and the ecash is not ready ([#1834](https://github.com/archetech/archon/issues/1834)) ([84382de](https://github.com/archetech/archon/commit/84382de6f04a7c996183d74f4df917aecafb5ae9)), closes [#1818](https://github.com/archetech/archon/issues/1818)
+* **keymaster-py:** refuse the malformed Cashu payment requests that cashu-ts refuses ([#1899](https://github.com/archetech/archon/issues/1899)) ([3fdfcc9](https://github.com/archetech/archon/commit/3fdfcc96a8b21ae980e22e2319d07ef9f2150f61)), closes [#1898](https://github.com/archetech/archon/issues/1898)
+* **keymaster:** don't add empty authentication and assertionMethod lists when rotating keys ([#1845](https://github.com/archetech/archon/issues/1845)) ([4bdea70](https://github.com/archetech/archon/commit/4bdea7089d59c5e6a98e4c293f548a6016244bfb)), closes [#1823](https://github.com/archetech/archon/issues/1823)
+* **keymaster:** record the size of a file stored from a stream ([#1848](https://github.com/archetech/archon/issues/1848)) ([0087cea](https://github.com/archetech/archon/commit/0087cea87ceb73314f99672f1105f4ff139f8d3d)), closes [#1822](https://github.com/archetech/archon/issues/1822)
+* **keymaster:** refuse an empty alias ([#1844](https://github.com/archetech/archon/issues/1844)) ([369307e](https://github.com/archetech/archon/commit/369307e36119d5d2146d429f7efdfaaed0d8059d)), closes [#1837](https://github.com/archetech/archon/issues/1837)
+* **keymaster:** report an empty --alias given to accept-credential ([#1872](https://github.com/archetech/archon/issues/1872)) ([f3bc2d5](https://github.com/archetech/archon/commit/f3bc2d5985a20b697e3db34baeb8571127d65c42))
+* **lightning:** require proof of DID control to publish a Lightning endpoint ([#2210](https://github.com/archetech/archon/issues/2210)) ([7d527ed](https://github.com/archetech/archon/commit/7d527ed197275dff8288d6c9c21741bddf9134bd))
+
+
+### Features
+
+* **keymaster:** act as a named identity in the Memeplex commands ([#2112](https://github.com/archetech/archon/issues/2112)) ([945e027](https://github.com/archetech/archon/commit/945e02754681fc5567a6f156f648bec18ee43b6f))
+* **keymaster:** add Memeplex commands to the Keymaster, its CLI and the MCP server ([#1999](https://github.com/archetech/archon/issues/1999)) ([4e17ed7](https://github.com/archetech/archon/commit/4e17ed7d423bd6b5de33991435ff41beff349aa7))
+* **keymaster:** continue a Memeplex publication ([#2026](https://github.com/archetech/archon/issues/2026)) ([71bd2a5](https://github.com/archetech/archon/commit/71bd2a5c61e78ef83177c62490493bb7e1d6bba7)), closes [#2022](https://github.com/archetech/archon/issues/2022)
+* **keymaster:** let a client state its site address on its DID ([#2003](https://github.com/archetech/archon/issues/2003)) ([c7363e1](https://github.com/archetech/archon/commit/c7363e1641c43ba3612ee686b38f406c0f3e60ca))
+* **memeplex:** add collections, for books, periodicals and lists ([#2033](https://github.com/archetech/archon/issues/2033)) ([4929edb](https://github.com/archetech/archon/commit/4929edb3917422dc16824762f7a72c3aac46d1be))
+
+
+
+
+
 # [0.9.0](https://github.com/archetech/archon/compare/@didcid/keymaster@0.2.0...@didcid/keymaster@0.9.0) (2026-11-27)
 
 

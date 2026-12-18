@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.7.0](https://github.com/archetech/archon/compare/@didcid/ipfs@0.6.0...@didcid/ipfs@0.7.0) (2026-12-18)
+
+
+### Features
+
+* **gatekeeper:** serve part of a stored file ([#2043](https://github.com/archetech/archon/issues/2043)) ([233a479](https://github.com/archetech/archon/commit/233a4794b85f7960a0173cb3351bfb999d1fe76f))
+
+
+
+
+
 # [0.6.0](https://github.com/archetech/archon/compare/@didcid/ipfs@0.1.3...@didcid/ipfs@0.6.0) (2026-11-27)
 
 

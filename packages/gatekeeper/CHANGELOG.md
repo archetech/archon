@@ -3,6 +3,34 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.10.0](https://github.com/archetech/archon/compare/@didcid/gatekeeper@0.9.0...@didcid/gatekeeper@0.10.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* **gatekeeper:** bound the DIDs one versions request may name ([#2211](https://github.com/archetech/archon/issues/2211)) ([f7bb557](https://github.com/archetech/archon/commit/f7bb557ab487a3157064a6063388d20ce908030b))
+* **gatekeeper:** defer an event with an unusable signature or key, as the Rust port does ([#1829](https://github.com/archetech/archon/issues/1829)) ([dfd7d70](https://github.com/archetech/archon/commit/dfd7d705a74b2c343996c54979957b4c74bf5f61)), closes [#1825](https://github.com/archetech/archon/issues/1825)
+* **gatekeeper:** read a DID's events once when verifying its history ([#1925](https://github.com/archetech/archon/issues/1925)) ([73ab51a](https://github.com/archetech/archon/commit/73ab51a79984f4fc794dfafb7fc3f4c1571cdce6)), closes [#1924](https://github.com/archetech/archon/issues/1924)
+* **gatekeeper:** refuse a full registry queue with 503 and keep the registry listed ([#2116](https://github.com/archetech/archon/issues/2116)) ([b9b791c](https://github.com/archetech/archon/commit/b9b791ca719659b77f8f1cf70643f2790e72536a)), closes [#2113](https://github.com/archetech/archon/issues/2113)
+* **gatekeeper:** release the history lock between DIDs during garbage collection ([#1916](https://github.com/archetech/archon/issues/1916)) ([3733a2a](https://github.com/archetech/archon/commit/3733a2a555e82f1e88f93828da8c41295932949f)), closes [#1914](https://github.com/archetech/archon/issues/1914)
+* **gatekeeper:** store each queued operation as its own MongoDB document ([#2117](https://github.com/archetech/archon/issues/2117)) ([599caaa](https://github.com/archetech/archon/commit/599caaa0fa905c1060f031c69f74e79973624aff))
+
+
+### Features
+
+* **gatekeeper:** index each DID's head and serve it at /sync/heads ([#2151](https://github.com/archetech/archon/issues/2151)) ([63ca46f](https://github.com/archetech/archon/commit/63ca46f4562ed7cd47dc7bdac127cbb035f422ae)), closes [#1991](https://github.com/archetech/archon/issues/1991)
+* **gatekeeper:** read a version by its version ID alone ([#1965](https://github.com/archetech/archon/issues/1965)) ([14837f1](https://github.com/archetech/archon/commit/14837f17dd67140cd1ba4357dec53a971ff7f109)), closes [#1962](https://github.com/archetech/archon/issues/1962)
+* **gatekeeper:** serve part of a stored file ([#2043](https://github.com/archetech/archon/issues/2043)) ([233a479](https://github.com/archetech/archon/commit/233a4794b85f7960a0173cb3351bfb999d1fe76f))
+
+
+### Performance Improvements
+
+* **gatekeeper:** halve startup replay time in both ports ([#2055](https://github.com/archetech/archon/issues/2055)) ([b960b3c](https://github.com/archetech/archon/commit/b960b3c844fd97c8fced61cd7419a885aa105602)), closes [#2050](https://github.com/archetech/archon/issues/2050)
+
+
+
+
+
 # [0.9.0](https://github.com/archetech/archon/compare/@didcid/gatekeeper@0.2.0...@didcid/gatekeeper@0.9.0) (2026-11-27)
 
 

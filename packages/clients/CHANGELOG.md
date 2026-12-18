@@ -3,6 +3,32 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [0.5.0](https://github.com/archetech/archon/compare/@didcid/clients@0.4.0...@didcid/clients@0.5.0) (2026-12-18)
+
+
+### Bug Fixes
+
+* **clients:** send the bytes of a stream upload given an async iterable ([#1863](https://github.com/archetech/archon/issues/1863)) ([b396a6d](https://github.com/archetech/archon/commit/b396a6d2aa96fe91c5ddc8c9ea2c10c36cd04657)), closes [#1855](https://github.com/archetech/archon/issues/1855)
+* **gatekeeper:** bound the DIDs one versions request may name ([#2211](https://github.com/archetech/archon/issues/2211)) ([f7bb557](https://github.com/archetech/archon/commit/f7bb557ab487a3157064a6063388d20ce908030b))
+* **gatekeeper:** refuse a full registry queue with 503 and keep the registry listed ([#2116](https://github.com/archetech/archon/issues/2116)) ([b9b791c](https://github.com/archetech/archon/commit/b9b791ca719659b77f8f1cf70643f2790e72536a)), closes [#2113](https://github.com/archetech/archon/issues/2113)
+* **lightning:** require proof of DID control to publish a Lightning endpoint ([#2210](https://github.com/archetech/archon/issues/2210)) ([7d527ed](https://github.com/archetech/archon/commit/7d527ed197275dff8288d6c9c21741bddf9134bd))
+* **mediators:** keep the admin key out of wallet logs ([#2213](https://github.com/archetech/archon/issues/2213)) ([3d6437b](https://github.com/archetech/archon/commit/3d6437b626ce4e074bfce9ba4c6f1ad922dfa677))
+
+
+### Features
+
+* **gatekeeper:** index each DID's head and serve it at /sync/heads ([#2151](https://github.com/archetech/archon/issues/2151)) ([63ca46f](https://github.com/archetech/archon/commit/63ca46f4562ed7cd47dc7bdac127cbb035f422ae)), closes [#1991](https://github.com/archetech/archon/issues/1991)
+* **gatekeeper:** read a version by its version ID alone ([#1965](https://github.com/archetech/archon/issues/1965)) ([14837f1](https://github.com/archetech/archon/commit/14837f17dd67140cd1ba4357dec53a971ff7f109)), closes [#1962](https://github.com/archetech/archon/issues/1962)
+* **gatekeeper:** serve part of a stored file ([#2043](https://github.com/archetech/archon/issues/2043)) ([233a479](https://github.com/archetech/archon/commit/233a4794b85f7960a0173cb3351bfb999d1fe76f))
+* **keymaster:** act as a named identity in the Memeplex commands ([#2112](https://github.com/archetech/archon/issues/2112)) ([945e027](https://github.com/archetech/archon/commit/945e02754681fc5567a6f156f648bec18ee43b6f))
+* **keymaster:** add Memeplex commands to the Keymaster, its CLI and the MCP server ([#1999](https://github.com/archetech/archon/issues/1999)) ([4e17ed7](https://github.com/archetech/archon/commit/4e17ed7d423bd6b5de33991435ff41beff349aa7))
+* **keymaster:** continue a Memeplex publication ([#2026](https://github.com/archetech/archon/issues/2026)) ([71bd2a5](https://github.com/archetech/archon/commit/71bd2a5c61e78ef83177c62490493bb7e1d6bba7)), closes [#2022](https://github.com/archetech/archon/issues/2022)
+* **keymaster:** let a client state its site address on its DID ([#2003](https://github.com/archetech/archon/issues/2003)) ([c7363e1](https://github.com/archetech/archon/commit/c7363e1641c43ba3612ee686b38f406c0f3e60ca))
+
+
+
+
+
 # 0.4.0 (2026-11-27)
 
 
