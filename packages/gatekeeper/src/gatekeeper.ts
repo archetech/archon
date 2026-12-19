@@ -1532,8 +1532,11 @@ export default class Gatekeeper implements GatekeeperInterface {
         const genesis = history ? undefined : anchor.operation.registration;
         let doc = await this.generateDoc(anchor.operation, did);
         // An asset created without data resolves with empty data, as an agent
-        // does. The genesis document (getGenesis) keeps the operation's omission.
-        doc.didDocumentData ??= {};
+        // does; data given as null stays null. The genesis document
+        // (getGenesis) keeps the operation's omission.
+        if (doc.didDocumentData === undefined) {
+            doc.didDocumentData = {};
+        }
         // A retrieval alias names the same operation as its canonical CID, as for previd.
         const targetId = requestedId === undefined ? undefined : await this.canonicalReference(requestedId);
         let targetFound = false;

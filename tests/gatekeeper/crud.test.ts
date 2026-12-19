@@ -634,7 +634,7 @@ describe('resolveDID', () => {
         expect(doc).toStrictEqual(expected);
     });
 
-    it('should resolve an asset created without data with empty data', async () => {
+    async function createAsset(data?: unknown): Promise<string> {
         const keypair = cipher.generateRandomJwk();
         const agent = await gatekeeper.createDID(await helper.createAgentOp(keypair));
         const assetOp: Operation = {
@@ -642,6 +642,7 @@ describe('resolveDID', () => {
             created: new Date().toISOString(),
             registration: { version: 1, type: 'asset', registry: 'local' },
             controller: agent,
+            ...(data === undefined ? {} : { data }),
         };
         assetOp.proof = {
             type: 'EcdsaSecp256k1Signature2019',
@@ -650,12 +651,23 @@ describe('resolveDID', () => {
             proofPurpose: 'authentication',
             proofValue: Buffer.from(cipher.signHash(cipher.hashJSON(assetOp), keypair.privateJwk), 'hex').toString('base64url'),
         };
-        const did = await gatekeeper.createDID(assetOp);
+        return gatekeeper.createDID(assetOp);
+    }
+
+    // The Rust Gatekeeper and the convergence model resolve these the same way.
+    it('should resolve an asset created without data with empty data', async () => {
+        const did = await createAsset();
         const doc = await gatekeeper.resolveDID(did, { verify: true });
 
-        // The Rust Gatekeeper and the convergence model resolve it the same way.
         expect(doc.didDocumentData).toStrictEqual({});
         expect((await gatekeeper.getGenesis(did)).didDocumentData).toBeUndefined();
+    });
+
+    it('should resolve an asset created with null data with null data', async () => {
+        const did = await createAsset(null);
+        const doc = await gatekeeper.resolveDID(did, { verify: true });
+
+        expect(doc.didDocumentData).toBeNull();
     });
 
     it('should return requested DID in docs', async () => {
