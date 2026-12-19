@@ -1,6 +1,7 @@
 import type express from 'express';
 
 import { publicRateLimit } from './middleware/public-rate-limit.js';
+import { redactLoggedUrl } from './log-redaction.js';
 import { proxyRequest } from './proxy.js';
 import { resolveUpstreamUrl } from './upstream-url.js';
 import { ARCHON_ADMIN_HEADER, matchesAdminKey } from './v1-admin.js';
@@ -62,7 +63,7 @@ export function cashuProxyHandlers(options: CashuProxyOptions): { rateLimit: exp
             }
             await proxyRequest(req, res, config.cashuMintURL, '/cashu', '/v1');
         } catch (error: any) {
-            logger.error({ err: error, path: req.originalUrl }, 'Cashu mint proxy error');
+            logger.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'Cashu mint proxy error');
             res.status(502).json({ error: 'Upstream cashu mint error' });
         }
     };

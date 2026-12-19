@@ -4,7 +4,12 @@ import pinoHttp from 'pino-http';
 import request from 'supertest';
 import { Writable } from 'stream';
 
-import { REDACTED_LOG_PATHS } from '../../services/drawbridge/server/src/log-redaction.ts';
+import {
+    REDACTED_LOG_PATHS,
+    devRequestLog,
+    redactLoggedUrl,
+    requestLogOptions,
+} from '../../services/drawbridge/server/src/log-redaction.ts';
 
 // Drawbridge's production request log records headers; secrets in them (Poppy
 // access tokens, proofs and Session JWTs, cookies, codes in redirects) are
@@ -35,5 +40,66 @@ describe('request log redaction', () => {
         }
         expect(log).toContain('[redacted]');
         expect(log).toContain('test-agent');
+    });
+});
+
+// A Cashu mint quote ID claims the quote's ecash for anyone who knows it, so
+// neither request log records one.
+describe('Cashu quote ID redaction', () => {
+    const SECRET = '01a1a73f-quote-secret';
+
+    function capture() {
+        const lines: string[] = [];
+        const stream = new Writable({ write(chunk, _enc, done) { lines.push(chunk.toString()); done(); } });
+        return { lines, stream };
+    }
+
+    function mint(app: express.Express) {
+        app.use('/cashu', (_req, res) => { res.json({ state: 'PAID' }); });
+        return app;
+    }
+
+    it('keeps the route and replaces the quote ID', () => {
+        expect(redactLoggedUrl(`/cashu/v1/mint/quote/bolt11/${SECRET}`)).toBe('/cashu/v1/mint/quote/bolt11/:quote');
+        expect(redactLoggedUrl(`/cashu/v1/melt/quote/bolt11/${SECRET}`)).toBe('/cashu/v1/melt/quote/bolt11/:quote');
+        expect(redactLoggedUrl(`/cashu/v1/mint/quote/bolt11/${SECRET}?x=1`)).toBe('/cashu/v1/mint/quote/bolt11/:quote');
+        expect(redactLoggedUrl(`/cashu/v1/mint/quote/bolt11/x/../${SECRET}`)).toBe('/cashu/v1/mint/quote/bolt11/:quote');
+        expect(redactLoggedUrl(`/cashu/v1/MINT/quote/bolt11/${SECRET}`)).toBe('/cashu/v1/MINT/quote/bolt11/:quote');
+    });
+
+    it('leaves other routes as they are', () => {
+        expect(redactLoggedUrl('/cashu/v1/mint/quote/bolt11')).toBe('/cashu/v1/mint/quote/bolt11');
+        expect(redactLoggedUrl('/cashu/v1/keys/00abc')).toBe('/cashu/v1/keys/00abc');
+        expect(redactLoggedUrl('/api/v1/did/did:cid:x?versionSequence=2')).toBe('/api/v1/did/did:cid:x?versionSequence=2');
+    });
+
+    it('is not in the production request log', async () => {
+        const { lines, stream } = capture();
+        const app = express();
+        app.use((pinoHttp as any)(requestLogOptions(pino(stream))));
+        mint(app);
+
+        await request(app).get(`/cashu/v1/mint/quote/bolt11/${SECRET}`).set('X-Cashu', 'cashuBspendable-token');
+
+        const log = lines.join('');
+        expect(log).not.toContain(SECRET);
+        expect(log).not.toContain('cashuBspendable-token');
+        expect(JSON.parse(lines[0]).req.url).toBe('/cashu/v1/mint/quote/bolt11/:quote');
+    });
+
+    it('is not in the development request log', async () => {
+        const { lines, stream } = capture();
+        const app = express();
+        app.use(devRequestLog({ stream }));
+        mint(app);
+
+        await request(app).get(`/cashu/v1/melt/quote/bolt11/${SECRET}`);
+        await request(app).get('/cashu/v1/keysets');
+        await new Promise(resolve => setImmediate(resolve));
+
+        const log = lines.join('');
+        expect(log).not.toContain(SECRET);
+        expect(log).toContain('GET /cashu/v1/melt/quote/bolt11/:quote ');
+        expect(log).toContain('GET /cashu/v1/keysets ');
     });
 });
