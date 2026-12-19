@@ -1,0 +1,100 @@
+name: memeplex-proof
+
+on:
+  pull_request:
+    paths:
+      - 'proofs/memeplex/**'
+      - 'packages/memeplex/**'
+      - 'tests/memeplex/attribution-vectors.ts'
+      - 'tests/memeplex/attribution.test.ts'
+      - 'tests/memeplex/grant-vectors.ts'
+      - 'tests/fixtures/memeplex-v1-attribution-vectors.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/memeplex-proof.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'proofs/memeplex/**'
+      - 'packages/memeplex/**'
+      - 'tests/memeplex/attribution-vectors.ts'
+      - 'tests/memeplex/attribution.test.ts'
+      - 'tests/memeplex/grant-vectors.ts'
+      - 'tests/fixtures/memeplex-v1-attribution-vectors.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/memeplex-proof.yml'
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+    inputs:
+      clean:
+        description: 'Build proofs without restoring the Lean build cache'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  lean-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.23.4'
+      - name: Install pinned Elan manager
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/archon-elan"
+          gh release download v4.2.4 --repo leanprover/elan --pattern elan-x86_64-unknown-linux-gnu.tar.gz --dir "$RUNNER_TEMP/archon-elan"
+          (cd "$RUNNER_TEMP/archon-elan" && sha256sum --check "$GITHUB_WORKSPACE/proofs/memeplex/elan-v4.2.4-linux-x86_64.sha256")
+          tar -xzf "$RUNNER_TEMP/archon-elan/elan-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/archon-elan"
+          "$RUNNER_TEMP/archon-elan/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install dependencies and build the verifier
+        run: |
+          npm install --global npm@10.9.2
+          npm ci
+          npm run build -w @didcid/common
+          npm run build -w @didcid/cipher
+          npm run build -w @didcid/ipfs
+          npm run build -w @didcid/memeplex
+      # The signed vectors are rebuilt by importing each signed history into a
+      # Gatekeeper; the test fails when the fixture file differs from them.
+      - name: Check signed source vectors
+        run: node --experimental-vm-modules node_modules/.bin/jest tests/memeplex/attribution.test.ts --runInBand --coverage=false
+      - name: Check fixture bridge
+        run: |
+          node --test proofs/memeplex/generate-fixtures.test.mjs
+          node proofs/memeplex/generate-fixtures.mjs --check
+      # Restore only after the source and fixture freshness checks. Lake still
+      # checks dependency traces and rebuilds changed modules on every run.
+      - name: Cache compiled proof modules
+        if: github.event_name != 'schedule' && inputs.clean != true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: proofs/memeplex/.lake/build
+          key: memeplex-proof-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/memeplex/lean-toolchain', '.github/workflows/memeplex-proof.yml') }}-${{ hashFiles('proofs/memeplex/**/*.lean', 'proofs/memeplex/lakefile.toml', 'proofs/memeplex/lake-manifest.json') }}
+          restore-keys: |
+            memeplex-proof-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/memeplex/lean-toolchain', '.github/workflows/memeplex-proof.yml') }}-
+      - name: Check proofs and signed fixtures
+        working-directory: proofs/memeplex
+        run: |
+          lake build
+          # Run the axiom audit even when its compiled module was restored.
+          lake env lean AxiomAudit.lean
+
+  # One result for the proofs and the bridge.
+  prove:
+    if: always()
+    needs: [lean-proof]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the proof and bridge checks
+        env:
+          LEAN_RESULT: ${{ needs.lean-proof.result }}
+        run: test "$LEAN_RESULT" = success

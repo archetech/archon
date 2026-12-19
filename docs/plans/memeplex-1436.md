@@ -363,9 +363,20 @@ attribution as any other change of identity does.
 **One successor.** Of the continuations of an object that count, its **successor**
 is the one whose creation comes first by `≺`. Of two or more that no other comes
 before (equal ordinals, or ordinals in one block of which one lacks a part), the one
-with the lowest DID is the successor. Only the creations decide this, so the choice
-is final: a successor that is later withdrawn, or whose later versions are not
-attributed, stays the successor, and no other continuation takes its place.
+with the lowest DID is the successor. Only the creations decide this: a successor
+that is later withdrawn, or whose later versions are not attributed, stays the
+successor, and no other continuation takes its place.
+
+The successor is chosen from the continuations a verifier holds. The choice is
+final once the verifier holds every continuation that counts and whose creation is
+not anchored after the successor's creation. A continuation anchored after it never
+changes the choice, and neither does one that does not count. A continuation that
+counts and is anchored before the successor's creation, or in its block without an
+order to it, can change the choice when it reaches a verifier that did not have it:
+an indexer that catches up or restarts can then report a different head than it did
+before. This is why a verifier reads every continuation of each object of a chain
+([Reading the evidence](#reading-the-evidence)). `proofs/memeplex` proves these
+properties of the rule and checks them against the verifier.
 
 A continuation that counts but is not its original's successor publishes nothing.
 Neither does a continuation whose creation is attributed but that does not count,
