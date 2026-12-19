@@ -10,7 +10,9 @@ Compared versions:
 
 - Specification: `archetech/didcid-specs` at commit `00f87a9f594284f8dd6c9f1741744e172a470e87`
   (2026-12-03). Spec references below are `file`, heading and line in `markdown/`.
-- Theorem documents: as merged in `341a35f2`, unchanged since. The specification's
+- Theorem documents: as merged in `341a35f2`. The audit compares that version; the
+  only later edits, made alongside this file, add the link to it and correct the
+  README section cited for the clock rule (P9). The specification's
   "Formally Proved Properties" links the theorem document at `bdc57d7f`, which
   contains this version.
 - Implementations: `packages/gatekeeper` and `rust/services/gatekeeper` on `main`
@@ -92,7 +94,9 @@ them changes what the bridge decodes as valid, not the theorem statement:
 ## Open items
 
 These are differences between the specification and the theorem or
-implementations. Both are resolved by changing the specification, as recorded below.
+implementations. For both, the maintainer decided to change the specification;
+that change is archetech/didcid-specs#25. Until it is merged, the specification
+still reads as quoted below.
 
 ### D1: an asset update that names the asset's own DID as the method
 
@@ -114,7 +118,7 @@ implementations. Both are resolved by changing the specification, as recorded be
   and has no successor prefix check, which matches the implementations. AGENTS.md
   records the decision not to add a successor prefix restriction.
 - Evidence: code reading only. It has not been exercised with signed operations.
-- Decision (2026-12-18): change the specification. It should say that an update's
+- Decision (2026-12-18): change the specification (archetech/didcid-specs#25). It should say that an update's
   method is looked up in the owner's document by its normalized ID, and that a
   reference is refused when that document has no method with that ID. The
   implementations and the model are unchanged.
@@ -137,7 +141,7 @@ implementations. Both are resolved by changing the specification, as recorded be
   controller still requires a matching chain receipt (`hasAnchoredPrefix`).
 - Effect: none on the theorem's inputs or result; the difference is in what the
   public `confirmed` flag means.
-- Decision (2026-12-18): change the specification. It should say that a creation
+- Decision (2026-12-18): change the specification (archetech/didcid-specs#25). It should say that a creation
   is always reported as confirmed and that expected-registry anchoring applies to
   the versions after it. The implementations are unchanged.
 
