@@ -1,0 +1,24 @@
+name = "archonMemeplex"
+version = "0.1.0"
+defaultTargets = ["Positions", "Dids", "Successors", "Chains", "Bridge", "Fixtures", "AxiomAudit"]
+
+[[lean_lib]]
+name = "Positions"
+
+[[lean_lib]]
+name = "Dids"
+
+[[lean_lib]]
+name = "Successors"
+
+[[lean_lib]]
+name = "Chains"
+
+[[lean_lib]]
+name = "Bridge"
+
+[[lean_lib]]
+name = "Fixtures"
+
+[[lean_lib]]
+name = "AxiomAudit"

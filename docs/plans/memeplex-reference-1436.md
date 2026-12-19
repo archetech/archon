@@ -1478,8 +1478,11 @@ holder's signature. A continuation is a new object, so it is attributed exactly 
 any creation of the author's is, and asks nothing new of the rule. It must be on the
 original's registry because the successor is chosen by comparing positions, and
 only positions on one chain can be compared. Only the earliest continuation counts,
-and the choice is final, so a publication is a chain and never a tree, and two
-clients that each continue a publication cannot both publish it. Its first object's
+and what becomes of it later does not change the choice, so a publication is a chain
+and never a tree, and two clients that each continue a publication cannot both
+publish it. The choice is final once a verifier holds every continuation that counts
+and is not anchored after the successor's creation (see
+[Continuing a publication](memeplex-1436.md#continuing-a-publication)). Its first object's
 DID identifies the publication because that is what responses, embeds and links
 made before any continuation name.
 
