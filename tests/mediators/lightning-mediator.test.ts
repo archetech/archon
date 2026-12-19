@@ -1013,6 +1013,129 @@ describe('zap to a Lightning Address (LUD-16)', () => {
         expect(response.body.error).toBe('No payment request returned from Lightning Address');
         expect(lnbits.payInvoice).not.toHaveBeenCalled();
     });
+
+    // Both answers come from a server the Lightning Address names, so the
+    // deadline and the size cap apply to each read.
+    const LOOKUP = 'https://example.com/.well-known/lnurlp/alice';
+    const reads = [
+        { read: 'the LNURL lookup', isRead: (url: string) => url === LOOKUP, failure: 'Lightning Address lookup failed', limit: 64 * 1024 },
+        { read: 'the invoice request', isRead: (url: string) => url !== LOOKUP, failure: 'Invoice request failed', limit: 16 * 1024 },
+    ];
+
+    function answer(url: string) {
+        return url === LOOKUP
+            ? jsonResponse({ callback: 'https://example.com/cb', minSendable: 1000, maxSendable: 1000000000 })
+            : jsonResponse({ pr: 'lnbc1remote' });
+    }
+
+    it.each(reads)('gives up on $read when the server does not answer in time', async ({ isRead, failure }) => {
+        const { app, lnbits } = build({ invoiceTimeoutMs: 50 });
+        jest.spyOn(globalThis, 'fetch').mockImplementation((input: any, init: any) => {
+            const url = String(input);
+            if (!isRead(url)) {
+                return Promise.resolve(answer(url));
+            }
+            return new Promise((_resolve, reject) => {
+                init.signal.addEventListener('abort', () => reject(init.signal.reason));
+            });
+        });
+
+        const response = await zap(app, { adminKey: 'k', did: 'alice@example.com', amount: 100 });
+
+        expect(response.status).toBe(504);
+        expect(response.body.error).toBe(`${failure}: the server did not answer in time`);
+        expect(lnbits.payInvoice).not.toHaveBeenCalled();
+    });
+
+    it.each(reads)('gives up on $read when the body stops arriving', async ({ isRead, failure }) => {
+        const { app, lnbits } = build({ invoiceTimeoutMs: 50 });
+        // The headers arrive and the body never finishes; fetch errors the body
+        // when its signal aborts.
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async (input: any, init: any) => {
+            const url = String(input);
+            if (!isRead(url)) {
+                return answer(url);
+            }
+            const body = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(new TextEncoder().encode('{"callback":'));
+                    init.signal.addEventListener('abort', () => controller.error(init.signal.reason));
+                },
+            });
+            return new Response(body, { status: 200 });
+        });
+
+        const response = await zap(app, { adminKey: 'k', did: 'alice@example.com', amount: 100 });
+
+        expect(response.status).toBe(504);
+        expect(response.body.error).toBe(`${failure}: the server did not answer in time`);
+        expect(lnbits.payInvoice).not.toHaveBeenCalled();
+    });
+
+    it.each(reads)('stops reading $read past its size limit', async ({ isRead, failure, limit }) => {
+        const { app, lnbits } = build();
+        let cancelled = false;
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
+            const url = String(input);
+            if (!isRead(url)) {
+                return answer(url);
+            }
+            // An endless body: only the cap ends the read.
+            const chunk = new Uint8Array(4096).fill(0x20);
+            const body = new ReadableStream<Uint8Array>({
+                pull(controller) {
+                    controller.enqueue(chunk);
+                },
+                cancel() {
+                    cancelled = true;
+                },
+            });
+            return new Response(body, { status: 200 });
+        });
+
+        const response = await zap(app, { adminKey: 'k', did: 'alice@example.com', amount: 100 });
+
+        expect(response.status).toBe(502);
+        expect(response.body.error).toBe(`${failure}: the answer is larger than ${limit} bytes`);
+        expect(cancelled).toBe(true);
+        expect(lnbits.payInvoice).not.toHaveBeenCalled();
+    });
+
+    it.each(reads)('accepts $read up to its size limit', async ({ isRead, limit }) => {
+        const { app, lnbits } = build();
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
+            const url = String(input);
+            const base = url === LOOKUP
+                ? { callback: 'https://example.com/cb', minSendable: 1000, maxSendable: 1000000000 }
+                : { pr: 'lnbc1remote' };
+            if (!isRead(url)) {
+                return jsonResponse(base);
+            }
+            const text = JSON.stringify({ ...base, padding: '' });
+            const padded = JSON.stringify({ ...base, padding: 'x'.repeat(limit - text.length) });
+            expect(Buffer.byteLength(padded)).toBe(limit);
+            return new Response(padded, { status: 200 });
+        });
+
+        const response = await zap(app, { adminKey: 'k', did: 'alice@example.com', amount: 100 });
+
+        expect(response.status).toBe(200);
+        expect(lnbits.payInvoice).toHaveBeenCalledWith('http://lnbits:5000', 'k', 'lnbc1remote');
+    });
+
+    it.each(reads)('reports $read answering something that is not JSON', async ({ isRead, failure }) => {
+        const { app, lnbits } = build();
+        jest.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
+            const url = String(input);
+            return isRead(url) ? new Response('<html>', { status: 200 }) : answer(url);
+        });
+
+        const response = await zap(app, { adminKey: 'k', did: 'alice@example.com', amount: 100 });
+
+        expect(response.status).toBe(502);
+        expect(response.body.error).toBe(`${failure}: the answer is not a JSON object`);
+        expect(lnbits.payInvoice).not.toHaveBeenCalled();
+    });
 });
 
 describe('zap to a DID', () => {

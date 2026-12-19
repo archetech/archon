@@ -47,15 +47,25 @@ export const lightningMediatorVersionInfo = new Gauge({
 const ARCHON_ADMIN_HEADER = 'x-archon-admin-key';
 const ARCHON_INVOICE_HEADER = 'x-archon-invoice-key';
 
-// How long an invoice request to a recipient's endpoint may take, and how much
-// of its answer is read. The endpoint is chosen by the recipient, so neither
+// How long a request to a recipient's server may take, and how much of an
+// invoice answer is read. The server is chosen by the recipient (the endpoint
+// on its DID, or the domain and callback of a Lightning Address), so neither
 // is left to it. Tor round trips are slow, hence the generous deadline. An
 // invoice answer is a short JSON object.
 const INVOICE_TIMEOUT_MS = 30_000;
 const INVOICE_RESPONSE_LIMIT = 16 * 1024;
 
+// How much of a Lightning Address's LNURL-pay answer is read. Its `metadata`
+// may carry a base64 image (LUD-06), so it gets more room than an invoice.
+const LNURL_RESPONSE_LIMIT = 64 * 1024;
+
 // Reads at most `limit` bytes of a response's body as text, and throws past it.
-async function readCapped(response: { body: ReadableStream<Uint8Array> | null }, limit: number): Promise<string> {
+// `failure` begins the error message.
+async function readCapped(
+    response: { body: ReadableStream<Uint8Array> | null },
+    limit: number,
+    failure = 'Invoice request failed',
+): Promise<string> {
     if (!response.body) {
         return '';
     }
@@ -70,7 +80,7 @@ async function readCapped(response: { body: ReadableStream<Uint8Array> | null },
         size += value.byteLength;
         if (size > limit) {
             await reader.cancel();
-            throw new InvoiceRefusedError(502, `Invoice request failed: the answer is larger than ${limit} bytes`);
+            throw new InvoiceRefusedError(502, `${failure}: the answer is larger than ${limit} bytes`);
         }
         chunks.push(value);
     }
@@ -145,6 +155,43 @@ async function fetchHttpsOnly(target: string, init?: RequestInit): Promise<Respo
     throw new Error(`too many redirects (${MAX_LNURL_REDIRECTS})`);
 }
 
+interface LnurlAnswer {
+    ok: boolean;
+    statusText: string;
+    // The parsed JSON body, or undefined where the body is not JSON.
+    answer: any;
+}
+
+// Fetches one LNURL document from a Lightning Address's server: the
+// `.well-known/lnurlp` answer or the callback's invoice answer. Every hop goes
+// through fetchHttpsOnly, the deadline covers the redirects and the body, and
+// at most `limit` bytes of the body are read. `failure` begins each error
+// message.
+async function fetchLnurl(target: string, timeoutMs: number, limit: number, failure: string): Promise<LnurlAnswer> {
+    const signal = AbortSignal.timeout(timeoutMs);
+    try {
+        const response = await fetchHttpsOnly(target, { signal });
+        const text = await readCapped(response, limit, failure);
+        let answer: any;
+        try {
+            answer = JSON.parse(text);
+        }
+        catch {
+            answer = undefined;
+        }
+        return { ok: response.ok, statusText: response.statusText, answer };
+    }
+    catch (error: any) {
+        if (error instanceof InvoiceRefusedError) {
+            throw error;
+        }
+        if (signal.aborted) {
+            throw new InvoiceRefusedError(504, `${failure}: the server did not answer in time`);
+        }
+        throw new InvoiceRefusedError(502, `${failure}: ${error.message || 'no answer'}`);
+    }
+}
+
 // parseInt stops at the first character it cannot use, so '1.5' arrived as 1
 // and '100abc' as 100 -- a different amount than the caller asked for, silently,
 // on routes that create invoices and gate paid access. Require the whole string
@@ -186,8 +233,8 @@ export interface AppDeps {
     // hard dependency of building the app.
     readTorHostname: () => Promise<string>;
     probeOnion: typeof probeOnion;
-    // How long an invoice request to a recipient's endpoint may take. Tests
-    // shorten it.
+    // How long each request to a recipient's server may take. Tests shorten
+    // it.
     invoiceTimeoutMs?: number;
     // The clock that publication proofs are dated against. Tests set it.
     now?: () => number;
@@ -719,20 +766,19 @@ export function createApp(deps: AppDeps): Express {
                 // across redirects, which plain fetch would follow down to http.
                 const lnurlUrl = new URL(`https://${domain}/.well-known/lnurlp/${encodeURIComponent(name)}`);
 
-                let lnurlResponse: Response;
-                try {
-                    lnurlResponse = await fetchHttpsOnly(lnurlUrl.toString());
-                }
-                catch (error: any) {
-                    res.status(502).json({ error: `Lightning Address lookup failed: ${error.message}` });
-                    return;
-                }
-                if (!lnurlResponse.ok) {
-                    res.status(502).json({ error: `Lightning Address lookup failed: ${lnurlResponse.statusText}` });
+                const timeoutMs = deps.invoiceTimeoutMs ?? INVOICE_TIMEOUT_MS;
+                const lookupFailure = 'Lightning Address lookup failed';
+                const lnurl = await fetchLnurl(lnurlUrl.toString(), timeoutMs, LNURL_RESPONSE_LIMIT, lookupFailure);
+                if (!lnurl.ok) {
+                    res.status(502).json({ error: `${lookupFailure}: ${lnurl.statusText}` });
                     return;
                 }
 
-                const lnurlData = await lnurlResponse.json() as any;
+                const lnurlData = lnurl.answer;
+                if (!lnurlData || typeof lnurlData !== 'object') {
+                    res.status(502).json({ error: `${lookupFailure}: the answer is not a JSON object` });
+                    return;
+                }
                 if (lnurlData.status === 'ERROR') {
                     res.status(502).json({ error: `Lightning Address error: ${lnurlData.reason || 'unknown'}` });
                     return;
@@ -768,21 +814,19 @@ export function createApp(deps: AppDeps): Express {
                     invoiceUrl += `&comment=${encodeURIComponent(memo)}`;
                 }
 
-                let invoiceResponse: Response;
-                try {
-                    invoiceResponse = await fetchHttpsOnly(invoiceUrl);
-                }
-                catch (error: any) {
-                    res.status(502).json({ error: `Invoice request failed: ${error.message}` });
-                    return;
-                }
-                if (!invoiceResponse.ok) {
-                    const error = await invoiceResponse.json().catch(() => ({ error: invoiceResponse.statusText }));
-                    res.status(502).json({ error: `Invoice request failed: ${error.error || invoiceResponse.statusText}` });
+                const invoiceFailure = 'Invoice request failed';
+                const invoice = await fetchLnurl(invoiceUrl, timeoutMs, INVOICE_RESPONSE_LIMIT, invoiceFailure);
+                if (!invoice.ok) {
+                    const detail = typeof invoice.answer?.error === 'string' ? invoice.answer.error : invoice.statusText;
+                    res.status(502).json({ error: `${invoiceFailure}: ${detail}` });
                     return;
                 }
 
-                const invoiceData = await invoiceResponse.json() as any;
+                const invoiceData = invoice.answer;
+                if (!invoiceData || typeof invoiceData !== 'object') {
+                    res.status(502).json({ error: `${invoiceFailure}: the answer is not a JSON object` });
+                    return;
+                }
                 if (invoiceData.status === 'ERROR') {
                     res.status(502).json({ error: `Invoice error: ${invoiceData.reason || 'unknown'}` });
                     return;
