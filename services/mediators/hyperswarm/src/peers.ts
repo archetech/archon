@@ -244,7 +244,7 @@ export class PeerTracker {
         const addresses = Array.isArray(node?.ipfs?.addresses)
             ? node.ipfs.addresses.filter((a: unknown) => typeof a === 'string' && a.length <= MAX_FIELD_LENGTH).slice(0, MAX_NODE_ADDRESSES)
             : undefined;
-        if (typeof id !== 'string' || id.length > MAX_FIELD_LENGTH || !addresses || addresses.length === 0) {
+        if (typeof id !== 'string' || !id || id.length > MAX_FIELD_LENGTH || !addresses || addresses.length === 0) {
             this.fail(peer, 'no IPFS node info in DID document');
             return;
         }

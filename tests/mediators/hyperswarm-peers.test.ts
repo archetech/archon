@@ -258,6 +258,18 @@ describe('PeerTracker limits', () => {
         expect(addresses).toEqual(many.slice(0, 64));
     });
 
+    it('does not peer with a node whose IPFS ID is empty', async () => {
+        const { tracker, addPeeringPeer, failures } = setup({
+            resolveNode: jest.fn<PeerDeps['resolveNode']>().mockResolvedValue({ name: 'blank', ipfs: { id: '', addresses: ['/ip4/1.2.3.4/tcp/4001'] } }),
+        });
+
+        tracker.offer([PEER_DID]);
+        await tracker.reconcile();
+
+        expect(addPeeringPeer).not.toHaveBeenCalled();
+        expect(failures).toContain('no IPFS node info in DID document');
+    });
+
     it('adds no more DIDs from one peer than one peer may account for', () => {
         const { tracker } = setup({ limits: { perSource: 3 } });
 
