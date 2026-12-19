@@ -61,7 +61,7 @@ Report anything new privately per [`SECURITY.md`](SECURITY.md).
 | D-14 | 🔵 Low | In an anonymously encrypted (ECDH-ES) message that is signed, `from` is not compared with the signer, so the message can claim another sender while it reports `nonRepudiation`. Authenticated (ECDH-1PU) messages are compared with the envelope sender, and the wallets show that sender, not `from`. | ❌ Open |
 | D-15 | 🔵 Low | node-runner counts failed logins globally, so repeated failures delay the operator's own login. Its port is bound to localhost by default. | ❌ Open |
 | D-16 | 🔵 Low | Mint quote IDs appear in Drawbridge's request logs; a third-party wallet that does not use NUT-20 could have its paid quote claimed by someone who reads the logs. | ❌ Open |
-| D-17 | ℹ️ Hardening | The Memepool pages send no `Content-Security-Policy` or `frame-ancestors`; `/avatars` and `/images` do not send the `sandbox` policy that other routes serving stored bytes send. | ❌ Open |
+| D-17 | ℹ️ Hardening | The Memepool pages send no `Content-Security-Policy` or `frame-ancestors`; `/avatars` and `/images` do not send the `sandbox` policy that other routes serving stored bytes send. | ✅ Fixed in #2261: the pages are served with a Content-Security-Policy that allows only their own origin and `frame-ancestors 'none'`, and both image routes send the sandbox policy on every answer |
 
 ### Areas checked and found sound
 
