@@ -227,3 +227,91 @@ describe('describeError', () => {
         expect(tracker.counts().retry).toBe(1);
     });
 });
+
+describe('PeerTracker limits', () => {
+    const did = (n: number) => `did:cid:bagaaierapeer${n}`;
+    const dids = (from: number, count: number) => Array.from({ length: count }, (_, i) => did(from + i));
+
+    it('ignores a list that is not an array and entries that are not DIDs', () => {
+        const { tracker } = setup();
+
+        tracker.offer('did:cid:bagaaierapeer' as unknown);
+        tracker.offer({ length: 1 } as unknown);
+        tracker.offer([42, null, {}, 'not-a-did', `did:cid:${'x'.repeat(300)}`, PEER_DID]);
+
+        expect(tracker.size).toBe(1);
+    });
+
+    it('adds no more DIDs from one peer than one peer may account for', () => {
+        const { tracker } = setup({ limits: { perSource: 3 } });
+
+        tracker.offer(dids(0, 5), 'mallory');
+        expect(tracker.size).toBe(3);
+
+        // Known DIDs are passed over, and another peer still has its own share.
+        tracker.offer([...dids(0, 3), ...dids(10, 2)], 'alice');
+        expect(tracker.size).toBe(5);
+    });
+
+    it('keeps every DID a real network announces', () => {
+        const { tracker } = setup();
+
+        for (let source = 0; source < 8; source++) {
+            tracker.offer(dids(0, 50), `peer-${source}`);
+        }
+
+        expect(tracker.size).toBe(50);
+    });
+
+    it('makes room in a full table by removing the DID that failed most often', async () => {
+        const { tracker, resolveNode, advance } = setup({ limits: { tracked: 3 } });
+        resolveNode.mockImplementation(async (wanted: string) => {
+            if (wanted === did(0)) throw new Error('not found');
+            return { name: wanted, ipfs: { id: `${wanted}-ipfs`, addresses: ['/ip4/1.2.3.4/tcp/4001'] } };
+        });
+
+        tracker.offer(dids(0, 3), 'alice');
+        await tracker.reconcile();
+        advance(RETRY_BASE_MS);
+        await tracker.reconcile();
+        expect(tracker.counts()).toEqual({ pending: 0, peered: 2, retry: 1, ignored: 0 });
+
+        tracker.offer([did(3)], 'bob');
+        expect(tracker.size).toBe(3);
+        expect(tracker.nodes()).not.toHaveProperty(did(0));
+
+        // With nothing that has failed, a full table takes no more.
+        tracker.offer([did(4)], 'bob');
+        expect(tracker.size).toBe(3);
+        await tracker.reconcile();
+        expect(tracker.counts()).toEqual({ pending: 0, peered: 3, retry: 0, ignored: 0 });
+        tracker.offer([did(5)], 'bob');
+        expect(tracker.size).toBe(3);
+    });
+
+    it('writes no more IPFS nodes to the peering list than it keeps, and retries the rest later', async () => {
+        const { tracker, resolveNode, addPeeringPeer, failures } = setup({ limits: { peering: 2 } });
+        resolveNode.mockImplementation(async (wanted: string) =>
+            ({ name: wanted, ipfs: { id: `${wanted}-ipfs`, addresses: ['/ip4/1.2.3.4/tcp/4001'] } }));
+
+        tracker.offer(dids(0, 3));
+        await tracker.reconcile();
+
+        expect(addPeeringPeer).toHaveBeenCalledTimes(2);
+        expect(tracker.ipfsPeerCount()).toBe(2);
+        expect(tracker.counts()).toEqual({ pending: 0, peered: 2, retry: 1, ignored: 0 });
+        expect(failures).toEqual(['the IPFS peering list already holds 2 nodes']);
+        // The node is still announced, since other nodes may peer with it.
+        expect(tracker.nodes()).toHaveProperty(did(2));
+    });
+
+    it('still peers a second DID of an IPFS node already on a full peering list', async () => {
+        const { tracker, addPeeringPeer } = setup({ limits: { peering: 1 } });
+
+        tracker.offer([PEER_DID, 'did:cid:bagaaierapeeralias']);
+        await tracker.reconcile();
+
+        expect(addPeeringPeer).toHaveBeenCalledTimes(2);
+        expect(tracker.counts().peered).toBe(2);
+    });
+});

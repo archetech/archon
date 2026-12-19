@@ -228,6 +228,7 @@ interface Options {
     start?: boolean;
     // Changes the fakes before main runs.
     prepare?: (fakes: { gatekeeper: ReturnType<typeof fakeGatekeeper> }) => void;
+    limits?: { importTasks?: number; importBytes?: number; batchesSeen?: number; connections?: number };
 }
 
 // Configures the mediator with fakes and, unless asked not to, runs main as the
@@ -262,6 +263,7 @@ async function setup(options: Options = {}) {
         },
         goodbye: handler => { goodbyes.push(handler); },
         exit: exit as any,
+        limits: options.limits,
     });
 
     options.prepare?.({ gatekeeper });
@@ -735,6 +737,136 @@ describe('receiveMsg', () => {
 
         expect(await metric('mediator_errors_total', { operation: 'peer' })).toBe(before + 1);
         expect(logged('Error adding IPFS peer: did:cid:unreachable')).toBe(true);
+    });
+});
+
+describe('limits', () => {
+    // An import the Gatekeeper holds until it is let go, so that the batch stays
+    // in the import queue.
+    function holdImports(gatekeeper: ReturnType<typeof fakeGatekeeper>): () => void {
+        let release!: () => void;
+        const held = new Promise<void>(resolve => { release = resolve; });
+        gatekeeper.importBatch.mockImplementationOnce(async (events: any[]) => {
+            await held;
+            return { queued: events.length, processed: 0, rejected: 0, total: events.length };
+        });
+        return release;
+    }
+
+    it('refuses a batch while the import queue holds as many batches as it keeps, and imports it when it arrives again', async () => {
+        const { join, gatekeeper } = await setup({ limits: { importTasks: 1 } });
+        await join('mu');
+        const release = holdImports(gatekeeper);
+        const refused = await metric('mediator_refused_batches_total');
+        const first = JSON.stringify({ type: 'batch', relays: [], data: [operation()] });
+        const second = JSON.stringify({ type: 'batch', relays: [], data: [operation()] });
+
+        await mediator.receiveMsg(hex('mu'), first);
+        await settle();
+        await mediator.receiveMsg(hex('mu'), second);
+        await settle();
+
+        expect(await metric('mediator_refused_batches_total')).toBe(refused + 1);
+        expect(logged(`refusing batch from: ${shortName(hex('mu'))}, the import queue is full`)).toBe(true);
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(1);
+
+        release();
+        await settle();
+        await mediator.receiveMsg(hex('mu'), second);
+        await settle();
+
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(2);
+        expect(await metric('mediator_refused_batches_total')).toBe(refused + 1);
+    });
+
+    it('refuses a batch that would take the import queue past its byte limit', async () => {
+        const first = JSON.stringify({ type: 'batch', relays: [], data: [operation()] });
+        const second = JSON.stringify({ type: 'batch', relays: [], data: [operation()] });
+        const { join, gatekeeper } = await setup({ limits: { importBytes: first.length + second.length - 1 } });
+        await join('nu');
+        const release = holdImports(gatekeeper);
+        const refused = await metric('mediator_refused_batches_total');
+
+        await mediator.receiveMsg(hex('nu'), first);
+        await settle();
+        await mediator.receiveMsg(hex('nu'), second);
+        await settle();
+
+        expect(await metric('mediator_refused_batches_total')).toBe(refused + 1);
+        release();
+        await settle();
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('neither imports nor relays a queue it refuses', async () => {
+        const { join, gatekeeper } = await setup({ limits: { importTasks: 1 } });
+        await join('xi');
+        const other = await join('omicron');
+        const release = holdImports(gatekeeper);
+
+        await mediator.receiveMsg(hex('xi'), JSON.stringify({ type: 'batch', relays: [], data: [operation()] }));
+        await settle();
+        await mediator.receiveMsg(hex('xi'), JSON.stringify({ type: 'queue', relays: [], data: [operation()] }));
+        await settle();
+
+        expect(other.ofType('queue')).toHaveLength(0);
+        expect(logged(`refusing queue from: ${shortName(hex('xi'))}`)).toBe(true);
+        release();
+        await settle();
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('imports many batches in a row while the queue has room', async () => {
+        const { join, gatekeeper } = await setup({ limits: { importTasks: 3 } });
+        await join('pi');
+        const refused = await metric('mediator_refused_batches_total');
+
+        for (let i = 0; i < 10; i++) {
+            await mediator.receiveMsg(hex('pi'), JSON.stringify({ type: 'batch', relays: [], data: [operation()] }));
+            await settle();
+        }
+
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(10);
+        expect(await metric('mediator_refused_batches_total')).toBe(refused);
+    });
+
+    it('forgets the oldest batch seen once it has seen as many as it keeps', async () => {
+        const { join, gatekeeper } = await setup({ limits: { batchesSeen: 2 } });
+        await join('rho');
+        const batches = [1, 2, 3].map(() => JSON.stringify({ type: 'batch', relays: [], data: [operation()] }));
+
+        for (const json of batches) {
+            await mediator.receiveMsg(hex('rho'), json);
+            await settle();
+        }
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(3);
+
+        // The last two are still seen; the first is imported again.
+        await mediator.receiveMsg(hex('rho'), batches[2]);
+        await mediator.receiveMsg(hex('rho'), batches[1]);
+        await settle();
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(3);
+
+        await mediator.receiveMsg(hex('rho'), batches[0]);
+        await settle();
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(4);
+    });
+
+    it('closes a connection beyond the most it holds, and accepts the same peer connecting again', async () => {
+        const { join, connect } = await setup({ limits: { connections: 2 } });
+        await join('sigma');
+        await join('tau');
+        const refused = await metric('mediator_refused_connections_total');
+
+        const extra = connect('upsilon');
+        expect(extra.destroyed).toBe(true);
+        expect(extra.listenerCount('error')).toBeGreaterThan(0);
+        expect(mediator.connectionInfo[hex('upsilon')]).toBeUndefined();
+        expect(await metric('mediator_refused_connections_total')).toBe(refused + 1);
+
+        const again = connect('tau');
+        expect(again.destroyed).toBe(false);
+        expect(mediator.connectionInfo[hex('tau')].connection).toBe(again);
     });
 });
 

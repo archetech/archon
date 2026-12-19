@@ -550,6 +550,22 @@ describe('KuboClient peering configuration', () => {
         ]);
     });
 
+    it('keeps at most sixteen addresses when merging into an existing entry', async () => {
+        const old = Array.from({ length: 16 }, (_, i) => `/ip4/9.9.9.${i + 1}/tcp/4001`);
+        const fresh = Array.from({ length: 4 }, (_, i) => `/ip4/8.8.8.${i + 1}/tcp/4001`);
+        const { client, rpc } = await connected({
+            config: {
+                get: jest.fn<any>().mockResolvedValue([{ ID: other, Addrs: old }]),
+                set: jest.fn<any>().mockResolvedValue(undefined),
+            },
+        });
+
+        await client.addPeeringPeer(other, fresh);
+
+        const [, value] = rpc.config.set.mock.calls[0];
+        expect(value).toEqual([{ ID: other, Addrs: [...fresh, ...old.slice(0, 12)] }]);
+    });
+
     it('removes a peering peer and leaves the rest', async () => {
         const { client, rpc } = await connected({
             config: {

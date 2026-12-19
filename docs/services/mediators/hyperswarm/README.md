@@ -71,7 +71,10 @@ true, server: true}`) so peers can dial either direction.
 A mediator does not connect to every peer on the topic. It opens connections until it
 holds `ARCHON_HYPR_MAX_PEERS` (default `8`), choosing from the peers a lookup returns,
 which the DHT draws at random. It goes on accepting connections after that, so it can
-hold more than the limit. Every operation is sent to every peer, so the limit sets how
+hold more than the limit, up to 64 connections in all (or `ARCHON_HYPR_MAX_PEERS` if
+that is larger). A connection from another peer beyond that is closed
+(`mediator_refused_connections_total`); a peer that connects again replaces its own
+connection and is never refused. Every operation is sent to every peer, so the limit sets how
 many messages the network carries for one operation; a node reaches the rest of the
 network through its peers' peers.
 
@@ -115,6 +118,22 @@ full (`/ip4/…` or `/ip6/…`) is tried, and at most sixteen for one peer. A na
 (`/dns4/…`), a private, loopback or link-local address, and anything that is not
 a multiaddr are skipped without a connection being opened. A node advertises
 only public IP addresses of its own, so this drops nothing an honest peer sends.
+When an entry for the same IPFS node is already on the peering list, the
+addresses just dialed come first and the entry keeps at most sixteen.
+
+The DIDs a peer announces are its claim, so the mediator bounds what they can
+make it hold, resolve and dial. A network has a few dozen nodes, and a ping
+lists every node its sender knows, so none of these bounds is reached by real
+announcements:
+
+| Bound | Value | When reached |
+| --- | --- | --- |
+| DIDs tracked | 1,024 | A new DID replaces the tracked DID that has failed most often; with none that has failed, it is not added. A real peer that was removed is offered again by the next ping that lists it. |
+| DIDs one peer's pings may add | 256 | Further DIDs from that peer are not added. |
+| IPFS nodes on the peering list | 100 | Kubo keeps a connection open to each entry. Another node is not written; its DID is retried with the usual backoff and is still announced. A further DID of a node already on the list is peered. |
+
+A `peers` value that is not an array, and entries that are not strings of at
+most 256 characters starting with `did:`, are ignored.
 
 The goal is convergent IPFS peering across the hyperswarm: every node
 discovers every other node's IPFS endpoint and pins peering with it.
@@ -260,8 +279,16 @@ operation exceeds the limit, log an error and drop it.
 Sender, for a `queue` message: at most 1,000 operations and 1 MB of
 serialized operations (§4.1).
 
-Receiver: no explicit size cap, but garbage messages fail JSON parse and
-are logged + counted.
+Receiver: no explicit size cap per message, but garbage messages fail JSON
+parse and are logged + counted. The import queue holds at most 10,000 batches
+and 256 MB of messages. A full export of a database of 65,000 operations is
+about 60 MB of messages and a `queue` message is at most 1 MB, so this leaves
+room for several full exports at once. A `batch` or `queue` message that would
+pass either bound is refused: it is not imported, a refused `queue` is not
+relayed, and it is not recorded as seen (§3.7), so a later copy of it is
+imported. The `mediator_refused_batches_total` counter tracks these, and
+`mediator_import_queue_bytes` reports what waits. Operations in a refused batch
+reach the node again from the next reconciliation with a peer that holds them.
 
 ### 3.7 Deduplication
 
@@ -270,10 +297,16 @@ receiver multiple times. The receiver MUST hash each incoming batch
 (`cipher.hashJSON(operations)`) and drop duplicates:
 
 ```
-batchesSeen[hash(data)] = true      // in-memory, ephemeral
+batchesSeen.add(hash(data))         // in-memory, ephemeral
 ```
 
-The `mediator_duplicate_batches_total` counter tracks these drops.
+The `mediator_duplicate_batches_total` counter tracks these drops. The set
+keeps the 50,000 hashes most recently added or seen, which covers hours of
+gossip, while a relayed copy arrives seconds after the first. A forgotten hash
+only means that a later copy is imported again, which the Gatekeeper treats as a
+repeat. A batch that is refused (§3.6) or not imported, because the Gatekeeper
+was not ready or the import failed, is removed from the set so that its next
+copy is imported.
 
 ### 3.8 `digests` message
 
@@ -558,7 +591,7 @@ Gatekeeper / Keymaster cleanup — those are HTTP clients.
 | `ARCHON_IPFS_URL` | `http://localhost:5001/api/v0` | Kubo HTTP API. |
 | `ARCHON_ADMIN_API_KEY` | empty | Used for both Gatekeeper and Keymaster admin calls. |
 | `ARCHON_HYPR_EXPORT_INTERVAL` | `2` | Export loop interval, seconds. |
-| `ARCHON_HYPR_MAX_PEERS` | `8` | The mediator opens no more connections once it holds this many peers. It still accepts them. |
+| `ARCHON_HYPR_MAX_PEERS` | `8` | The mediator opens no more connections once it holds this many peers. It still accepts them, up to 64 connections or this many, whichever is larger (§2.1). |
 | `ARCHON_HYPR_METRICS_PORT` | `4232` | Metrics HTTP port. |
 | `ARCHON_HYPR_DATA_DIR` | `data` | Directory of `self-merge.json` (§4.5). Compose mounts `data/hyperswarm` there; it must be writable by `ARCHON_UID`, or the mediator relays nothing. |
 | `ARCHON_DEBUG` | `false` | Reserved; currently ignored. |
@@ -574,6 +607,7 @@ Gatekeeper / Keymaster cleanup — those are HTTP clients.
 | --- | --- | --- |
 | `mediator_active_connections` | gauge | (none) |
 | `mediator_import_queue_depth` | gauge | (none) |
+| `mediator_import_queue_bytes` | gauge | (none) — length of the messages waiting to be imported |
 | `mediator_export_queue_depth` | gauge | (none) — tasks waiting on the outbound queue |
 | `mediator_inbound_queue_depth` | gauge | (none) — `digests` messages waiting to be compared |
 | `mediator_sync_queue_depth` | gauge | (none) |
@@ -586,6 +620,8 @@ Gatekeeper / Keymaster cleanup — those are HTTP clients.
 | `mediator_operations_exported_total` | counter | (none) |
 | `mediator_connections_total` | counter | `event` (`established`/`closed`) |
 | `mediator_duplicate_batches_total` | counter | (none) |
+| `mediator_refused_batches_total` | counter | (none) — batches refused because the import queue was full |
+| `mediator_refused_connections_total` | counter | (none) — connections closed beyond the most the mediator holds |
 | `mediator_sync_total` | counter | `mode` (`full`/`reconciled`/`equal`) — how peers' `sync` was answered |
 | `mediator_sync_dids_requested_total` | counter | (none) — DIDs asked for with `want` |
 | `mediator_sync_dids_answered_total` | counter | (none) — DIDs peers asked for |
