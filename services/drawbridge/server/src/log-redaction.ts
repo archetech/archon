@@ -31,7 +31,8 @@ export function redactLoggedUrl(url: string): string {
     if (!/^\/cashu(?=[/?#]|$)/i.test(url)) {
         return url;
     }
-    const resolved = resolveUpstreamUrl(url, '/cashu', 'http://mint.invalid');
+    // Express matches the mount in any case; the rest is read after it.
+    const resolved = resolveUpstreamUrl(`/cashu${url.slice('/cashu'.length)}`, '/cashu', 'http://mint.invalid');
     if (!resolved) {
         return '/cashu/:invalid';
     }

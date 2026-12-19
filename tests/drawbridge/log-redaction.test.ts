@@ -68,6 +68,7 @@ describe('Cashu quote ID redaction', () => {
         // Dot segments right after the mount, which the proxy resolves after removing it.
         expect(redactLoggedUrl(`/cashu/%2e%2e/v1/mint/quote/bolt11/${SECRET}`)).toBe('/cashu/v1/mint/quote/bolt11/:quote');
         expect(redactLoggedUrl(`/cashu/../v1/mint/quote/bolt11/${SECRET}`)).toBe('/cashu/v1/mint/quote/bolt11/:quote');
+        expect(redactLoggedUrl(`/CASHU/v1/mint/quote/bolt11/${SECRET}`)).toBe('/cashu/v1/mint/quote/bolt11/:quote');
         expect(redactLoggedUrl(`/cashu//elsewhere.example/v1/mint/quote/bolt11/${SECRET}`)).toBe('/cashu/:invalid');
     });
 
