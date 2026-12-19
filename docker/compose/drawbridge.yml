@@ -238,7 +238,10 @@ services:
       - ARCHON_LIGHTNING_MEDIATOR_TOR_PROXY=${ARCHON_LIGHTNING_MEDIATOR_TOR_PROXY-tor:9050}
     user: "${ARCHON_UID}:${ARCHON_GID}"
     ports:
-      - ${ARCHON_LIGHTNING_MEDIATOR_PORT:-4235}:4235
+      # Loopback by default: Drawbridge and Memepool reach the mediator at
+      # lightning-mediator:4235 on the compose network, and Docker publishes
+      # ports ahead of the host firewall.
+      - "${ARCHON_LIGHTNING_MEDIATOR_HOST_BIND:-127.0.0.1}:${ARCHON_LIGHTNING_MEDIATOR_PORT:-4235}:4235"
     volumes:
       - ../../scripts/lightning-mediator-entrypoint.sh:/scripts/lightning-mediator-entrypoint.sh:ro
       - ../../data/cln-mainnet:/data/lightning:ro
