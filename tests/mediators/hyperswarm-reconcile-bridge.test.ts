@@ -532,8 +532,11 @@ it('keeps a journaled operation that garbage collection removed from the deferre
 // Every static exchange recorded above, against the Lean definitions run once on
 // the nodes as they stood when each connection opened: the DIDs each node asked
 // for are `Archon.Sync.wants` (none without a summary or with equal roots), and
-// the operations it received are `Archon.Sync.answer`.
-it('asks for and sends exactly what the Lean definitions compute', () => {
+// the operations it received are `Archon.Sync.answer`. It needs the Lean
+// toolchain, so it runs where ARCHON_SYNC_LEAN is set, as in the head
+// reconciliation proof workflow.
+const withLean = process.env.ARCHON_SYNC_LEAN ? it : it.skip;
+withLean('asks for and sends exactly what the Lean definitions compute', () => {
     // At least one connection for each seed, two for the minimal case and one
     // for the garbage-collection case.
     expect(exchanges.length).toBeGreaterThanOrEqual(SEEDS.length + 3);

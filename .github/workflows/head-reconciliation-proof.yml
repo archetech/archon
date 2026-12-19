@@ -90,6 +90,8 @@ jobs:
           npm run build -w @didcid/cipher
           npm run build -w @didcid/ipfs
       - name: Check signed reconciliation against the Lean definitions
+        env:
+          ARCHON_SYNC_LEAN: '1'
         run: node --experimental-vm-modules node_modules/.bin/jest tests/mediators/hyperswarm-reconcile-bridge.test.ts tests/mediators/hyperswarm-reconcile-signed.test.ts tests/mediators/hyperswarm-reconcile.test.ts --runInBand --coverage=false
 
   # One result for the proofs and the bridge together.

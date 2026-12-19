@@ -55,8 +55,9 @@ cd proofs/sync
 lake build
 lake env lean SyncAxiomAudit.lean
 cd ../..
-# lake must be on PATH: the bridge runs the Lean definitions through it.
-node --experimental-vm-modules node_modules/.bin/jest --runInBand \
+# lake must be on PATH: the bridge runs the Lean definitions through it. Without
+# ARCHON_SYNC_LEAN the Lean comparison is skipped, as in the main unit-test job.
+ARCHON_SYNC_LEAN=1 node --experimental-vm-modules node_modules/.bin/jest --runInBand \
   tests/mediators/hyperswarm-reconcile-bridge.test.ts
 ```
 
