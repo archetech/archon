@@ -223,6 +223,17 @@ network/mediator liveness model are separate projects. So are proving the GC
 policy preserves information and convergence when nodes retain different evidence.
 Their absence must remain documented, but must not silently extend this roadmap.
 
+What Hyperswarm head reconciliation gives two connected peers is stated
+separately in [head-reconciliation-2221.md](head-reconciliation-2221.md), with
+its Lean model in `proofs/sync`. In short: when both exchanges of a connection
+complete and nothing changes meanwhile, each node holds every operation of every
+accepted history the other held (`Archon.Sync.static_round_complete`). One
+connection does not always make the heads agree, operations a node holds but
+does not accept and receipts are never sent, and for a DID whose history depends
+only on its own operations repeated connections reach equal accepted histories
+(`Archon.Sync.connections_converge`). Restarts, partitions and garbage
+collection are described there, not proved. That work does not change this claim.
+
 This separation does not excuse behavior needed by the target: controller cutoffs
 belong to B1; metadata that affects authorization belongs to A3/B1; the modeled
 stop predicate belongs to A3/C1. Restart is tested as reconstruction from the same
