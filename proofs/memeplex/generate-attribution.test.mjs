@@ -62,6 +62,16 @@ test('takes the signer from a verified signature, not from the method an operati
     await assert.rejects(() => generateAttribution(input, grantVectors, memeplex, evidence), /does not verify/);
 });
 
+test('rejects a version that names a method its signer does not have', async () => {
+    const input = structuredClone(vectors);
+    await replaceSecond(input, operation => {
+        operation.proof.verificationMethod = operation.proof.verificationMethod.replace('#key-1', '#key-2');
+        return operation;
+    });
+
+    await assert.rejects(() => generateAttribution(input, grantVectors, memeplex, evidence), /names a method its signer does not have/);
+});
+
 test('rejects a signer that is not an agent\'s creation', async () => {
     for (const change of [
         operation => ({ ...operation, registration: { ...operation.registration, type: 'asset' } }),

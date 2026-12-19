@@ -84,6 +84,8 @@ async function signersOf(versions, evidence) {
         assert.equal(typeof method, 'string');
         const signer = method.split('#')[0];
         assert(keys.has(signer), `${signer} is not a known agent`);
+        // A signing agent's document holds the one key of its creation, `#key-1`.
+        assert.equal(method, `${signer}#key-1`, `${versionId} names a method its signer does not have`);
         assert(verified(operation, keys.get(signer)), `the signature of ${versionId} does not verify`);
         return signer;
     }));
