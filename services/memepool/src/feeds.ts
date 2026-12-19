@@ -748,7 +748,14 @@ export class FeedStore {
 
             const did = await this.vault(user, 'feed', doc);
 
-            await this.save(user, vault, { ...settings, feeds: [...settings.feeds, did], current: settings.current ?? did });
+            try {
+                await this.save(user, vault, { ...settings, feeds: [...settings.feeds, did], current: settings.current ?? did });
+            }
+            catch (error) {
+                // A feed the settings do not name could never be deleted, so its vault is revoked.
+                await this.keymaster.revokeDID(did).catch(() => false);
+                throw error;
+            }
 
             return { did, version: versionOf(json(doc)) };
         });

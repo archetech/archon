@@ -1092,7 +1092,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     const objectsPerHour = options.objectsPerHour ?? OBJECTS_PER_HOUR;
     const written = new Map<string, number[]>();
     const writesObject = (req: Request) => req.method !== 'GET' && req.method !== 'HEAD'
-        && (under(req, '/objects') || under(req, '/collections') || /^\/feeds\/[^/]+\/publish$/.test(req.path));
+        && (under(req, '/objects') || under(req, '/collections') || /^\/feeds\/[^/]+\/publish\/?$/.test(req.path));
 
     router.use((req: Request, res: Response, next: NextFunction) => {
         if (!writesObject(req)) {
@@ -1108,13 +1108,20 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             res.status(429).json({ error: `you can publish, change or withdraw at most ${objectsPerHour} times in an hour; try again later` });
             return;
         }
-        written.set(user, [...recent, now()]);
-        // Whoever has written nothing lately is forgotten, so the map does not grow with every user there has been.
-        if (written.size > MAX_HELD) {
+        // Whoever has written nothing lately is forgotten, so the map does not
+        // grow with every user there has been. When it still holds MAX_HELD
+        // users who wrote within the hour, a new one waits rather than
+        // displacing another, whose count would otherwise start again.
+        if (!written.has(user) && written.size >= MAX_HELD) {
             for (const [each, times] of written) {
                 if (times.every(at => at <= since)) written.delete(each);
             }
+            if (written.size >= MAX_HELD) {
+                res.status(429).json({ error: 'too many users are publishing right now; try again later' });
+                return;
+            }
         }
+        written.set(user, [...recent, now()]);
         next();
     });
 

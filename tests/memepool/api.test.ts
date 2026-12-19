@@ -3809,6 +3809,7 @@ describe('what one user can make the service do', () => {
             agent.delete(`/api/v1/objects/${did}`),
             agent.post('/api/v1/collections').send({ title: 'A book', entries: [] }),
             agent.post('/api/v1/feeds/did:cid:feed/publish').send({ follows: [], hides: [], labellers: [], hideLabels: [] }),
+            agent.post('/api/v1/feeds/did:cid:feed/publish/').send({ follows: [], hides: [], labellers: [], hideLabels: [] }),
         ]) {
             const answer = await refused;
 

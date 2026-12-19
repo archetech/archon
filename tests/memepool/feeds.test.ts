@@ -1710,6 +1710,32 @@ describe('preferences', () => {
         expect((await agent.put('/api/v1/settings/preferences').send({ key0: null })).status).toBe(200);
     }, 120_000);
 
+    it('revokes the vault of a feed that the settings cannot take', async () => {
+        const agent = await signIn(alice);
+        // Fills the settings to within a few bytes of the limit, so that naming
+        // one more feed in them does not fit. A request body is at most 256 KB.
+        for (let written = 0; written < 4; written += 1) {
+            expect((await agent.put('/api/v1/settings/preferences').send({ [`key${written}`]: 'x'.repeat(200 * 1024) })).status).toBe(200);
+        }
+        let [fits, tooLarge] = [0, 250 * 1024];
+        while (tooLarge - fits > 1) {
+            const size = Math.floor((fits + tooLarge) / 2);
+            const answer = await agent.put('/api/v1/settings/preferences').send({ pad: 'x'.repeat(size) });
+            [fits, tooLarge] = answer.status === 200 ? [size, tooLarge] : [fits, size];
+        }
+        expect((await agent.put('/api/v1/settings/preferences').send({ pad: 'x'.repeat(fits) })).status).toBe(200);
+        const revoke = jest.spyOn(service, 'revokeDID');
+        const created = jest.spyOn(service, 'createVault');
+
+        const refused = await agent.post('/api/v1/feeds').send(feedOf([], { title: 'One too many' }));
+
+        expect(refused.status).toBe(413);
+        const vault = (await created.mock.results[0].value) as string;
+        expect(revoke).toHaveBeenCalledWith(vault);
+        revoke.mockRestore();
+        created.mockRestore();
+    }, 120_000);
+
     it('refuses preferences that are not a JSON object', async () => {
         const agent = await signIn(alice);
 
