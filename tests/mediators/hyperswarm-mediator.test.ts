@@ -873,6 +873,18 @@ describe('limits', () => {
         expect(gatekeeper.importBatch).toHaveBeenCalledTimes(4);
     });
 
+    it('goes on importing after an empty batch', async () => {
+        const { join, gatekeeper } = await setup({ limits: { importTasks: 1 } });
+        await join('chi');
+
+        await mediator.receiveMsg(hex('chi'), JSON.stringify({ type: 'batch', relays: [], data: [] }));
+        await settle();
+        await mediator.receiveMsg(hex('chi'), JSON.stringify({ type: 'batch', relays: [], data: [operation()] }));
+        await settle();
+
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps the batches it has seen when it refuses one because the import queue is full', async () => {
         const { join, gatekeeper } = await setup({ limits: { batchesSeen: 1, importTasks: 1 } });
         await join('upsilon');
