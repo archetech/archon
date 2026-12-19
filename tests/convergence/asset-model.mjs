@@ -5,7 +5,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { integratedAgentGraph, comparePositions } from './integrated-agent-model.mjs';
 export const unanchored = name => ['local', 'hyperswarm', 'pin'].includes(name);
 export const assetRegistryNames = vectors => [...new Set(['local', ...vectors.flatMap(v => [
-    ...v.events.map(e => e.registry), ...v.operations.flatMap(op => [op.registration?.registry, op.doc?.didDocumentRegistration?.registry].filter(Boolean)),
+    ...v.events.map(e => e.registry), ...[...v.operations, ...v.controllers.flatMap(c => c.operations)]
+        .flatMap(op => [op.registration?.registry, op.doc?.didDocumentRegistration?.registry].filter(Boolean)),
 ])])].sort();
 export function assetGraph(v, names = assetRegistryNames([v])) {
     const creates = v.operations.flatMap((op, i) => op.type === 'create' ? [i] : []);
@@ -49,7 +50,7 @@ export function assetGraph(v, names = assetRegistryNames([v])) {
         events: v.events.filter(e => c.operations.some(op => isDeepStrictEqual(op, e.operation))) }));
     const controllers = controllerVectors.map(c => integratedAgentGraph(c, names));
     for (const e of v.events) assert(owners[v.events.indexOf(e)] >= 0 || controllerVectors.some(c => c.events.includes(e)), 'unowned receipt');
-    const ownerNames = [...new Set([create.controller, ...v.operations.flatMap(op => op.doc?.didDocument ? [op.doc.didDocument.controller] : []), ...v.controllers.map(c => c.did)])].sort();
+    const ownerNames = [...new Set([v.did, create.controller, ...v.operations.flatMap(op => op.doc?.didDocument ? [op.doc.didDocument.controller] : []), ...v.controllers.map(c => c.did)])].sort();
     const positioned = i => !unanchored(v.events[i].registry);
     const compare = (a, b) => names.indexOf(v.events[a].registry) - names.indexOf(v.events[b].registry)
         || comparePositions(v.events[a].ordinal, v.events[b].ordinal) || ranks[owners[a]] - ranks[owners[b]];

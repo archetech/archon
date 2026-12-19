@@ -1151,3 +1151,38 @@ TypeScript mediator and Rust HTTP regressions exercise publisher rotation arrivi
 before/after the anchor and restart. These finite tests address evidence derivation
 outside the theorem's common-normalized-evidence assumption; they do not add a
 universal mediator refinement or a publisher-authorization claim for retrieval.
+
+### Randomized differential check (#2220)
+
+The signed bridges run cases written by hand. `tests/convergence/differential.mjs`
+also runs random ones: each seed gives a signed history of one asset and its two
+controller agents (`random-protocol-vectors.mjs`) with creates, updates, deletions,
+key rotations, owner transfers, registry changes, forks, signatures by the wrong
+key or a missing method, chain receipts with complete registration metadata
+(repeated, wrong-chain and occasionally tied positions), and Hyperswarm, pin and
+local hints with arbitrary receipt times. A random subset of the evidence, and
+optionally all of it later, is delivered in three orders, one of them deepest
+operations first, so genesis arrives last.
+
+`run-protocol-model.mjs` translates the vectors with the bridge generators,
+keeps only their definitions, and runs `reconcileProtocol` and `protocolResult`
+with `lake env lean --run`, rendering each DID through `ProtocolRunner.lean`. It
+also evaluates the receipt-validity premise of `protocol_convergence` and checks
+that every delivery order gives the same result. That result is the expectation:
+`tests/gatekeeper/convergence-differential.test.ts` and the Rust
+`convergence::differential` test import the same events through ordinary ingress
+(each chain receipt also as a relayed copy without metadata), import them again in
+reverse and reopen the JSON database, and compare every DID's accepted operation
+IDs, resolved components, deactivation and confirmed receipt view as JSON values.
+A disagreement prints its seed, is shrunk by removing evidence while the same party
+still disagrees, and is written out with the command that replays it. Shrunk cases
+that found a defect are kept in `tests/convergence/differential-regressions.json`
+and replayed first.
+
+```bash
+node tests/convergence/differential.mjs --seed 1 --cases 20        # PR budget
+node tests/convergence/differential.mjs --seconds 1500             # nightly budget
+node tests/convergence/differential.mjs --replay <case.json>
+```
+
+This samples the implementations against the model; it is not a refinement proof.
