@@ -14,7 +14,35 @@ export interface PeerDeps {
     now?: () => number;
     onFailure?: (did: string, reason: string, retryInMs: number) => void;
     onPeered?: (did: string, node: NodeInfo) => void;
+    // Replace the limits below, for tests.
+    limits?: Partial<PeerLimits>;
 }
+
+export interface PeerLimits {
+    // Announced DIDs tracked at once.
+    tracked: number;
+    // Tracked DIDs that one peer's announcements may account for.
+    perSource: number;
+    // Distinct IPFS nodes written to the IPFS peering list.
+    peering: number;
+}
+
+// A ping lists every node its sender knows, and a network has a few dozen
+// nodes, so these hold every real announcement while bounding what a peer that
+// announces made-up DIDs can make this node hold, resolve and dial. Kubo keeps
+// a connection open to each peering entry, which is meant for a small set.
+// What is kept of a peer node's data. A node lists a handful of addresses;
+// KuboClient dials at most sixteen public ones from them.
+const MAX_NODE_ADDRESSES = 64;
+const MAX_FIELD_LENGTH = 256;
+
+export const PEER_LIMITS: PeerLimits = {
+    tracked: 1024,
+    perSource: 256,
+    peering: 100,
+};
+
+const MAX_DID_LENGTH = 256;
 
 // `ignored` is terminal: the DID resolved to this node's own IPFS node.
 export type PeerStatus = 'pending' | 'peered' | 'retry' | 'ignored';
@@ -25,6 +53,8 @@ interface PeerState {
     attempts: number;
     nextAttempt: number;
     reason?: string;
+    // The peer whose announcement added it, if any.
+    source?: string;
 }
 
 export const RETRY_BASE_MS = 60 * 1000;
@@ -70,6 +100,9 @@ export class PeerTracker {
     private reconciling?: Promise<void>;
     private readonly now: () => number;
     private readonly selfSuffix: string;
+    private readonly limits: PeerLimits;
+    // Tracked DIDs by the peer whose announcement added them.
+    private readonly fromSource = new Map<string, number>();
 
     constructor(
         private readonly deps: PeerDeps,
@@ -78,17 +111,67 @@ export class PeerTracker {
     ) {
         this.now = deps.now ?? Date.now;
         this.selfSuffix = suffixOf(selfDid);
+        this.limits = { ...PEER_LIMITS, ...deps.limits };
     }
 
-    // Registers announced DIDs. Already-known DIDs keep their state.
-    offer(dids: string[]): void {
-        for (const did of dids) {
+    // Registers announced DIDs, as a peer's ping lists them. Already-known DIDs
+    // keep their state. A DID is not added while the source has added as many
+    // as one peer may, or while the table is full and holds no DID that has
+    // failed and could make room.
+    offer(dids: unknown, source?: string): void {
+        if (!Array.isArray(dids)) {
+            return;
+        }
+
+        for (const did of dids.slice(0, this.limits.tracked)) {
+            if (typeof did !== 'string' || did.length > MAX_DID_LENGTH || !did.startsWith('did:')) {
+                continue;
+            }
             const suffix = suffixOf(did);
             if (!suffix || suffix === this.selfSuffix || this.peers.has(suffix)) {
                 continue;
             }
-            this.peers.set(suffix, { did, status: 'pending', attempts: 0, nextAttempt: this.now() });
+            if (source !== undefined && (this.fromSource.get(source) ?? 0) >= this.limits.perSource) {
+                return;
+            }
+            if (this.peers.size >= this.limits.tracked && !this.evictFailed()) {
+                return;
+            }
+            this.peers.set(suffix, { did, status: 'pending', attempts: 0, nextAttempt: this.now(), source });
+            if (source !== undefined) {
+                this.fromSource.set(source, (this.fromSource.get(source) ?? 0) + 1);
+            }
         }
+    }
+
+    // Tracked DIDs, whatever their state.
+    get size(): number {
+        return this.peers.size;
+    }
+
+    // Removes the DID that has failed most often, to make room for another.
+    // A peered or ignored DID is kept. A real peer that is removed is offered
+    // again by the next ping that lists it.
+    private evictFailed(): boolean {
+        let worst: [string, PeerState] | undefined;
+        for (const entry of this.peers) {
+            if (entry[1].status === 'retry' && (!worst || entry[1].attempts > worst[1].attempts)) {
+                worst = entry;
+            }
+        }
+        if (!worst) {
+            return false;
+        }
+
+        const [suffix, peer] = worst;
+        this.peers.delete(suffix);
+        this.resolved.delete(peer.did);
+        if (peer.source !== undefined) {
+            const count = (this.fromSource.get(peer.source) ?? 1) - 1;
+            if (count > 0) this.fromSource.set(peer.source, count);
+            else this.fromSource.delete(peer.source);
+        }
+        return true;
     }
 
     // Attempts every due peer, one at a time. Callers share a running pass.
@@ -155,8 +238,13 @@ export class PeerTracker {
         }
 
         const id = node?.ipfs?.id;
-        const addresses = node?.ipfs?.addresses;
-        if (!id || !Array.isArray(addresses) || addresses.length === 0) {
+        // The node data is the announced DID's to choose, so only a bounded
+        // copy of it is kept: up to MAX_NODE_ADDRESSES strings of at most
+        // MAX_FIELD_LENGTH characters, and a name of at most that length.
+        const addresses = Array.isArray(node?.ipfs?.addresses)
+            ? node.ipfs.addresses.filter((a: unknown) => typeof a === 'string' && a.length <= MAX_FIELD_LENGTH).slice(0, MAX_NODE_ADDRESSES)
+            : undefined;
+        if (typeof id !== 'string' || !id || id.length > MAX_FIELD_LENGTH || !addresses || addresses.length === 0) {
             this.fail(peer, 'no IPFS node info in DID document');
             return;
         }
@@ -168,8 +256,14 @@ export class PeerTracker {
             return;
         }
 
-        const info: NodeInfo = { name: node?.name ?? '', ipfs: { id, addresses } };
+        const name = typeof node?.name === 'string' ? node.name.slice(0, MAX_FIELD_LENGTH) : '';
+        const info: NodeInfo = { name, ipfs: { id, addresses } };
         this.resolved.set(peer.did, info);
+
+        if (!this.peerNames.has(id) && this.peerNames.size >= this.limits.peering) {
+            this.fail(peer, `the IPFS peering list already holds ${this.limits.peering} nodes`);
+            return;
+        }
 
         try {
             if (!await this.deps.addPeeringPeer(id, addresses)) {

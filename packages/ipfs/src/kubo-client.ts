@@ -328,8 +328,9 @@ class KuboClient implements IPFSClient {
         const existing = currentPeers.find(p => p.ID === id);
 
         if (existing) {
-            // Merge addresses without duplicates
-            existing.Addrs = Array.from(new Set([...existing.Addrs, ...validAddresses]));
+            // Merge addresses without duplicates, keeping the ones just dialed
+            // and at most as many as one peer may offer.
+            existing.Addrs = Array.from(new Set([...validAddresses, ...existing.Addrs])).slice(0, MAX_PEER_ADDRESSES);
         } else {
             currentPeers.push({ ID: id, Addrs: validAddresses });
         }

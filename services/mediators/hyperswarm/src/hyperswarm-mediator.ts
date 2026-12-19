@@ -18,10 +18,11 @@ import { createEvents } from './events.js';
 import { ExportDeps, flushQueue } from './export.js';
 import { NodeInfo, PeerTracker } from './peers.js';
 import { TopicSwarm, TopicSwarmDeps } from './swarm.js';
-import { WritableConnection, send, shareDb } from './share.js';
+import { MAX_MESSAGE_LENGTH, WritableConnection, send, shareDb } from './share.js';
 import { Reconciler } from './reconcile.js';
 import { dropStale, trackConnection } from './connections.js';
 import { SelfMerge, SelfMergeStore } from './self-merge.js';
+import { MAX_BATCHES_SEEN, MAX_CONNECTIONS, MAX_IMPORT_BYTES, MAX_IMPORT_TASKS, QueueBudget, SeenSet } from './limits.js';
 import { exit as processExit } from 'process';
 
 interface HyperMessage {
@@ -42,6 +43,8 @@ interface BatchMessage extends HyperMessage {
 interface ImportQueueTask {
     name: string;
     msg: BatchMessage;
+    // The message's length, counted against the import queue's byte limit.
+    bytes: number;
 }
 
 interface ConnectionInfo {
@@ -170,6 +173,21 @@ const mediatorDuplicateBatches = new promClient.Counter({
     help: 'Total duplicate batches detected and skipped',
 });
 
+const mediatorRefusedBatches = new promClient.Counter({
+    name: 'mediator_refused_batches_total',
+    help: 'Batches from peers refused because the import queue was full',
+});
+
+const mediatorImportQueueBytes = new promClient.Gauge({
+    name: 'mediator_import_queue_bytes',
+    help: 'Length of the messages waiting in the import queue',
+});
+
+const mediatorRefusedConnections = new promClient.Counter({
+    name: 'mediator_refused_connections_total',
+    help: 'Connections closed because the mediator already held as many as it keeps',
+});
+
 const mediatorErrors = new promClient.Counter({
     name: 'mediator_errors_total',
     help: 'Total errors encountered',
@@ -218,6 +236,7 @@ serviceVersionInfo.set({ version: serviceVersion, commit: serviceCommit }, 1);
 function updateGauges(): void {
     mediatorActiveConnections.set(Object.keys(connectionInfo).length);
     mediatorImportQueueDepth.set(importQueue.length());
+    mediatorImportQueueBytes.set(importBudget.bytes);
     mediatorExportQueueDepth.set(reconciler.waiting.outbound);
     mediatorInboundQueueDepth.set(reconciler.waiting.inbound);
     mediatorSyncQueueDepth.set(syncQueue.length());
@@ -331,6 +350,16 @@ function addConnection(conn: HyperswarmConnection): void {
     const peerKey = b4a.toString(conn.remotePublicKey, 'hex');
     const peerName = shortName(peerKey);
 
+    // A peer connecting again replaces its entry, so it is never refused.
+    if (!connectionInfo[peerKey] && Object.keys(connectionInfo).length >= maxConnections) {
+        mediatorRefusedConnections.inc();
+        console.log(`refusing connection from: ${peerName}, already holding ${maxConnections} connections`);
+        // See trackConnection: a stream with no error listener throws as it closes.
+        conn.on('error', () => {});
+        conn.destroy();
+        return;
+    }
+
     console.log(`received connection from: ${peerName}`);
     hadPeers = true;
 
@@ -352,6 +381,9 @@ function addConnection(conn: HyperswarmConnection): void {
         },
         onClose: info => {
             reconciler.drop(info.connection);
+            // A closed connection's sync is dropped, so the queue holds only
+            // connections that are open, which the connection limit bounds.
+            syncQueue.remove(({ data }) => data === info.connection);
             console.log(`* connection closed with: ${info.peerName} (${info.nodeName}) *`);
             mediatorConnectionsTotal.inc({ event: 'closed' });
         },
@@ -566,6 +598,9 @@ let importQueue = asyncLib.queue<ImportQueueTask, asyncLib.ErrorCallback>(
             console.log('mergeBatch error:', error);
             forgetBatch(msg.data);
         }
+        finally {
+            importBudget.release(task.bytes);
+        }
         callback();
     }, 1); // concurrency is 1
 
@@ -604,25 +639,42 @@ const MESSAGE_TYPES = new Set(['batch', 'queue', 'sync', 'ping', 'digests', 'wan
 
 // Batches received, by the hash of their operations, so that a copy relayed by
 // another peer is neither imported nor relayed again.
-const batchesSeen: Record<string, boolean> = {};
+let batchesSeen = new SeenSet(MAX_BATCHES_SEEN);
 
-// A batch that was not imported, because the Gatekeeper was not ready or the
-// import failed, is forgotten, so that the next copy of it is imported.
+// What waits in the import queue. Set again by configure.
+let importBudget = new QueueBudget(MAX_IMPORT_TASKS, MAX_IMPORT_BYTES);
+
+let maxConnections = Math.max(MAX_CONNECTIONS, config.maxPeers);
+
+// A batch that was not imported, because the import queue was full, the
+// Gatekeeper was not ready or the import failed, is forgotten, so that the next
+// copy of it is imported.
 function forgetBatch(batch: Operation[] | undefined): void {
     if (batch) {
-        delete batchesSeen[cipher.hashJSON(batch)];
+        batchesSeen.delete(cipher.hashJSON(batch));
     }
 }
 
-function newBatch(batch: Operation[]): boolean {
-    const hash = cipher.hashJSON(batch);
-
-    if (!batchesSeen[hash]) {
-        batchesSeen[hash] = true;
-        return true;
+// Queues a batch that has not been seen before, unless the queue is full.
+// Returns whether it was queued. A refused batch is not recorded as seen, so
+// that it neither evicts another hash nor stops a later copy being imported.
+function queueBatch(peerKey: string, msg: BatchMessage, bytes: number): boolean {
+    const hash = cipher.hashJSON(msg.data);
+    if (batchesSeen.has(hash)) {
+        batchesSeen.add(hash);
+        mediatorDuplicateBatches.inc();
+        return false;
     }
 
-    return false;
+    if (!importBudget.admit(bytes)) {
+        mediatorRefusedBatches.inc();
+        console.log(`refusing ${msg.type} from: ${shortName(peerKey)}, the import queue is full (${importBudget.tasks} batches, ${importBudget.bytes} bytes)`);
+        return false;
+    }
+
+    batchesSeen.add(hash);
+    importQueue.push({ name: peerKey, msg, bytes });
+    return true;
 }
 
 async function receiveMsg(peerKey: string, json: string): Promise<void> {
@@ -631,6 +683,16 @@ async function receiveMsg(peerKey: string, json: string): Promise<void> {
 
     // A connection that has been dropped as stale can still deliver what it had.
     if (!conn) {
+        return;
+    }
+
+    // Senders keep a message under MAX_MESSAGE_LENGTH UTF-16 code units, which
+    // is at most three times as many bytes; anything larger is refused before
+    // it is parsed.
+    const bytes = Buffer.byteLength(json);
+    if (bytes > 3 * MAX_MESSAGE_LENGTH) {
+        mediatorErrors.inc({ operation: 'parse' });
+        console.log(`refusing a message of ${bytes} bytes from: ${conn.peerName}`);
         return;
     }
 
@@ -652,26 +714,21 @@ async function receiveMsg(peerKey: string, json: string): Promise<void> {
     connectionInfo[peerKey].lastSeen = new Date().getTime();
 
     if (msg.type === 'batch') {
-        if (newBatch(msg.data)) {
-            importQueue.push({ name: peerKey, msg });
-        } else {
-            mediatorDuplicateBatches.inc();
-        }
+        queueBatch(peerKey, msg, bytes);
         return;
     }
 
+    // A queue that is refused is not relayed either, so that the node does not
+    // pass on what it cannot keep up with.
     if (msg.type === 'queue') {
-        if (newBatch(msg.data)) {
-            importQueue.push({ name: peerKey, msg });
+        if (queueBatch(peerKey, msg, bytes)) {
             msg.relays.push(peerKey);
             await relayMsg(msg);
-        } else {
-            mediatorDuplicateBatches.inc();
         }
         return;
     }
 
-    if (reconciler.receive(conn.connection, shortName(peerKey), msg, json.length)) {
+    if (reconciler.receive(conn.connection, shortName(peerKey), msg, bytes)) {
         return;
     }
 
@@ -679,7 +736,7 @@ async function receiveMsg(peerKey: string, json: string): Promise<void> {
         connectionInfo[peerKey].nodeName = nodeName;
 
         if (msg.peers && peers) {
-            peers.offer(msg.peers);
+            peers.offer(msg.peers, peerKey);
             void peers.reconcile();
         }
 
@@ -795,6 +852,13 @@ export interface MediatorOptions {
     // Registers what to do when the process is asked to stop.
     goodbye: (handler: () => void) => void;
     exit?: typeof processExit;
+    // Replace the limits in limits.ts, for tests.
+    limits?: {
+        importTasks?: number;
+        importBytes?: number;
+        batchesSeen?: number;
+        connections?: number;
+    };
 }
 
 function configure(options: MediatorOptions): void {
@@ -803,6 +867,11 @@ function configure(options: MediatorOptions): void {
     ipfs = options.ipfs;
     cipher = options.cipher;
     exit = options.exit ?? processExit;
+
+    const limits = options.limits ?? {};
+    batchesSeen = new SeenSet(limits.batchesSeen ?? MAX_BATCHES_SEEN);
+    importBudget = new QueueBudget(limits.importTasks ?? MAX_IMPORT_TASKS, limits.importBytes ?? MAX_IMPORT_BYTES);
+    maxConnections = limits.connections ?? Math.max(MAX_CONNECTIONS, config.maxPeers);
 
     selfMerge = new SelfMerge(options.selfMergeStore, {
         importOperations: async operations => {
