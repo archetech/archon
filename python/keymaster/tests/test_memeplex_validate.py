@@ -7,6 +7,7 @@ TypeScript validators, which are compiled from the same schema files.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,11 @@ def post(**fields):
     ({**post(text="Hi"), "v": True}, "version"),
     ({**post(text="Hi"), "v": 1.0}, "valid"),
     ({**post(text="Hi"), "v": 2}, "unsupported"),
+    # JavaScript reads an integer too large for a double as Infinity, which
+    # is not an integer; one that fits is.
+    ({**post(text="Hi"), "v": 10**400}, "version"),
+    ({**post(text="Hi"), "v": 2**64}, "unsupported"),
+    ({"v": 1, "kind": "rating", "author": DID, "target": DID, "targetVersion": VERSION, "rating": 1, "min": 0, "max": 10**400}, "schema"),
     ({"v": 1, "kind": "rating", "author": DID, "target": DID, "targetVersion": VERSION, "rating": True, "min": 0, "max": 5}, "schema"),
     ({"v": 1, "kind": "rating", "author": DID, "target": DID, "targetVersion": VERSION, "rating": 3.0, "min": 0, "max": 5}, "valid"),
     ({"v": 1, "kind": "rating", "author": DID, "target": DID, "targetVersion": VERSION, "rating": 6, "min": 0, "max": 5}, "rating-bounds"),
@@ -109,3 +115,38 @@ def test_a_grant_or_request_with_an_instant_that_does_not_exist_is_refused():
 def test_a_schema_keyword_the_reader_does_not_know_is_refused_rather_than_ignored():
     with pytest.raises(ValueError, match="unsupported schema keyword: format"):
         validate._valid({"type": "string", "format": "uri"}, "x", {})
+
+
+@pytest.mark.parametrize("items, unique", [
+    ([1, 1.0], False),
+    ([1, True], True),
+    ([0, False], True),
+    ([None, False], True),
+    (["1", 1], True),
+    ([[1, "a"], [1.0, "a"]], False),
+    ([[1, "a"], ["a", 1]], True),
+    ([{"a": 1, "b": [2]}, {"b": [2.0], "a": 1}], False),
+    ([{"a": 1}, {"a": True}], True),
+    ([{"a": 1}, {"a": 1, "b": 1}], True),
+    ([10**400, 10**400], False),
+    ([float("nan"), float("nan")], True),
+])
+def test_unique_items_compares_items_as_json_values(items, unique):
+    assert validate._valid({"uniqueItems": True}, items, {}) is unique
+    assert unique is all(
+        not validate._same(items[i], items[j]) for i in range(len(items)) for j in range(i + 1, len(items))
+    )
+
+
+DIGITS = str.maketrans("0123456789", "abcdefghij")
+
+
+def test_a_grant_with_a_long_list_of_actions_is_judged_quickly():
+    # Each a pinned DID URL, with the index written in letters a to j.
+    distinct = [f"{DID}?versionId=b{'a' * 20}" + str(index).translate(DIGITS) for index in range(20_000)]
+    started = time.perf_counter()
+
+    assert validate.validate_grant({"v": 1, "client": DID, "actions": distinct}) == "valid"
+    assert validate.validate_grant({"v": 1, "client": DID, "actions": [*distinct, distinct[0]]}) == "schema"
+    assert validate.validate_grant({"v": 1, "client": DID, "actions": [f"x{index}" for index in range(20_000)]}) == "schema"
+    assert time.perf_counter() - started < 5

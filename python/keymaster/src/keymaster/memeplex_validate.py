@@ -61,17 +61,24 @@ def is_permitted(registry: Any) -> bool:
 # JSON values ------------------------------------------------------------------
 
 
+def _is_finite(value: int | float) -> bool:
+    # JavaScript reads a number too large for a double as Infinity, which is
+    # not a JSON number; Python keeps such an integer exactly.
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and _is_finite(value)
 
 
 def _is_integer(value: Any) -> bool:
     # JSON has one number type: 1.0 is an integer, as it is in JavaScript.
-    if isinstance(value, bool):
+    if not _is_number(value):
         return False
-    if isinstance(value, int):
-        return True
-    return isinstance(value, float) and math.isfinite(value) and value.is_integer()
+    return isinstance(value, int) or value.is_integer()
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -89,6 +96,42 @@ def _same(a: Any, b: Any) -> bool:
             and all(_same(a[key], b[key]) for key in a)
         )
     return type(a) is type(b) and a == b
+
+
+def _key(value: Any) -> Any:
+    """A hashable form of a JSON value, equal for two values exactly when
+    _same says they are the same, so that uniqueItems takes linear time.
+    Python already hashes 1 and 1.0 as one key; booleans are tagged apart
+    from numbers. NaN gets a key equal to no other, because a set compares
+    one object with itself by identity and Python's JSON reader returns the
+    same NaN object every time."""
+    if isinstance(value, bool):
+        return ("boolean", value)
+    if isinstance(value, (int, float)):
+        if _is_finite(value):
+            return ("number", value)
+        if value != value:
+            return ("nan", object())
+        return (type(value).__name__, value)
+    if isinstance(value, str):
+        return ("string", value)
+    if isinstance(value, list):
+        return ("array", tuple(_key(item) for item in value))
+    if isinstance(value, dict):
+        return ("object", frozenset((name, _key(item)) for name, item in value.items()))
+    if value is None:
+        return ("null",)
+    return ("other", object())
+
+
+def _unique(items: list[Any]) -> bool:
+    seen: set[Any] = set()
+    for item in items:
+        key = _key(item)
+        if key in seen:
+            return False
+        seen.add(key)
+    return True
 
 
 # Patterns -----------------------------------------------------------------------
@@ -166,7 +209,9 @@ def _valid(schema: Any, value: Any, root: dict[str, Any]) -> bool:
     if not isinstance(schema, dict):
         raise ValueError(f"not a schema: {schema!r}")
 
-    for keyword, rule in schema.items():
+    # uniqueItems last: by then the array's length and every item have
+    # passed their own rules.
+    for keyword, rule in sorted(schema.items(), key=lambda entry: entry[0] == "uniqueItems"):
         if keyword in _ANNOTATIONS:
             continue
         if not _keyword(keyword, rule, value, root):
@@ -213,9 +258,7 @@ def _keyword(keyword: str, rule: Any, value: Any, root: dict[str, Any]) -> bool:
             return len(value) >= rule
         if keyword == "maxItems":
             return len(value) <= rule
-        return not rule or not any(
-            _same(value[i], value[j]) for i in range(len(value)) for j in range(i + 1, len(value))
-        )
+        return not rule or _unique(value)
     if keyword in ("properties", "required", "dependentRequired"):
         if not isinstance(value, dict):
             return True

@@ -68,8 +68,15 @@ def is_name_list(value: Any) -> bool:
 
 
 def _is_number(value: Any) -> bool:
-    # A JSON number: a boolean is not one, and neither is a float too large to be finite.
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    # A JSON number: a boolean is not one, and neither is a number too large
+    # to be finite. JavaScript reads an integer too large for a double as
+    # Infinity; Python keeps it exactly, and math.isfinite raises for it.
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 # A DID and nothing after it. A DID URL is not one: a query such as

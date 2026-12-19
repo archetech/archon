@@ -52,6 +52,17 @@ def test_data_is_read_as_its_vector_states(case):
     assert read == case["expect"]
 
 
+def test_a_resolved_request_with_a_v_too_large_for_a_double_is_refused_as_invalid():
+    doc = {
+        "didDocument": {"id": "did:cid:request", "controller": "did:cid:client"},
+        "didDocumentMetadata": {"versionSequence": "1"},
+        "didDocumentRegistration": {"type": "asset"},
+        "didDocumentData": json.loads('{"exampleGrantRequest": {"registries": ["BTC:mainnet"], "v": 1%s}}' % ("0" * 400)),
+    }
+
+    assert grants.grant_request_of(doc) == {"refused": "invalid", "fault": "v"}
+
+
 def test_there_are_vectors_for_every_fault_for_a_sound_request_and_for_data_that_holds_none():
     kinds = {"none" if case["expect"] is None else case["expect"].get("fault", "sound") for case in REQUEST_CASES}
 
@@ -279,7 +290,9 @@ def test_create_grant_refuses_an_asset_that_holds_no_one_request(node):
             run(node.keymaster.create_grant(did))
 
 
-@pytest.mark.parametrize("case", named([case for case in REQUEST_CASES if (case["expect"] or {}).get("fault")]))
+@pytest.mark.parametrize("case", named([
+    case for case in REQUEST_CASES if (case["expect"] or {}).get("fault") and case.get("signable", True)
+]))
 def test_create_grant_refuses_a_request_that_has_not_the_shape_of_one(node, case):
     request = run(node.keymaster.create_asset(case["data"], {"registry": "hyperswarm", "controller": "Client"}))
 

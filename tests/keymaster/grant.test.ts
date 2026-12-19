@@ -25,7 +25,7 @@ import * as grants from '../../packages/keymaster/src/grant.ts';
 
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures');
 
-type RequestCase = { name: string; data: unknown; expect: { app: string; fault?: string } | null };
+type RequestCase = { name: string; signable?: false; data: unknown; expect: { app: string; fault?: string } | null };
 
 const requestCases: RequestCase[] = JSON.parse(readFileSync(path.join(FIXTURES, 'grant-request-vectors.json'), 'utf-8')).cases;
 
@@ -249,7 +249,7 @@ describe('createGrant', () => {
         }
     });
 
-    it.each(requestCases.filter(each => each.expect?.fault).map(each => [each.name, each] as const))(
+    it.each(requestCases.filter(each => each.expect?.fault && each.signable !== false).map(each => [each.name, each] as const))(
         'refuses a request with %s', async (_name, each) => {
             const request = await keymaster.createAsset(each.data, { registry: 'hyperswarm', controller: 'Client' });
 
