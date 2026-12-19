@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import CipherNode from '@didcid/cipher/node';
 import type { SelfMergeState, SelfMergeStore } from '../../services/mediators/hyperswarm/src/self-merge.ts';
-import { DRAIN_TIMEOUT_MS } from '../../services/mediators/hyperswarm/src/share.ts';
+import { DRAIN_TIMEOUT_MS, MAX_MESSAGE_LENGTH } from '../../services/mediators/hyperswarm/src/share.ts';
 
 // The mediator's own dependencies, resolved as the mediator resolves them:
 // express and prom-client are also root dependencies, and the root copies are
@@ -850,6 +850,42 @@ describe('limits', () => {
         await mediator.receiveMsg(hex('rho'), batches[0]);
         await settle();
         expect(gatekeeper.importBatch).toHaveBeenCalledTimes(4);
+    });
+
+    it('keeps the batches it has seen when it refuses one because the import queue is full', async () => {
+        const { join, gatekeeper } = await setup({ limits: { batchesSeen: 1, importTasks: 1 } });
+        await join('upsilon');
+        const release = holdImports(gatekeeper);
+        const first = JSON.stringify({ type: 'batch', relays: [], data: [operation()] });
+        const second = JSON.stringify({ type: 'batch', relays: [], data: [operation()] });
+
+        await mediator.receiveMsg(hex('upsilon'), first);
+        await settle();
+        await mediator.receiveMsg(hex('upsilon'), second);
+        await settle();
+        release();
+        await settle();
+
+        // The refused batch did not push the first out of the seen set.
+        await mediator.receiveMsg(hex('upsilon'), first);
+        await settle();
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a message larger than any sender writes before parsing it', async () => {
+        const { join, gatekeeper } = await setup();
+        await join('phi');
+        const parse = jest.spyOn(JSON, 'parse');
+        const huge = JSON.stringify({ type: 'batch', relays: [], data: [operation()], pad: 'x'.repeat(3 * MAX_MESSAGE_LENGTH) });
+        parse.mockClear();
+
+        await mediator.receiveMsg(hex('phi'), huge);
+        await settle();
+
+        expect(parse).not.toHaveBeenCalledWith(huge);
+        expect(gatekeeper.importBatch).not.toHaveBeenCalled();
+        expect(logged(`refusing a message of ${huge.length} bytes from:`)).toBe(true);
+        parse.mockRestore();
     });
 
     it('closes a connection beyond the most it holds, and accepts the same peer connecting again', async () => {

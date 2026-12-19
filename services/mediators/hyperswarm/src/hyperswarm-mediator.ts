@@ -18,7 +18,7 @@ import { createEvents } from './events.js';
 import { ExportDeps, flushQueue } from './export.js';
 import { NodeInfo, PeerTracker } from './peers.js';
 import { TopicSwarm, TopicSwarmDeps } from './swarm.js';
-import { WritableConnection, send, shareDb } from './share.js';
+import { MAX_MESSAGE_LENGTH, WritableConnection, send, shareDb } from './share.js';
 import { Reconciler } from './reconcile.js';
 import { dropStale, trackConnection } from './connections.js';
 import { SelfMerge, SelfMergeStore } from './self-merge.js';
@@ -652,25 +652,24 @@ function forgetBatch(batch: Operation[] | undefined): void {
     }
 }
 
-function newBatch(batch: Operation[]): boolean {
-    return batchesSeen.add(cipher.hashJSON(batch));
-}
-
 // Queues a batch that has not been seen before, unless the queue is full.
-// Returns whether it was queued.
+// Returns whether it was queued. A refused batch is not recorded as seen, so
+// that it neither evicts another hash nor stops a later copy being imported.
 function queueBatch(peerKey: string, msg: BatchMessage, bytes: number): boolean {
-    if (!newBatch(msg.data)) {
+    const hash = cipher.hashJSON(msg.data);
+    if (batchesSeen.has(hash)) {
+        batchesSeen.add(hash);
         mediatorDuplicateBatches.inc();
         return false;
     }
 
     if (!importBudget.admit(bytes)) {
-        forgetBatch(msg.data);
         mediatorRefusedBatches.inc();
         console.log(`refusing ${msg.type} from: ${shortName(peerKey)}, the import queue is full (${importBudget.tasks} batches, ${importBudget.bytes} bytes)`);
         return false;
     }
 
+    batchesSeen.add(hash);
     importQueue.push({ name: peerKey, msg, bytes });
     return true;
 }
@@ -681,6 +680,16 @@ async function receiveMsg(peerKey: string, json: string): Promise<void> {
 
     // A connection that has been dropped as stale can still deliver what it had.
     if (!conn) {
+        return;
+    }
+
+    // Senders keep a message under MAX_MESSAGE_LENGTH UTF-16 code units, which
+    // is at most three times as many bytes; anything larger is refused before
+    // it is parsed.
+    const bytes = Buffer.byteLength(json);
+    if (bytes > 3 * MAX_MESSAGE_LENGTH) {
+        mediatorErrors.inc({ operation: 'parse' });
+        console.log(`refusing a message of ${bytes} bytes from: ${conn.peerName}`);
         return;
     }
 
@@ -702,21 +711,21 @@ async function receiveMsg(peerKey: string, json: string): Promise<void> {
     connectionInfo[peerKey].lastSeen = new Date().getTime();
 
     if (msg.type === 'batch') {
-        queueBatch(peerKey, msg, json.length);
+        queueBatch(peerKey, msg, bytes);
         return;
     }
 
     // A queue that is refused is not relayed either, so that the node does not
     // pass on what it cannot keep up with.
     if (msg.type === 'queue') {
-        if (queueBatch(peerKey, msg, json.length)) {
+        if (queueBatch(peerKey, msg, bytes)) {
             msg.relays.push(peerKey);
             await relayMsg(msg);
         }
         return;
     }
 
-    if (reconciler.receive(conn.connection, shortName(peerKey), msg, json.length)) {
+    if (reconciler.receive(conn.connection, shortName(peerKey), msg, bytes)) {
         return;
     }
 
