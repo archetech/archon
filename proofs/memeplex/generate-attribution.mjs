@@ -361,10 +361,23 @@ export async function loadCrypto() {
 }
 
 // The key of each agent that signs, by its DID, which is the canonical CID of
-// its creation.
+// its creation. Only an agent's creation names a key of its own: it is a
+// create with registration type agent, no controller, an EC secp256k1 key,
+// and a proof made with that key as `#key-1`.
+function agentCreation(operation) {
+    const { publicJwk: key, proof } = operation;
+    return operation.type === 'create'
+        && operation.registration?.type === 'agent'
+        && operation.controller === undefined
+        && key?.kty === 'EC' && key.crv === 'secp256k1'
+        && typeof key.x === 'string' && typeof key.y === 'string'
+        && proof?.verificationMethod === '#key-1';
+}
+
 async function agentKeys(signers, { cid, verified }) {
     const keys = new Map();
     for (const operation of signers) {
+        assert(agentCreation(operation), 'a signer is an agent\'s creation');
         assert(verified(operation, operation.publicJwk), 'an agent\'s creation is signed with its own key');
         keys.set(`did:cid:${await cid(operation)}`, operation.publicJwk);
     }
