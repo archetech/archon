@@ -266,7 +266,8 @@ export class FakeMint {
             const quote = `xq${++this.next}`;
             const section = decodeBolt11(body.request).sections.find(item => item.name === 'amount');
             const amount = this.meltAmountOverride ?? Math.ceil(Number(section?.value ?? 0) / 1000);
-            this.meltQuotes.set(quote, { amount, fee_reserve: this.feeReserve, state: 'UNPAID', request: body.request });
+            // A string amount is sent as given but kept as a number, as a mint would store it.
+            this.meltQuotes.set(quote, { amount: Number(amount), fee_reserve: this.feeReserve, state: 'UNPAID', request: body.request });
             return { quote, amount, unit: 'sat', fee_reserve: this.feeReserve, state: 'UNPAID', expiry: Math.floor(Date.now() / 1000) + 600 };
         }
         if (method === 'GET' && path.startsWith('/v1/melt/quote/bolt11/')) {

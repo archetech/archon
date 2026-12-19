@@ -18,8 +18,9 @@ export interface IPFSClient {
     addData(data: Buffer): Promise<string>;
     getData(cid: string, limit?: number): Promise<Buffer>;
     addDataStream(stream: AsyncIterable<Uint8Array>): Promise<string>;
-    // Reads the whole file, or only the bytes `range` names.
-    getDataStream(cid: string, range?: DataRange): AsyncIterable<Uint8Array>;
+    // Reads the whole file, or only the bytes `range` names. Aborting
+    // `signal` ends the read, including a request still waiting for IPFS.
+    getDataStream(cid: string, range?: DataRange, signal?: AbortSignal): AsyncIterable<Uint8Array>;
     // The size in bytes of the file a CID names, without reading it. Throws
     // when the CID does not name a file, or the node cannot find it.
     getDataSize(cid: string): Promise<number>;

@@ -60,6 +60,11 @@ export function byteRange(header: string | undefined, size: number): ByteRange |
     return { start: first, end: Math.min(last ?? size - 1, size - 1) };
 }
 
+// How long a stream read of a CID whose size could not be found waits for its
+// first bytes. The size lookup fails for a CID the node cannot find, and IPFS
+// would otherwise keep searching for it for as long as the request is open.
+export const STREAM_START_MS = 10_000;
+
 export function createIpfsRouter(options: CreateV1RouterOptions): express.Router {
     const { gatekeeper, config } = options;
     const router = express.Router();
@@ -558,6 +563,8 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
             return;
         }
 
+        let waiting: ReturnType<typeof setTimeout> | undefined;
+
         try {
             const filename = req.query.filename as string;
             if (filename) {
@@ -582,11 +589,19 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
 
             const part = range === undefined ? undefined : { offset: range.start, length: range.end - range.start + 1 };
 
-            for await (const chunk of gatekeeper.getDataStream(cid, part)) {
+            const deadline = new AbortController();
+            if (size === undefined) {
+                waiting = setTimeout(() => deadline.abort(new Error(`No content for ${cid} within ${STREAM_START_MS} ms`)), STREAM_START_MS);
+            }
+
+            for await (const chunk of gatekeeper.getDataStream(cid, part, deadline.signal)) {
+                clearTimeout(waiting);
                 res.write(chunk);
             }
+            clearTimeout(waiting);
             res.end();
         } catch (error: any) {
+            clearTimeout(waiting);
             // Once the headers are sent, the status cannot change; the
             // connection is closed so that the client sees a short body.
             if (res.headersSent) {

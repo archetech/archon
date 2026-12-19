@@ -2901,8 +2901,8 @@ export default class Gatekeeper implements GatekeeperInterface {
         return this.ipfs.addDataStream(stream);
     }
 
-    getDataStream(cid: string, range?: DataRange): AsyncIterable<Uint8Array> {
-        return this.ipfs.getDataStream(cid, range);
+    getDataStream(cid: string, range?: DataRange, signal?: AbortSignal): AsyncIterable<Uint8Array> {
+        return this.ipfs.getDataStream(cid, range, signal);
     }
 
     async getDataSize(cid: string): Promise<number> {

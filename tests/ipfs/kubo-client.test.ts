@@ -259,6 +259,17 @@ describe('KuboClient ranges', () => {
         expect(rpc.cat).toHaveBeenNthCalledWith(2, 'bafy-x', { offset: 10 });
     });
 
+    it('passes an abort signal on to cat', async () => {
+        const { client, rpc } = await connected();
+        const signal = new AbortController().signal;
+
+        client.getDataStream('bafy-x', undefined, signal);
+        client.getDataStream('bafy-x', { offset: 10, length: 5 }, signal);
+
+        expect(rpc.cat).toHaveBeenNthCalledWith(1, 'bafy-x', { signal });
+        expect(rpc.cat).toHaveBeenNthCalledWith(2, 'bafy-x', { offset: 10, length: 5, signal });
+    });
+
     it('measures a file with files/stat on its IPFS path', async () => {
         const stat = jest.fn<any>().mockResolvedValue({ type: 'file', size: 1234 });
         const { client } = await connected({ files: { stat } });
