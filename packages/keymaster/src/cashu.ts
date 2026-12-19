@@ -147,12 +147,6 @@ export function cashuRequestTerms(request: string): CashuRequestTerms {
         throw new InvalidParameterError('request');
     }
     const trimmed = request.trim();
-    // cashu-ts takes whitespace out of a creqA's base64 before decoding it. A
-    // request with whitespace inside it is refused here, as the Python port
-    // refuses it.
-    if (/\s/.test(trimmed)) {
-        throw new InvalidParameterError('request');
-    }
     // cashu-ts lowercases a creqB before decoding it, which takes one in mixed
     // case. BIP-350 has a bech32m string in one case, and the Python port
     // refuses any other.

@@ -281,10 +281,11 @@ def _decode_base64url(data: str) -> bytes:
 
 
 def _decode_request_base64(data: str) -> bytes:
-    """A creqA's payload as cashu-ts reads it: one or two = taken off the end,
-    then base64url or, failing that, the standard alphabet, either without
-    padding and with no bits set beyond the data. Whitespace is refused, as the
-    TypeScript port refuses it."""
+    """A creqA's payload as cashu-ts reads it: trimmed as JavaScript trims, with
+    tab, line feed, form feed, carriage return and space taken out, and one or
+    two = taken off the end; then base64url or, failing that, the standard
+    alphabet, either without padding and with no bits set beyond the data."""
+    data = re.sub(r"[\t\n\f\r ]+", "", data.strip(_JS_WHITESPACE))
     data = re.sub(r"={1,2}\Z", "", data)
     for alphabet, altchars in ((r"[A-Za-z0-9_-]*", b"-_"), (r"[A-Za-z0-9+/]*", b"+/")):
         if not re.fullmatch(alphabet, data) or len(data) % 4 == 1:

@@ -190,6 +190,12 @@ const accepted = [
     { name: 'the standard alphabet', request: alphabets.replaceAll('-', '+').replaceAll('_', '/') },
     { name: 'base64 without its padding', request: spare.request },
     { name: 'one = where two are due', request: spare.request + '=' },
+    // It takes tab, line feed, form feed, carriage return and space out of
+    // the base64, so that a request wrapped over lines is read.
+    { name: 'a space inside the base64', request: plain.toEncodedCreqA().replace(/^(.{20})/, '$1 ') },
+    { name: 'lines broken inside the base64', request: plain.toEncodedCreqA().replace(/^(.{20})(.{20})/, '$1\r\n$2\n') },
+    { name: 'a tab and a form feed inside the base64', request: plain.toEncodedCreqA().replace(/^(.{20})/, '$1\t\f') },
+    { name: 'a space after the prefix', request: plain.toEncodedCreqA().replace(/^creqA/, 'creqA ') },
 ].map(({ amount = 10, mints = [MINT], ...rest }) => ({ ...rest, amount, mints }));
 
 const lock = { kind: 'P2PK', data: '02'.padEnd(66, 'a'), tags: [] };
@@ -328,12 +334,12 @@ const refused = [
     { name: 'a character split between chunks', request: creqAOf({ replace: { d: [0x7f, 0x61, 0xc3, 0x61, 0xa9, 0xff] } }), error: 'request' },
     { name: 'text that is not UTF-8', request: creqAOf({ replace: { d: [0x62, 0xc3, 0x28] } }), error: 'request' },
     { name: 'an extra field nested 65 deep', request: creqAOf({ add: [['x', nested(64)]] }), error: 'request' },
-    // Both ports refuse whitespace inside a request, which cashu-ts would take
-    // out, and cashu-ts refuses mixed alphabets, three =, = elsewhere than
-    // the end, and bits set beyond the data.
-    { name: 'a space inside the base64', request: plain.toEncodedCreqA().replace(/^(.{20})/, '$1 '), error: 'request' },
-    { name: 'a line break inside the base64', request: plain.toEncodedCreqA().replace(/^(.{20})/, '$1\n'), error: 'request' },
-    { name: 'a space after the prefix', request: plain.toEncodedCreqA().replace(/^creqA/, 'creqA '), error: 'request' },
+    // cashu-ts takes only tab, line feed, form feed, carriage return and space
+    // out of a creqA's base64, and none out of a creqB; it refuses mixed
+    // alphabets, three =, = elsewhere than the end, and bits set beyond the data.
+    { name: 'a vertical tab inside the base64', request: plain.toEncodedCreqA().replace(/^(.{20})/, '$1\v'), error: 'request' },
+    { name: 'a no-break space inside the base64', request: plain.toEncodedCreqA().replace(/^(.{20})/, '$1\u00a0'), error: 'request' },
+    { name: 'a space inside a creqB', request: creqB.replace(/^(.{20})/, '$1 '), error: 'request' },
     { name: 'both base64 alphabets', request: alphabets.replace('-', '+'), error: 'request' },
     { name: 'three = of padding', request: spare.request + '===', error: 'request' },
     { name: 'padding inside the base64', request: spare.request.replace(/^(.{20})/, '$1='), error: 'request' },
