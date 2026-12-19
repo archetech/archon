@@ -156,9 +156,24 @@ export interface Saved {
 
 // How many seen entries are kept for each list, the same as the pages keep.
 export const SEEN_LIMIT = 500;
-// The largest request that writes a feed. The lists have no limit of their
-// own; this is the body limit of Drawbridge and of the node.
+// The largest request that writes a feed: the body limit of Drawbridge and of
+// the node. A request to publish carries a feed's effective lists, which can
+// be larger than one stored feed.
 const FEED_REQUEST_LIMIT = '10mb';
+// The largest feed document and settings item the service stores, in bytes of
+// JSON, and how many feeds one user may have. A feed of 1 MiB follows about
+// 15,000 authors, and the settings hold at most SEEN_LIMIT seen entries in
+// each list beside a few preferences and saved publications, so both are far
+// above what a reader uses. Neither is larger than CACHE_ENTRY_LIMIT, so
+// every one stored can be kept in memory.
+export const FEED_LIMIT = 1024 * 1024;
+export const SETTINGS_LIMIT = 1024 * 1024;
+export const FEEDS_LIMIT = 100;
+// How many included feeds one read through a feed reads, at any depth. The
+// pages include at most the site's default feed and the published feed a
+// feed subscribes to, and each published feed read is a request to the
+// indexer.
+export const INCLUDES_LIMIT = 32;
 // The longest title, in code points, as for a post's title.
 const TITLE_LIMIT = 300;
 // How many entries the cache of settings and feed documents holds.
@@ -630,7 +645,13 @@ export class FeedStore {
     // Writes a user's settings. Called inside `serial`.
     private async save(user: string, vault: string, settings: Settings): Promise<void> {
         const bytes = json(settings);
+        // Settings stored before the limit may be larger than it; a write that
+        // does not make them larger is taken, so that they can be reduced.
+        const larger = async () => bytes.length > ((await this.keymaster.getVaultItem(vault, 'settings'))?.length ?? 0);
 
+        if (bytes.length > SETTINGS_LIMIT && await larger()) {
+            throw new FeedRefusal(413, `your settings would be larger than ${SETTINGS_LIMIT} bytes; remove some saved publications or preferences`);
+        }
         this.cache.delete(settingsKey(user));
         accepted(await this.keymaster.addVaultItem(vault, 'settings', bytes), 'the settings');
         this.cache.set(settingsKey(user), { vault, settings }, bytes.length);
@@ -723,9 +744,21 @@ export class FeedStore {
 
         return this.serial(user, async () => {
             const { vault, settings } = await this.load(user, true);
+
+            if (settings.feeds.length >= FEEDS_LIMIT) {
+                throw new FeedRefusal(400, `you can have at most ${FEEDS_LIMIT} feeds; delete one first`);
+            }
+
             const did = await this.vault(user, 'feed', doc);
 
-            await this.save(user, vault, { ...settings, feeds: [...settings.feeds, did], current: settings.current ?? did });
+            try {
+                await this.save(user, vault, { ...settings, feeds: [...settings.feeds, did], current: settings.current ?? did });
+            }
+            catch (error) {
+                // A feed the settings do not name could never be deleted, so its vault is revoked.
+                await this.keymaster.revokeDID(did).catch(() => false);
+                throw error;
+            }
 
             return { did, version: versionOf(json(doc)) };
         });
@@ -1029,9 +1062,10 @@ export class FeedStore {
     // read once, so feeds that include each other are fine.
     //
     // An included DID that cannot be applied is left out and listed in
-    // `unavailable`: one of the user's feeds whose document cannot be read, or
-    // a DID that is not a published feed that `published` can read, which is
-    // what someone else's private feed is. Undefined when `did` is not one of
+    // `unavailable`: one of the user's feeds whose document cannot be read, a
+    // DID that is not a published feed that `published` can read, which is
+    // what someone else's private feed is, or any included DID past the first
+    // INCLUDES_LIMIT, which is not read. Undefined when `did` is not one of
     // the user's feeds or not a feed at all; throws when its own document
     // cannot be read.
     async listsOf(
@@ -1068,6 +1102,10 @@ export class FeedStore {
                     continue;
                 }
                 visited.add(included);
+                if (visited.size > INCLUDES_LIMIT + 1) {
+                    unavailable.push(included);
+                    continue;
+                }
 
                 if (settings.feeds.includes(included)) {
                     const found = await read(included).catch(() => undefined);
@@ -1174,16 +1212,25 @@ export function feedRoutes(
                 res.status(401).json({ error: error.message });
                 return;
             }
+            if (error instanceof FeedRefusal) {
+                res.status(error.status).json({ error: error.message });
+                return;
+            }
             res.status(502).json({ error: 'the node did not answer' });
         }
     };
 
-    // The feed document in a request, or undefined after answering 400.
+    // The feed document in a request, or undefined after answering 400, or
+    // 413 for one larger than FEED_LIMIT.
     const documentIn = (doc: unknown, res: Response): FeedDocument | undefined => {
         const problem = feedProblem(doc);
 
         if (problem) {
             res.status(400).json({ error: problem });
+            return undefined;
+        }
+        if (json(doc).length > FEED_LIMIT) {
+            res.status(413).json({ error: `a feed may be at most ${FEED_LIMIT} bytes of JSON` });
             return undefined;
         }
 

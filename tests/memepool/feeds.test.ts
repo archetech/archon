@@ -1,6 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import express from 'express';
+import { jest } from '@jest/globals';
 import request from 'supertest';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
@@ -11,7 +12,7 @@ import MemoryClient from '@didcid/ipfs/memory';
 import { MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { IndexerClient, MemeplexClient, liveGrants } from '@didcid/memeplex/client';
 import { createMemepoolApp } from '../../services/memepool/src/api.ts';
-import { FeedCache, SEEN_LIMIT, settingsAlias, versionOf } from '../../services/memepool/src/feeds.ts';
+import { FEEDS_LIMIT, FEED_LIMIT, FeedCache, INCLUDES_LIMIT, SEEN_LIMIT, SETTINGS_LIMIT, settingsAlias, versionOf } from '../../services/memepool/src/feeds.ts';
 import type { FeedKeymaster } from '../../services/memepool/src/feeds.ts';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
@@ -67,6 +68,7 @@ async function keymasterFor(name: string, registry = 'hyperswarm', wallet = new 
 // The service as the service starts it, with its key in `keymaster`.
 function serviceApp(keymaster: Keymaster, vaults: FeedKeymaster = keymaster, text = (cid: string) => gatekeeper.getText(cid)) {
     return createMemepoolApp({
+        grantsKept: 0,
         client: new MemeplexClient({ keymaster, gatekeeper, identity: 'memepool' }),
         keymaster,
         name: 'Memepool',
@@ -340,6 +342,41 @@ describe('a user\'s feeds', () => {
         expect(served.body).toEqual(await direct.json());
     }, 120_000);
 
+    it('refuses a feed document larger than FEED_LIMIT, and stores nothing of it', async () => {
+        const agent = await signIn(alice);
+        const follows = Array.from({ length: Math.ceil(FEED_LIMIT / 60) }, (_, index) => `did:cid:bagaaiera${String(index).padStart(52, '0')}`);
+        const made = await agent.post('/api/v1/feeds').send(feedOf(follows));
+
+        expect(made.status).toBe(413);
+        expect(made.body.error).toMatch(/at most 1048576 bytes/);
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toStrictEqual([]);
+
+        const { did } = (await agent.post('/api/v1/feeds').send(feedOf([]))).body;
+
+        expect((await edit(agent, did, feedOf(follows))).status).toBe(413);
+        expect((await agent.get(`/api/v1/feeds/${did}`)).body.feed).toStrictEqual(feedOf([]));
+    }, 120_000);
+
+    it('keeps at most FEEDS_LIMIT feeds for one user', async () => {
+        const agent = await signIn(alice);
+
+        for (let made = 0; made < FEEDS_LIMIT; made += 1) {
+            expect((await agent.post('/api/v1/feeds').send(feedOf([], { title: `Feed ${made}` }))).status).toBe(200);
+        }
+
+        const refused = await agent.post('/api/v1/feeds').send(feedOf([], { title: 'One more' }));
+
+        expect(refused.status).toBe(400);
+        expect(refused.body.error).toMatch(/at most 100 feeds/);
+        expect((await agent.get('/api/v1/feeds')).body.feeds).toHaveLength(FEEDS_LIMIT);
+
+        // Deleting one makes room for another.
+        const first = (await agent.get('/api/v1/feeds')).body.feeds[0].did;
+
+        expect((await agent.delete(`/api/v1/feeds/${first}`)).body).toBe(true);
+        expect((await agent.post('/api/v1/feeds').send(feedOf([], { title: 'One more' }))).status).toBe(200);
+    }, 240_000);
+
     it('makes one user\'s concurrent writes one at a time, so that each takes effect', async () => {
         const [one, other] = [await signIn(alice), await signIn(alice)];
         const [first, second] = await Promise.all([
@@ -495,6 +532,7 @@ describe('the cache of feeds', () => {
     it('serves a feed too large to keep in memory from its vault each time, and keeps the smaller ones', async () => {
         const reads: string[] = [];
         const cached = createMemepoolApp({
+            grantsKept: 0,
             client: new MemeplexClient({ keymaster: service, gatekeeper, identity: 'memepool' }),
             keymaster: service,
             name: 'Memepool',
@@ -966,6 +1004,32 @@ describe('feeds that include other feeds', () => {
         expect(await timeline(elsewhere, other)).toStrictEqual([bob.post, carol.post].sort());
         expect(reads.filter(each => each === `feed ${one.did}`)).toHaveLength(1);
         expect(reads.filter(each => each === `feed ${other}`)).toHaveLength(1);
+    }, 240_000);
+
+    it('reads at most INCLUDES_LIMIT included feeds for one read, and leaves out the rest as feeds it cannot apply', async () => {
+        const aliceAgent = await granted(alice);
+        const carol = await author('carol');
+
+        await anchor();
+
+        const strangers = Array.from({ length: INCLUDES_LIMIT }, (_, index) => `did:cid:bagaaiera${String(index).padStart(52, '0')}`);
+        const hiding = (await aliceAgent.post('/api/v1/feeds').send(feedOf([], { title: 'Hiding', hides: [carol.did] }))).body.did;
+        const home = (await aliceAgent.post('/api/v1/feeds').send(feedOf([carol.did], { includes: [...strangers, hiding] }))).body.did;
+        const asked = jest.spyOn(IndexerClient.prototype, 'publication');
+
+        try {
+            // The feed that hides Carol is past the limit, so she is not hidden.
+            expect(await timeline(aliceAgent, home)).toStrictEqual([carol.post]);
+            expect(asked.mock.calls.filter(([did]) => strangers.includes(did as string))).toHaveLength(INCLUDES_LIMIT);
+            expect((await aliceAgent.get(`/api/v1/feeds/${home}`)).body.unavailable).toStrictEqual([...strangers, hiding]);
+        }
+        finally {
+            asked.mockRestore();
+        }
+
+        // Within the limit it applies.
+        await edit(aliceAgent, home, feedOf([carol.did], { includes: [...strangers.slice(1), hiding] }));
+        expect(await timeline(aliceAgent, home)).toStrictEqual([]);
     }, 240_000);
 
     it('leaves out an included feed that was deleted, cannot be read, or is someone else\'s, and applies none of their lists', async () => {
@@ -1441,6 +1505,7 @@ describe('published feeds', () => {
 
     it('publishes no feed where the service stores no content', async () => {
         const storing = createMemepoolApp({
+            grantsKept: 0,
             client: new MemeplexClient({ keymaster: service, gatekeeper, identity: 'memepool' }),
             keymaster: service,
             name: 'Memepool',
@@ -1623,6 +1688,67 @@ describe('preferences', () => {
         ]);
 
         expect((await one.get('/api/v1/settings/preferences')).body).toStrictEqual({ theme: 'light', onlyThisVersion: true });
+    }, 120_000);
+
+    it('refuses a change that would make the settings larger than SETTINGS_LIMIT, and keeps them as they were', async () => {
+        const agent = await signIn(alice);
+        // Four of these fit, and a fifth, larger one does not.
+        const large = 'x'.repeat(200 * 1024);
+
+        expect(4 * large.length).toBeLessThan(SETTINGS_LIMIT);
+        for (let written = 0; written < 4; written += 1) {
+            expect((await agent.put('/api/v1/settings/preferences').send({ [`key${written}`]: large })).status).toBe(200);
+        }
+
+        const before = (await agent.get('/api/v1/settings/preferences')).body;
+        const refused = await agent.put('/api/v1/settings/preferences').send({ more: 'x'.repeat(250 * 1024) });
+
+        expect(refused.status).toBe(413);
+        expect(refused.body.error).toMatch(/larger than 1048576 bytes/);
+        expect((await agent.get('/api/v1/settings/preferences')).body).toStrictEqual(before);
+        // A change that makes them smaller is taken.
+        expect((await agent.put('/api/v1/settings/preferences').send({ key0: null })).status).toBe(200);
+    }, 120_000);
+
+    it('revokes the vault of a feed that the settings cannot take', async () => {
+        const agent = await signIn(alice);
+        // Fills the settings to within a few bytes of the limit, so that naming
+        // one more feed in them does not fit. A request body is at most 256 KB.
+        for (let written = 0; written < 4; written += 1) {
+            expect((await agent.put('/api/v1/settings/preferences').send({ [`key${written}`]: 'x'.repeat(200 * 1024) })).status).toBe(200);
+        }
+        let [fits, tooLarge] = [0, 250 * 1024];
+        while (tooLarge - fits > 1) {
+            const size = Math.floor((fits + tooLarge) / 2);
+            const answer = await agent.put('/api/v1/settings/preferences').send({ pad: 'x'.repeat(size) });
+            [fits, tooLarge] = answer.status === 200 ? [size, tooLarge] : [fits, size];
+        }
+        expect((await agent.put('/api/v1/settings/preferences').send({ pad: 'x'.repeat(fits) })).status).toBe(200);
+        const revoke = jest.spyOn(service, 'revokeDID');
+        const created = jest.spyOn(service, 'createVault');
+
+        const refused = await agent.post('/api/v1/feeds').send(feedOf([], { title: 'One too many' }));
+
+        expect(refused.status).toBe(413);
+        const vault = (await created.mock.results[0].value) as string;
+        expect(revoke).toHaveBeenCalledWith(vault);
+        revoke.mockRestore();
+        created.mockRestore();
+    }, 120_000);
+
+    it('takes a change that makes settings over the limit smaller', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.put('/api/v1/settings/preferences').send({ theme: 'dark' })).status).toBe(200);
+        // Settings written before the limit, larger than it.
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+        const stored = JSON.parse((await service.getVaultItem(vault, 'settings'))!.toString());
+        const preferences = Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(n => [`key${n}`, 'x'.repeat(200 * 1024)]));
+        await service.addVaultItem(vault, 'settings', Buffer.from(JSON.stringify({ ...stored, preferences })));
+        const other = await signIn(alice, serviceApp(service));
+
+        expect((await other.put('/api/v1/settings/preferences').send({ key0: null })).status).toBe(200);
+        expect((await other.put('/api/v1/settings/preferences').send({ more: 'x' })).status).toBe(413);
     }, 120_000);
 
     it('refuses preferences that are not a JSON object', async () => {
