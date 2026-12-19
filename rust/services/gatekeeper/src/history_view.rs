@@ -64,6 +64,27 @@ pub(crate) fn has_anchored_prefix(events: &[EventRecord]) -> bool {
     anchored
 }
 
+// Whether two accepted histories differ at most in the receipt of their shared
+// creation, where neither receipt is on a chain. Authorization by a controller
+// never reads such a receipt: a creation is confirmed unconditionally, no
+// resolution cutoff excludes it, and only a receipt on a chain registry can
+// anchor the controller's prefix (`has_anchored_prefix`).
+pub(crate) fn differs_only_in_unanchored_creation_receipt(
+    before: &[EventRecord],
+    after: &[EventRecord],
+) -> bool {
+    match (before.split_first(), after.split_first()) {
+        (Some((first, rest)), Some((next, remaining))) => {
+            first.operation["type"] == "create"
+                && is_unanchored_registry(&first.registry)
+                && is_unanchored_registry(&next.registry)
+                && first.operation == next.operation
+                && rest == remaining
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn apply_transition(
     state: &mut ResolvedDoc,
     event: &EventRecord,

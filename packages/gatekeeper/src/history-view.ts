@@ -41,6 +41,25 @@ export function hasAnchoredPrefix(events: GatekeeperEvent[]): boolean {
     return anchored;
 }
 
+// Whether two accepted histories differ at most in the receipt of their shared
+// creation, where neither receipt is on a chain. Authorization by a controller
+// never reads such a receipt: a creation is confirmed unconditionally, no
+// resolution cutoff excludes it, and only a receipt on a chain registry can
+// anchor the controller's prefix (hasAnchoredPrefix).
+export function differsOnlyInUnanchoredCreationReceipt(
+    before: GatekeeperEvent[],
+    after: GatekeeperEvent[],
+    equal: (a: unknown, b: unknown) => boolean
+): boolean {
+    if (!before.length || before.length !== after.length) return false;
+    const [first, ...rest] = before;
+    const [next, ...remaining] = after;
+    return first.operation.type === 'create'
+        && isUnanchoredRegistry(first.registry) && isUnanchoredRegistry(next.registry)
+        && equal(first.operation, next.operation)
+        && equal(rest, remaining);
+}
+
 export function applyComponents(doc: DidCidDocument, operation: Operation, did: string): void {
     if (operation.type === 'update') {
         const next = operation.doc || {};

@@ -658,6 +658,12 @@ pub(crate) async fn import_event_impl(state: &AppState, mut event: EventRecord) 
     {
         event = known;
     }
+    // A creation receipt can replace the one the history holds.
+    let previous = if event.operation.get("type").and_then(Value::as_str) == Some("create") {
+        Some(state.store.lock().await.get_events(&did))
+    } else {
+        None
+    };
     let status = import_event_once(state, event).await;
     // Recovery and evidence changes already replay affected histories. Repeated
     // merged or deferred evidence needs no further reconstruction.
@@ -667,10 +673,16 @@ pub(crate) async fn import_event_impl(state: &AppState, mut event: EventRecord) 
     if matches!(status, ImportStatus::Added) {
         state.verified_dids.lock().await.remove(&did);
     }
-    let reconciled = if matches!(status, ImportStatus::Merged) && *state.history_ready.lock().await {
-        crate::history::reconcile_merged_history(state, &did).await
-    } else {
-        crate::history::reconcile_history(state, &did, true).await
+    let ready = *state.history_ready.lock().await;
+    let previous = previous.filter(|events| !events.is_empty());
+    let reconciled = match (&status, previous) {
+        (ImportStatus::Merged, _) if ready => {
+            crate::history::reconcile_merged_history(state, &did).await
+        }
+        (ImportStatus::Added, Some(previous)) if ready => {
+            crate::history::reconcile_creation_receipt(state, &did, &previous).await
+        }
+        _ => crate::history::reconcile_history(state, &did, true).await,
     };
     if let Err(error) = reconciled {
         warn!("Failed to reconcile authorization history: {}", error);
