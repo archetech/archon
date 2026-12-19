@@ -20,6 +20,8 @@ import cbor2
 from bip_utils import Bip32Secp256k1
 from coincurve import PrivateKey, PublicKey, PublicKeyXOnly
 
+from . import cashu_cbor
+
 CURVE_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 HASH_TO_CURVE_DOMAIN = b"Secp256k1_HashToCurve_Cashu_"
 HMAC_KDF_DOMAIN = b"Cashu_KDF_HMAC_SHA256"
@@ -278,6 +280,22 @@ def _decode_base64url(data: str) -> bytes:
         raise CashuTokenError("Invalid token: not base64") from exc
 
 
+def _decode_request_base64(data: str) -> bytes:
+    """A creqA's payload as cashu-ts reads it: trimmed as JavaScript trims, with
+    tab, line feed, form feed, carriage return and space taken out, and one or
+    two = taken off the end; then base64url or, failing that, the standard
+    alphabet, either without padding and with no bits set beyond the data."""
+    data = re.sub(r"[\t\n\f\r ]+", "", data.strip(_JS_WHITESPACE))
+    data = re.sub(r"={1,2}\Z", "", data)
+    for alphabet, altchars in ((r"[A-Za-z0-9_-]*", b"-_"), (r"[A-Za-z0-9+/]*", b"+/")):
+        if not re.fullmatch(alphabet, data) or len(data) % 4 == 1:
+            continue
+        raw = base64.b64decode(data + "=" * (-len(data) % 4), altchars=altchars)
+        if base64.b64encode(raw, altchars=altchars).decode().rstrip("=") == data:
+            return raw
+    raise CashuTokenError("Invalid payment request")
+
+
 def _decode_v3(payload: str) -> dict[str, Any]:
     try:
         token = json.loads(_decode_base64url(payload))
@@ -493,13 +511,11 @@ def _tags(value: Any) -> bool:
 
 def _request_amount(value: Any) -> int | None:
     """A creqA's amount as cashu-ts's Amount.from reads it, refusing what it refuses.
-    Its decoder gives a simple value from 32 up as that number, and an integer that is
-    not a safe number as a bigint, which Amount.from also takes as a map's `value`."""
+    Its decoder gives an integer that is not a safe number as a bigint, which
+    Amount.from also takes as a map's `value`."""
     if _absent(value):
         return None
-    if isinstance(value, cbor2.CBORSimpleValue) and value.value >= 32:
-        value = value.value
-    elif isinstance(value, dict) and isinstance(value.get("value"), int) and value["value"] > 2**53 - 1:
+    if isinstance(value, dict) and isinstance(value.get("value"), int) and value["value"] > 2**53 - 1:
         value = value["value"]
     elif isinstance(value, float) and value.is_integer() and 0 <= value <= 2**53 - 1:
         value = int(value)
@@ -570,8 +586,8 @@ def decode_payment_request(request: str) -> dict[str, Any]:
     if request[:5].lower() != "creqa":
         raise CashuTokenError("Invalid payment request")
     try:
-        decoded = cbor2.loads(_decode_base64url(request[5:]))
-    except (ValueError, RecursionError, EOFError) as exc:
+        decoded = cashu_cbor.decode(_decode_request_base64(request[5:]))
+    except cashu_cbor.CBORError as exc:
         raise CashuTokenError("Invalid payment request") from exc
     if not isinstance(decoded, dict):
         raise CashuTokenError("Invalid payment request")

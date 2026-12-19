@@ -2,14 +2,14 @@ import request from 'supertest';
 import Gatekeeper from '@didcid/gatekeeper';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
-import { COLLECTION_LIMIT, MemeplexIndex, readCollection, readCollectionOrWhy } from '@didcid/memeplex';
+import { COLLECTION_ENTRIES, COLLECTION_LIMIT, MemeplexIndex, WALK_ENTRIES, readCollection, readCollectionOrWhy } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { IndexerClient } from '@didcid/memeplex/client';
 import { History } from './attribution-vectors.ts';
 import { agent, cid, exported } from './grant-vectors.ts';
 import type { Signer } from './grant-vectors.ts';
 import { Documents } from '../../services/memeplex-indexer/src/bodies.ts';
-import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
+import { CONTENTS_BYTES, createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
 
 // Collections: docs/plans/memeplex-1436.md, "Collections". A collection's
 // object refers to a JSON document that holds its contents, which the indexer
@@ -126,6 +126,13 @@ function filled(): MemeplexIndex {
     for (const key of [...index.wantedDocuments()]) index.setDocument(key, documents.get(key));
     return index;
 }
+
+// Records a history in `w` under `name` in `n`, and gives it back.
+const keeper = (w: Map<string, ResolvedVersion[]>, n: Record<string, string>) => async (name: string, history: History) => {
+    w.set(history.did, (await exported(agents, history.steps)).history);
+    n[name] = history.did;
+    return history;
+};
 
 let aliceGrant: History, bobGrant: History;
 const by = (user: Signer, grant?: History) => ({ v: 1, author: user.did, ...(grant ? { grant: grant.did } : {}) });
@@ -480,11 +487,7 @@ describe('walking a collection and the collections in it', () => {
     const n: Record<string, string> = {};
     const at = (name: string, version = 0) => w.get(n[name])!.at(version)!.didDocumentMetadata!.versionId!;
     const part = (name: string) => ({ relation: 'part-of', target: n[name], targetVersion: at(name) });
-    const keep = async (name: string, history: History) => {
-        w.set(history.did, (await exported(agents, history.steps)).history);
-        n[name] = history.did;
-        return history;
-    };
+    const keep = keeper(w, n);
     const object = (fields: Record<string, unknown>) => ({ memeplex: { ...by(alice, aliceGrant), ...fields } });
     const posted = (name: string, block: number, relations: unknown[] = []) =>
         History.create(web, object({ kind: 'post', title: name, text: name, ...(relations.length ? { relations } : {}) }), block).then(made => keep(name, made));
@@ -593,5 +596,110 @@ describe('walking a collection and the collections in it', () => {
         finally {
             await new Promise(resolve => server.close(resolve));
         }
+    });
+});
+
+describe('what one read of a large collection builds and gives', () => {
+    const w = new Map<string, ResolvedVersion[]>();
+    const n: Record<string, string> = {};
+    const at = (name: string) => w.get(n[name])!.at(-1)!.didDocumentMetadata!.versionId!;
+    const part = (name: string) => ({ relation: 'part-of', target: n[name], targetVersion: at(name) });
+    const keep = keeper(w, n);
+    const object = (fields: Record<string, unknown>) => ({ memeplex: { ...by(alice, aliceGrant), ...fields } });
+    const listing = (entries: unknown[]) => stored({ collection: 1, entries });
+    // The collections a walk enters in full before it has read WALK_ENTRIES
+    // entries, each listing COLLECTION_ENTRIES, and one more.
+    const full = Math.ceil(WALK_ENTRIES / COLLECTION_ENTRIES);
+    let index: MemeplexIndex;
+    let app: ReturnType<typeof createIndexerApp>;
+
+    beforeAll(async () => {
+        // An article with the longest title, summary and text a post may have,
+        // listed by a heap as often as a document allows, between chapter one
+        // at the start and at the end.
+        await keep('large', await History.create(web, object({
+            kind: 'post', title: 't'.repeat(300), summary: 's'.repeat(5000), text: 'x'.repeat(10_000),
+        }), 600));
+        await keep('heap', await History.create(web, object({
+            kind: 'collection', title: 'The Heap',
+            content: await listing([{ did: d.one }, ...Array.from({ length: COLLECTION_ENTRIES - 2 }, () => ({ did: n.large })), { did: d.one }]),
+        }), 610));
+
+        // A shelf that lists full + 1 volumes, each a collection that states it
+        // is part of the shelf and lists COLLECTION_ENTRIES entries, the last
+        // of them a post that states it is part of that volume.
+        const shelf = await keep('shelf', await History.create(web, object({ kind: 'collection', title: 'The Shelf', content: await listing([]) }), 620));
+
+        for (let volume = 1; volume <= full + 1; volume++) {
+            const made = await keep(`volume${volume}`, await History.create(web, object({
+                kind: 'collection', title: `Volume ${volume}`, relations: [part('shelf')], content: await listing([]),
+            }), 630 + volume));
+
+            await keep(`post${volume}`, await History.create(web, object({ kind: 'post', text: `Post ${volume}`, relations: [part(`volume${volume}`)] }), 660 + volume));
+            await keep(`volume${volume}`, await made.update(web, { didDocumentData: object({
+                kind: 'collection', title: `Volume ${volume}`, relations: [part('shelf')],
+                content: await listing([...Array.from({ length: COLLECTION_ENTRIES - 1 }, () => ({ did: d.one })), { did: n[`post${volume}`] }]),
+            }) }, 690 + volume));
+        }
+        await keep('shelf', await shelf.update(web, { didDocumentData: object({
+            kind: 'collection', title: 'The Shelf',
+            content: await listing(Array.from({ length: full + 1 }, (_, i) => ({ did: n[`volume${i + 1}`] }))),
+        }) }, 720));
+
+        index = new MemeplexIndex();
+        for (const [did, history] of evidence) index.put(did, history);
+        for (const [did, history] of w) index.put(did, history);
+        for (const key of [...index.wantedDocuments()]) index.setDocument(key, documents.get(key));
+        app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version: { version: 'test', commit: 'test' } });
+    }, 240_000);
+
+    it('gives members their publications in reading order up to CONTENTS_BYTES, and the rest with `omitted`, alike by GET and POST', async () => {
+        const got = await request(app).get(`/api/v1/publications/${n.heap}`);
+        const posted = await request(app).post(`/api/v1/publications/${n.heap}`).send({});
+
+        expect(got.status).toBe(200);
+        expect(posted.body).toStrictEqual(got.body);
+
+        const contents: { did: string; publication?: unknown; omitted?: true }[] = got.body.contents;
+        const given = contents.filter(entry => entry.publication);
+        const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+        const large = bytes(contents[1].publication);
+
+        expect(contents).toHaveLength(COLLECTION_ENTRIES);
+        // Chapter one, then as many of the large post as fit.
+        expect(contents[0]).toMatchObject({ did: d.one, publication: { did: d.one } });
+        expect(given).toHaveLength(1 + Math.floor((CONTENTS_BYTES - bytes(contents[0].publication)) / large));
+        expect(given.reduce((sum, entry) => sum + bytes(entry.publication), 0)).toBeLessThanOrEqual(CONTENTS_BYTES);
+        expect(contents.slice(0, given.length).every(entry => entry.publication && !entry.omitted)).toBe(true);
+        // Every later member, chapter one at the end too, is given without its publication.
+        expect(contents.slice(given.length).every(entry => entry.omitted === true && entry.publication === undefined && typeof entry.did === 'string')).toBe(true);
+        expect(contents.at(-1)).toStrictEqual({ did: d.one, omitted: true });
+        // The index itself still has every member.
+        expect(index.contents(n.heap)!.every(entry => entry.publication)).toBe(true);
+
+        // A collection that fits is given whole.
+        const book = await request(app).get(`/api/v1/publications/${d.book}`);
+
+        expect(JSON.stringify(book.body.contents)).not.toContain('omitted');
+        expect(book.body.contents).toStrictEqual(JSON.parse(JSON.stringify(index.contents(d.book))));
+    });
+
+    it('enters no further collection in a walk once WALK_ENTRIES entries have been read', async () => {
+        // Each volume before the last is entered and its post reached.
+        for (let volume = 1; volume <= full; volume++) {
+            expect(index.walk(n.shelf, n[`post${volume}`])).toMatchObject({ did: n.shelf, previous: n[`volume${volume}`] });
+        }
+        // The last volume is reached, but not entered.
+        expect(index.walk(n.shelf, n[`volume${full + 1}`])).toMatchObject({ did: n.shelf, previous: n[`post${full}`] });
+        expect(index.walk(n.shelf, n[`volume${full + 1}`])!.next).toBeUndefined();
+        expect(index.walk(n.shelf, n[`post${full + 1}`])).toBeUndefined();
+        // Walked from that volume, its post is reached.
+        expect(index.walk(n[`volume${full + 1}`], n[`post${full + 1}`])).toStrictEqual({ did: n[`volume${full + 1}`], title: `Volume ${full + 1}` });
+
+        const last = n[`post${full + 1}`];
+        const got = await request(app).get(`/api/v1/publications/${last}`).query({ in: n.shelf });
+
+        expect(got.status).toBe(200);
+        expect(got.body.walk).toBeUndefined();
     });
 });
