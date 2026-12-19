@@ -38,7 +38,7 @@ Theorem lines refer to `docs/plans/protocol-convergence-theorem.md`.
 
 | # | Theorem premise | Spec section | Status |
 | --- | --- | --- | --- |
-| P1 | Finite well-founded predecessor graphs; missing evidence and late genesis allowed (L164) | `protocol-rules.md` "Operation Authorization" L37 (missing predecessors deferred); `security-considerations.md` "Operation Chain Integrity" L36-42; "Formally Proved Properties" L92 (finite retained evidence) | Agrees on missing evidence. **Spec silent** on acyclicity: the spec's list of proof assumptions (L92) names finite evidence but not a well-founded predecessor graph. Acyclicity follows from content addressing under hash collision resistance, which the spec also does not list as an assumption. |
+| P1 | Finite well-founded predecessor graphs; missing evidence and late genesis allowed (L164) | `protocol-rules.md` "Operation Authorization" L37 (missing predecessors deferred); `security-considerations.md` "Operation Chain Integrity" L36-42; "Formally Proved Properties" L92 (finite retained evidence) | Agrees on missing evidence. **Spec silent** on acyclicity: the theorem takes a well-founded predecessor graph as a premise, and the spec's list of proof assumptions (L92) names finite evidence but not this premise. It is a model assumption; no rule in the spec establishes it. |
 | P2 | Canonical identities, content-backed aliases, CID order, whole-value component decoding (L165) | `protocol-rules.md` "Identity and admission" L11-13; "Deterministic selection and replay" rule 3, L71 (ASCII order of lowercase base32); "State transitions" L23 | Agrees. |
 | P3 | Cryptographic primitives: shared per-operation validity; key from predecessor history, method by named lookup, owner by historical selection; both proof formats; complete proof in identity (L166) | `proof-verification.md` "DID operation proofs" L46-57; `protocol-rules.md` "Identity and admission" L11 (signature equality is not identity); "Operation Authorization" L39-49 | Agrees. Signing payloads, accepted proof purposes and low-S are abstracted by the model as agreed primitives. |
 | P4 | Genesis and immutable kind: agent creation self-signed, active, no predecessor; asset creation has no proposal or deletion; kind fixed by genesis (L167) | `protocol-rules.md` "State transitions" L21-22, L25; `creation.md` L11-31, L76-93 | Agrees. |
@@ -46,7 +46,7 @@ Theorem lines refer to `docs/plans/protocol-convergence-theorem.md`.
 | P6 | Authoritative chain facts: registry, nonempty ordinal and block time are fixed chain facts; complete registration metadata agrees with the ordinal; one ordering class per registry/ordinal/CID (L169) | `protocol-rules.md` "Chain receipts and anchored batches" L53-55; "Formally Proved Properties" L92 (authoritative chain snapshot) | Agrees. The spec does not say what happens when two copies at one registry/ordinal/CID disagree on time or `txid`; the theorem treats them as different snapshots, and the spec's snapshot assumption (L92) covers this. |
 | P7 | Ordinal admission: `[height, index, ...registryPosition, opidx]`, complete metadata at import and replay; unpositioned local/Hyperswarm/pin allowed; chain relays become gossip hints; wrong-chain receipts stay as provisional evidence (L170) | `protocol-rules.md` "Chain receipts and anchored batches" L53-61; rule 3, L71 | Agrees. The spec names peer-relayed chain claims (L61); the implementations also relay pin receipts as Hyperswarm hints with `registration` removed (`relayHints`, `packages/gatekeeper/src/event-policy.ts:45`; `relay_hints`, `rust/services/gatekeeper/src/event_policy.rs:70`). **Spec silent** on pin relays. |
 | P8 | Receipt ordering: registry-local ordinal then canonical CID; ties admitted; repeated same-position copies share a rank; only predecessor-registry anchors get chain priority (L171) | `protocol-rules.md` "Deterministic selection and replay" L67-73; `resolution.md` "Ordinal Key Ordering" L126 | Agrees. Both ports implement it in `compareSuccessors` (`packages/gatekeeper/src/gatekeeper.ts:233`) and `compare_successors` (`rust/services/gatekeeper/src/events.rs:20`). |
-| P9 | Unanchored clock: Hyperswarm and pin use `proof.created`; local creation uses `created`, local updates and deletions use `proof.created`; at import and recovery (L172, L17-28) | `protocol-rules.md` "Operation Authorization" L47; `resolution.md` "Resolution Algorithm" step 4, L52 | Agrees. The theorem cites "Gatekeeper specification §8.1–8.2" for this rule (L172); in the current README those sections are `importBatch` and `processEvents`, and the rule is in README §6.2 and the envelope policy table in §8. The citation is out of date. |
+| P9 | Unanchored clock: Hyperswarm and pin use `proof.created`; local creation uses `created`, local updates and deletions use `proof.created`; at import and recovery (L172, L17-28) | `protocol-rules.md` "Operation Authorization" L47; `resolution.md` "Resolution Algorithm" step 4, L52 | Agrees. The theorem cites the rule as README §6.2 (L172). |
 | P10 | Registry configuration: name projection and classification, no closed allowlist; local/Hyperswarm/pin have no chain priority; local-controller restriction on asset creation (L173) | `protocol-rules.md` "Identity and admission" L15 (name shape, not a closed list); "State transitions" L22 (local-only controller); rule 3, L71 | Agrees. **Spec silent** on the classification as one rule: the implementations treat `local`, `hyperswarm` and `pin` as unanchored and every other well-formed name as a chain registry (`isUnanchoredRegistry`, `event-policy.ts:14`; `is_unanchored_registry`, `event_policy.rs:17`). The spec uses that split (L45, L55, L71) without stating it. |
 | P11 | Same retained evidence: same decoded operation/registry/anchor-class/header sets per DID; candidates retained apart from accepted history and reconsidered (L174) | `protocol-rules.md` "Deterministic selection and replay" L73 (first observation per registry for local/Hyperswarm; pin keeps ordinal representations), L75 (candidates retained and reconsidered), L77 (same retained evidence) | Agrees. |
 | P12 | Complete reconciliation: agents before assets; termination; dynamic imports must eventually run a complete reconciliation (L175, L120-123) | `resolution.md` "Resolution Algorithm" step 3, L51; `protocol-rules.md` "Formally Proved Properties" L94 | Agrees. |
@@ -92,7 +92,7 @@ them changes what the bridge decodes as valid, not the theorem statement:
 ## Open items
 
 These are differences between the specification and the theorem or
-implementations. Neither side has been changed.
+implementations. Both are resolved by changing the specification, as recorded below.
 
 ### D1: an asset update that names the asset's own DID as the method
 
@@ -114,10 +114,10 @@ implementations. Neither side has been changed.
   and has no successor prefix check, which matches the implementations. AGENTS.md
   records the decision not to add a successor prefix restriction.
 - Evidence: code reading only. It has not been exercised with signed operations.
-- Decision needed: whether the spec's sentence describes the method (and the
-  implementations and model need a successor prefix check, which is a change to
-  what is valid), or whether it should say that a reference is refused when the
-  owner's document has no method with that ID.
+- Decision (2026-12-18): change the specification. It should say that an update's
+  method is looked up in the owner's document by its normalized ID, and that a
+  reference is refused when that document has no method with that ID. The
+  implementations and the model are unchanged.
 
 ### D2: the meaning of `confirmed` for a genesis without a matching receipt
 
@@ -137,8 +137,9 @@ implementations. Neither side has been changed.
   controller still requires a matching chain receipt (`hasAnchoredPrefix`).
 - Effect: none on the theorem's inputs or result; the difference is in what the
   public `confirmed` flag means.
-- Decision needed: whether the spec should state the genesis convention, or the
-  public flag should follow the spec's sentence (a change to resolution output).
+- Decision (2026-12-18): change the specification. It should say that a creation
+  is always reported as confirmed and that expected-registry anchoring applies to
+  the versions after it. The implementations are unchanged.
 
 ### Not differences, but worth recording in the specification
 
@@ -146,4 +147,3 @@ implementations. Neither side has been changed.
 - The unanchored/chain registry classification (P10).
 - Pin receipts relayed as Hyperswarm hints (P7).
 - The definition of a chain-anchored confirmed prefix and the inclusive block-time bound (R8).
-- The theorem's "§8.1–8.2" citation for the clock rule is out of date (P9).
