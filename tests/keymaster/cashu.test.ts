@@ -192,6 +192,96 @@ describe('a melt quote', () => {
     });
 });
 
+describe('what a mint may charge', () => {
+    beforeEach(() => setup());
+
+    it('melts with a fee reserve of 5% of the invoice', async () => {
+        await keymaster.addCashu();
+        await fund(2000);
+        mint.feeReserve = 50;
+
+        await expect(keymaster.meltCashu(signedInvoice(1000))).resolves.toMatchObject({ paid: true });
+    });
+
+    it('refuses a melt whose fee reserve is more than 5% of the invoice and 10 sats', async () => {
+        await keymaster.addCashu();
+        await fund(2000);
+        mint.feeReserve = 51;
+
+        await expect(keymaster.meltCashu(signedInvoice(1000))).rejects.toThrow(/fee reserve of 51 sats/);
+        mint.feeReserve = 11;
+        await expect(keymaster.meltCashu(signedInvoice(100))).rejects.toThrow(CashuMintUnsupportedError);
+
+        expect(await keymaster.getCashuBalance()).toMatchObject({ spendable: 2000, inFlight: 0 });
+        expect(mint.requests).not.toContain('POST /v1/melt/bolt11');
+    });
+
+    it('refuses to spend at a mint that charges more than one sat per input', async () => {
+        await keymaster.addCashu();
+        await fund(1000);
+        mint.inputFeePpk = 1001;
+        mint.rotate();
+
+        await expect(keymaster.sendCashu(10)).rejects.toThrow(/input fee of 1001 ppk/);
+        await expect(keymaster.meltCashu(signedInvoice(10))).rejects.toThrow(CashuMintUnsupportedError);
+
+        expect(await keymaster.getCashuBalance()).toMatchObject({ spendable: 1000, inFlight: 0 });
+    });
+
+    it('still claims a paid mint quote at such a mint', async () => {
+        await keymaster.addCashu();
+        mint.inputFeePpk = 2000;
+        mint.rotate();
+
+        await fund(100);
+
+        expect(await keymaster.getCashuBalance()).toMatchObject({ spendable: 100 });
+    });
+
+    it('reads no more than 1 MiB of a mint\'s answer', async () => {
+        mint.padKeysets = 1024 * 1024;
+
+        await expect(keymaster.addCashu()).rejects.toThrow(/larger than 1048576 bytes/);
+        expect(await keymaster.listCashuMints()).toEqual([]);
+    });
+});
+
+describe('the node mint\'s credential', () => {
+    beforeEach(() => setup());
+
+    // The admin key header of each request to the mint's API.
+    const mintKeys = () => mint.adminKeys.filter((_, i) => mint.requests[i].includes(' /v1/'));
+
+    it('sends the upstream credential to the node mint', async () => {
+        gatekeeper.upstreamHeaders = () => ({ 'X-Archon-Admin-Key': 'upstream-key' });
+
+        await keymaster.addCashu();
+        await fund(10);
+
+        expect(mintKeys().length).toBeGreaterThan(0);
+        expect(mintKeys().every(key => key === 'upstream-key')).toBe(true);
+    });
+
+    it('sends none where the node has no upstream credential', async () => {
+        await keymaster.addCashu();
+
+        expect(mintKeys().every(key => key === null)).toBe(true);
+    });
+
+    it('never sends it to an outside mint', async () => {
+        gatekeeper.upstreamHeaders = () => ({ 'X-Archon-Admin-Key': 'upstream-key' });
+        const publicFetch = ((url: string, init?: RequestInit) =>
+            fetch(url.replace('https://outside.example', `${node}/cashu`), init)) as typeof fetch;
+        const cashu = walletWith(publicFetch);
+
+        await cashu.addCashuMint('https://outside.example');
+        await cashu.createCashuMintQuote(10, 'https://outside.example');
+
+        expect(mintKeys().length).toBeGreaterThan(0);
+        expect(mintKeys().every(key => key === null)).toBe(true);
+    });
+});
+
 describe('helpers', () => {
     it.each([
         ['HTTPS://Mint.Example:443/Cashu/', 'https://mint.example/Cashu'],

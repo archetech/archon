@@ -118,6 +118,13 @@ export default class GatekeeperClient implements GatekeeperInterface {
         return this.baseUrl;
     }
 
+    // The credential this client sends to its configured upstream, for a caller
+    // that reaches another route of the same upstream, such as its `/cashu` mint.
+    upstreamHeaders(): Record<string, string> {
+        const key = this.axios.defaults.headers.common[ARCHON_ADMIN_HEADER];
+        return typeof key === 'string' && key ? { [ARCHON_ADMIN_HEADER]: key } : {};
+    }
+
     async connect(options?: GatekeeperClientOptions) {
         if (options?.url) {
             this.baseUrl = new URL(options.url).origin;

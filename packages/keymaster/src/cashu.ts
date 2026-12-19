@@ -68,6 +68,9 @@ import type {
 
 const UNIT = 'sat';
 const REQUEST_TIMEOUT_MS = 30000;
+// How much of a mint's answer is read. The largest answers, a restore batch
+// and the signatures of a swap, are tens of kilobytes.
+const RESPONSE_LIMIT = 1024 * 1024;
 const RESTORE_BATCH = 100;
 const RESTORE_EMPTY_BATCHES = 3;
 
@@ -90,6 +93,18 @@ const OUTPUTS_PENDING = 11004;
 // of a melt's fee reserve is never returned; without NUT-09 ecash could not be
 // recovered from the mnemonic.
 const REQUIRED_NUTS = ['7', '8', '9'];
+
+// The fees a mint may charge before the wallet refuses to spend there: one sat
+// per input (NUT-02), and a melt's fee reserve of 5% of the invoice or 10 sats,
+// whichever is more. Mints commonly charge no input fee and reserve 1-2% with a
+// minimum of 2 sats, as the node's own mint does by default.
+const MAX_INPUT_FEE_PPK = 1000;
+const MELT_FEE_PERCENT = 5;
+const MELT_FEE_MIN = 10;
+
+export function maxMeltFee(amount: number): number {
+    return Math.max(MELT_FEE_MIN, Math.ceil(amount * MELT_FEE_PERCENT / 100));
+}
 
 type MintFetch = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -207,22 +222,53 @@ export class CashuMintError extends KeymasterError {
     }
 }
 
+// Reads at most `limit` bytes of a response's body as text, and throws past it.
+async function readCapped(response: Response, limit: number): Promise<string> {
+    if (!response.body) {
+        return '';
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+        size += value.byteLength;
+        if (size > limit) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error(`the answer is larger than ${limit} bytes`);
+        }
+        chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(bytes);
+}
+
 export class CashuMintClient {
     private keyCache = new Map<string, Record<string, string>>();
 
-    constructor(readonly base: string, private readonly request: MintFetch) { }
+    constructor(readonly base: string, private readonly request: MintFetch, private readonly headers: Record<string, string> = {}) { }
 
     private async call(path: string, body?: unknown, timeout: number | null = REQUEST_TIMEOUT_MS): Promise<any> {
         const controller = new AbortController();
         const timer = timeout === null ? undefined : setTimeout(() => controller.abort(), timeout);
         let response: Response;
+        let text: string;
         try {
             response = await this.request(`${this.base}${path}`, {
                 method: body === undefined ? 'GET' : 'POST',
-                headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+                headers: { ...this.headers, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
                 body: body === undefined ? undefined : JSON.stringify(body),
                 signal: controller.signal,
             });
+            text = await readCapped(response, RESPONSE_LIMIT);
         }
         catch (error: any) {
             throw new CashuUnavailableError(`${this.base}: ${error?.cause?.message ?? error?.message ?? error}`);
@@ -230,10 +276,9 @@ export class CashuMintClient {
         finally {
             clearTimeout(timer);
         }
-
         let json: any;
         try {
-            json = await response.json();
+            json = JSON.parse(text);
         }
         catch {
             json = undefined;
@@ -416,7 +461,9 @@ export function hasCashuState(idInfo: IDInfo): boolean {
 }
 
 export interface CashuHost {
-    gatekeeper: { url?: string; getCashuMint?: () => Promise<string | undefined> };
+    // `upstreamHeaders` gives the credential configured for the node's upstream,
+    // which is also sent to the node's mint at `<upstream>/cashu`.
+    gatekeeper: { url?: string; getCashuMint?: () => Promise<string | undefined>; upstreamHeaders?: () => Record<string, string> };
     mutateWallet(mutator: (wallet: WalletFile) => void | Promise<void>): Promise<void>;
     loadWallet(): Promise<WalletFile>;
     fetchIdInfo(name?: string, wallet?: WalletFile): Promise<IDInfo>;
@@ -468,8 +515,12 @@ export class CashuWallet {
     private clientFor(url: string, entry?: CashuMintEntry): CashuMintClient {
         const node = this.nodeUrl();
         return entry?.node && entry.node === node
-            ? new CashuMintClient(`${node}/cashu`, fetch.bind(globalThis))
+            ? this.nodeClient(node)
             : new CashuMintClient(url, this.publicFetch);
+    }
+
+    private nodeClient(node: string): CashuMintClient {
+        return new CashuMintClient(`${node}/cashu`, fetch.bind(globalThis), this.host.gatekeeper.upstreamHeaders?.() ?? {});
     }
 
     private mints(idInfo: IDInfo): Record<string, CashuMintEntry> {
@@ -640,8 +691,15 @@ export class CashuWallet {
         }
     }
 
-    private async activeKeyset(ctx: MintContext): Promise<{ keyset: MintKeyset; keysets: MintKeyset[] }> {
+    // `spending` refuses a mint that charges more than MAX_INPUT_FEE_PPK on any
+    // keyset; claiming a paid mint quote spends nothing and is not refused.
+    private async activeKeyset(ctx: MintContext, spending = true): Promise<{ keyset: MintKeyset; keysets: MintKeyset[] }> {
         const keysets = await ctx.client.keysets();
+        const costly = spending && keysets.find(keyset => (keyset.input_fee_ppk ?? 0) > MAX_INPUT_FEE_PPK);
+        if (costly) {
+            throw new CashuMintUnsupportedError(
+                `${ctx.url} charges an input fee of ${costly.input_fee_ppk} ppk, more than ${MAX_INPUT_FEE_PPK}`);
+        }
         const candidates = keysets.filter(keyset => keyset.active);
         if (candidates.length === 0) {
             throw new CashuUnavailableError(`${ctx.url} has no active ${UNIT} keyset`);
@@ -1042,7 +1100,7 @@ export class CashuWallet {
         }
 
         if (op.outputs.length === 0) {
-            const { keyset } = await this.activeKeyset(ctx);
+            const { keyset } = await this.activeKeyset(ctx, false);
             await this.host.mutateWallet(async (wallet) => {
                 const stored = (await this.entryOf(wallet, ctx)).operations!.find(item => item.id === id)!;
                 const parts = splitAmount(stored.amount!);
@@ -1305,7 +1363,7 @@ export class CashuWallet {
             throw new CashuUnavailableError('this node offers no Cashu mint; use addCashuMint to add another');
         }
         const normalized = normalizeMintUrl(url);
-        const client = new CashuMintClient(`${node}/cashu`, fetch.bind(globalThis));
+        const client = this.nodeClient(node);
         await this.requireNuts(client, normalized);
         const listed = new Set((await client.keysets()).map(keyset => keyset.id));
 
@@ -1567,6 +1625,10 @@ export class CashuWallet {
         const quote = await ctx.client.createMeltQuote(bolt11);
         if (BigInt(quote.amount) !== (msat + 999n) / 1000n) {
             throw new CashuMintUnsupportedError(`the mint quoted ${quote.amount} sats for an invoice of ${msat} msat`);
+        }
+        if (!Number.isSafeInteger(quote.fee_reserve) || quote.fee_reserve < 0 || quote.fee_reserve > maxMeltFee(quote.amount)) {
+            throw new CashuMintUnsupportedError(
+                `the mint asks a fee reserve of ${quote.fee_reserve} sats on ${quote.amount}, more than ${maxMeltFee(quote.amount)}`);
         }
         const { keyset, keysets } = await this.activeKeyset(ctx);
         const target = quote.amount + quote.fee_reserve;

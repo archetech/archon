@@ -1215,6 +1215,14 @@ interrupted operation be finished rather than lost. `mint` selects a mint by URL
 it defaults to the node's mint when the identity has it, else to its only mint.
 See `docs/plans/cashu-1058.md`.
 
+The node's mint is reached at `<Gatekeeper URL>/cashu`, with the
+`ARCHON_GATEKEEPER_API_KEY` credential when one is set, so that Drawbridge does not
+count the Keymaster against the public Cashu rate limit. An outside mint is never
+sent it. The Keymaster reads at most 1 MiB of a mint's answer, refuses to spend at
+a mint with a keyset that charges more than 1000 ppk per input (NUT-02), and
+refuses a melt whose fee reserve is more than 5% of the invoice or 10 sats,
+whichever is more.
+
 Tokens sent with `/cashu/send-to` follow the
 [DID-locked ecash protocol](https://archetech.com/didcomm/cashu/1.0). The general
 inbox does not consume them: `POST /didcomm/receive` returns a token message but
@@ -1364,7 +1372,7 @@ labels.
 | --- | --- | --- |
 | `ARCHON_KEYMASTER_PORT` | `4226` | HTTP listen port. |
 | `ARCHON_BIND_ADDRESS` | `0.0.0.0` | HTTP bind address. |
-| `ARCHON_GATEKEEPER_API_KEY` | unset | Optional `X-Archon-Admin-Key` sent to the configured trusted upstream; a matching Drawbridge key bypasses L402. Never defaults to the local admin key. |
+| `ARCHON_GATEKEEPER_API_KEY` | unset | Optional `X-Archon-Admin-Key` sent to the configured trusted upstream, including the node's mint at its `/cashu`; a matching Drawbridge key bypasses L402 and the public Cashu and Lightning rate limits. Never defaults to the local admin key. |
 | `ARCHON_KEYMASTER_GATEKEEPER_API_KEY` | unset | Compose-only mapping to `ARCHON_GATEKEEPER_API_KEY`; set to `${ARCHON_ADMIN_API_KEY}` only when the upstream is your trusted Drawbridge. |
 | `ARCHON_GATEKEEPER_URL` | `http://localhost:4224` | Gatekeeper base URL. |
 | `ARCHON_KEYMASTER_GATEKEEPER_URL` | unset | Compose-only override for Keymaster's internal `ARCHON_GATEKEEPER_URL`; set to `http://drawbridge:4222` when server-side DIDComm should use Drawbridge's `/didcomm` gateway. |

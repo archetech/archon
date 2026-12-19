@@ -1456,6 +1456,14 @@ it('sends a registry rewind through the authenticated client transport', async (
     expect(scope.isDone()).toBe(true);
 });
 
+it('names the credential it sends to its upstream', async () => {
+    const keyed = await GatekeeperClient.create({ url: GatekeeperURL, apiKey: 'admin-test' });
+    const plain = await GatekeeperClient.create({ url: GatekeeperURL });
+
+    expect(keyed.upstreamHeaders()).toEqual({ 'X-Archon-Admin-Key': 'admin-test' });
+    expect(plain.upstreamHeaders()).toEqual({});
+});
+
 it('propagates registry rewind failures for mediator retry', async () => {
     nock(GatekeeperURL).post('/api/v1/block/BTC:signet/rewind').reply(500, ServerError);
     const gatekeeper = await GatekeeperClient.create({ url: GatekeeperURL });

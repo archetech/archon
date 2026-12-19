@@ -172,14 +172,43 @@ async def resolve_public_addresses(host: str, port: int, timeout: float) -> list
     return addresses
 
 
+async def send_capped(client: httpx.AsyncClient, request: httpx.Request, max_bytes: int | None = None) -> httpx.Response:
+    """Send a request and read its body, refusing one larger than ``max_bytes``.
+
+    The body is counted after content decoding, so a compressed answer cannot
+    expand past the limit. The response returned holds the decoded body.
+    """
+    response = await client.send(request, stream=True)
+    try:
+        if max_bytes is None:
+            await response.aread()
+            return response
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in response.aiter_bytes():
+            size += len(chunk)
+            if size > max_bytes:
+                raise ValueError(f"the answer is larger than {max_bytes} bytes")
+            chunks.append(chunk)
+    finally:
+        await response.aclose()
+    headers = [(key, value) for key, value in response.headers.multi_items()
+               if key.lower() not in ("content-encoding", "content-length")]
+    return httpx.Response(response.status_code, headers=headers, content=b"".join(chunks), request=request)
+
+
 async def fetch_public_https(
     method: str,
     url: str,
     headers: dict[str, str] | None = None,
     json_body: Any | None = None,
     timeout: float = 30.0,
+    max_bytes: int | None = None,
 ) -> httpx.Response:
-    """Validate every hop and connect to a validated IP, retaining Host/TLS identity."""
+    """Validate every hop and connect to a validated IP, retaining Host/TLS identity.
+
+    With ``max_bytes``, a body larger than that is refused with ``ValueError``.
+    """
     current = url
     for _ in range(MAX_REDIRECTS + 1):
         parsed = httpx.URL(current)
@@ -200,7 +229,7 @@ async def fetch_public_https(
                     remaining = deadline - asyncio.get_running_loop().time()
                     if remaining <= 0:
                         raise httpx.ConnectTimeout("public HTTPS connection timeout")
-                    response = await client.request(
+                    request = client.build_request(
                         method, parsed.copy_with(host=address), headers=request_headers, json=json_body,
                         timeout=remaining,
                         # Public httpcore extension keeps certificate verification
@@ -208,6 +237,7 @@ async def fetch_public_https(
                         # https://www.encode.io/httpcore/extensions/#sni_hostname
                         extensions={"sni_hostname": parsed.host},
                     )
+                    response = await send_capped(client, request, max_bytes)
                     break
                 except (httpx.ConnectError, httpx.ConnectTimeout):
                     if index == len(addresses) - 1:

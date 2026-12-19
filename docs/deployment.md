@@ -895,9 +895,9 @@ With the profile, Drawbridge offers the mint (the `cashu` capability); without i
 | `ARCHON_CASHU_MINT_NAME` / `_DESCRIPTION` | `Archon mint` / empty | Shown to wallets (NUT-06) |
 | `ARCHON_CASHU_MINT_MIN_MINT` / `_MAX_MINT` | `1` / `10000` | Sats per mint quote |
 | `ARCHON_CASHU_MINT_MIN_MELT` / `_MAX_MELT` | `1` / `10000` | Sats per melt quote |
-| `ARCHON_CASHU_MINT_INPUT_FEE_PPK` | `0` | Fee per input, in thousandths of a sat (NUT-02) |
-| `ARCHON_CASHU_MINT_LN_FEE_PERCENT` / `_LN_RESERVE_FEE_MIN` | `0.02` / `2` | Lightning fee reserve on melts |
-| `ARCHON_DRAWBRIDGE_CASHU_PER_SOURCE` / `_GLOBAL` / `_RATE_LIMIT_WINDOW` | `120` / `1200` / `60` | Drawbridge's limits on `/cashu`; requests with the admin key are not limited |
+| `ARCHON_CASHU_MINT_INPUT_FEE_PPK` | `0` | Fee per input, in thousandths of a sat (NUT-02). Keymaster refuses to spend at a mint that charges more than 1000 |
+| `ARCHON_CASHU_MINT_LN_FEE_PERCENT` / `_LN_RESERVE_FEE_MIN` | `0.02` / `2` | Lightning fee reserve on melts. Keymaster refuses a melt whose reserve is more than 5% or 10 sats, whichever is more |
+| `ARCHON_DRAWBRIDGE_CASHU_PER_SOURCE` / `_GLOBAL` / `_RATE_LIMIT_WINDOW` | `120` / `1200` / `60` | Drawbridge's limits on `/cashu`; requests with the admin key are not limited. The node's Keymaster sends it when `ARCHON_KEYMASTER_GATEKEEPER_API_KEY` is set |
 
 **Stuck melts on the `cln` backend.** cdk-mintd 0.18.3 releases a melt's proofs only when the node's `xpay` returns an error it treats as final (203, 205, 206 or 207). A payment that was attempted and then failed, for example because the payee went offline, can return the generic 209 instead. The mint then keeps the melt `PENDING` and its proofs reserved, even though `listpays` on the node says `failed`, and neither a mint restart nor the payee returning clears it. We found no supported way to release them, so that ecash is unavailable to its holder ([cdk#2836](https://github.com/cashubtc/cdk/issues/2836)). Keep melt limits low, and do not offer this mint for value you cannot afford to have locked.
 
