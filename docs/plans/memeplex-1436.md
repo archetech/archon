@@ -211,7 +211,12 @@ is checked as [below](#publishing-under-the-authors-own-key).
 
 Object data comes from the version being checked, not the current document.
 An asset transfer cannot manufacture authorship: Archon requires the previous
-controller's signature, not the recipient's agreement.
+controller's signature, not the recipient's agreement. `proofs/memeplex` proves
+that, on histories the Gatekeeper accepts, every attributed version was signed by
+a holder the author authorized at its position (the author under their own key,
+or the client of a grant the author created, on the object's registry, in force
+there), or is a handover signed by the previous holder that changes nothing but
+the holder, and checks the model against the verifier on the signed vectors.
 
 A missing anchor leaves that version and its successors pending. A failed check
 ends attribution for that version and its successors. Neither case erases the
