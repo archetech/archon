@@ -18,7 +18,8 @@ import { createEvents } from './events.js';
 import { ExportDeps, flushQueue } from './export.js';
 import { NodeInfo, PeerTracker } from './peers.js';
 import { TopicSwarm, TopicSwarmDeps } from './swarm.js';
-import { MAX_MESSAGE_LENGTH, WritableConnection, send, shareDb } from './share.js';
+import { MAX_MESSAGE_LENGTH, WritableConnection, shareDb } from './share.js';
+import { MAX_RELAY_BACKLOG_BYTES, Outbox } from './outbox.js';
 import { Reconciler } from './reconcile.js';
 import { dropStale, trackConnection } from './connections.js';
 import { SelfMerge, SelfMergeStore } from './self-merge.js';
@@ -54,6 +55,8 @@ interface ConnectionInfo {
     nodeName: string;
     did: string;
     lastSeen: number;
+    // What is relayed to the peer, written in order (see Outbox).
+    outbox: Outbox;
 }
 
 // Set by configure, which the entry file calls with the real clients and a
@@ -181,6 +184,11 @@ const mediatorRefusedBatches = new promClient.Counter({
 const mediatorImportQueueBytes = new promClient.Gauge({
     name: 'mediator_import_queue_bytes',
     help: 'Length of the messages waiting in the import queue',
+});
+
+const mediatorRelayBacklogCloses = new promClient.Counter({
+    name: 'mediator_relay_backlog_closes_total',
+    help: 'Connections closed because what waited to be relayed to the peer passed the limit',
 });
 
 const mediatorRefusedConnections = new promClient.Counter({
@@ -373,6 +381,13 @@ function addConnection(conn: HyperswarmConnection): void {
         nodeName: 'anon',
         did: '',
         lastSeen: new Date().getTime(),
+        outbox: new Outbox(conn, {
+            maxBytes: maxRelayBytes,
+            onOverflow: bytes => {
+                mediatorRelayBacklogCloses.inc();
+                console.log(`closing connection with: ${peerName}, ${bytes} bytes waiting to be relayed to it`);
+            },
+        }),
     }, {
         onData: data => receiveMsg(peerKey, data),
         onError: (error, info) => {
@@ -380,6 +395,7 @@ function addConnection(conn: HyperswarmConnection): void {
             console.log(`connection error with: ${info.peerName} (${info.nodeName}): ${error}`);
         },
         onClose: info => {
+            info.outbox.close();
             reconciler.drop(info.connection);
             // A closed connection's sync is dropped, so the queue holds only
             // connections that are open, which the connection limit bounds.
@@ -436,12 +452,13 @@ async function shareDbWith(conn: WritableConnection, peerName: string): Promise<
     }
 }
 
-// Writes the message to every peer it has not come from. With `wait`, which a
-// caller sending many messages in a row uses, resolves once every peer whose
-// connection reported its buffer full has drained, or has been closed for not
-// reading (see send).
+// Appends the message to the outbox of every peer it has not come from. Without
+// `wait`, returns once it is appended. With `wait`, which a caller sending many
+// messages in a row uses, resolves once every peer has been written the message
+// and has drained, or has been closed for not reading (see Outbox).
 async function relayMsg(msg: HyperMessage, { wait = false } = {}): Promise<void> {
     const json = JSON.stringify(msg);
+    const bytes = Buffer.byteLength(json);
     const writes: Promise<boolean>[] = [];
 
     const connectionsCount = Object.keys(connectionInfo).length;
@@ -456,11 +473,9 @@ async function relayMsg(msg: HyperMessage, { wait = false } = {}): Promise<void>
         const lastSeen = `last seen ${minutesSinceLastSeen} minutes ago ${last.toISOString()}`;
 
         if (!msg.relays.includes(peerKey)) {
+            const written = conn.outbox.push(json, bytes);
             if (wait) {
-                writes.push(send(conn.connection, json));
-            }
-            else {
-                conn.connection.write(json);
+                writes.push(written);
             }
             mediatorMessagesRelayed.inc();
             console.log(`* relaying to: ${conn.peerName} (${conn.nodeName}) ${lastSeen} *`);
@@ -645,6 +660,8 @@ let batchesSeen = new SeenSet(MAX_BATCHES_SEEN);
 let importBudget = new QueueBudget(MAX_IMPORT_TASKS, MAX_IMPORT_BYTES);
 
 let maxConnections = Math.max(MAX_CONNECTIONS, config.maxPeers);
+
+let maxRelayBytes = MAX_RELAY_BACKLOG_BYTES;
 
 // A batch that was not imported, because the import queue was full, the
 // Gatekeeper was not ready or the import failed, is forgotten, so that the next
@@ -858,6 +875,7 @@ export interface MediatorOptions {
         importBytes?: number;
         batchesSeen?: number;
         connections?: number;
+        relayBytes?: number;
     };
 }
 
@@ -872,6 +890,7 @@ function configure(options: MediatorOptions): void {
     batchesSeen = new SeenSet(limits.batchesSeen ?? MAX_BATCHES_SEEN);
     importBudget = new QueueBudget(limits.importTasks ?? MAX_IMPORT_TASKS, limits.importBytes ?? MAX_IMPORT_BYTES);
     maxConnections = limits.connections ?? Math.max(MAX_CONNECTIONS, config.maxPeers);
+    maxRelayBytes = limits.relayBytes ?? MAX_RELAY_BACKLOG_BYTES;
 
     selfMerge = new SelfMerge(options.selfMergeStore, {
         importOperations: async operations => {
