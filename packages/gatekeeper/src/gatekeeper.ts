@@ -1,4 +1,4 @@
-import { historyEntries, expectedRegistryForIndex, hasAnchoredPrefix, applyComponents } from './history-view.js';
+import { historyEntries, expectedRegistryForIndex, hasAnchoredPrefix, applyComponents, differsOnlyInUnanchoredCreationReceipt } from './history-view.js';
 import { hasChainMetadata, isValidUnanchoredOrdinal, isValidEventOrdinal, PIN_QUEUE, isLocallyStampedRegistry, isUnanchoredRegistry, normalizeEventTime, candidateKey, preferredCandidates, relayHints, queueKey } from './event-policy.js';
 import { createPublicKey } from 'crypto';
 import CipherNode from '@didcid/cipher/node';
@@ -2090,22 +2090,32 @@ export default class Gatekeeper implements GatekeeperInterface {
         return { candidates: retained, changed };
     }
 
-    private async reconcileHistory(did: string, rebuildSelf = false, projectionUnchanged = false): Promise<void> {
+    // `previous` is the DID's accepted history before an import that replaced
+    // its creation receipt.
+    private async reconcileHistory(did: string, rebuildSelf = false, projectionUnchanged = false, previous?: GatekeeperEvent[]): Promise<void> {
         try {
-            await this.reconcileHistoryOnce(did, rebuildSelf, projectionUnchanged);
+            await this.reconcileHistoryOnce(did, rebuildSelf, projectionUnchanged, previous);
         } catch (error) {
             this.historyReady = undefined;
             throw error;
         }
     }
 
-    private async reconcileHistoryOnce(did: string, rebuildSelf: boolean, projectionUnchanged: boolean): Promise<void> {
+    private async reconcileHistoryOnce(did: string, rebuildSelf: boolean, projectionUnchanged: boolean, previous?: GatekeeperEvent[]): Promise<void> {
         await this.retainCandidates(did);
         // A new hint for an already accepted operation may add evidence without
         // changing the controller projection. Rebuild it first; dependents only
         // need replay if the history they authorize against actually changes.
         if (rebuildSelf && projectionUnchanged) {
             if (!(await this.rebuildHistories([did])).changed) return;
+            rebuildSelf = false;
+        }
+        // Likewise when the only change is an unanchored creation receipt,
+        // which no dependent's authorization reads.
+        if (rebuildSelf && previous) {
+            await this.rebuildHistories([did]);
+            const equal = (a: unknown, b: unknown) => this.cipher.canonicalizeJSON(a) === this.cipher.canonicalizeJSON(b);
+            if (differsOnlyInUnanchoredCreationReceipt(previous, await this.db.getEvents(did), equal)) return;
             rebuildSelf = false;
         }
         const affected = new Set([did]);
@@ -2311,13 +2321,18 @@ export default class Gatekeeper implements GatekeeperInterface {
         return this.withHistoryLock(async () => {
             const { candidates, changed } = await this.retainCandidates(event.did!, [event]);
             event = candidates.find(known => candidateKey(known) === candidateKey(event)) ?? event;
+            // A creation receipt can replace the one the history holds. Rows are
+            // copied because import may replace them in a list it shares.
+            const previous = event.operation.type === 'create'
+                ? (await this.db.getEvents(event.did!)).map(row => ({ ...row })) : undefined;
             const status = await this.importEventOnce(event);
             // Recovery and evidence changes already replay affected histories.
             // Repeated merged or deferred evidence needs no further
             // reconstruction if this insertion did not change accepted state.
             if (this.historyReady && !changed && (status === ImportStatus.MERGED || status === ImportStatus.DEFERRED)) return status;
             if (status === ImportStatus.ADDED) delete this.verifiedDIDs[event.did!];
-            await this.reconcileHistory(event.did!, true, status === ImportStatus.MERGED);
+            await this.reconcileHistory(event.did!, true, status === ImportStatus.MERGED,
+                status === ImportStatus.ADDED && this.historyReady && previous?.length ? previous : undefined);
             const accepted = (await this.db.getEvents(event.did!))
                 .some(current => candidateKey(current) === candidateKey(event));
             if (accepted && (status === ImportStatus.REJECTED || status === ImportStatus.DEFERRED)) return ImportStatus.ADDED;
