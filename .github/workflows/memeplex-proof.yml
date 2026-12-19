@@ -8,7 +8,9 @@ on:
       - 'tests/memeplex/attribution-vectors.ts'
       - 'tests/memeplex/attribution.test.ts'
       - 'tests/memeplex/grant-vectors.ts'
+      - 'tests/memeplex/grants.test.ts'
       - 'tests/fixtures/memeplex-v1-attribution-vectors.json'
+      - 'tests/fixtures/memeplex-v1-grant-vectors.json'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/memeplex-proof.yml'
@@ -20,7 +22,9 @@ on:
       - 'tests/memeplex/attribution-vectors.ts'
       - 'tests/memeplex/attribution.test.ts'
       - 'tests/memeplex/grant-vectors.ts'
+      - 'tests/memeplex/grants.test.ts'
       - 'tests/fixtures/memeplex-v1-attribution-vectors.json'
+      - 'tests/fixtures/memeplex-v1-grant-vectors.json'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/memeplex-proof.yml'
@@ -66,11 +70,12 @@ jobs:
       # The signed vectors are rebuilt by importing each signed history into a
       # Gatekeeper; the test fails when the fixture file differs from them.
       - name: Check signed source vectors
-        run: node --experimental-vm-modules node_modules/.bin/jest tests/memeplex/attribution.test.ts --runInBand --coverage=false
+        run: node --experimental-vm-modules node_modules/.bin/jest tests/memeplex/attribution.test.ts tests/memeplex/grants.test.ts --runInBand --coverage=false
       - name: Check fixture bridge
         run: |
-          node --test proofs/memeplex/generate-fixtures.test.mjs
+          node --test proofs/memeplex/generate-fixtures.test.mjs proofs/memeplex/generate-attribution.test.mjs
           node proofs/memeplex/generate-fixtures.mjs --check
+          node proofs/memeplex/generate-attribution.mjs --check
       # Restore only after the source and fixture freshness checks. Lake still
       # checks dependency traces and rebuilds changed modules on every run.
       - name: Cache compiled proof modules

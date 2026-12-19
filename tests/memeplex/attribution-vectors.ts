@@ -110,7 +110,21 @@ export class History {
     }
 }
 
-export async function build(): Promise<{ description: string; registry: string; cases: AttributionCase[]; chains: ChainCase[] }> {
+// The signed operations behind the exported histories, each under its
+// canonical CID, which is the `versionId` of the version it made.
+type Operations = Record<string, Operation>;
+
+async function exportedFrom(operations: Operations, agents: Signer[], steps: Step[]): Promise<ResolvedVersion[]> {
+    for (const { operation } of steps) {
+        operations[await cid(operation)] = operation;
+    }
+    return (await exported(agents, steps)).history;
+}
+
+export async function build(): Promise<{
+    description: string; registry: string; cases: AttributionCase[]; chains: ChainCase[];
+    signers: Operation[]; operations: Operations;
+}> {
     const user = await agent(0x31);
     const client = await agent(0x32);
     const other = await agent(0x33);
@@ -118,6 +132,8 @@ export async function build(): Promise<{ description: string; registry: string; 
     // Another client of the user's, which objects are handed over to.
     const second = await agent(0x34);
     const everyone = [...agents, second];
+    const operations: Operations = {};
+    const history = (steps: Step[]) => exportedFrom(operations, everyone, steps);
     const request = 'did:cid:bagaaierarequestrequestrequestrequestrequestrequestrequestre';
     const cases: AttributionCase[] = [];
     const target = `did:cid:${await cid({ target: 1 })}`;
@@ -143,9 +159,9 @@ export async function build(): Promise<{ description: string; registry: string; 
     const add = async (name: string, object: History, grant: History | undefined, expect: AttributionCase['expect'], others: History[] = []) => {
         cases.push({
             name,
-            object: (await exported(everyone, object.steps)).history,
-            grant: grant ? (await exported(everyone, grant.steps)).history : [],
-            ...(others.length > 0 ? { grants: await Promise.all(others.map(async other => (await exported(everyone, other.steps)).history)) } : {}),
+            object: await history(object.steps),
+            grant: grant ? await history(grant.steps) : [],
+            ...(others.length > 0 ? { grants: await Promise.all(others.map(other => history(other.steps))) } : {}),
             expect,
         });
     };
@@ -942,23 +958,27 @@ export async function build(): Promise<{ description: string; registry: string; 
             { state: 'published', current: 0, versions: [attributed, not('identity')], memeplex: data.memeplex }, [again]);
     }
 
-    const chains = await buildChains({ user, client, other, second, everyone, grantData, target, versions: [version1, version2] });
+    const chains = await buildChains({ user, client, other, second, history, grantData, target, versions: [version1, version2] });
 
     return {
         description: 'The versions of Memeplex v1 objects and of their grants, as a Gatekeeper resolves them, '
             + 'and the publication derived from each pair; and sets of objects that continue one another, '
-            + 'with the publication each object belongs to. Written by tests/memeplex/attribution-vectors.ts.',
+            + 'with the publication each object belongs to; the creation of each agent that signs; and each signed '
+            + 'operation under its canonical CID. Written by tests/memeplex/attribution-vectors.ts.',
         registry: REGISTRY,
         cases,
         chains,
+        signers: everyone.map(signer => signer.operation),
+        // Sorted, since histories are exported concurrently.
+        operations: Object.fromEntries(Object.entries(operations).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)),
     };
 }
 
 // Chains: an object that continues another, naming it and a version of it in
 // `continues` and `continuesVersion`. docs/plans/memeplex-1436.md,
 // "Continuing a publication".
-async function buildChains({ user, client, other, second, everyone, grantData, target, versions }: {
-    user: Signer; client: Signer; other: Signer; second: Signer; everyone: Signer[];
+async function buildChains({ user, client, other, second, history, grantData, target, versions }: {
+    user: Signer; client: Signer; other: Signer; second: Signer; history: (steps: Step[]) => Promise<ResolvedVersion[]>;
     grantData: (more?: Operation, to?: Signer) => Operation; target: string; versions: string[];
 }): Promise<ChainCase[]> {
     const cases: ChainCase[] = [];
@@ -970,8 +990,8 @@ async function buildChains({ user, client, other, second, everyone, grantData, t
         cases.push({
             name,
             objects: await Promise.all(members.map(async ([object, ...grants]) => ({
-                versions: (await exported(everyone, object.steps)).history,
-                grants: await Promise.all(grants.map(async grant => (await exported(everyone, grant.steps)).history)),
+                versions: await history(object.steps),
+                grants: await Promise.all(grants.map(grant => history(grant.steps))),
             }))),
             expect,
         });
