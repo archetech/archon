@@ -1,0 +1,109 @@
+name: head-reconciliation-proof
+
+on:
+  pull_request:
+    paths:
+      - 'proofs/sync/**'
+      - 'services/mediators/hyperswarm/**'
+      - 'tests/mediators/hyperswarm-reconcile*.ts'
+      - 'tests/gatekeeper/helper.ts'
+      - 'packages/common/**'
+      - 'packages/cipher/**'
+      - 'packages/ipfs/**'
+      - 'packages/gatekeeper/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/head-reconciliation-proof.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'proofs/sync/**'
+      - 'services/mediators/hyperswarm/**'
+      - 'tests/mediators/hyperswarm-reconcile*.ts'
+      - 'tests/gatekeeper/helper.ts'
+      - 'packages/common/**'
+      - 'packages/cipher/**'
+      - 'packages/ipfs/**'
+      - 'packages/gatekeeper/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/head-reconciliation-proof.yml'
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lean-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Install pinned Elan manager
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/archon-elan"
+          gh release download v4.2.4 --repo leanprover/elan --pattern elan-x86_64-unknown-linux-gnu.tar.gz --dir "$RUNNER_TEMP/archon-elan"
+          (cd "$RUNNER_TEMP/archon-elan" && sha256sum --check "$GITHUB_WORKSPACE/proofs/agent-convergence/elan-v4.2.4-linux-x86_64.sha256")
+          tar -xzf "$RUNNER_TEMP/archon-elan/elan-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/archon-elan"
+          "$RUNNER_TEMP/archon-elan/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # The proofs build in seconds, so every run builds them from scratch.
+      - name: Check proofs
+        working-directory: proofs/sync
+        run: |
+          lake build
+          lake env lean SyncAxiomAudit.lean
+
+  reconciliation-bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.23.4'
+      - name: Install pinned Elan manager
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/archon-elan"
+          gh release download v4.2.4 --repo leanprover/elan --pattern elan-x86_64-unknown-linux-gnu.tar.gz --dir "$RUNNER_TEMP/archon-elan"
+          (cd "$RUNNER_TEMP/archon-elan" && sha256sum --check "$GITHUB_WORKSPACE/proofs/agent-convergence/elan-v4.2.4-linux-x86_64.sha256")
+          tar -xzf "$RUNNER_TEMP/archon-elan/elan-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/archon-elan"
+          "$RUNNER_TEMP/archon-elan/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      # The bridge runs a generated Lean file that imports SyncRunner, which
+      # imports SyncExchange and SyncHeads; build each of them before the test.
+      - name: Build the Lean definitions the bridge runs
+        working-directory: proofs/sync
+        run: lake build SyncHeads SyncExchange SyncRunner
+      - name: Install dependencies
+        run: |
+          npm install --global npm@10.9.2
+          npm ci
+          npm ci --prefix services/mediators/hyperswarm --ignore-scripts
+          npm run build -w @didcid/common
+          npm run build -w @didcid/cipher
+          npm run build -w @didcid/ipfs
+      - name: Check signed reconciliation against the Lean definitions
+        env:
+          ARCHON_SYNC_LEAN: '1'
+        run: node --experimental-vm-modules node_modules/.bin/jest tests/mediators/hyperswarm-reconcile-bridge.test.ts tests/mediators/hyperswarm-reconcile-signed.test.ts tests/mediators/hyperswarm-reconcile.test.ts --runInBand --coverage=false
+
+  # One result for the proofs and the bridge together.
+  prove:
+    if: always()
+    needs: [lean-proof, reconciliation-bridge]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the proofs and the bridge
+        env:
+          LEAN_RESULT: ${{ needs.lean-proof.result }}
+          BRIDGE_RESULT: ${{ needs.reconciliation-bridge.result }}
+        run: |
+          test "$LEAN_RESULT" = success
+          test "$BRIDGE_RESULT" = success

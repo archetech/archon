@@ -20,6 +20,9 @@ Their “next” lists are historical, not additional completion criteria. Unive
 TypeScript/Rust refinement and the other explicitly separate projects remain
 outside the protocol-proof scope.
 
+What Hyperswarm head reconciliation gives connected peers, which this claim
+assumes nothing about, is modelled separately in [`proofs/sync`](../sync/README.md).
+
 The model assumes each DID has one content-addressed genesis and every receipt
 belongs to its operation's target. Issue #1248 found that runtime envelope routing
 did not enforce that admission boundary: misaddressed signed genesis operations
