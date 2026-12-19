@@ -161,11 +161,12 @@ node, the other, both or neither, and imports each node's share in a random
 order through the ordinary importer, which leaves some updates deferred for a
 missing predecessor. It then runs connections until the heads agree:
 
-- with imports held until both exchanges of a connection finish, it checks
-  that the DIDs each node asks for are exactly those `wants_exact` predicts,
-  that the operations it receives are exactly the peer's accepted histories of
-  those DIDs, that it then holds every operation of the peer's accepted
-  histories, and that it loses nothing;
+- with imports held until both exchanges of a connection finish, it reads each
+  node's heads, accepted histories and candidate journal before the
+  connection, and checks that the DIDs each node asks for and the operations it
+  receives are exactly what the Lean definitions `Archon.Sync.wants` and
+  `Archon.Sync.answer` compute from those nodes, that each node then holds
+  every operation of the peer's accepted histories, and that it loses nothing;
 - with imports applied as batches arrive, it checks that each node holds
   everything the peer sent, and that any operation of the peer's starting
   accepted histories it lacks is one the peer no longer accepts;
@@ -174,6 +175,33 @@ missing predecessor. It then runs connections until the heads agree:
   connections stays within the bound of `connections_converge`.
 
 It also runs the minimal case of `one_round_heads_differ` with signed
-operations, and the garbage-collection case above. The bridge uses the
-TypeScript Gatekeeper; the parity flows check that the Rust Gatekeeper reports
-the same heads.
+operations, and the garbage-collection case above, and compares each of their
+connections with the Lean definitions too. The bridge uses the TypeScript
+Gatekeeper; the parity flows check that the Rust Gatekeeper reports the same
+heads.
+
+The comparison runs the proved definitions themselves, not a copy of them:
+`tests/mediators/hyperswarm-reconcile-lean.ts` writes every compared connection
+of a test run, about 34 connections and 68 exchanges, into one generated Lean
+file that imports `proofs/sync/SyncRunner.lean`, and runs it once with
+`lake env lean --run`. The Lean run also checks that both nodes satisfy
+`WellFormed`. A change to `wants` or `answer` fails the bridge whenever it
+changes the result of any compared exchange.
+
+What the comparison does not cover is the refinement boundary:
+
+- **Bucket digests.** The Lean run assigns DIDs to buckets as the mediator does,
+  under the requester's bucket count, but uses exact encodings of the buckets'
+  contents for the digests and the root, so `NoCollision` holds by
+  construction. The code's SHA-256 digests, their truncation to 128 bits and
+  the root are not compared; that they do not collide is an assumption.
+- **Paging.** The code lists heads in pages and asks for at most 1,000 DIDs per
+  `want` message; the comparison takes the union of what was asked for and
+  sent over the whole exchange.
+- **Transport.** The connections are in-process and deliver every message in
+  order. Drain timeouts, the 64 MB queue bound, the 8 MB message limit and
+  dropped connections are outside the comparison.
+- **Interleaved imports.** Connections whose imports are applied as batches
+  arrive are checked against `answered_held` and the other properties above,
+  not against `answer`, because the answering node changes during the
+  exchange.

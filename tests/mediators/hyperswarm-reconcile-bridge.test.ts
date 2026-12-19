@@ -8,7 +8,7 @@ import type { EcdsaJwkPair } from '@didcid/cipher/types';
 import TestHelper from '../gatekeeper/helper.ts';
 import { createEvents } from '../../services/mediators/hyperswarm/src/events.ts';
 import { Reconciler, askFor } from '../../services/mediators/hyperswarm/src/reconcile.ts';
-import { predictedTransfer, predictedWants } from './hyperswarm-reconcile-model.ts';
+import { runModel, type ModelExchange, type OperationInfo } from './hyperswarm-reconcile-lean.ts';
 
 // Checks the Hyperswarm head reconciliation against the model in `proofs/sync`
 // (#2221). Each case splits signed operations at random between two real
@@ -18,9 +18,12 @@ import { predictedTransfer, predictedWants } from './hyperswarm-reconcile-model.
 //
 // With imports held until both exchanges of a connection have finished (the
 // model's static exchange), the DIDs each node asks for and the operations it
-// receives must be exactly those the model predicts (`Archon.Sync.wants_exact`,
-// `Archon.Sync.answer`), and each node must then hold every operation of the
-// other's accepted histories (`Archon.Sync.static_round_complete`). With imports
+// receives must be exactly those that the Lean definitions `Archon.Sync.wants`
+// and `Archon.Sync.answer` compute from the same nodes, read from the
+// Gatekeepers before the connection (`hyperswarm-reconcile-lean.ts` runs them
+// once, on every such connection of the test run), and each node must then hold
+// every operation of the other's accepted histories
+// (`Archon.Sync.static_round_complete`). With imports
 // applied as batches arrive, each node must hold what the other sent
 // (`Archon.Sync.answered_held`). In both, two nodes that each hold the other's
 // accepted history of a DID must accept the same one (`Archon.Sync.accepted_agree`),
@@ -65,6 +68,8 @@ interface Node {
     imports: Promise<unknown>;
     // Batches held back in a static exchange, in the order they arrived.
     held: Operation[][];
+    // The bucket count of this node's last `sync` summary, if it sent one.
+    buckets?: number;
     // What this node asked its peer for, and what it was sent.
     wanted: string[];
     received: Operation[];
@@ -93,6 +98,7 @@ function node(name: string): Node {
         },
         fullExport: async conn => {
             const operations = (await gatekeeper.exportBatch()).map(event => event.operation);
+            self.answered.push(...operations);
             if (operations.length) conn.write(JSON.stringify({ type: 'batch', data: operations }));
         },
         message: (type, fields) => JSON.stringify({ type, ...fields }),
@@ -172,6 +178,7 @@ async function settle(...nodes: Node[]): Promise<void> {
 
 async function syncMessage(from: Node): Promise<string> {
     const summary = await from.reconciler.summary();
+    from.buckets = summary && summary.count > 0 ? summary.buckets : undefined;
     return JSON.stringify(summary && summary.count > 0 ? { type: 'sync', ...askFor(summary) } : { type: 'sync' });
 }
 
@@ -198,6 +205,8 @@ async function round(a: Node, b: Node, hold: boolean): Promise<void> {
 }
 
 const cids = new Map<string, string>();
+// The DID and predecessor of every operation a node has held, by CID.
+const info = new Map<string, OperationInfo>();
 
 async function cidOf(operation: Operation): Promise<string> {
     const key = JSON.stringify(operation);
@@ -206,6 +215,12 @@ async function cidOf(operation: Operation): Promise<string> {
         cid = await source.generateCID(operation);
         cids.set(key, cid);
     }
+    return cid;
+}
+
+async function noted(did: string, operation: Operation): Promise<string> {
+    const cid = await cidOf(operation);
+    info.set(cid, { did, previd: operation.previd });
     return cid;
 }
 
@@ -230,14 +245,43 @@ async function stateOf(of: Node): Promise<State> {
     const events = await of.gatekeeper.exportDIDs(dids);
     const histories = new Map<string, string[]>();
     for (const [i, did] of dids.entries()) {
-        histories.set(did, await Promise.all(events[i].map(event => cidOf(event.operation))));
+        histories.set(did, await Promise.all(events[i].map(event => noted(did, event.operation))));
     }
 
     const evidence = new Set<string>();
-    for (const candidates of Object.values(await of.db.getCandidates())) {
-        for (const event of candidates) evidence.add(await cidOf(event.operation));
+    for (const [did, candidates] of Object.entries(await of.db.getCandidates())) {
+        for (const event of candidates) evidence.add(await noted(did, event.operation));
     }
     return { heads, histories, evidence };
+}
+
+// What the reconciler did in one static exchange, to be compared with the Lean
+// definitions once every exchange of the run has been recorded.
+interface Observation {
+    // The DIDs asked for, without repeats, and how many were asked for in all.
+    wanted: string[];
+    wantedCount: number;
+    // The CIDs of the operations received, without repeats.
+    received: string[];
+}
+
+const exchanges: ModelExchange[] = [];
+const observations = new Map<string, Observation>();
+
+// Records a connection between `a` and `b`, which held `before` when it opened.
+async function observe(label: string, a: Node, b: Node, before: State[]): Promise<void> {
+    const side = (state: State, of: Node) => ({
+        node: { dids: [...state.heads.keys()], histories: state.histories, evidence: state.evidence },
+        buckets: of.buckets,
+    });
+    exchanges.push({ label, a: side(before[0], a), b: side(before[1], b) });
+    for (const [me, key] of [[a, 'a'], [b, 'b']] as const) {
+        observations.set(`${label}/${key}`, {
+            wanted: [...new Set(me.wanted)].sort(),
+            wantedCount: me.wanted.length,
+            received: [...new Set(await Promise.all(me.received.map(cidOf)))].sort(),
+        });
+    }
 }
 
 const accepted = (state: State) => new Set([...state.histories.values()].flat());
@@ -338,7 +382,7 @@ const SEEDS = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
 describe('head reconciliation against the model', () => {
     const rounds: number[] = [];
 
-    it.each(SEEDS)('static exchange, seed %i: the predicted wants and transfer, and every accepted operation held', async seed => {
+    it.each(SEEDS)('static exchange, seed %i: every accepted operation held', async seed => {
         const next = random(seed);
         const { operations } = await pool(next, 6);
         const a = node(`a${seed}`);
@@ -353,17 +397,13 @@ describe('head reconciliation against the model', () => {
         while (!sameHeads(before[0], before[1])) {
             expect(++count).toBeLessThanOrEqual(limit);
             await round(a, b, true);
+            await observe(`static-${seed}-${count}`, a, b, before);
             const after = [await stateOf(a), await stateOf(b)];
 
             for (const [me, peer, i] of [[a, b, 0], [b, a, 1]] as const) {
                 const mine = before[i];
                 const theirs = before[1 - i];
-                const wants = predictedWants(mine.heads, theirs.heads);
-                expect([...new Set(me.wanted)].sort()).toStrictEqual(wants);
-                expect(me.wanted).toHaveLength(wants.length);
-
                 const received = new Set(await Promise.all(me.received.map(cidOf)));
-                expect([...received].sort()).toStrictEqual(predictedTransfer(theirs.histories, wants));
                 expect(new Set(await Promise.all(peer.answered.map(cidOf)))).toStrictEqual(received);
 
                 // Every operation of the peer's accepted histories is now held.
@@ -448,6 +488,7 @@ it('one round does not make the heads agree when a node holds an operation it do
     expect(before[1].evidence.has(await cidOf(d))).toBe(true);
 
     await round(a, b, true);
+    await observe('minimal-1', a, b, before);
     const after = [await stateOf(a), await stateOf(b)];
     expect(missing(accepted(before[1]), after[0].evidence)).toStrictEqual([]);
     expect(missing(accepted(before[0]), after[1].evidence)).toStrictEqual([]);
@@ -456,6 +497,7 @@ it('one round does not make the heads agree when a node holds an operation it do
     expect(after[0].evidence.has(await cidOf(d))).toBe(false);
 
     await round(a, b, true);
+    await observe('minimal-2', a, b, after);
     const again = [await stateOf(a), await stateOf(b)];
     expect(sameHeads(again[0], again[1])).toBe(true);
     expect(again[0].histories.get(did)).toStrictEqual([g, await cidOf(ca), await cidOf(d)]);
@@ -481,6 +523,27 @@ it('keeps a journaled operation that garbage collection removed from the deferre
     expect((await b.gatekeeper.processEvents()).pending).toBe(0);
     expect((await stateOf(b)).evidence.has(await cidOf(d))).toBe(true);
 
+    const before = [await stateOf(a), await stateOf(b)];
     await round(a, b, true);
+    await observe('collected-1', a, b, before);
     expect((await stateOf(b)).histories.get(did)).toStrictEqual([g, await cidOf(ca), await cidOf(d)]);
 });
+
+// Every static exchange recorded above, against the Lean definitions run once on
+// the nodes as they stood when each connection opened: the DIDs each node asked
+// for are `Archon.Sync.wants` (none without a summary or with equal roots), and
+// the operations it received are `Archon.Sync.answer`.
+it('asks for and sends exactly what the Lean definitions compute', () => {
+    // At least one connection for each seed, two for the minimal case and one
+    // for the garbage-collection case.
+    expect(exchanges.length).toBeGreaterThanOrEqual(SEEDS.length + 3);
+    const results = runModel(exchanges, info);
+    expect(results.size).toBe(observations.size);
+    for (const [label, observed] of observations) {
+        const result = results.get(label);
+        expect({ label, result: result && { valid: result.valid, requested: result.requested.length } })
+            .toStrictEqual({ label, result: { valid: true, requested: observed.wantedCount } });
+        expect({ label, wanted: observed.wanted }).toStrictEqual({ label, wanted: [...result!.requested].sort() });
+        expect({ label, received: observed.received }).toStrictEqual({ label, received: [...new Set(result!.transferred)].sort() });
+    }
+}, 120_000);

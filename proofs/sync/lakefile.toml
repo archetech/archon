@@ -1,6 +1,6 @@
 name = "archonSync"
 version = "0.1.0"
-defaultTargets = ["SyncHeads", "SyncExchange", "SyncRounds", "SyncAxiomAudit"]
+defaultTargets = ["SyncHeads", "SyncExchange", "SyncRounds", "SyncRunner", "SyncAxiomAudit"]
 
 [[lean_lib]]
 name = "SyncHeads"
@@ -13,3 +13,6 @@ name = "SyncRounds"
 
 [[lean_lib]]
 name = "SyncAxiomAudit"
+
+[[lean_lib]]
+name = "SyncRunner"
