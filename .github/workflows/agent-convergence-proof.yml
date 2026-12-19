@@ -241,9 +241,11 @@ jobs:
           key: lean-runner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/agent-convergence/lean-toolchain', '.github/workflows/agent-convergence-proof.yml') }}-${{ hashFiles('proofs/agent-convergence/**/*.lean', 'proofs/agent-convergence/lakefile.toml', 'proofs/agent-convergence/lake-manifest.json') }}
           restore-keys: |
             lean-runner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/agent-convergence/lean-toolchain', '.github/workflows/agent-convergence-proof.yml') }}-
+      # A generated run imports the convergence modules that the bridge
+      # fixtures import, as well as ProtocolRunner.
       - name: Build the executable protocol model
         working-directory: proofs/agent-convergence
-        run: lake build ProtocolRunner
+        run: lake build ProtocolRunner ProtocolConvergence IntegratedAssetConvergence IntegratedAgentConvergence
       - name: Build the Rust differential test
         run: cargo +1.90.0 test --locked --manifest-path rust/services/gatekeeper/Cargo.toml --lib --no-run
       - name: Replay differential regressions
