@@ -16218,6 +16218,35 @@ describe('collections', () => {
         expect(api.revision).toHaveBeenCalledWith(TWO, 'two1');
     });
 
+    it('shows a member the indexer gave without its publication as a link that opens it, at the version its entry fixes', async () => {
+        const { api, state } = reading();
+
+        state.known[BOOK] = book(BOB, {
+            contents: [
+                { did: ONE, publication: state.known[ONE], confirmed: true },
+                { did: ONE, title: 'Chapter One again', omitted: true, confirmed: true },
+                { did: TWO, version: 'two1', omitted: true },
+            ],
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const contents = await screen.findByRole('navigation', { name: 'Contents' });
+
+        expect([...contents.querySelectorAll('li.contents-member')].map(each => each.textContent)).toStrictEqual([
+            `${day(state.known[ONE].versions[0].position!.time)} Chapter One`,
+            'Chapter One again (not shown here: the collection is too large; open it to read it)',
+            `${short(TWO)} (a fixed version) (not shown here: the collection is too large; open it to read it)`,
+        ]);
+        expect(within(contents).getByRole('link', { name: 'Chapter One again' }).getAttribute('href')).toBe(`/p/${ONE}`);
+
+        await user.click(within(contents).getByRole('link', { name: short(TWO) }));
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}`));
+        expect(await screen.findByText('The first draft.')).toBeTruthy();
+        expect(api.revision).toHaveBeenCalledWith(TWO, 'two1');
+    });
+
     // A version of chapter one that an embed can name.
     const ONE_VERSION = 'bagaaieraoneversionversionone';
     const oneWithVersion = (more: Partial<Publication> = {}) => titled(ONE, BOB, 'Chapter One', {

@@ -3055,12 +3055,38 @@ function MemberLine({ publication, did, version, named, within, author, confirme
     );
 }
 
+// A member the indexer gave without its publication, because the contents of
+// a large collection were cut: a link that opens it, at the version its entry
+// fixes, where it fixes one.
+function OmittedMember({ entry, named, within }: { entry: ContentsEntry & { did: string }; named?: string; within?: string }) {
+    const showVersion = useContext(ShowsVersion);
+
+    return (
+        <span className="member-line omitted">
+            <a
+                className="own"
+                href={pathOf({ publication: entry.did, ...(within ? { within } : {}) })}
+                title={entry.did}
+                onClick={event => { if (entry.version && plainClick(event)) { showVersion?.(entry.did, entry.version); } }}
+            >
+                <MathLine text={named || short(entry.did)} />
+            </a>
+            {entry.version && <span className="muted"> (a fixed version)</span>}
+            <span className="muted"> (not shown here: the collection is too large; open it to read it)</span>
+        </span>
+    );
+}
+
 // A member in a collection's contents, by the entry's title or the member's,
 // with its date and, under it, its summary or excerpt and image. A member that
-// is not published, or that the reader's feed leaves out, is a short line.
+// is not published, or that the reader's feed leaves out, is a short line, and
+// so is one the indexer gave without its publication.
 function ContentsMember({ entry, within, author }: { entry: ContentsEntry & { did: string }; within?: string; author?: string }) {
     const named = entry.title?.trim();
 
+    if (entry.omitted) {
+        return <OmittedMember entry={entry} named={named} within={within} />;
+    }
     if (!entry.publication) {
         return <span className="muted absent" title={entry.did}><MathLine text={named || short(entry.did)} />: not published</span>;
     }
