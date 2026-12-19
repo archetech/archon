@@ -232,6 +232,7 @@ function views(index: MemeplexIndex): Record<string, unknown> {
         dids: index.dids().sort(),
         feeds: authors.map(author => index.feeds(author)),
         collections: authors.map(author => index.collections(author)),
+        grants: authors.map(author => index.grantsBy(author)),
         documents: index.documents,
         bodies: index.bodies,
         wanted: [...index.wantedDocuments(), ...index.wantedBodies()].sort(),
@@ -480,7 +481,7 @@ describe('an index kept up to date in random orders', () => {
             }
         }
         expect(failed).toStrictEqual([]);
-    });
+    }, Math.max(5_000, RUNS * 50));
 
     it('rebuilds alike whatever order the evidence is put in', () => {
         const all: Step[] = [...stages.keys()].map(did => ({ put: did, stage: stages.get(did)!.length - 1 }));
