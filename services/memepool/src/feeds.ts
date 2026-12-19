@@ -645,8 +645,11 @@ export class FeedStore {
     // Writes a user's settings. Called inside `serial`.
     private async save(user: string, vault: string, settings: Settings): Promise<void> {
         const bytes = json(settings);
+        // Settings stored before the limit may be larger than it; a write that
+        // does not make them larger is taken, so that they can be reduced.
+        const larger = async () => bytes.length > ((await this.keymaster.getVaultItem(vault, 'settings'))?.length ?? 0);
 
-        if (bytes.length > SETTINGS_LIMIT) {
+        if (bytes.length > SETTINGS_LIMIT && await larger()) {
             throw new FeedRefusal(413, `your settings would be larger than ${SETTINGS_LIMIT} bytes; remove some saved publications or preferences`);
         }
         this.cache.delete(settingsKey(user));

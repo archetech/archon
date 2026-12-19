@@ -1736,6 +1736,21 @@ describe('preferences', () => {
         created.mockRestore();
     }, 120_000);
 
+    it('takes a change that makes settings over the limit smaller', async () => {
+        const agent = await signIn(alice);
+
+        expect((await agent.put('/api/v1/settings/preferences').send({ theme: 'dark' })).status).toBe(200);
+        // Settings written before the limit, larger than it.
+        const vault = (await service.getAlias(settingsAlias(aliceDid)))!;
+        const stored = JSON.parse((await service.getVaultItem(vault, 'settings'))!.toString());
+        const preferences = Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(n => [`key${n}`, 'x'.repeat(200 * 1024)]));
+        await service.addVaultItem(vault, 'settings', Buffer.from(JSON.stringify({ ...stored, preferences })));
+        const other = await signIn(alice, serviceApp(service));
+
+        expect((await other.put('/api/v1/settings/preferences').send({ key0: null })).status).toBe(200);
+        expect((await other.put('/api/v1/settings/preferences').send({ more: 'x' })).status).toBe(413);
+    }, 120_000);
+
     it('refuses preferences that are not a JSON object', async () => {
         const agent = await signIn(alice);
 
