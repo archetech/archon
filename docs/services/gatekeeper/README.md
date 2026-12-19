@@ -1180,6 +1180,12 @@ including repeated deferred events. Deferred events remain pending;
 arrival of their missing predecessor or controller history still triggers recovery.
 A new hint for an accepted operation is retained and its own DID is rebuilt first;
 if that projection stays unchanged, its dependents do not need reconstruction.
+The same holds when a receipt replaces the one held for a DID's creation and the
+rebuilt history differs from the previous one only in that creation's receipt,
+with neither the old nor the new receipt on a chain registry. No dependent reads
+such a receipt: a creation is always confirmed, no resolution cutoff excludes
+it, and only a receipt on a chain registry can anchor a controller's prefix.
+When either receipt is on a chain, the dependents are replayed.
 TypeScript compares stored histories canonically so Redis hydration changing object
 key order cannot manufacture a history change.
 

@@ -396,6 +396,31 @@ pub(crate) async fn reconcile_merged_history(state: &AppState, did: &str) -> Res
     result
 }
 
+// Reconciles an import that replaced the creation receipt of a DID whose
+// accepted history was `previous`. Dependents are replayed unless the only
+// change is an unanchored creation receipt, which no dependent's authorization
+// reads.
+pub(crate) async fn reconcile_creation_receipt(
+    state: &AppState,
+    did: &str,
+    previous: &[EventRecord],
+) -> Result<()> {
+    let result = async {
+        retain_candidates(state, did, None).await?;
+        rebuild_histories(state, vec![did.to_string()], None).await?;
+        let current = state.store.lock().await.get_events(did);
+        if !crate::history_view::differs_only_in_unanchored_creation_receipt(previous, &current) {
+            reconcile_history(state, did, false).await?;
+        }
+        Ok(())
+    }
+    .await;
+    if result.is_err() {
+        *state.history_ready.lock().await = false;
+    }
+    result
+}
+
 pub(crate) async fn reconcile_history(
     state: &AppState,
     did: &str,
@@ -3317,4 +3342,114 @@ mod tests {
         }
     }
 
+    async fn dependent_view(state: &AppState, dids: &[String]) -> Value {
+        let candidates = state.store.lock().await.get_candidates_for(dids).unwrap();
+        let mut view = serde_json::Map::new();
+        for did in dids {
+            let mut entry = serde_json::Map::new();
+            entry.insert(
+                "events".into(),
+                serde_json::to_value(state.store.lock().await.get_events(did)).unwrap(),
+            );
+            entry.insert(
+                "candidates".into(),
+                serde_json::to_value(candidates.get(did)).unwrap(),
+            );
+            for (name, confirm, verify) in [
+                ("resolved", false, false),
+                ("confirmed", true, false),
+                ("verified", true, true),
+            ] {
+                let resolved = resolve_local_doc_async(
+                    state,
+                    did,
+                    ResolveOptions {
+                        confirm,
+                        verify,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map(|mut doc| {
+                    if let Some(doc) = doc.as_object_mut() {
+                        doc.remove("didResolutionMetadata");
+                    }
+                    doc
+                })
+                .unwrap_or_else(|error| json!(error.to_string()));
+                entry.insert(name.into(), resolved);
+            }
+            view.insert(did.clone(), Value::Object(entry));
+        }
+        Value::Object(view)
+    }
+
+    // A replaced creation receipt changes no dependent; it is replayed only
+    // when either receipt is on a chain.
+    #[tokio::test]
+    async fn creation_receipt_replacement_replays_dependents_only_for_chain_receipts() {
+        let vectors: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../tests/gatekeeper/creation-receipt-vectors.json"
+        ))
+        .unwrap();
+        for vector in &vectors {
+            let name = vector["name"].as_str().unwrap();
+            let controller = vector["controller"].as_str().unwrap();
+            let dependents: Vec<String> =
+                serde_json::from_value(vector["dependents"].clone()).unwrap();
+            let (state, _dir) = crate::tests::make_state(JsonDb {
+                backend: DbBackend::Memory,
+                data: JsonDbFile::default(),
+                redis_connection: None,
+                event_index: Default::default(),
+            });
+            *state.supported_registries.lock().await = ["local", "hyperswarm", "pin", "BTC:signet"]
+                .map(String::from)
+                .to_vec();
+            for value in vector["base"].as_array().unwrap() {
+                crate::events::import_event_impl(
+                    &state,
+                    serde_json::from_value(value.clone()).unwrap(),
+                )
+                .await;
+            }
+            ensure_history_ready(&state).await.unwrap();
+            let before = dependent_view(&state, &dependents).await;
+            let (status, replayed) = import_with_replay_trace(
+                &state,
+                serde_json::from_value(vector["replacement"].clone()).unwrap(),
+            )
+            .await;
+            assert!(
+                matches!(status, crate::events::ImportStatus::Added),
+                "{name}"
+            );
+            assert_eq!(
+                state.store.lock().await.get_events(controller)[0].registry,
+                vector["registry"].as_str().unwrap(),
+                "{name}"
+            );
+            assert_eq!(dependent_view(&state, &dependents).await, before, "{name}");
+            // The dependents include accepted and rejected creations.
+            let accepted = {
+                let store = state.store.lock().await;
+                dependents
+                    .iter()
+                    .filter(|did| !store.get_events(did).is_empty())
+                    .count()
+            };
+            assert_eq!(
+                accepted,
+                if vector["registry"] == "local" { 0 } else { 5 },
+                "{name}"
+            );
+            let chain = |registry: &str| !crate::is_unanchored_registry(registry);
+            if chain(vector["old"].as_str().unwrap()) || chain(vector["registry"].as_str().unwrap())
+            {
+                assert_eq!(replayed.len(), dependents.len() + 1, "{name}");
+            } else {
+                assert_eq!(replayed, vec![controller.to_string()], "{name}");
+            }
+        }
+    }
 }
