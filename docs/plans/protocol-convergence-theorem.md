@@ -174,6 +174,10 @@ one finite fixture happens to satisfy.
 | Same retained evidence | Same decoded operation/registry/anchor-class/header sets per DID, with complete chain headers bound to the authoritative chain facts. Arrival order, duplicate count and arbitrary bookkeeping may differ. The source-admission contract is preserved by this equivalence. Candidate retention is separate from accepted projection: rejected/deferred evidence is reconsidered. Equal operation bytes with different known anchors do not meet this premise. |
 | Complete reconciliation | Independent agents precede assets; assets cannot control agents or other assets. The theorem executes this schedule over any finite family and proves termination. Dynamic imports must eventually invoke complete reconciliation after evidence settles. |
 
+[`protocol-convergence-spec-audit.md`](protocol-convergence-spec-audit.md) maps
+each premise above, and the rules in the sections before it, to the did:cid
+method specification, and lists where the two differ.
+
 The local-clock condition now follows from the approved import/recovery normalization as well as the documented direct-operation producer: TypeScript `createDID`/`updateDID` and Rust's
 matching producer paths set those intrinsic values. Public relays normalize
 exported events to Hyperswarm hints; Hyperswarm and pin normalize their clocks at
