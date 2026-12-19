@@ -1,5 +1,5 @@
 import express from 'express';
-import { ACTIVITY_KINDS, TIMELINE_KINDS } from '@didcid/memeplex';
+import { ACTIVITY_KINDS, FIND_RESULTS, TIMELINE_KINDS } from '@didcid/memeplex';
 import { FIND_KINDS, QUERY_LENGTH, QUERY_WORDS, RELATIONS, queryWords } from '@didcid/memeplex';
 import type { ContentsEntry, Hidden, MemeplexIndex, Publication } from '@didcid/memeplex';
 
@@ -45,6 +45,14 @@ const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 500;
 // The largest JSON body a POST read takes, the same as Drawbridge's body limit.
 const BODY_LIMIT = '10mb';
+// The most bytes of member publications, as JSON, that one read of a
+// collection's contents gives. A member listed with labels and a preview is
+// about 2 KB, so a collection of the most entries a document may list, 2,000,
+// fits twice over. A document may list one publication 2,000 times, and a
+// post alone may hold over 15 KB of title, summary and text, with every
+// version it has and every label applied to it, so without this one read
+// could give tens or hundreds of megabytes.
+export const CONTENTS_BYTES = 8_000_000;
 
 const isDid = (entry: string) => /^did:[a-z0-9]+:\S+$/.test(entry);
 const isLabel = (entry: string) => entry !== '';
@@ -276,9 +284,24 @@ const publication: Read = (index, params, did) => {
     const label = labelling(index, params);
     const contents = params.versionId === undefined ? index.contents(did, hides) : undefined;
     const presentation = contents ? index.presentation(did, hides) : undefined;
-    const labelled = (entries: ContentsEntry[]): ContentsEntry[] => entries.map(entry => ({
+    // Members are given their publications in reading order until the next
+    // one would take the publications past CONTENTS_BYTES. Every member after
+    // that has `omitted` in place of its publication.
+    let left = CONTENTS_BYTES;
+    const member = (publication: Publication): Pick<ContentsEntry, 'publication' | 'omitted'> => {
+        const shown = left > 0 ? label(publication) : undefined;
+        const bytes = shown ? Buffer.byteLength(JSON.stringify(shown)) : Infinity;
+
+        if (!shown || bytes > left) {
+            left = 0;
+            return { omitted: true };
+        }
+        left -= bytes;
+        return { publication: shown };
+    };
+    const labelled = (entries: ContentsEntry[]): ContentsEntry[] => entries.map(({ publication, ...entry }) => ({
         ...entry,
-        ...(entry.publication ? { publication: label(entry.publication) } : {}),
+        ...(publication ? member(publication) : {}),
         ...(entry.entries ? { entries: labelled(entry.entries) } : {}),
     }));
 
@@ -428,7 +451,9 @@ const relations: Read = (index, params, did) => {
 // The views that find publications: by text, by their own tags, and
 // everything recent. Each takes `kind` among posts and papers, `titled`,
 // paging and the three lists as a timeline does, and lists newest first by
-// when the creation was anchored, as a timeline does.
+// when the creation was anchored, as a timeline does. Each lists at most
+// FIND_RESULTS publications, and `total` counts at most that many; where more
+// match, the answer has `capped: true`.
 const FIND_ERROR = `limit 1 to ${MAX_LIMIT}, offset, any kind parameters among ${FIND_KINDS.join(', ')}, and titled as true or false`;
 // A tag is 1 to 64 code points, as the schema allows.
 const isTag = (tag: string) => tag !== '' && Array.from(tag).length <= 64;
@@ -443,7 +468,18 @@ function finding(index: MemeplexIndex, params: Params, list: (kinds: readonly st
         return refused(`expected ${FIND_ERROR}`);
     }
 
-    return listsError(params) ?? paged(list(kinds), limit, offset, labelling(index, params));
+    const error = listsError(params);
+
+    if (error) {
+        return error;
+    }
+
+    // The index lists one more than FIND_RESULTS where more match, and the
+    // answer then lists FIND_RESULTS, with `capped`.
+    const found = list(kinds);
+    const answer = paged(found.slice(0, FIND_RESULTS), limit, offset, labelling(index, params));
+
+    return found.length > FIND_RESULTS ? ok({ ...answer.body as object, capped: true }) : answer;
 }
 
 const QUERY_ERROR = `expected q with 1 to ${QUERY_WORDS} words and at most ${QUERY_LENGTH} characters`;

@@ -66,12 +66,14 @@ export interface PublishedIn {
 // One entry of a collection's contents as the indexer gives it: a heading,
 // with no `did`, or a member, with its publication where it is published (at
 // the entry's `version`, where it names one), and `confirmed` where the member
-// states that it is part of the collection.
+// states that it is part of the collection. A member whose publication did not
+// fit in one read of the contents has `omitted` in its place.
 export interface ContentsEntry {
     did?: string;
     version?: string;
     title?: string;
     publication?: Publication;
+    omitted?: true;
     confirmed?: true;
     entries?: ContentsEntry[];
 }

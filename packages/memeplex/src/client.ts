@@ -1117,20 +1117,20 @@ export class IndexerClient {
     // its title, subtitle, summary, inline text, own tags or, for an article
     // or a paper, its body, newest first by creation. `kinds` and `titled`
     // are as a timeline's.
-    async search(q: string, page: FindPage = {}): Promise<{ total: number; publications: Labelled[] }> {
-        return await this.read('/search', { ...page, q }) as { total: number; publications: Labelled[] };
+    async search(q: string, page: FindPage = {}): Promise<Found> {
+        return await this.read('/search', { ...page, q }) as Found;
     }
 
     // The posts and papers whose own `tags` include `tag`, and with
     // `labellers`, those to which one of them applied `tag` as a label,
     // newest first.
-    async tagged(tag: string, page: FindPage = {}): Promise<{ total: number; publications: Labelled[] }> {
-        return await this.read('/tagged', { ...page, tag }) as { total: number; publications: Labelled[] };
+    async tagged(tag: string, page: FindPage = {}): Promise<Found> {
+        return await this.read('/tagged', { ...page, tag }) as Found;
     }
 
     // Every post and paper published and not withdrawn, newest first.
-    async recent(page: FindPage = {}): Promise<{ total: number; publications: Labelled[] }> {
-        return await this.read('/recent', page) as { total: number; publications: Labelled[] };
+    async recent(page: FindPage = {}): Promise<Found> {
+        return await this.read('/recent', page) as Found;
     }
 
     // The authors whose claimed name matches every word of `q`, leaving out
@@ -1139,6 +1139,10 @@ export class IndexerClient {
         return await this.read('/authors', { limit: page.limit, offset: page.offset, hides: page.hides, q }) as { total: number; authors: FoundAuthor[] };
     }
 }
+
+// A page of a view that finds publications. `total` counts at most
+// FIND_RESULTS, and `capped` says that more match than the view lists.
+export type Found = { total: number; publications: Labelled[]; capped?: true };
 
 // The page of a view that finds publications, and the lists it is read with.
 export type FindPage = { limit?: number; offset?: number; kinds?: string[]; titled?: boolean } & ReadLists;

@@ -1,8 +1,10 @@
-import { MemeplexIndex, QUERY_LENGTH, QUERY_WORDS, queryWords } from '@didcid/memeplex';
+import request from 'supertest';
+import { FIND_RESULTS, MemeplexIndex, QUERY_LENGTH, QUERY_WORDS, queryWords } from '@didcid/memeplex';
 import type { Publication, ResolvedVersion } from '@didcid/memeplex';
 import { History } from './attribution-vectors.ts';
 import { agent, cid, exported } from './grant-vectors.ts';
 import type { Signer } from './grant-vectors.ts';
+import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
 
 // The views that find publications and authors: search, the publications with
 // a tag, what was published recently, and authors by name. The histories are
@@ -382,6 +384,64 @@ describe('what was published recently', () => {
         for (const [did, history] of [...histories].reverse()) backward.put(did, history);
         expect(didsOf(backward.recent())).toStrictEqual(didsOf(forward.recent()));
         expect(didsOf(backward.search(queryWords('anchoring')!))).toStrictEqual(didsOf(forward.search(queryWords('anchoring')!)));
+    });
+});
+
+describe('how many publications a view finds', () => {
+    // An index with more copies of Bob's note than a view lists. Each copy is
+    // the note's history under another DID, so it is attributed as the note is.
+    const crowded = () => {
+        const index = filled();
+        const note = histories.get(dids.note)!;
+
+        for (let copy = 0; copy < FIND_RESULTS + 5; copy++) {
+            const did = `${dids.note}c${copy}`;
+
+            index.put(did, note.map(version => ({
+                ...version,
+                didDocument: { ...version.didDocument, id: did },
+                didDocumentMetadata: { ...version.didDocumentMetadata, versionId: `${version.didDocumentMetadata!.versionId}c${copy}` },
+            })));
+        }
+        return index;
+    };
+
+    it('is at most one more than FIND_RESULTS, which says that more match', () => {
+        const index = crowded();
+
+        expect(index.recent()).toHaveLength(FIND_RESULTS + 1);
+        expect(index.search(queryWords('anchoring')!)).toHaveLength(FIND_RESULTS + 1);
+        expect(index.tagged('archon')).toHaveLength(FIND_RESULTS + 1);
+        // Fewer matches are listed as before.
+        expect(didsOf(index.search(queryWords('zebras')!))).toStrictEqual([dids.paper]);
+        expect(didsOf(index.recent(['paper']))).toStrictEqual([dids.paper]);
+    });
+
+    it('is FIND_RESULTS in the indexer\'s answer, with `capped`, alike by GET and POST', async () => {
+        const index = crowded();
+        const app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version: { version: 'test', commit: 'test' } });
+        const both = async (path: string, query: Record<string, string>, body: Record<string, unknown>) => {
+            const got = await request(app).get(`/api/v1${path}`).query(query);
+            const posted = await request(app).post(`/api/v1${path}`).send(body);
+
+            expect(got.status).toBe(200);
+            expect(posted.body).toStrictEqual(got.body);
+            return got.body;
+        };
+
+        for (const [path, query] of [['/recent', {}], ['/search', { q: 'anchoring' }], ['/tagged', { tag: 'archon' }]] as const) {
+            const last = await both(path, { ...query, limit: '500', offset: String(FIND_RESULTS - 100) }, { ...query, limit: 500, offset: FIND_RESULTS - 100 });
+
+            expect([path, last.total, last.publications.length, last.capped]).toStrictEqual([path, FIND_RESULTS, 100, true]);
+
+            const past = await both(path, { ...query, offset: String(FIND_RESULTS) }, { ...query, offset: FIND_RESULTS });
+
+            expect([past.total, past.publications, past.capped]).toStrictEqual([FIND_RESULTS, [], true]);
+        }
+
+        const few = await both('/search', { q: 'zebras' }, { q: 'zebras' });
+
+        expect(few).toStrictEqual({ total: 1, publications: [expect.objectContaining({ did: dids.paper })] });
     });
 });
 

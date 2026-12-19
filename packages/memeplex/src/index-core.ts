@@ -131,6 +131,9 @@ export interface ContentsEntry {
     // As the indexer serves it, with `labels` when asked with labellers, and
     // `preview` for an article or paper whose body it has read.
     publication?: Publication & { labels?: Label[]; preview?: Preview };
+    // Set by the indexer, in place of `publication`, on a member whose
+    // publication did not fit in what one read of the contents gives.
+    omitted?: true;
     confirmed?: true;
     entries?: ContentsEntry[];
 }
@@ -168,6 +171,19 @@ function neighboursIn(order: Map<string, string | undefined>, did: string): Omit
 
 // How many collections a walk enters one inside another, the top one included.
 export const WALK_DEPTH = 8;
+
+// How many entries of collections' contents a walk reads before it enters no
+// further collection: ten collections of the most entries a document may
+// list, or a periodical of 400 issues of 50 entries each. Each publication is
+// taken once, but a collection can list many others, each of up to 2,000
+// entries, so without this one read could build the contents of every
+// collection in the index.
+export const WALK_ENTRIES = 20_000;
+
+// How many publications a view that finds publications lists: 20 pages of 50,
+// more than a reader pages through. A search stops scanning once it has found
+// one more than this, which tells the caller that the list was cut.
+export const FIND_RESULTS = 1000;
 
 // Content on IPFS that the publications held refer to by CID, which whoever
 // runs the index reads and hands over. Each CID is read once for every
@@ -1110,9 +1126,10 @@ export class MemeplexIndex {
     // by its own members, read the same way from its current contents,
     // whatever version its entry names. Each publication is taken once, where it is
     // first reached, so collections that include each other end, and no more
-    // than WALK_DEPTH collections are entered one inside another. Undefined
-    // when `top` is not a published collection or the walk does not reach
-    // the publication.
+    // than WALK_DEPTH collections are entered one inside another. Once
+    // WALK_ENTRIES entries have been read, no further collection is entered.
+    // Undefined when `top` is not a published collection or the walk does not
+    // reach the publication.
     walk(top: string, did: string, hides: Hidden = NONE): PublishedIn | undefined {
         const collection = this.publication(top, hides);
         const member = this.publication(did, hides);
@@ -1123,14 +1140,16 @@ export class MemeplexIndex {
 
         const order = new Map<string, string | undefined>();
         const entered = new Set<string>([collection.did!]);
+        let read = 0;
         const visit = (contents: ContentsEntry[], depth: number) => {
             for (const entry of contents) {
                 const reached = entry.confirmed ? entry.publication! : undefined;
 
+                read += 1;
                 if (reached && !order.has(reached.did!) && !entered.has(reached.did!)) {
                     order.set(reached.did!, entry.version);
 
-                    if (kindOf(reached) === 'collection' && depth < WALK_DEPTH) {
+                    if (kindOf(reached) === 'collection' && depth < WALK_DEPTH && read < WALK_ENTRIES) {
                         entered.add(reached.did!);
                         visit(this.contents(reached.did!, hides) ?? [], depth + 1);
                     }
@@ -1333,11 +1352,16 @@ export class MemeplexIndex {
     // The listed publications that pass `matches`, of the kinds asked for and,
     // with `titled`, the posts that have a title or those that have none, as
     // a timeline takes them. Blocked publications and those of the authors in
-    // `hides` are left out.
+    // `hides` are left out. At most FIND_RESULTS + 1: a list one longer than
+    // FIND_RESULTS says that more match than a view lists.
     private finding(matches: (found: Findable) => boolean, kinds: readonly string[], titled: boolean | undefined, hides: Hidden): Publication[] {
         const found: Publication[] = [];
 
         for (const each of this.listed()) {
+            if (found.length > FIND_RESULTS) {
+                break;
+            }
+
             const { publication } = each;
 
             if (matches(each) && kinds.includes(kindOf(publication)!)
