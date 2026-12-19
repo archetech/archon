@@ -44,6 +44,35 @@ afterEach(() => {
     rmSync(dataDir, { recursive: true, force: true });
 });
 
+describe('login throttle', () => {
+    async function race(trustProxy: string | null): Promise<number> {
+        auth = new Auth({ dataDir, log: () => {}, failureDelayMs: 2000 });
+        const server = createApp({ auth, docker, project: 'archon', gitCommit: 'abc1234', trustProxy });
+        const code = await auth.ensureSetupCode();
+        await request(server).post('/api/setup').send({ code, password: PASSWORD }).expect(200);
+
+        const guess = request(server).post('/api/login').set('X-Forwarded-For', '203.0.113.7')
+            .send({ password: 'not the password' }).then(res => res.status);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const started = Date.now();
+        await request(server).post('/api/login').set('X-Forwarded-For', '198.51.100.1')
+            .send({ password: PASSWORD }).expect(200);
+        const elapsed = Date.now() - started;
+        expect(await guess).toBe(401);
+        return elapsed;
+    }
+
+    it('counts failures per client named by a trusted proxy', async () => {
+        expect(await race('loopback')).toBeLessThan(1500);
+    }, 15000);
+
+    it('ignores X-Forwarded-For when no proxy is trusted', async () => {
+        // Both requests come from the same connection address, so the correct
+        // login waits for the failure's delay.
+        expect(await race(null)).toBeGreaterThanOrEqual(1500);
+    }, 15000);
+});
+
 describe('readCookie', () => {
     it('finds a cookie among others', () => {
         expect(readCookie('a=1; node_runner_session=x%3Dy; b=2', SESSION_COOKIE)).toBe('x=y');

@@ -14,6 +14,8 @@ export interface NodeRunnerConfig {
     gitCommit: string;
     // node-runner's own image, which its self-update helper runs.
     image: string;
+    // Reverse proxies whose X-Forwarded-For names the client.
+    trustProxy: string | null;
 }
 
 // Compose's own normalization of a project name: lower case, and only
@@ -58,5 +60,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): NodeRunnerConf
         clientDir: env.ARCHON_NODE_RUNNER_CLIENT_DIR || null,
         gitCommit: env.GIT_COMMIT || 'unknown',
         image: env.ARCHON_NODE_RUNNER_IMAGE || 'ghcr.io/archetech/node-runner',
+        trustProxy: env.ARCHON_NODE_RUNNER_TRUST_PROXY?.trim() || null,
     };
 }

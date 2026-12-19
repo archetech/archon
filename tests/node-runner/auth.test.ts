@@ -6,7 +6,9 @@ import {
     AuthError,
     generateSetupCode,
     hashPassword,
+    MAX_SOURCES,
     SESSION_TTL_MS,
+    sourceKey,
     verifyPassword,
 } from '../../services/node-runner/server/src/auth.ts';
 
@@ -139,6 +141,64 @@ describe('guessing', () => {
         // One 300 ms delay plus scrypt; without the reset it would be 2400 ms.
         expect(Date.now() - again).toBeLessThan(1200);
     }, 15000);
+
+    it("does not delay one client's login for another client's failures", async () => {
+        const auth = new Auth({ dataDir, log: () => {}, now: () => now, failureDelayMs: 2000 });
+        await auth.setup((await auth.ensureSetupCode())!, PASSWORD, '198.51.100.1');
+
+        const guesses = Promise.allSettled(['guess one!!!', 'guess two!!!'].map(p => auth.login(p, '203.0.113.7')));
+        await new Promise(resolve => setTimeout(resolve, 300));
+
+        const started = Date.now();
+        await auth.login(PASSWORD, '198.51.100.1');
+        // A few scrypt runs; behind the other client's delays it would be 2 s or more.
+        expect(Date.now() - started).toBeLessThan(1500);
+
+        expect((await guesses).every(g => g.status === 'rejected')).toBe(true);
+    }, 15000);
+
+    it("keeps counting a client's failures while another client signs in", async () => {
+        const auth = new Auth({ dataDir, log: () => {}, now: () => now, failureDelayMs: 300 });
+        await auth.setup((await auth.ensureSetupCode())!, PASSWORD, '198.51.100.1');
+
+        await expect(auth.login('guess one!!!', '203.0.113.7')).rejects.toMatchObject({ status: 401 });
+        await expect(auth.login('guess two!!!', '203.0.113.7')).rejects.toMatchObject({ status: 401 });
+        await auth.login(PASSWORD, '198.51.100.1');
+
+        const started = Date.now();
+        await expect(auth.login('guess three!', '203.0.113.7')).rejects.toMatchObject({ status: 401 });
+        // The third failure's delay is 1200 ms.
+        expect(Date.now() - started).toBeGreaterThanOrEqual(1150);
+    }, 15000);
+
+    it('counts setup-code failures per client in a bounded table', async () => {
+        const auth = new Auth({ dataDir, log: () => {}, now: () => now, failureDelayMs: 0 });
+        await auth.ensureSetupCode();
+
+        for (let i = 0; i < MAX_SOURCES + 50; i++) {
+            await expect(auth.setup('WRONG-CODE-0', PASSWORD, `10.0.${i >> 8}.${i & 255}`)).rejects.toMatchObject({ status: 401 });
+        }
+
+        const sources = (auth as unknown as { sources: Map<string, unknown> }).sources;
+        expect(sources.size).toBe(MAX_SOURCES);
+        // The least recently used clients were forgotten first.
+        expect(sources.has('10.0.0.0')).toBe(false);
+        expect(sources.has(`10.0.${(MAX_SOURCES + 49) >> 8}.${(MAX_SOURCES + 49) & 255}`)).toBe(true);
+    });
+});
+
+describe('sourceKey', () => {
+    it.each([
+        ['203.0.113.7', '203.0.113.7'],
+        ['::ffff:203.0.113.7', '203.0.113.7'],
+        ['2001:db8:1:2:3:4:5:6', '2001:db8:1:2::/64'],
+        ['2001:db8:1:2::9', '2001:db8:1:2::/64'],
+        ['2001:DB8::1', '2001:db8:0:0::/64'],
+        ['::1', '0:0:0:0::/64'],
+        [undefined, 'unknown'],
+    ])('keys %s as %s', (address, key) => {
+        expect(sourceKey(address)).toBe(key);
+    });
 });
 
 describe('login and sessions', () => {
