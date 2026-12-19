@@ -62,6 +62,7 @@ async function keymasterFor(name: string) {
 
 function appWith(more: Partial<MemepoolOptions> = {}) {
     return createMemepoolApp({
+        grantsKept: 0,
         client, keymaster: service, name: 'Memepool', version: { version: '1.2.3', commit: 'abcdef0' },
         registries: async () => supported,
         sessionLifetime: 60 * 60_000, challengeLifetime: 60_000,

@@ -16,7 +16,7 @@ import MemoryClient from '@didcid/ipfs/memory';
 import type { Operation } from '@didcid/gatekeeper/types';
 import { KINDS, MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
-import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_LIMIT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile, servesAvatar } from '../../services/memepool/src/api.ts';
+import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_LIMIT, GRANTS_KEPT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile, servesAvatar } from '../../services/memepool/src/api.ts';
 
 // The Memepool service: a Memeplex client whose key the service holds. Users
 // sign in with a wallet, grant the service, and publish through it. The
@@ -173,6 +173,7 @@ beforeEach(async () => {
     ({ keymaster: bob } = await keymasterFor('bob'));
     client = new MemeplexClient({ keymaster: service, gatekeeper, identity: 'memepool' });
     app = createMemepoolApp({
+        grantsKept: 0,
         client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
         sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, images, addresses, files,
         blocked: did => blockedDids.has(did),
@@ -318,6 +319,7 @@ describe('signing in', () => {
 
     it('issues no more challenges in a minute than it is set to', async () => {
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY], now: () => clock, challengesPerMinute: 2,
         });
 
@@ -345,6 +347,7 @@ describe('signing in', () => {
 describe('signing in with a wallet that sends its answer to the callback', () => {
     beforeEach(() => {
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, publicURL: 'https://node.example/memepool/',
         });
@@ -813,6 +816,7 @@ describe('a grant that allows some kinds', () => {
 
 describe('the registries the service can publish on', () => {
     const on = (registries: string[]) => createMemepoolApp({
+        grantsKept: 0,
         client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, now: () => clock, registries,
     });
 
@@ -871,6 +875,7 @@ describe('the registries the service can publish on', () => {
     it('asks its node each time, and keeps a registry the node has dropped for a while', async () => {
         let supported = ['hyperswarm', 'BTC:mainnet'];
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, now: () => clock,
             registries: async () => supported,
         });
@@ -1155,6 +1160,7 @@ describe('a publication another site holds', () => {
 
         reader = new MemeplexClient({ keymaster: readerKeymaster, gatekeeper, identity: 'reader' });
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock,
             content: { ...content, text: async (cid: string) => { read.push(cid); return gatekeeper.getText(cid).catch(() => null); } },
@@ -1844,6 +1850,7 @@ describe('an article', () => {
 
     it('publishes no body when it has nowhere to store one', async () => {
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY], now: () => clock,
         });
         const { agent } = await granted(alice);
@@ -1977,6 +1984,7 @@ describe('an author\'s avatar', () => {
         expect((await avatarOf(aliceDid)).headers['content-type']).toBe('image/jpeg');
 
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY], now: () => clock,
             sessionLifetime: 60_000, challengeLifetime: 60_000,
         });
@@ -2053,6 +2061,7 @@ describe('storing an image', () => {
         expect((await send(stranger, image)).status).toBe(403);
 
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60 * 60_000 * 3, challengeLifetime: 60_000, now: () => clock, content, images, imagesPerHour: 2,
         });
@@ -2071,6 +2080,7 @@ describe('storing an image', () => {
 
     it('takes none when it has nowhere to serve them from', async () => {
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY], now: () => clock,
             sessionLifetime: 60_000, challengeLifetime: 60_000,
         });
@@ -2135,6 +2145,7 @@ describe('storing a file to embed', () => {
 
     it('stores a type that is a media type as given, in lower case, and any other as application/octet-stream', async () => {
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, images, files, imagesPerHour: 100,
         });
@@ -2177,6 +2188,7 @@ describe('storing a file to embed', () => {
         expect((await send(await signIn(bob), CSV)).status).toBe(403);
 
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60 * 60_000 * 3, challengeLifetime: 60_000, now: () => clock, content, images, files, imagesPerHour: 3,
         });
@@ -2318,6 +2330,7 @@ describe('a paper\'s files', () => {
         expect((await send(await signIn(bob), 'pdf', PDF)).status).toBe(403);
 
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60 * 60_000 * 3, challengeLifetime: 60_000, now: () => clock, content, images, files, imagesPerHour: 2,
         });
@@ -2335,6 +2348,7 @@ describe('a paper\'s files', () => {
     it('publishes no paper that refers to a file it did not store for its publisher, or stored as another thing', async () => {
         // A session that outlasts the hour a file is kept for.
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60 * 60_000 * 3, challengeLifetime: 60_000, now: () => clock, content, images, files,
         });
@@ -2377,6 +2391,7 @@ describe('a paper\'s files', () => {
 
     it('stores no more than it can hold for their papers, and forgets none it has answered for', async () => {
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60 * 60_000 * 3, challengeLifetime: 60_000, now: () => clock, content, images, files, filesHeld: 2,
         });
@@ -2401,6 +2416,7 @@ describe('a paper\'s files', () => {
 
     it('gives the last place it has to one of two files sent at once', async () => {
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60 * 60_000 * 3, challengeLifetime: 60_000, now: () => clock, content, images, files, filesHeld: 2,
         });
@@ -2424,6 +2440,7 @@ describe('a paper\'s files', () => {
 
     it('stores none when it has nowhere to keep them', async () => {
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY], now: () => clock,
             sessionLifetime: 60_000, challengeLifetime: 60_000, content,
         });
@@ -2657,6 +2674,7 @@ describe('an author\'s name and address', () => {
         await say(alice, aliceDid, { name: 'Alice', address: 'alice@example.org' });
         owners['alice@example.org'] = aliceDid;
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY], now: () => clock,
             sessionLifetime: 60_000, challengeLifetime: 60_000,
         });
@@ -2730,6 +2748,7 @@ describe('looking up an address', () => {
     it('takes a name without a domain as an address at the site\'s own host name', async () => {
         owners['alice@example.org'] = aliceDid;
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, addresses, publicURL: 'https://Example.org/memepool',
         });
@@ -2837,6 +2856,7 @@ describe('moving what the service holds for a user', () => {
         ({ keymaster: readerKeymaster, did: readerDid } = await keymasterFor('reader'));
         reader = new MemeplexClient({ keymaster: readerKeymaster, gatekeeper, identity: 'reader' });
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY, ZEC],
             sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, blocked: did => blockedDids.has(did), grants,
         });
@@ -3218,6 +3238,7 @@ describe('collections', () => {
     // The service reads a document back from the node, as the service wires it.
     beforeEach(() => {
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock,
             content: { ...content, text: (cid: string) => gatekeeper.getText(cid).catch(() => null) },
@@ -3460,6 +3481,7 @@ describe('the site a client states', () => {
         says = {};
         asked = [];
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, images, addresses, files, sites,
             publicURL: 'https://node.example/memepool', blocked: did => blockedDids.has(did),
@@ -3490,6 +3512,7 @@ describe('the site a client states', () => {
         expect(asked).toStrictEqual([]);
 
         app = createMemepoolApp({
+            grantsKept: 0,
             client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
             sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, sites,
         });
@@ -3531,6 +3554,7 @@ describe('the site a client states', () => {
 describe('failures of the node, and services without some parts', () => {
     // An app with the options every test here shares, and `more`.
     const appWith = (more: Partial<Parameters<typeof createMemepoolApp>[0]> = {}) => createMemepoolApp({
+        grantsKept: 0,
         client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
         sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock, content, images, addresses, files,
         blocked: did => blockedDids.has(did), ...more,
@@ -3708,4 +3732,100 @@ describe('failures of the node, and services without some parts', () => {
             await rm(dir, { recursive: true, force: true });
         }
     });
+});
+
+describe('what one user can make the service do', () => {
+    it('reads a user\'s grants from the node once in GRANTS_KEPT, whatever the requests in between', async () => {
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60 * 60_000, challengeLifetime: 60_000, now: () => clock, content,
+        });
+        const agent = await signIn(alice);
+        const reads = jest.spyOn(client, 'grantsFrom');
+
+        try {
+            const { link } = (await agent.get('/api/v1/me')).body;
+
+            await Promise.all([agent.get('/api/v1/me'), agent.post('/api/v1/objects').send({ kind: 'post', text: 'Not yet.' })]);
+            expect(reads).toHaveBeenCalledTimes(1);
+
+            await grant(alice, link);
+            await anchor();
+            // What was read stands until GRANTS_KEPT has passed.
+            expect((await agent.get('/api/v1/me')).body.grant).toBeUndefined();
+            expect(reads).toHaveBeenCalledTimes(1);
+
+            clock += GRANTS_KEPT;
+            const [me, published] = await Promise.all([
+                agent.get('/api/v1/me'),
+                agent.post('/api/v1/objects').send({ kind: 'post', text: 'Now.' }),
+            ]);
+
+            expect(me.body.grant).toStrictEqual(expect.any(String));
+            expect(published.status).toBe(200);
+            expect(reads).toHaveBeenCalledTimes(2);
+        }
+        finally {
+            reads.mockRestore();
+        }
+    }, 120_000);
+
+    it('reads a user\'s grants again after a read that failed', async () => {
+        app = createMemepoolApp({
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60 * 60_000, challengeLifetime: 60_000, now: () => clock,
+        });
+        const agent = await signIn(alice);
+        const reads = jest.spyOn(client, 'grantsFrom').mockRejectedValueOnce(new Error('the node did not answer'));
+
+        try {
+            expect((await agent.get('/api/v1/me')).status).toBe(500);
+            expect((await agent.get('/api/v1/me')).status).toBe(200);
+            expect(reads).toHaveBeenCalledTimes(2);
+        }
+        finally {
+            reads.mockRestore();
+        }
+    }, 120_000);
+
+    it('creates, changes and withdraws only so many objects for one user in an hour', async () => {
+        app = createMemepoolApp({
+            grantsKept: 0,
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60 * 60_000 * 3, challengeLifetime: 60_000, now: () => clock, content, objectsPerHour: 3,
+            feeds: { keymaster: service, registry: 'hyperswarm' },
+        });
+        const { agent } = await granted(alice);
+        const { did } = (await agent.post('/api/v1/objects').send({ kind: 'post', text: 'One.' })).body;
+
+        expect((await agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Two.' })).status).toBe(200);
+        expect((await agent.delete(`/api/v1/objects/${did}`)).status).toBe(200);
+
+        const objects = jest.spyOn(client, 'publish');
+
+        for (const refused of [
+            agent.post('/api/v1/objects').send({ kind: 'post', text: 'Four.' }),
+            agent.put(`/api/v1/objects/${did}`).send({ kind: 'post', text: 'Four.' }),
+            agent.delete(`/api/v1/objects/${did}`),
+            agent.post('/api/v1/collections').send({ title: 'A book', entries: [] }),
+            agent.post('/api/v1/feeds/did:cid:feed/publish').send({ follows: [], hides: [], labellers: [], hideLabels: [] }),
+        ]) {
+            const answer = await refused;
+
+            expect(answer.status).toBe(429);
+            expect(answer.body.error).toMatch(/at most 3 times in an hour/);
+        }
+        expect(objects).not.toHaveBeenCalled();
+        objects.mockRestore();
+
+        // Reads, and another user, are not counted.
+        expect((await agent.get(`/api/v1/objects/${did}/state`)).status).toBe(200);
+        const other = (await granted(bob)).agent;
+
+        expect((await other.post('/api/v1/objects').send({ kind: 'post', text: 'Bob\'s.' })).status).toBe(200);
+
+        // An hour on, there is room again.
+        clock += 61 * 60_000;
+        expect((await agent.post('/api/v1/objects').send({ kind: 'post', text: 'Later.' })).status).toBe(200);
+    }, 120_000);
 });

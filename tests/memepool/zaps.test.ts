@@ -99,6 +99,7 @@ function appWith(more: Partial<MemepoolOptions> = {}) {
     const client = new MemeplexClient({ keymaster: service, gatekeeper, identity: 'memepool' });
 
     return createMemepoolApp({
+        grantsKept: 0,
         client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: ['BTC:mainnet'],
         sessionLifetime: 60_000, challengeLifetime: 60_000, now: () => clock,
         lightning,

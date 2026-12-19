@@ -61,6 +61,7 @@ async function keymasterFor(name: string) {
 // The app, with the admin routes given what each test needs.
 function appWith(more: Partial<MemepoolOptions> = {}) {
     return createMemepoolApp({
+        grantsKept: 0,
         client, keymaster: service, name: 'Memepool', version: { version: '1.2.3', commit: 'abcdef0' }, registries: [REGISTRY],
         sessionLifetime: 60 * 60_000, challengeLifetime: 60_000, now: () => clock,
         files: { add: (data: Buffer) => gatekeeper.addData(data) },

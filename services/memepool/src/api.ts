@@ -164,6 +164,12 @@ export interface MemepoolOptions {
     // costs nothing and can be embedded at once.
     imagesPerHour?: number;
     imageRegistry?: string;
+    // How many objects one user may have the service create, change or
+    // withdraw in an hour: OBJECTS_PER_HOUR when not given.
+    objectsPerHour?: number;
+    // Milliseconds a user's grants, as read from the node, are reused:
+    // GRANTS_KEPT when not given.
+    grantsKept?: number;
     // A directory of static files to serve beside the API: the built pages.
     // Without it the service is its API alone.
     pagesDir?: string;
@@ -343,6 +349,17 @@ const MAX_VERIFYING = 8;
 // How many objects one request moves. Each is an update the node signs and
 // queues, so the pages move everything in steps of this many.
 export const MOVE_LIMIT = 20;
+// How long a user's grants, as read from the node, are reused, in
+// milliseconds. Finding them reads every grant that names the service, so a
+// signed-in request reads them at most once in this time for each user. A
+// grant is made in the wallet and must be anchored before it is in force,
+// which takes far longer.
+export const GRANTS_KEPT = 10_000;
+// How many objects one user may have the service create, change or withdraw
+// in an hour, unless `objectsPerHour` says otherwise. Each is an operation
+// the node anchors on a chain. Moves are not counted: they hand over what the
+// service already holds for the user.
+export const OBJECTS_PER_HOUR = 600;
 
 // A map whose entries end at a time, and that holds no more than a limit.
 class Expiring<V> {
@@ -539,6 +556,27 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     const preferences = options.preferences ?? new MemoryPreferences();
     const callback = options.publicURL ? `${options.publicURL.replace(/\/+$/, '')}/api/v1/callback` : undefined;
     const now = options.now ?? Date.now;
+    // Each user's grants as last read from the node, shared by the requests
+    // made while the read is under way. A read that fails is not kept.
+    const grantsHeld = new Expiring<Promise<FoundGrant[]>>(options.grantsKept ?? GRANTS_KEPT, now);
+    const grantsOf = (user: string): Promise<FoundGrant[]> => {
+        const held = grantsHeld.get(user);
+
+        if (held) {
+            return held;
+        }
+
+        const found = client.grantsFrom(user);
+
+        grantsHeld.set(user, found);
+        found.catch(() => {
+            if (grantsHeld.get(user) === found) {
+                grantsHeld.take(user);
+            }
+        });
+
+        return found;
+    };
     // A challenge's browser mark, and the challenge a mark was set with.
     const challenges = new Expiring<string>(options.challengeLifetime ?? 10 * 60_000, now);
     const marks = new Expiring<string>(options.challengeLifetime ?? 10 * 60_000, now);
@@ -1048,6 +1086,38 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         next();
     });
 
+    // When each user last asked the service to create, change or withdraw an
+    // object, within the hour. Attempts are counted whether or not they
+    // succeed, as uploads are.
+    const objectsPerHour = options.objectsPerHour ?? OBJECTS_PER_HOUR;
+    const written = new Map<string, number[]>();
+    const writesObject = (req: Request) => req.method !== 'GET' && req.method !== 'HEAD'
+        && (under(req, '/objects') || under(req, '/collections') || /^\/feeds\/[^/]+\/publish$/.test(req.path));
+
+    router.use((req: Request, res: Response, next: NextFunction) => {
+        if (!writesObject(req)) {
+            next();
+            return;
+        }
+
+        const { user } = req as Signed;
+        const since = now() - 60 * 60_000;
+        const recent = (written.get(user) ?? []).filter(at => at > since);
+
+        if (recent.length >= objectsPerHour) {
+            res.status(429).json({ error: `you can publish, change or withdraw at most ${objectsPerHour} times in an hour; try again later` });
+            return;
+        }
+        written.set(user, [...recent, now()]);
+        // Whoever has written nothing lately is forgotten, so the map does not grow with every user there has been.
+        if (written.size > MAX_HELD) {
+            for (const [each, times] of written) {
+                if (times.every(at => at <= since)) written.delete(each);
+            }
+        }
+        next();
+    });
+
     // A grant request is an asset the service creates, so a session is shown
     // one and the same request until it nears the end of its hour or the
     // registries the service can publish on change.
@@ -1081,7 +1151,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     router.get('/me', async (req, res) => {
         const { user } = req as Signed;
-        const found = await client.grantsFrom(user);
+        const found = await grantsOf(user);
         const registries = await registriesNow();
         const [grant, ...others] = liveGrants(found, new Date(now())).filter(reachable(registries));
         // The registry the admin prefers for each kind, where the node supports it.
@@ -1165,7 +1235,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // that registry (`registry`).
     const grantFor = async (user: string, kind: unknown, of?: string, registry?: string): Promise<UsableGrant | FeedRefusal> => {
         const supported = await registriesNow();
-        const live = liveGrants(await client.grantsFrom(user), new Date(now()))
+        const live = liveGrants(await grantsOf(user), new Date(now()))
             .filter(reachable(supported))
             .filter(each => registry === undefined || each.registry === registry);
 
@@ -1456,7 +1526,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // continuation to wait on.
     const targetOf = async (user: string, did: string): Promise<{ did: string; here: boolean; version?: string; head?: string }> => {
         const head = await headOf(did);
-        const live = new Set(liveGrants(await client.grantsFrom(user), new Date(now())).map(each => each.did));
+        const live = new Set(liveGrants(await grantsOf(user), new Date(now())).map(each => each.did));
 
         if (!head) {
             // Nothing the indexer shows: an object of the user's that waits to
@@ -1862,7 +1932,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     const destinationsFor = async (user: string, held: HeldObject[]): Promise<{ destinations: Destination[]; unlisted: boolean; live: UsableGrant[] }> => {
         const own = await client.did();
         const registries = await registriesNow();
-        const live = liveGrants(await client.grantsFrom(user), new Date(now())).filter(reachable(registries));
+        const live = liveGrants(await grantsOf(user), new Date(now())).filter(reachable(registries));
         const destinations: Destination[] = [{ to: 'own' }];
         let unlisted = false;
 
@@ -2380,7 +2450,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
 
         try {
-            if (liveGrants(await client.grantsFrom(user), new Date(now())).length === 0) {
+            if (liveGrants(await grantsOf(user), new Date(now())).length === 0) {
                 refuse(403, 'no grant to publish under');
                 return;
             }
@@ -2452,7 +2522,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
 
         try {
-            if (liveGrants(await client.grantsFrom(user), new Date(now())).length === 0) {
+            if (liveGrants(await grantsOf(user), new Date(now())).length === 0) {
                 refuse(403, 'no grant to publish under');
                 return;
             }
@@ -2535,7 +2605,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         const data: Buffer = req.body;
 
         try {
-            if (liveGrants(await client.grantsFrom(user), new Date(now())).length === 0) {
+            if (liveGrants(await grantsOf(user), new Date(now())).length === 0) {
                 refuse(403, 'no grant to publish under');
                 return;
             }
