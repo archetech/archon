@@ -1091,8 +1091,14 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // succeed, as uploads are.
     const objectsPerHour = options.objectsPerHour ?? OBJECTS_PER_HOUR;
     const written = new Map<string, number[]>();
-    const writesObject = (req: Request) => req.method !== 'GET' && req.method !== 'HEAD'
-        && (under(req, '/objects') || under(req, '/collections') || /^\/feeds\/[^/]+\/publish\/?$/.test(req.path));
+    // Express matches routes regardless of case, so the path is compared in lower case.
+    const writesObject = (req: Request) => {
+        const path = req.path.toLowerCase();
+
+        return req.method !== 'GET' && req.method !== 'HEAD'
+            && (path === '/objects' || path.startsWith('/objects/') || path === '/collections' || path.startsWith('/collections/')
+                || /^\/feeds\/[^/]+\/publish\/?$/.test(path));
+    };
 
     router.use((req: Request, res: Response, next: NextFunction) => {
         if (!writesObject(req)) {
