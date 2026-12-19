@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import morgan from 'morgan';
+import { resolveUpstreamUrl } from './upstream-url.js';
 
 // Request logs record headers. These carry secrets on some routes: access
 // tokens, DPoP proofs and Personal Agent Protocol Session JWTs, which also
@@ -21,19 +22,20 @@ export const REDACTED_LOG_PATHS = [
 // a paid mint quote can claim its ecash unless the wallet locked the quote to a
 // key (NUT-20). Wallets check a quote at `/cashu/v1/mint/quote/<method>/<id>`
 // (and `/melt/...`), so the logged URL of a `/cashu` request keeps the route
-// and replaces whatever follows the method with `:quote`. The path is read with
-// its dot segments resolved, as the proxy reads it, and the query is dropped.
+// and replaces whatever follows the method with `:quote`. Whether a request is
+// a `/cashu` request is decided from the path as it arrives, as Express mounts
+// it; the rest is read as the proxy reads it, with the prefix removed and dot
+// segments resolved, and the query is dropped. A path the proxy would refuse is
+// logged as `/cashu/:invalid`.
 export function redactLoggedUrl(url: string): string {
-    let pathname: string;
-    try {
-        pathname = new URL(url, 'http://drawbridge').pathname;
-    } catch {
+    if (!/^\/cashu(?=[/?#]|$)/i.test(url)) {
         return url;
     }
-    if (!/^\/cashu(\/|$)/i.test(pathname)) {
-        return url;
+    const resolved = resolveUpstreamUrl(url, '/cashu', 'http://mint.invalid');
+    if (!resolved) {
+        return '/cashu/:invalid';
     }
-    return pathname.replace(/^(\/cashu\/v1\/(?:mint|melt)\/quote\/[^/]+)\/.*$/i, '$1/:quote');
+    return `/cashu${resolved.pathname.replace(/^(\/v1\/(?:mint|melt)\/quote\/[^/]+)\/.*$/i, '$1/:quote')}`;
 }
 
 // The production request log's options: header redaction, and the URL as
