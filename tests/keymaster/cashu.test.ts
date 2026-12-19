@@ -1,4 +1,6 @@
 import { jest } from '@jest/globals';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
 import CipherNode from '@didcid/cipher/node';
@@ -175,6 +177,14 @@ describe('a melt quote', () => {
         await expect(keymaster.meltCashu(signedInvoice(100))).rejects.toThrow(CashuMintUnsupportedError);
     });
 
+    it('is refused when it gives the amount as a string', async () => {
+        mint.meltAmountOverride = '100';
+
+        await expect(keymaster.meltCashu(signedInvoice(100))).rejects.toThrow(CashuMintUnsupportedError);
+
+        expect(await keymaster.getCashuBalance()).toMatchObject({ spendable: 1000, inFlight: 0 });
+    });
+
     it('is not requested for an invoice with no amount', async () => {
         mint.requests = [];
 
@@ -266,6 +276,27 @@ describe('the node mint\'s credential', () => {
         await keymaster.addCashu();
 
         expect(mintKeys().every(key => key === null)).toBe(true);
+    });
+
+    it('does not follow a redirect from the node mint', async () => {
+        gatekeeper.upstreamHeaders = () => ({ 'X-Archon-Admin-Key': 'upstream-key' });
+        const seen: (string | undefined)[] = [];
+        const elsewhere = http.createServer((req, res) => {
+            seen.push(req.headers['x-archon-admin-key'] as string | undefined);
+            res.end('{}');
+        });
+        await new Promise<void>(resolve => elsewhere.listen(0, '127.0.0.1', resolve));
+        const { port } = elsewhere.address() as AddressInfo;
+        mint.redirectTo = `http://127.0.0.1:${port}`;
+
+        try {
+            await expect(keymaster.addCashu()).rejects.toThrow();
+            expect(seen).toEqual([]);
+        }
+        finally {
+            mint.redirectTo = undefined;
+            await new Promise(resolve => elsewhere.close(resolve));
+        }
     });
 
     it('never sends it to an outside mint', async () => {

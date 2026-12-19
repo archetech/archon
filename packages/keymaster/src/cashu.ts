@@ -520,7 +520,10 @@ export class CashuWallet {
     }
 
     private nodeClient(node: string): CashuMintClient {
-        return new CashuMintClient(`${node}/cashu`, fetch.bind(globalThis), this.host.gatekeeper.upstreamHeaders?.() ?? {});
+        // The request carries the node's admin key, which fetch would pass on to
+        // wherever a redirect points, so a redirect is refused.
+        const nodeFetch: MintFetch = (input, init) => fetch(input, { ...init, redirect: 'error' });
+        return new CashuMintClient(`${node}/cashu`, nodeFetch, this.host.gatekeeper.upstreamHeaders?.() ?? {});
     }
 
     private mints(idInfo: IDInfo): Record<string, CashuMintEntry> {
@@ -1623,7 +1626,7 @@ export class CashuWallet {
         const ctx = await this.context(mint, name);
         await this.settle(ctx);
         const quote = await ctx.client.createMeltQuote(bolt11);
-        if (BigInt(quote.amount) !== (msat + 999n) / 1000n) {
+        if (!Number.isSafeInteger(quote.amount) || BigInt(quote.amount) !== (msat + 999n) / 1000n) {
             throw new CashuMintUnsupportedError(`the mint quoted ${quote.amount} sats for an invoice of ${msat} msat`);
         }
         if (!Number.isSafeInteger(quote.fee_reserve) || quote.fee_reserve < 0 || quote.fee_reserve > maxMeltFee(quote.amount)) {

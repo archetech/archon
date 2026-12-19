@@ -70,7 +70,9 @@ export class FakeMint {
     // The invoice a mint quote carries; a test can make it dishonest.
     invoiceFor: (amount: number) => string = signedInvoice;
     // What a melt quote says the invoice costs; a test can make it dishonest.
-    meltAmountOverride?: number;
+    meltAmountOverride?: number | string;
+    // Where requests to the mint's API are redirected, when set.
+    redirectTo?: string;
     // The fee reserve a melt quote asks for.
     feeReserve = 10;
     // The fee the Lightning payment of a melt actually costs.
@@ -344,6 +346,11 @@ export class FakeMint {
     }
 
     private async handle(req: http.IncomingMessage, res: http.ServerResponse, raw: string): Promise<void> {
+        if (this.redirectTo && req.url!.includes('/v1/')) {
+            res.writeHead(307, { Location: `${this.redirectTo}${req.url}` });
+            res.end();
+            return;
+        }
         if (req.url!.startsWith('/didcomm/')) {
             res.setHeader('Content-Type', 'application/json');
             try {
