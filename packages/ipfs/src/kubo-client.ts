@@ -174,14 +174,14 @@ class KuboClient implements IPFSClient {
 
     // Kubo's `cat` reads only the bytes it is asked for, so a range does not
     // fetch the blocks before or after it.
-    getDataStream(cid: string, range?: DataRange): AsyncIterable<Uint8Array> {
-        if (range === undefined) {
-            return this.ipfs.cat(cid);
-        }
+    getDataStream(cid: string, range?: DataRange, signal?: AbortSignal): AsyncIterable<Uint8Array> {
+        const options = {
+            ...(range === undefined ? {} : { offset: range.offset }),
+            ...(range?.length === undefined ? {} : { length: range.length }),
+            ...(signal === undefined ? {} : { signal }),
+        };
 
-        return this.ipfs.cat(cid, range.length === undefined
-            ? { offset: range.offset }
-            : { offset: range.offset, length: range.length });
+        return Object.keys(options).length === 0 ? this.ipfs.cat(cid) : this.ipfs.cat(cid, options);
     }
 
     // `files/stat` reads only the root block of a UnixFS file, which records

@@ -176,6 +176,9 @@ made it chose. A read of one is bounded as an upload is.
   told apart from content the node does not have, which is a `5xx`.
 - `GET /ipfs/json/:cid` reads one block, which IPFS bounds, and takes no limit.
 - `GET /ipfs/stream/:cid` is **unbounded**; it is piped from the IPFS node.
+  Where `files/stat` cannot give the size, the read is bounded in time: the
+  TypeScript port aborts it when no bytes arrive within 10 seconds, and the Rust
+  port's HTTP client ends any request to IPFS after 120 seconds.
 
 Limit strings parse case-insensitively as `<digits>(b|kb|mb)?`.
 

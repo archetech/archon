@@ -97,7 +97,8 @@ export default class MemoryClient implements IPFSClient {
 
     // Copied out for the same reason getData copies: a consumer that writes
     // through the chunk it was yielded would edit the stored block.
-    async *getDataStream(cid: string, range?: DataRange): AsyncIterable<Uint8Array> {
+    async *getDataStream(cid: string, range?: DataRange, signal?: AbortSignal): AsyncIterable<Uint8Array> {
+        signal?.throwIfAborted();
         const bytes = this.require(cid);
 
         if (range === undefined) {
