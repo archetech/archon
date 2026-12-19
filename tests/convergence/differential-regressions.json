@@ -1,0 +1,415 @@
+[
+  {
+    "name": "asset created without data resolves with empty data (#2220)",
+    "seed": 3,
+    "legacy": false,
+    "mode": "random",
+    "did": "did:cid:bagaaierahsbv75bbuqgnerwj3jc3mjif6ka2szrq2nkeghd6lktwrdbna34q",
+    "operations": [
+      {
+        "type": "create",
+        "created": "2026-09-10T00:54:00.000Z",
+        "registration": {
+          "version": 1,
+          "type": "asset",
+          "registry": "pin"
+        },
+        "controller": "did:cid:bagaaieraezqzavwj6n42f2xrnl4oxvflzk3tdc5r6ogv7vuopiqbibt445hq",
+        "proof": {
+          "type": "DataIntegrityProof",
+          "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+          "created": "2026-09-10T00:28:00.000Z",
+          "verificationMethod": "did:cid:bagaaieraezqzavwj6n42f2xrnl4oxvflzk3tdc5r6ogv7vuopiqbibt445hq#key-1",
+          "proofPurpose": "capabilityInvocation",
+          "proofValue": "7JtyqyvBC7Ey1d6p2_ni06ePYvQtjJ7L1SDeB6XXNC4v3yDL4d3gjZzgtKFMZLs__so5zEqqL0Ck6EifeT7FGA"
+        }
+      },
+      {
+        "type": "update",
+        "did": "did:cid:bagaaierahsbv75bbuqgnerwj3jc3mjif6ka2szrq2nkeghd6lktwrdbna34q",
+        "previd": "bagaaierahsbv75bbuqgnerwj3jc3mjif6ka2szrq2nkeghd6lktwrdbna34q",
+        "doc": {
+          "didDocumentData": {
+            "seed": 3,
+            "step": 0,
+            "value": 886
+          },
+          "didDocumentRegistration": {
+            "version": 1,
+            "type": "asset",
+            "registry": "BTC:signet"
+          }
+        },
+        "proof": {
+          "type": "DataIntegrityProof",
+          "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+          "created": "2026-09-10T00:44:00.000Z",
+          "verificationMethod": "did:cid:bagaaieraezqzavwj6n42f2xrnl4oxvflzk3tdc5r6ogv7vuopiqbibt445hq#key-1",
+          "proofPurpose": "capabilityInvocation",
+          "proofValue": "1_qt10-vOt-sIgOdF2fFPsUOyRvX6reGjiZre_4zYiJj1Ew7tYoedV1UbmULoDZv7PRXSPeOLD1803PsnVQbOQ"
+        }
+      }
+    ],
+    "ids": [
+      "bagaaierahsbv75bbuqgnerwj3jc3mjif6ka2szrq2nkeghd6lktwrdbna34q",
+      "bagaaieraxu673tyta2kx3qnorg3cskpq6ipariuahqzdzlfr6qjpkcvwdywq"
+    ],
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "7Kh6fWu8Y_kxbDxaHS_al3_hfdaKcTIw5HzfT49qoAI",
+        "y": "pxy0QXMv29gnv0tK9jNNmoFHI7OnGBt7z_Ap6KJAc1E"
+      },
+      {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "Hq_FcVpIjOyHO4Xzl7au2hY5Lirh4k55mHN0ctI85FE",
+        "y": "UURmNvJD5W2jJbL-JP9WGNu2MeaAbxngB0dJsrrC25c"
+      },
+      {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "a0udDdl7IV4mwLxTB79AmVHzD_rqdTZuaLuyqWOvJr8",
+        "y": "PVnhCvHEjYDZbjd2sAhIYO2nyeud-x8pcochPJHvVS8"
+      },
+      {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "Vgv--eZNFwgJwe1kmY5m2E9tpwnrUpMx0--qREzDix0",
+        "y": "fNyQEa7LYrbzMZT5bPu9Dhqj1qt1E9uA6x7BdUq5xvg"
+      },
+      {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "xgdQedmfZUn4FhQ1tg6vCdexHWQjJlrYwdTn7O5ZKHM",
+        "y": "U_IpufUCijg_we3sv2hxQv__EPE52PFtlCTLUZmuSzE"
+      },
+      {
+        "kty": "EC",
+        "crv": "secp256k1",
+        "x": "A1mmUR5du0muGJcHRW6_lsvLjPiGvPA6nDiFVS0mUPQ",
+        "y": "6s74ZC9GlipXbX5AIqK-eIGPHKJtNBC5mK7kpCfPamo"
+      }
+    ],
+    "signatureValid": [
+      [
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ],
+      [
+        false,
+        false,
+        true,
+        false,
+        false,
+        false
+      ]
+    ],
+    "controllers": [
+      {
+        "did": "did:cid:bagaaieraezqzavwj6n42f2xrnl4oxvflzk3tdc5r6ogv7vuopiqbibt445hq",
+        "operations": [
+          {
+            "type": "create",
+            "created": "2026-09-10T00:03:00.000Z",
+            "registration": {
+              "version": 1,
+              "type": "agent",
+              "registry": "ZEC:testnet"
+            },
+            "publicJwk": {
+              "kty": "EC",
+              "crv": "secp256k1",
+              "x": "a0udDdl7IV4mwLxTB79AmVHzD_rqdTZuaLuyqWOvJr8",
+              "y": "PVnhCvHEjYDZbjd2sAhIYO2nyeud-x8pcochPJHvVS8"
+            },
+            "proof": {
+              "type": "DataIntegrityProof",
+              "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+              "created": "2026-09-10T00:03:00.000Z",
+              "verificationMethod": "#key-1",
+              "proofPurpose": "capabilityInvocation",
+              "proofValue": "VdbNZjlwuEM90qS5d_kHiIKM4oGQFGEEB4kzyqBfdQJih2grfrbA5b4sCANs2uZGNWq-l0Pe1MdDABDAm0u65g"
+            }
+          }
+        ],
+        "ids": [
+          "bagaaieraezqzavwj6n42f2xrnl4oxvflzk3tdc5r6ogv7vuopiqbibt445hq"
+        ],
+        "signatureValid": [
+          [
+            false,
+            false,
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "did": "did:cid:bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq",
+        "operations": [
+          {
+            "type": "create",
+            "created": "2026-09-10T00:07:00.000Z",
+            "registration": {
+              "version": 1,
+              "type": "agent",
+              "registry": "pin"
+            },
+            "publicJwk": {
+              "kty": "EC",
+              "crv": "secp256k1",
+              "x": "7Kh6fWu8Y_kxbDxaHS_al3_hfdaKcTIw5HzfT49qoAI",
+              "y": "pxy0QXMv29gnv0tK9jNNmoFHI7OnGBt7z_Ap6KJAc1E"
+            },
+            "proof": {
+              "type": "DataIntegrityProof",
+              "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+              "created": "2026-09-10T00:07:00.000Z",
+              "verificationMethod": "#key-1",
+              "proofPurpose": "capabilityInvocation",
+              "proofValue": "xzqHyQ5nUWZjY5r17VHgTrmw7jFNZhaC3U2NmY0HfjsT1wIfh9dGsj7sgzwanpBkIXUyHQqRd9U2WF7kN0FFAw"
+            }
+          },
+          {
+            "type": "update",
+            "did": "did:cid:bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq",
+            "previd": "bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq",
+            "doc": {
+              "didDocumentData": {
+                "seed": 3,
+                "step": 0,
+                "value": 716
+              }
+            },
+            "proof": {
+              "type": "DataIntegrityProof",
+              "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+              "created": "2026-09-10T00:17:00.000Z",
+              "verificationMethod": "#key-1",
+              "proofPurpose": "capabilityInvocation",
+              "proofValue": "UNCxj330_vCNeJDA8bynRS8mP920334dtLEJ8Tgn6yxL7RKTKgp4DKhQ5YPFnOIUQs20PfdsLi5_htQztowDtQ"
+            }
+          },
+          {
+            "type": "update",
+            "did": "did:cid:bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq",
+            "previd": "bagaaieratrjtcw35cf7nkcmsrqnbnr5s2mgf6ckwdeh5ax5a2zkbssbgdqjq",
+            "doc": {
+              "didDocumentData": {
+                "seed": 3,
+                "step": 1,
+                "value": 789
+              },
+              "didDocumentRegistration": {
+                "version": 1,
+                "type": "agent",
+                "registry": "local"
+              }
+            },
+            "proof": {
+              "type": "DataIntegrityProof",
+              "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+              "created": "2026-09-10T00:14:00.000Z",
+              "verificationMethod": "did:cid:bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq#key-1",
+              "proofPurpose": "capabilityInvocation",
+              "proofValue": "D8n-SS73EftRdDM2H8GfzQtS1Vk94KF4kwYgBIvzKY9R67wjsyW1dG5yXdWOdIK80SsF23Z7RwftcepeX1ETaw"
+            }
+          },
+          {
+            "type": "update",
+            "did": "did:cid:bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq",
+            "previd": "bagaaiera3sfhx4yn5l3tmqjya6mldi3zfdlet4fqhu3o4cpkzeexffdv3y3a",
+            "doc": {
+              "didDocumentData": {
+                "seed": 3,
+                "step": 2,
+                "value": 264
+              }
+            },
+            "proof": {
+              "type": "DataIntegrityProof",
+              "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+              "created": "2026-09-10T00:24:00.000Z",
+              "verificationMethod": "did:cid:bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq#key-1",
+              "proofPurpose": "capabilityInvocation",
+              "proofValue": "FgYY-VYIi1p_bOpg6W9QOc5VTvD-W3I79HLFSjcbI_IBZf-DjuEP7msJ5Rk7cPkPkT4tBs0RWy5wJ83txStwrw"
+            }
+          },
+          {
+            "type": "update",
+            "did": "did:cid:bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq",
+            "previd": "bagaaieradv3g3snzt7lfp4j355axo5dynumsa3i2yl3ha5fmebpplwr3vwfq",
+            "doc": {
+              "didDocument": {
+                "id": "did:cid:bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq",
+                "verificationMethod": [
+                  {
+                    "id": "#key-1",
+                    "controller": "did:cid:bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq",
+                    "type": "EcdsaSecp256k1VerificationKey2019",
+                    "publicKeyJwk": {
+                      "kty": "EC",
+                      "crv": "secp256k1",
+                      "x": "xgdQedmfZUn4FhQ1tg6vCdexHWQjJlrYwdTn7O5ZKHM",
+                      "y": "U_IpufUCijg_we3sv2hxQv__EPE52PFtlCTLUZmuSzE"
+                    }
+                  }
+                ]
+              },
+              "didDocumentData": {
+                "seed": 3,
+                "step": 3,
+                "value": 325
+              }
+            },
+            "proof": {
+              "type": "DataIntegrityProof",
+              "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+              "created": "2026-09-10T00:53:00.000Z",
+              "verificationMethod": "#key-1",
+              "proofPurpose": "capabilityInvocation",
+              "proofValue": "4s4XlcGWc8hPVEaghwdEZBpknt4LovLoiRCWTsrMjfdJatiGzN9N04Ly-JI3gaVBumHLzIAPluAGsn4tO5fvwg"
+            }
+          }
+        ],
+        "ids": [
+          "bagaaierav3lxwivv6eutn2gf756z3f7cjjeba7lh354vkovzmwedh767qctq",
+          "bagaaieratrjtcw35cf7nkcmsrqnbnr5s2mgf6ckwdeh5ax5a2zkbssbgdqjq",
+          "bagaaiera3sfhx4yn5l3tmqjya6mldi3zfdlet4fqhu3o4cpkzeexffdv3y3a",
+          "bagaaieradv3g3snzt7lfp4j355axo5dynumsa3i2yl3ha5fmebpplwr3vwfq",
+          "bagaaierahpoeppcra6k5mybqfaywdl6njgj2e5z4khgglucbqg54tc6o22nq"
+        ],
+        "signatureValid": [
+          [
+            true,
+            false,
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      }
+    ],
+    "events": [
+      {
+        "operation": {
+          "type": "create",
+          "created": "2026-09-10T00:03:00.000Z",
+          "registration": {
+            "version": 1,
+            "type": "agent",
+            "registry": "ZEC:testnet"
+          },
+          "publicJwk": {
+            "kty": "EC",
+            "crv": "secp256k1",
+            "x": "a0udDdl7IV4mwLxTB79AmVHzD_rqdTZuaLuyqWOvJr8",
+            "y": "PVnhCvHEjYDZbjd2sAhIYO2nyeud-x8pcochPJHvVS8"
+          },
+          "proof": {
+            "type": "DataIntegrityProof",
+            "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+            "created": "2026-09-10T00:03:00.000Z",
+            "verificationMethod": "#key-1",
+            "proofPurpose": "capabilityInvocation",
+            "proofValue": "VdbNZjlwuEM90qS5d_kHiIKM4oGQFGEEB4kzyqBfdQJih2grfrbA5b4sCANs2uZGNWq-l0Pe1MdDABDAm0u65g"
+          }
+        },
+        "registry": "local",
+        "time": "2026-09-10T00:03:00.000Z",
+        "ordinal": [
+          1
+        ]
+      },
+      {
+        "operation": {
+          "type": "create",
+          "created": "2026-09-10T00:54:00.000Z",
+          "registration": {
+            "version": 1,
+            "type": "asset",
+            "registry": "pin"
+          },
+          "controller": "did:cid:bagaaieraezqzavwj6n42f2xrnl4oxvflzk3tdc5r6ogv7vuopiqbibt445hq",
+          "proof": {
+            "type": "DataIntegrityProof",
+            "cryptosuite": "archon-ecdsa-secp256k1-jcs-2026",
+            "created": "2026-09-10T00:28:00.000Z",
+            "verificationMethod": "did:cid:bagaaieraezqzavwj6n42f2xrnl4oxvflzk3tdc5r6ogv7vuopiqbibt445hq#key-1",
+            "proofPurpose": "capabilityInvocation",
+            "proofValue": "7JtyqyvBC7Ey1d6p2_ni06ePYvQtjJ7L1SDeB6XXNC4v3yDL4d3gjZzgtKFMZLs__so5zEqqL0Ck6EifeT7FGA"
+          }
+        },
+        "registry": "hyperswarm",
+        "time": "2026-09-10T00:03:00.000Z",
+        "ordinal": [
+          7
+        ]
+      }
+    ],
+    "labels": [
+      "agent-0-0:hint",
+      "asset-0:hyperswarm"
+    ],
+    "stages": [
+      {
+        "name": "random-subset",
+        "evidence": [
+          0,
+          1
+        ],
+        "orders": [
+          [
+            1,
+            0
+          ]
+        ]
+      }
+    ],
+    "transitions": [
+      "random-subset"
+    ],
+    "blocks": []
+  }
+]

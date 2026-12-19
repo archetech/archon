@@ -11,6 +11,7 @@ on:
       - 'packages/ipfs/**'
       - 'packages/gatekeeper/**'
       - 'tests/gatekeeper/convergence.test.ts'
+      - 'tests/gatekeeper/convergence-differential.test.ts'
       - 'tests/gatekeeper/event-targets.test.ts'
       - 'tests/gatekeeper/method-ids.test.ts'
       - 'tests/gatekeeper/successor-ordering.test.ts'
@@ -42,6 +43,7 @@ on:
       - 'packages/ipfs/**'
       - 'packages/gatekeeper/**'
       - 'tests/gatekeeper/convergence.test.ts'
+      - 'tests/gatekeeper/convergence-differential.test.ts'
       - 'tests/gatekeeper/event-targets.test.ts'
       - 'tests/gatekeeper/method-ids.test.ts'
       - 'tests/gatekeeper/successor-ordering.test.ts'
@@ -70,6 +72,10 @@ on:
         description: 'Build proofs without restoring the Lean build cache'
         type: boolean
         default: true
+      seed:
+        description: 'First seed of the randomized differential check (default: the run ID)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -195,10 +201,70 @@ jobs:
         run: |
           cargo +1.90.0 test --locked --manifest-path rust/services/gatekeeper/Cargo.toml --lib convergence::
 
+  # Random signed histories through both Gatekeepers, compared with the
+  # executable Lean protocol model. Pull requests run a fixed number of cases;
+  # the nightly and manual runs have a time budget.
+  differential:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.23.4'
+      - name: Install pinned Elan manager
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/archon-elan"
+          gh release download v4.2.4 --repo leanprover/elan --pattern elan-x86_64-unknown-linux-gnu.tar.gz --dir "$RUNNER_TEMP/archon-elan"
+          (cd "$RUNNER_TEMP/archon-elan" && sha256sum --check "$GITHUB_WORKSPACE/proofs/agent-convergence/elan-v4.2.4-linux-x86_64.sha256")
+          tar -xzf "$RUNNER_TEMP/archon-elan/elan-x86_64-unknown-linux-gnu.tar.gz" -C "$RUNNER_TEMP/archon-elan"
+          "$RUNNER_TEMP/archon-elan/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install production Rust toolchain
+        run: rustup toolchain install 1.90.0 --profile minimal --no-self-update
+      - name: Build signed-vector dependencies
+        run: |
+          npm install --global npm@10.9.2
+          npm ci
+          npm run build -w @didcid/common
+          npm run build -w @didcid/cipher
+          npm run build -w @didcid/ipfs
+      - name: Cache compiled proof modules
+        if: github.event_name != 'schedule' && inputs.clean != true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: proofs/agent-convergence/.lake/build
+          key: lean-runner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/agent-convergence/lean-toolchain', '.github/workflows/agent-convergence-proof.yml') }}-${{ hashFiles('proofs/agent-convergence/**/*.lean', 'proofs/agent-convergence/lakefile.toml', 'proofs/agent-convergence/lake-manifest.json') }}
+          restore-keys: |
+            lean-runner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/agent-convergence/lean-toolchain', '.github/workflows/agent-convergence-proof.yml') }}-
+      - name: Build the executable protocol model
+        working-directory: proofs/agent-convergence
+        run: lake build ProtocolRunner
+      - name: Build the Rust differential test
+        run: cargo +1.90.0 test --locked --manifest-path rust/services/gatekeeper/Cargo.toml --lib --no-run
+      - name: Replay differential regressions
+        run: node tests/convergence/differential.mjs --replay tests/convergence/differential-regressions.json
+      - name: Randomized differential check
+        env:
+          SEED: ${{ inputs.seed || github.run_id }}
+          BUDGET: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '--seconds 1500' || '--cases 20' }}
+        run: node tests/convergence/differential.mjs --seed "$SEED" $BUDGET --out "$RUNNER_TEMP/differential"
+      - name: Keep failing cases
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: differential-cases
+          path: ${{ runner.temp }}/differential
+          if-no-files-found: ignore
+
   # Preserve one aggregate result for the complete proof/implementation bridge.
   prove:
     if: always()
-    needs: [lean-proof, typescript-replay-bridge, rust-replay-bridge]
+    needs: [lean-proof, typescript-replay-bridge, rust-replay-bridge, differential]
     runs-on: ubuntu-latest
     steps:
       - name: Require all proof and bridge checks
@@ -206,7 +272,9 @@ jobs:
           LEAN_RESULT: ${{ needs.lean-proof.result }}
           TYPESCRIPT_RESULT: ${{ needs.typescript-replay-bridge.result }}
           RUST_RESULT: ${{ needs.rust-replay-bridge.result }}
+          DIFFERENTIAL_RESULT: ${{ needs.differential.result }}
         run: |
           test "$LEAN_RESULT" = success
           test "$TYPESCRIPT_RESULT" = success
           test "$RUST_RESULT" = success
+          test "$DIFFERENTIAL_RESULT" = success

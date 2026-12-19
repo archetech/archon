@@ -4,6 +4,7 @@ import DbJsonMemory from '@didcid/gatekeeper/db/json-memory.ts';
 import { ExpectedExceptionError } from '@didcid/common/errors';
 import MemoryClient from '@didcid/ipfs/memory';
 import TestHelper, { anchorEvent } from './helper.ts';
+import type { Operation } from '@didcid/gatekeeper/types';
 
 const mockConsole = {
     log: (): void => { },
@@ -631,6 +632,30 @@ describe('resolveDID', () => {
         };
 
         expect(doc).toStrictEqual(expected);
+    });
+
+    it('should resolve an asset created without data with empty data', async () => {
+        const keypair = cipher.generateRandomJwk();
+        const agent = await gatekeeper.createDID(await helper.createAgentOp(keypair));
+        const assetOp: Operation = {
+            type: 'create',
+            created: new Date().toISOString(),
+            registration: { version: 1, type: 'asset', registry: 'local' },
+            controller: agent,
+        };
+        assetOp.proof = {
+            type: 'EcdsaSecp256k1Signature2019',
+            created: new Date().toISOString(),
+            verificationMethod: `${agent}#key-1`,
+            proofPurpose: 'authentication',
+            proofValue: Buffer.from(cipher.signHash(cipher.hashJSON(assetOp), keypair.privateJwk), 'hex').toString('base64url'),
+        };
+        const did = await gatekeeper.createDID(assetOp);
+        const doc = await gatekeeper.resolveDID(did, { verify: true });
+
+        // The Rust Gatekeeper and the convergence model resolve it the same way.
+        expect(doc.didDocumentData).toStrictEqual({});
+        expect((await gatekeeper.getGenesis(did)).didDocumentData).toBeUndefined();
     });
 
     it('should return requested DID in docs', async () => {

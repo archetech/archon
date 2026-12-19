@@ -222,6 +222,9 @@ external time/version queries, durable-storage/concurrency correctness, and the
 network/mediator liveness model are separate projects. So are proving the GC
 policy preserves information and convergence when nodes retain different evidence.
 Their absence must remain documented, but must not silently extend this roadmap.
+The randomized differential check in the proof workflow (#2220) samples both
+Gatekeepers against the executable protocol model on random signed histories. It
+finds disagreements; it does not prove refinement.
 
 This separation does not excuse behavior needed by the target: controller cutoffs
 belong to B1; metadata that affects authorization belongs to A3/B1; the modeled
