@@ -31,6 +31,11 @@ export interface PeerLimits {
 // nodes, so these hold every real announcement while bounding what a peer that
 // announces made-up DIDs can make this node hold, resolve and dial. Kubo keeps
 // a connection open to each peering entry, which is meant for a small set.
+// What is kept of a peer node's data. A node lists a handful of addresses;
+// KuboClient dials at most sixteen public ones from them.
+const MAX_NODE_ADDRESSES = 64;
+const MAX_FIELD_LENGTH = 256;
+
 export const PEER_LIMITS: PeerLimits = {
     tracked: 1024,
     perSource: 256,
@@ -233,8 +238,13 @@ export class PeerTracker {
         }
 
         const id = node?.ipfs?.id;
-        const addresses = node?.ipfs?.addresses;
-        if (!id || !Array.isArray(addresses) || addresses.length === 0) {
+        // The node data is the announced DID's to choose, so only a bounded
+        // copy of it is kept: up to MAX_NODE_ADDRESSES strings of at most
+        // MAX_FIELD_LENGTH characters, and a name of at most that length.
+        const addresses = Array.isArray(node?.ipfs?.addresses)
+            ? node.ipfs.addresses.filter((a: unknown) => typeof a === 'string' && a.length <= MAX_FIELD_LENGTH).slice(0, MAX_NODE_ADDRESSES)
+            : undefined;
+        if (typeof id !== 'string' || id.length > MAX_FIELD_LENGTH || !addresses || addresses.length === 0) {
             this.fail(peer, 'no IPFS node info in DID document');
             return;
         }
@@ -246,7 +256,8 @@ export class PeerTracker {
             return;
         }
 
-        const info: NodeInfo = { name: node?.name ?? '', ipfs: { id, addresses } };
+        const name = typeof node?.name === 'string' ? node.name.slice(0, MAX_FIELD_LENGTH) : '';
+        const info: NodeInfo = { name, ipfs: { id, addresses } };
         this.resolved.set(peer.did, info);
 
         if (!this.peerNames.has(id) && this.peerNames.size >= this.limits.peering) {

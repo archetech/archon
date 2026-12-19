@@ -549,6 +549,27 @@ describe('connections', () => {
         expect(conn.ofType('sync')).toHaveLength(1);
     });
 
+    it('drops the sync of a connection that closes while it waits', async () => {
+        const { connect, gatekeeper } = await setup();
+        let release!: () => void;
+        gatekeeper.isReady.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(true); }));
+
+        fakeTimers();
+        const first = connect('waiting');
+        first.emit('data', JSON.stringify({ type: 'batch', node: 'waiting', relays: [], data: [operation()] }));
+        const second = connect('leaving');
+        await settle();
+        second.emit('close');
+        await settle();
+
+        release();
+        await settle();
+        await jest.advanceTimersByTimeAsync(10_000);
+        await settle();
+        expect(first.ofType('sync')).toHaveLength(1);
+        expect(second.ofType('sync')).toHaveLength(0);
+    });
+
     it('counts a failed sync and goes on', async () => {
         const store = memoryStore({ pending: [], recovered: '2026-01-01T00:00:00.000Z' });
         const { connect } = await setup({ store });

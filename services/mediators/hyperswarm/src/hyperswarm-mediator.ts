@@ -381,6 +381,9 @@ function addConnection(conn: HyperswarmConnection): void {
         },
         onClose: info => {
             reconciler.drop(info.connection);
+            // A closed connection's sync is dropped, so the queue holds only
+            // connections that are open, which the connection limit bounds.
+            syncQueue.remove(({ data }) => data === info.connection);
             console.log(`* connection closed with: ${info.peerName} (${info.nodeName}) *`);
             mediatorConnectionsTotal.inc({ event: 'closed' });
         },

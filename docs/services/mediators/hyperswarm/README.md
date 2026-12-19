@@ -279,8 +279,9 @@ operation exceeds the limit, log an error and drop it.
 Sender, for a `queue` message: at most 1,000 operations and 1 MB of
 serialized operations (§4.1).
 
-Receiver: no explicit size cap per message, but garbage messages fail JSON
-parse and are logged + counted. The import queue holds at most 10,000 batches
+Receiver: a message larger than three times the sender's limit in bytes (a
+sender counts UTF-16 code units, at most three bytes each) is refused before it
+is parsed. Garbage messages fail JSON parse and are logged + counted. The import queue holds at most 10,000 batches
 and 256 MB of messages. A full export of a database of 65,000 operations is
 about 60 MB of messages and a `queue` message is at most 1 MB, so this leaves
 room for several full exports at once. A `batch` or `queue` message that would

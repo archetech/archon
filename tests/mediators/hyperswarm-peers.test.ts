@@ -242,6 +242,22 @@ describe('PeerTracker limits', () => {
         expect(tracker.size).toBe(1);
     });
 
+    it('keeps a bounded copy of the node data an announced DID gives', async () => {
+        const many = Array.from({ length: 1000 }, (_, i) => `/ip4/1.2.3.${i % 250}/tcp/${4000 + i}`);
+        const { tracker, addPeeringPeer } = setup({
+            resolveNode: jest.fn<PeerDeps['resolveNode']>().mockResolvedValue({
+                name: 'n'.repeat(10_000),
+                ipfs: { id: 'peer-ipfs', addresses: ['x'.repeat(10_000), ...many] },
+            }),
+        });
+
+        tracker.offer([PEER_DID]);
+        await tracker.reconcile();
+
+        const [, addresses] = addPeeringPeer.mock.calls[0];
+        expect(addresses).toEqual(many.slice(0, 64));
+    });
+
     it('adds no more DIDs from one peer than one peer may account for', () => {
         const { tracker } = setup({ limits: { perSource: 3 } });
 
