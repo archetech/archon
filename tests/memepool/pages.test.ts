@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { embedsIn, headOf, pageRoutes, wordsOf } from '../../services/memepool/src/pages.ts';
+import { embedsIn, headOf, pagePolicy, pageRoutes, wordsOf } from '../../services/memepool/src/pages.ts';
 import type { Previews, Shown } from '../../services/memepool/src/pages.ts';
 
 // The page at the address of a publication or an author: what it says of
@@ -847,5 +848,59 @@ describe('what a line about a text says', () => {
 
         expect(head).toContain('<title>A &amp; B</title>');
         expect(head).toContain('content="&quot;quoted&quot; &lt;tag&gt;"');
+    });
+});
+
+// The pages are served with a Content-Security-Policy that allows only what
+// they load: their own files on this origin, and the inline theme script by
+// its hash.
+describe('the policy of the pages', () => {
+    const THEME = `
+        try { document.documentElement.dataset.theme = localStorage.getItem('memepool.theme'); }
+        catch (error) {}
+    `;
+    const hash = (code: string) => `'sha256-${createHash('sha256').update(code, 'utf8').digest('base64')}'`;
+    const directives = (policy: string) => new Map(policy.split(';').map(each => {
+        const [name, ...values] = each.trim().split(/\s+/);
+
+        return [name, values.join(' ')];
+    }));
+
+    it('is sent with every page, at every address', async () => {
+        for (const address of ['/', '/index.html', '/wallet', '/search', `/p/${POST}`, `/a/${ALICE}`, `/f/${FEED}`, `/t/news`]) {
+            const policy = (await request(app()).get(address)).headers['content-security-policy'];
+
+            expect([address, policy]).toStrictEqual([address, pagePolicy(BUILT)]);
+        }
+    });
+
+    it('allows the pages\' own files and their origin, and nothing else', () => {
+        expect(Object.fromEntries(directives(pagePolicy(BUILT)))).toStrictEqual({
+            'default-src': "'none'",
+            'script-src': "'self' 'wasm-unsafe-eval'",
+            'style-src': "'self'",
+            'style-src-attr': "'unsafe-inline'",
+            'font-src': "'self' data:",
+            'img-src': "'self'",
+            'media-src': "'self'",
+            'connect-src': "'self'",
+            'worker-src': "'self'",
+            'frame-ancestors': "'none'",
+            'form-action': "'self'",
+            'base-uri': "'none'",
+            'object-src': "'none'",
+        });
+    });
+
+    it('allows a script written in the page by its hash, and no script written in a stranger\'s text', async () => {
+        writeFileSync(join(dir, 'index.html'), BUILT.replace('</title>', `</title>\n    <script>${THEME}</script>`));
+        known[POST] = { state: 'published', memeplex: { kind: 'post', author: ALICE, text: '<script>alert(1)</script>' } };
+
+        const page = await request(app()).get(`/p/${POST}`);
+        const scripts = directives(page.headers['content-security-policy']).get('script-src');
+
+        expect(scripts).toBe(`'self' 'wasm-unsafe-eval' ${hash(THEME)}`);
+        expect(scripts).not.toContain(hash('alert(1)'));
+        expect(page.text).not.toContain('<script>alert(1)</script>');
     });
 });

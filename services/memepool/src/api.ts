@@ -5,7 +5,7 @@ import { FailureLog, adminRouter } from './admin.js';
 import type { AdminOptions } from './admin.js';
 import { FeedRefusal, feedRoutes } from './feeds.js';
 import type { FeedOptions, FeedPublisher } from './feeds.js';
-import { pageRoutes } from './pages.js';
+import { pagePolicy, pageRoutes } from './pages.js';
 import { MemoryPreferences, inEffect } from './registries.js';
 import type { PreferenceStore } from './registries.js';
 import type { Previews } from './pages.js';
@@ -14,6 +14,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { COLLECTION_LIMIT, KINDS, PERMITTED_REGISTRIES, actionFor, attribute, namedGrants, readCollectionOrWhy, readGrant } from '@didcid/memeplex';
 import type { ResolvedVersion } from '@didcid/memeplex';
 import { siteAddress, siteOf } from '@didcid/keymaster/grant';
+import { STORED_BYTES_HEADERS } from '@didcid/common/utils';
 import { MemeplexClientError, allows, holderOf, liveGrants } from '@didcid/memeplex/client';
 import type { FoundGrant, MemeplexClient, ObjectFields, UsableGrant } from '@didcid/memeplex/client';
 
@@ -2332,8 +2333,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // An identity's avatar: the image asset its document names as `avatar`,
     // which is where a wallet puts one. It is whatever the identity's owner
     // chose, so it is served only as an image of a kind and size the service
-    // accepts, and a browser is told not to take it for anything else.
+    // accepts. Every answer has `STORED_BYTES_HEADERS`, so that a browser that
+    // opens it as a document runs nothing in it on this origin.
     router.get('/avatars/:did', async (req, res) => {
+        res.set(STORED_BYTES_HEADERS);
         const none = () => { res.status(404).json({ error: 'no avatar' }); };
 
         // Only a DID is resolved: a name would have the wallet look it up, and
@@ -2356,7 +2359,6 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                 return;
             }
 
-            res.setHeader('X-Content-Type-Options', 'nosniff');
             res.setHeader('Cache-Control', `private, max-age=${AVATAR_KEPT}`);
             res.type(image.type).send(image.data);
         }
@@ -2562,8 +2564,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
     // An image embedded in text: an image asset at one version, which is what
     // an embed names. Text formatting says which kinds and how large. A
-    // version does not change, so a browser may keep what it is given.
+    // version does not change, so a browser may keep what it is given. The
+    // bytes are a user's, so every answer has `STORED_BYTES_HEADERS`, as the
+    // avatar does.
     router.get('/images/:did', async (req, res) => {
+        res.set(STORED_BYTES_HEADERS);
         const none = () => { res.status(404).json({ error: 'no image the service serves' }); };
         const versionId = typeof req.query.versionId === 'string' ? req.query.versionId : undefined;
 
@@ -2577,7 +2582,6 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                 return;
             }
 
-            res.setHeader('X-Content-Type-Options', 'nosniff');
             res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
             res.type(image.type).send(image.data);
         }
@@ -3097,6 +3101,13 @@ export function createMemepoolApp(options: MemepoolOptions): express.Express {
         res.status(404).json({ error: 'no such route' });
     });
     if (options.pagesDir) {
+        // Every answer outside the API has the pages' policy: a page replaces
+        // it with one that also allows its inline scripts, and PDF.js's worker
+        // runs under the policy its file is served with.
+        app.use((_req, res, next) => {
+            res.setHeader('Content-Security-Policy', pagePolicy());
+            next();
+        });
         app.use(pageRoutes({
             pagesDir: options.pagesDir, site: 'Memepool', publicURL: options.publicURL, walletURL: options.walletURL, featured: options.featured, labellers: options.labellers, feed: options.feed, previews: options.previews, isDid,
             blocked: options.blocked,
