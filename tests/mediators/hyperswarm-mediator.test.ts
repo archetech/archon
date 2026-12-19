@@ -682,6 +682,36 @@ describe('receiveMsg', () => {
         expect(logged('mergeBatch error:')).toBe(true);
     });
 
+    it('imports a batch it skipped while the Gatekeeper was not ready when it arrives again', async () => {
+        const { join, gatekeeper } = await setup();
+        await join('kappa');
+        const json = JSON.stringify({ type: 'batch', relays: [], data: [operation()] });
+
+        gatekeeper.isReady.mockResolvedValueOnce(false);
+        await mediator.receiveMsg(hex('kappa'), json);
+        await settle();
+        expect(gatekeeper.importBatch).not.toHaveBeenCalled();
+
+        await mediator.receiveMsg(hex('kappa'), json);
+        await settle();
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('imports a batch whose merge failed when it arrives again', async () => {
+        const { join, gatekeeper } = await setup();
+        await join('lambda');
+        const json = JSON.stringify({ type: 'batch', relays: [], data: [operation()] });
+
+        gatekeeper.processEvents.mockRejectedValueOnce(new Error('busy'));
+        await mediator.receiveMsg(hex('lambda'), json);
+        await settle();
+
+        await mediator.receiveMsg(hex('lambda'), json);
+        await settle();
+        expect(gatekeeper.importBatch).toHaveBeenCalledTimes(2);
+        expect(gatekeeper.processEvents).toHaveBeenCalledTimes(2);
+    });
+
     it('takes a peer\'s node name from its ping and tries the peers it lists', async () => {
         const { join, ipfs } = await setup();
         await join('kappa');

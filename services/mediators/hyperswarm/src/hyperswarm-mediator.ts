@@ -557,10 +557,14 @@ let importQueue = asyncLib.queue<ImportQueueTask, asyncLib.ErrorCallback>(
                 console.log(`* merging batch (${batch.length} events) from: ${shortName(name)} (${nodeName}) *`);
                 await mergeBatch(batch);
             }
+            else {
+                forgetBatch(msg.data);
+            }
         }
         catch (error) {
             mediatorErrors.inc({ operation: 'import' });
             console.log('mergeBatch error:', error);
+            forgetBatch(msg.data);
         }
         callback();
     }, 1); // concurrency is 1
@@ -598,7 +602,17 @@ const reconciler = new Reconciler<Operation>({
 
 const MESSAGE_TYPES = new Set(['batch', 'queue', 'sync', 'ping', 'digests', 'want', 'sync-done']);
 
+// Batches received, by the hash of their operations, so that a copy relayed by
+// another peer is neither imported nor relayed again.
 const batchesSeen: Record<string, boolean> = {};
+
+// A batch that was not imported, because the Gatekeeper was not ready or the
+// import failed, is forgotten, so that the next copy of it is imported.
+function forgetBatch(batch: Operation[] | undefined): void {
+    if (batch) {
+        delete batchesSeen[cipher.hashJSON(batch)];
+    }
+}
 
 function newBatch(batch: Operation[]): boolean {
     const hash = cipher.hashJSON(batch);
