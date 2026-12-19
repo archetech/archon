@@ -146,10 +146,17 @@ export function cashuRequestTerms(request: string): CashuRequestTerms {
     if (typeof request !== 'string' || !request) {
         throw new InvalidParameterError('request');
     }
+    const trimmed = request.trim();
+    // cashu-ts lowercases a creqB before decoding it, which takes one in mixed
+    // case. BIP-350 has a bech32m string in one case, and the Python port
+    // refuses any other.
+    if (/^creqb/i.test(trimmed) && trimmed !== trimmed.toLowerCase() && trimmed !== trimmed.toUpperCase()) {
+        throw new InvalidParameterError('request');
+    }
     let asked;
     try {
         // NUT-26 has decoders take the creqA prefix in either case.
-        asked = decodePaymentRequest(request.trim().replace(/^creqa/i, 'creqA'));
+        asked = decodePaymentRequest(trimmed.replace(/^creqa/i, 'creqA'));
     }
     catch (error) {
         // cashu-ts refuses a mint list that is no list of strings. Such a
