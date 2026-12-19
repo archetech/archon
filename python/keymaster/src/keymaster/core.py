@@ -5342,6 +5342,28 @@ class Keymaster:
                 f"DIDComm sender mismatch: message claims {sender_from} but is authenticated as {authenticated_did}"
             )
 
+    @staticmethod
+    def _assert_signer_matches_sender(message: Any, metadata: dict[str, Any]) -> None:
+        # DIDComm v2 requires a signed message's `from` to match the signer and,
+        # when the message is also authcrypted, the signer to match the envelope's
+        # sender ("Message Layer Addressing Consistency"). The signature proves only
+        # who signed; without these checks an anoncrypt message signed by Mallory
+        # could claim `from: alice` and still report nonRepudiation.
+        signer = metadata.get("signer")
+        if not signer:
+            return
+        signer_did = signer.split("#")[0]
+        if isinstance(message, dict) and "from" in message and message["from"] != signer_did:
+            raise KeymasterError(
+                f"DIDComm signer mismatch: message claims {message['from']} but is signed by {signer_did}"
+            )
+        if metadata.get("authenticated") and metadata.get("sender"):
+            authenticated_did = metadata["sender"].split("#")[0]
+            if signer_did != authenticated_did:
+                raise KeymasterError(
+                    f"DIDComm signer mismatch: message is signed by {signer_did} but is authenticated as {authenticated_did}"
+                )
+
     async def unpack_didcomm(self, packed: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         options = options or {}
         name = options.get("name")
@@ -5392,6 +5414,7 @@ class Keymaster:
             metadata["nonRepudiation"] = True
             metadata["signer"] = jws_kid
             signed_message = json.loads(result["payload"].decode("utf-8"))
+            self._assert_signer_matches_sender(signed_message, metadata)
             self._assert_sender_matches_envelope(signed_message, metadata)
             return {"message": signed_message, "metadata": metadata}
 

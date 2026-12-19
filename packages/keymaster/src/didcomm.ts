@@ -302,6 +302,34 @@ export class DidComm {
         }
     }
 
+    // DIDComm v2 requires a signed message's `from` to match the signer and,
+    // when the message is also authcrypted, the signer to match the envelope's
+    // sender ("Message Layer Addressing Consistency"). The signature proves only
+    // who signed; without these checks an anoncrypt message signed by Mallory
+    // could claim `from: alice` and still report nonRepudiation.
+    private static assertSignerMatchesSender(
+        message: any,
+        metadata: { authenticated: boolean; sender?: string; signer?: string }
+    ): void {
+        if (!metadata.signer) {
+            return;
+        }
+        const signerDid = metadata.signer.split('#')[0];
+        if (message && typeof message === 'object' && Object.hasOwn(message, 'from') && message.from !== signerDid) {
+            throw new KeymasterError(
+                `DIDComm signer mismatch: message claims ${message.from} but is signed by ${signerDid}`
+            );
+        }
+        if (metadata.authenticated && metadata.sender) {
+            const authenticatedDid = metadata.sender.split('#')[0];
+            if (signerDid !== authenticatedDid) {
+                throw new KeymasterError(
+                    `DIDComm signer mismatch: message is signed by ${signerDid} but is authenticated as ${authenticatedDid}`
+                );
+            }
+        }
+    }
+
     async unpackDidComm(
         packed: string,
         options: { name?: string } = {}
@@ -362,6 +390,7 @@ export class DidComm {
             metadata.nonRepudiation = true;
             metadata.signer = jwsKid;
             const signedMessage = JSON.parse(new TextDecoder().decode(payload));
+            DidComm.assertSignerMatchesSender(signedMessage, metadata);
             DidComm.assertSenderMatchesEnvelope(signedMessage, metadata);
             return { message: signedMessage, metadata };
         }

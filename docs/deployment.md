@@ -737,6 +737,7 @@ Note that `drawbridge` alone no longer brings in Lightning. To paywall the API w
 | `ARCHON_DRAWBRIDGE_DEFAULT_PRICE_SATS` | `10` | Default price per API call (sats) |
 | `ARCHON_DRAWBRIDGE_INVOICE_EXPIRY` | `3600` | Invoice expiry in seconds |
 | `ARCHON_LIGHTNING_MEDIATOR_URL` | empty | Drawbridge's upstream Lightning mediator. Empty means `http://lightning-mediator:4235` with the `lightning` profile and off without it; set it only for a mediator elsewhere |
+| `ARCHON_LIGHTNING_MEDIATOR_HOST_BIND` | `127.0.0.1` | Host interface the mediator's port is published on. Drawbridge reaches it on the compose network; set another address only for a Drawbridge on another host |
 | `ARCHON_LIGHTNING_MEDIATOR_CLN_REST_URL` | `https://cln:3001` | CLN REST endpoint used by the mediator |
 | `ARCHON_LIGHTNING_MEDIATOR_CLN_RUNE` | empty | CLN rune used by the mediator; auto-loaded from `./data/cln-mainnet/drawbridge/rune.txt` in the bundled stack |
 | `ARCHON_LIGHTNING_MEDIATOR_LNBITS_URL` | `http://lnbits:5000` | LNbits base URL used by the mediator |
@@ -1008,7 +1009,7 @@ The repo provisions Grafana's notification policy, so Grafana shows it as read-o
 | 4222 | Drawbridge | 4222 | `ARCHON_DRAWBRIDGE_PORT` | public |
 | 4230 | Herald | 4230 | `ARCHON_HERALD_PORT` | configurable |
 | 4231 | Herald Client | 4231 | `ARCHON_HERALD_CLIENT_PORT` | configurable |
-| 4235 | Lightning Mediator | 4235 | `ARCHON_LIGHTNING_MEDIATOR_PORT` | configurable |
+| 4235 | Lightning Mediator | 127.0.0.1:4235 | `ARCHON_LIGHTNING_MEDIATOR_HOST_BIND` / `ARCHON_LIGHTNING_MEDIATOR_PORT` | localhost; offered through Drawbridge at `/api/v1/lightning` |
 | 4000 | Explorer | 4000 | -- | public |
 | 9736 | CLN P2P | 127.0.0.1:9736 | `ARCHON_CLN_P2P_BIND` / `ARCHON_CLN_PORT` | localhost in `tor` mode; set `ARCHON_CLN_P2P_BIND=0.0.0.0` for `clearnet`/`hybrid` |
 | 3001 | CLN REST | 3001 | -- | localhost |

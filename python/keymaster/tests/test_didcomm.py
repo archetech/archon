@@ -571,6 +571,107 @@ def test_unpack_leaves_an_anoncrypt_from_alone():
     )
 
 
+def _signed_sender_testbed(km):
+    from .helpers import run
+
+    dids = {}
+    for name in ("Alice", "Mallory", "Bob"):
+        dids[name] = run(km.create_id(name, {"registry": "local"}))
+        run(km.publish_didcomm(f"https://{name.lower()}.example/didcomm", name))
+    return dids
+
+
+def _forge_signed(km, signer_name, recipient_did, claimed_from=..., sender_name=None):
+    # A foreign agent can sign with its own key and write any DID as `from`.
+    from .helpers import run
+
+    signer_did = run(km.fetch_id_info(signer_name))["did"]
+    keypair = run(km.fetch_key_pair(signer_name))
+    recipient = km._resolve_key_agreement(run(km.resolve_did(recipient_did)))
+    message = {"id": "signed-1", "typ": "application/didcomm-plain+json",
+               "type": "https://didcomm.org/basicmessage/2.0/message",
+               "to": [recipient_did], "body": {"content": "signed"}}
+    if claimed_from is not ...:
+        message["from"] = claimed_from
+    sender = None
+    if sender_name:
+        sender_did = run(km.fetch_id_info(sender_name))["did"]
+        sender_ka = run(km.fetch_didcomm_key_pair(sender_name))
+        sender = {"kid": f"{sender_did}#key-agreement-1", "privateJwk": sender_ka["privateJwk"]}
+    return dc.pack_didcomm_message(
+        message,
+        [recipient],
+        sender=sender,
+        signer={"kid": f"{signer_did}#key-1", "privateJwk": keypair["privateJwk"]},
+    )
+
+
+@pytest.mark.parametrize("claimed", ["bob", None])
+def test_unpack_rejects_a_signed_from_that_is_not_the_signer(testbed, claimed):
+    from keymaster.core import KeymasterError
+    from .helpers import run
+
+    km = testbed.keymaster
+    dids = _signed_sender_testbed(km)
+    claimed_from = dids["Bob"] if claimed == "bob" else None
+    packed = _forge_signed(km, "Mallory", dids["Alice"], claimed_from)
+
+    with pytest.raises(KeymasterError, match="signer mismatch"):
+        run(km.unpack_didcomm(packed, {"name": "Alice"}))
+
+
+def test_unpack_accepts_a_signed_from_that_is_the_signer(testbed):
+    from .helpers import run
+
+    km = testbed.keymaster
+    dids = _signed_sender_testbed(km)
+    packed = _forge_signed(km, "Mallory", dids["Alice"], dids["Mallory"])
+
+    result = run(km.unpack_didcomm(packed, {"name": "Alice"}))
+    assert result["message"]["from"] == dids["Mallory"]
+    assert result["metadata"]["authenticated"] is False
+    assert result["metadata"]["nonRepudiation"] is True
+    assert result["metadata"]["signer"] == f"{dids['Mallory']}#key-1"
+
+
+def test_unpack_accepts_a_signed_anoncrypt_message_without_from(testbed):
+    from .helpers import run
+
+    km = testbed.keymaster
+    dids = _signed_sender_testbed(km)
+    packed = run(km.pack_didcomm({"type": "https://x/1/msg", "body": {}}, dids["Alice"],
+                                 {"name": "Bob", "anoncrypt": True, "sign": True}))
+
+    result = run(km.unpack_didcomm(packed, {"name": "Alice"}))
+    assert "from" not in result["message"]
+    assert result["metadata"]["nonRepudiation"] is True
+    assert result["metadata"]["signer"] == f"{dids['Bob']}#key-1"
+
+
+def test_unpack_rejects_an_authcrypt_message_signed_by_someone_else(testbed):
+    from keymaster.core import KeymasterError
+    from .helpers import run
+
+    km = testbed.keymaster
+    dids = _signed_sender_testbed(km)
+    packed = _forge_signed(km, "Mallory", dids["Alice"], sender_name="Bob")
+
+    with pytest.raises(KeymasterError, match="signed by .* but is authenticated as"):
+        run(km.unpack_didcomm(packed, {"name": "Alice"}))
+
+
+def test_unpack_accepts_an_authcrypt_message_signed_by_its_sender(testbed):
+    from .helpers import run
+
+    km = testbed.keymaster
+    dids = _signed_sender_testbed(km)
+    packed = _forge_signed(km, "Mallory", dids["Alice"], dids["Mallory"], sender_name="Mallory")
+
+    result = run(km.unpack_didcomm(packed, {"name": "Alice"}))
+    assert result["metadata"]["authenticated"] is True
+    assert result["metadata"]["nonRepudiation"] is True
+
+
 def test_send_didcomm_deposits_locally_for_a_mailbox_on_this_node(monkeypatch):
     # Sending to your own identity must not leave the node. With an auto-discovered
     # .onion endpoint that would be a full Tor round trip out and back -- and no
