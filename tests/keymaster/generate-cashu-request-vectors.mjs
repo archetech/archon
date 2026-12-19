@@ -61,6 +61,57 @@ function creqAWith(key, cbor) {
     return 'creqA' + Buffer.from(map([...fields.set(key, cbor)])).toString('base64');
 }
 
+// The plain request's fields as [key, CBOR] pairs.
+const PLAIN = [
+    ['i', text('demo')],
+    ['a', [0x0a]],
+    ['u', text('sat')],
+    ['m', [0x81, ...text(MINT)]],
+    ['d', text('A priced call')],
+    ['s', [0xf5]],
+];
+
+// A creqA of the plain request's fields, for requests cashu-ts will not
+// encode. `replace` gives a field's CBOR in place of the plain one, `add` gives
+// [key, CBOR] pairs after them, a key given as text or as CBOR, and
+// `indefinite` writes the map with an indefinite length.
+// `indefinite` writes the map with an indefinite length, and `after` gives bytes
+// after it.
+function creqAOf({ replace = {}, add = [], indefinite = false, after = [] } = {}) {
+    const pairs = [...PLAIN.map(([key, cbor]) => [key, replace[key] ?? cbor]), ...add]
+        .flatMap(([key, cbor]) => [...(typeof key === 'string' ? text(key) : key), ...cbor]);
+    const bytes = indefinite ? [0xbf, ...pairs, 0xff] : [0xa0 + PLAIN.length + add.length, ...pairs];
+    return 'creqA' + Buffer.from([...bytes, ...after]).toString('base64url');
+}
+
+// CBOR for `depth` arrays, one inside another, around the integer 0.
+const nested = depth => [...Array(depth).fill(0x81), 0x00];
+
+// A creqA whose base64url holds both a - and a _, which are + and / in the
+// standard alphabet: the plain request with an extra field of bytes that
+// encode as both, behind a text field that aligns them.
+const alphabets = (() => {
+    for (let pad = 0; pad < 3; pad++) {
+        const request = creqAOf({ add: [['p', text('x'.repeat(pad))], ['x', [0x46, 0xfb, 0xef, 0xbe, 0xff, 0xff, 0xff]]] });
+        if (request.includes('-') && request.includes('_')) {
+            return request;
+        }
+    }
+    throw new Error('no alignment encodes both - and _');
+})();
+// The plain request in base64url with a length that leaves bits over in its
+// last character, and the same with one of those bits set.
+const spare = (() => {
+    for (let pad = 0; pad < 3; pad++) {
+        const request = creqAOf({ add: [['p', text('x'.repeat(pad))]] });
+        if (request.slice(5).length % 4 === 2) {
+            const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+            return { request, bumped: request.slice(0, -1) + alphabet[alphabet.indexOf(request.at(-1)) + 1] };
+        }
+    }
+    throw new Error('no length leaves bits over');
+})();
+
 // CBOR for a double-precision float.
 function float(value) {
     const bytes = Buffer.alloc(9, 0xfb);
@@ -120,6 +171,25 @@ const accepted = [
     { name: 'a lock that is undefined', request: creqAWith('nut10', [0xf7]) },
     // JavaScript's trim takes a byte order mark from either end.
     { name: 'a leading byte order mark', request: '\ufeff' + plain.toEncodedCreqA() },
+    // cashu-ts's CBOR decoder reads indefinite lengths, keys that are numbers
+    // (as their text), simple values from 32 up, nesting up to 64 deep, and
+    // ignores bytes after the request.
+    { name: 'an amount that is indefinite-length text', request: creqAOf({ replace: { a: [0x7f, ...text('1'), ...text('0'), 0xff] } }) },
+    { name: 'a description of indefinite length', request: creqAOf({ replace: { d: [0x7f, ...text('A priced '), ...text('call'), 0xff] } }) },
+    { name: 'a mint list of indefinite length', request: creqAOf({ replace: { m: [0x9f, ...text(MINT), 0xff] } }) },
+    { name: 'a map of indefinite length', request: creqAOf({ indefinite: true }) },
+    { name: 'an extra field whose key is an integer', request: creqAOf({ add: [[[0x01], [0x01]]] }) },
+    // The half-precision float 1.5.
+    { name: 'an extra field whose key is a float', request: creqAOf({ add: [[[0xf9, 0x3e, 0x00], [0x01]]] }) },
+    { name: 'an extra field holding a simple value from 32', request: creqAOf({ add: [['x', [0xf8, 0x20]]] }) },
+    { name: 'an extra field nested 64 deep', request: creqAOf({ add: [['x', nested(63)]] }) },
+    { name: 'a byte after the request', request: creqAOf({ after: [0x00] }) },
+    // It reads base64url or, failing that, the standard alphabet, and takes
+    // one or two = off the end.
+    { name: 'the url-safe alphabet', request: alphabets },
+    { name: 'the standard alphabet', request: alphabets.replaceAll('-', '+').replaceAll('_', '/') },
+    { name: 'base64 without its padding', request: spare.request },
+    { name: 'one = where two are due', request: spare.request + '=' },
 ].map(({ amount = 10, mints = [MINT], ...rest }) => ({ ...rest, amount, mints }));
 
 const lock = { kind: 'P2PK', data: '02'.padEnd(66, 'a'), tags: [] };
@@ -130,6 +200,8 @@ const refused = [
     { name: 'creqA that is not base64', request: 'creqA!!!', error: 'request' },
     { name: 'creqA that is not CBOR', request: 'creqAgarbage', error: 'request' },
     { name: 'creqB with a wrong checksum', request: corrupted, error: 'request' },
+    // cashu-ts lowercases a creqB first; BIP-350 has it in one case.
+    { name: 'creqB in mixed case', request: creqB.slice(0, 20).toLowerCase() + creqB.slice(20), error: 'request' },
     { name: 'another unit, creqA', request: request({ unit: 'usd' }).toEncodedCreqA(), error: 'request: the unit is not sat' },
     { name: 'another unit, creqB', request: request({ unit: 'usd' }).toEncodedCreqB(), error: 'request: the unit is not sat' },
     { name: 'no amount, creqA', request: request({ amount: null }).toEncodedCreqA(), error: 'request: names no amount' },
@@ -227,6 +299,46 @@ const refused = [
     },
     // JavaScript's trim leaves a next-line character where it is.
     { name: 'a leading next-line character', request: '\u0085' + plain.toEncodedCreqA(), error: 'request' },
+    // cashu-ts's CBOR decoder refuses a repeated key, a tag, a key that is not
+    // text or a number, a simple value below 20 or given in two bytes below 32,
+    // reserved additional information, a misplaced break, a malformed
+    // indefinite-length string, text that is not UTF-8, and nesting deeper
+    // than 64.
+    { name: 'the amount given twice', request: creqAOf({ add: [['a', [0x14]]] }), error: 'request' },
+    { name: 'the description given twice', request: creqAOf({ add: [['d', text('another')]] }), error: 'request' },
+    { name: 'an integer key and the same key as text', request: creqAOf({ add: [[[0x01], [0x01]], ['1', [0x01]]] }), error: 'request' },
+    // The half-precision float 1.0 beside the integer 1.
+    { name: 'a float key and the same integer key', request: creqAOf({ add: [[[0xf9, 0x3c, 0x00], [0x01]], [[0x01], [0x01]]] }), error: 'request' },
+    { name: 'a float key and the same key as text', request: creqAOf({ add: [[[0xf9, 0x3e, 0x00], [0x01]], ['1.5', [0x01]]] }), error: 'request' },
+    { name: 'an amount that is a tagged bignum', request: creqAOf({ replace: { a: [0xc2, 0x41, 0x0a] } }), error: 'request' },
+    { name: 'a tagged description', request: creqAOf({ replace: { d: [0xd8, 0x20, ...text('A priced call')] } }), error: 'request' },
+    { name: 'a tagged single-use flag', request: creqAOf({ replace: { s: [0xd9, 0x03, 0xe8, 0xf5] } }), error: 'request' },
+    { name: 'an extra field holding a tag', request: creqAOf({ add: [['x', [0xc1, 0x0a]]] }), error: 'request' },
+    { name: 'an extra field whose key is a byte string', request: creqAOf({ add: [[[0x41, 0x78], [0x01]]] }), error: 'request' },
+    { name: 'an extra field whose key is null', request: creqAOf({ add: [[[0xf6], [0x01]]] }), error: 'request' },
+    { name: 'an extra field whose key is a boolean', request: creqAOf({ add: [[[0xf5], [0x01]]] }), error: 'request' },
+    { name: 'an extra field whose key is a list', request: creqAOf({ add: [[[0x80], [0x01]]] }), error: 'request' },
+    { name: 'an extra field holding a simple value below 20', request: creqAOf({ add: [['x', [0xf0]]] }), error: 'request' },
+    { name: 'an extra field holding a two-byte simple value below 32', request: creqAOf({ add: [['x', [0xf8, 0x1f]]] }), error: 'request' },
+    { name: 'an integer with reserved additional information', request: creqAOf({ add: [['x', [0x1c]]] }), error: 'request' },
+    { name: 'a simple value with reserved additional information', request: creqAOf({ add: [['x', [0xfc]]] }), error: 'request' },
+    { name: 'a break where a value belongs', request: creqAOf({ add: [['x', [0xff]]] }), error: 'request' },
+    { name: 'an indefinite-length text with an indefinite chunk', request: creqAOf({ replace: { d: [0x7f, 0x7f, ...text('A'), 0xff, 0xff] } }), error: 'request' },
+    { name: 'an indefinite-length text with a byte string chunk', request: creqAOf({ replace: { d: [0x7f, 0x41, 0x41, 0xff] } }), error: 'request' },
+    { name: 'a character split between chunks', request: creqAOf({ replace: { d: [0x7f, 0x61, 0xc3, 0x61, 0xa9, 0xff] } }), error: 'request' },
+    { name: 'text that is not UTF-8', request: creqAOf({ replace: { d: [0x62, 0xc3, 0x28] } }), error: 'request' },
+    { name: 'an extra field nested 65 deep', request: creqAOf({ add: [['x', nested(64)]] }), error: 'request' },
+    // Both ports refuse whitespace inside a request, which cashu-ts would take
+    // out, and cashu-ts refuses mixed alphabets, three =, = elsewhere than
+    // the end, and bits set beyond the data.
+    { name: 'a space inside the base64', request: plain.toEncodedCreqA().replace(/^(.{20})/, '$1 '), error: 'request' },
+    { name: 'a line break inside the base64', request: plain.toEncodedCreqA().replace(/^(.{20})/, '$1\n'), error: 'request' },
+    { name: 'a space after the prefix', request: plain.toEncodedCreqA().replace(/^creqA/, 'creqA '), error: 'request' },
+    { name: 'both base64 alphabets', request: alphabets.replace('-', '+'), error: 'request' },
+    { name: 'three = of padding', request: spare.request + '===', error: 'request' },
+    { name: 'padding inside the base64', request: spare.request.replace(/^(.{20})/, '$1='), error: 'request' },
+    { name: 'base64 with a bit set beyond the data', request: spare.bumped, error: 'request' },
+    { name: 'base64 a character longer than any bytes', request: spare.request + 'AAA', error: 'request' },
     { name: 'two amounts', request: creqBOf([[0x02, u64(30)], [0x02, u64(1)], [0x03, [0]], mintField]), error: 'request' },
     { name: 'two units', request: creqBOf([[0x02, u64(30)], [0x03, [0]], [0x03, [0]], mintField]), error: 'request' },
 ];

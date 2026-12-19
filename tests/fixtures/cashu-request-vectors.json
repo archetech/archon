@@ -145,6 +145,110 @@
             "mints": [
                 "https://mint.example/cashu"
             ]
+        },
+        {
+            "name": "an amount that is indefinite-length text",
+            "request": "creqApmFpZGRlbW9hYX9hMWEw_2F1Y3NhdGFtgXgaaHR0cHM6Ly9taW50LmV4YW1wbGUvY2FzaHVhZG1BIHByaWNlZCBjYWxsYXP1",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "a description of indefinite length",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWR_aUEgcHJpY2VkIGRjYWxs_2Fz9Q",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "a mint list of indefinite length",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbZ94Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1_2FkbUEgcHJpY2VkIGNhbGxhc_U",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "a map of indefinite length",
+            "request": "creqAv2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9f8",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "an extra field whose key is an integer",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9QEB",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "an extra field whose key is a float",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9fk-AAE",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "an extra field holding a simple value from 32",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WF4-CA",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "an extra field nested 64 deep",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WF4gYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBAA",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "a byte after the request",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9QA",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "the url-safe alphabet",
+            "request": "creqAqGFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFwYnh4YXhG----____",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "the standard alphabet",
+            "request": "creqAqGFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFwYnh4YXhG++++////",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "base64 without its padding",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFwYA",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
+        },
+        {
+            "name": "one = where two are due",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFwYA=",
+            "amount": 10,
+            "mints": [
+                "https://mint.example/cashu"
+            ]
         }
     ],
     "refused": [
@@ -171,6 +275,11 @@
         {
             "name": "creqB with a wrong checksum",
             "request": "CREQB1QYQQGER9D4HSYQQGQQQQQQQQQQQQ5QCQQYQQGQQPQYZSQXNGW368QUE69UHK66TWWSHX27RPD4CXCEF0VDSHX6R4QCQQ6SFQWPEXJCM9VSSXXCTVDSZD55ZQ",
+            "error": "request"
+        },
+        {
+            "name": "creqB in mixed case",
+            "request": "creqb1qyqqger9d4hsyqQGQQQQQQQQQQQQ5QCQQYQQGQQPQYZSQXNGW368QUE69UHK66TWWSHX27RPD4CXCEF0VDSHX6R4QCQQ6SFQWPEXJCM9VSSXXCTVDSZD55ZU",
             "error": "request"
         },
         {
@@ -416,6 +525,161 @@
         {
             "name": "a leading next-line character",
             "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "the amount given twice",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFhFA",
+            "error": "request"
+        },
+        {
+            "name": "the description given twice",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFkZ2Fub3RoZXI",
+            "error": "request"
+        },
+        {
+            "name": "an integer key and the same key as text",
+            "request": "creqAqGFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9QEBYTEB",
+            "error": "request"
+        },
+        {
+            "name": "a float key and the same integer key",
+            "request": "creqAqGFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9fk8AAEBAQ",
+            "error": "request"
+        },
+        {
+            "name": "a float key and the same key as text",
+            "request": "creqAqGFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9fk-AAFjMS41AQ",
+            "error": "request"
+        },
+        {
+            "name": "an amount that is a tagged bignum",
+            "request": "creqApmFpZGRlbW9hYcJBCmF1Y3NhdGFtgXgaaHR0cHM6Ly9taW50LmV4YW1wbGUvY2FzaHVhZG1BIHByaWNlZCBjYWxsYXP1",
+            "error": "request"
+        },
+        {
+            "name": "a tagged description",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWTYIG1BIHByaWNlZCBjYWxsYXP1",
+            "error": "request"
+        },
+        {
+            "name": "a tagged single-use flag",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz2QPo9Q",
+            "error": "request"
+        },
+        {
+            "name": "an extra field holding a tag",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WF4wQo",
+            "error": "request"
+        },
+        {
+            "name": "an extra field whose key is a byte string",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9UF4AQ",
+            "error": "request"
+        },
+        {
+            "name": "an extra field whose key is null",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9fYB",
+            "error": "request"
+        },
+        {
+            "name": "an extra field whose key is a boolean",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9fUB",
+            "error": "request"
+        },
+        {
+            "name": "an extra field whose key is a list",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9YAB",
+            "error": "request"
+        },
+        {
+            "name": "an extra field holding a simple value below 20",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WF48A",
+            "error": "request"
+        },
+        {
+            "name": "an extra field holding a two-byte simple value below 32",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WF4-B8",
+            "error": "request"
+        },
+        {
+            "name": "an integer with reserved additional information",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WF4HA",
+            "error": "request"
+        },
+        {
+            "name": "a simple value with reserved additional information",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WF4_A",
+            "error": "request"
+        },
+        {
+            "name": "a break where a value belongs",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WF4_w",
+            "error": "request"
+        },
+        {
+            "name": "an indefinite-length text with an indefinite chunk",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWR_f2FB__9hc_U",
+            "error": "request"
+        },
+        {
+            "name": "an indefinite-length text with a byte string chunk",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWR_QUH_YXP1",
+            "error": "request"
+        },
+        {
+            "name": "a character split between chunks",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWR_YcNhqf9hc_U",
+            "error": "request"
+        },
+        {
+            "name": "text that is not UTF-8",
+            "request": "creqApmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRiwyhhc_U",
+            "error": "request"
+        },
+        {
+            "name": "an extra field nested 65 deep",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WF4gYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgQA",
+            "error": "request"
+        },
+        {
+            "name": "a space inside the base64",
+            "request": "creqApmFpZGRlbW9hYQp hdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "a line break inside the base64",
+            "request": "creqApmFpZGRlbW9hYQp\nhdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "a space after the prefix",
+            "request": "creqA pmFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9Q==",
+            "error": "request"
+        },
+        {
+            "name": "both base64 alphabets",
+            "request": "creqAqGFpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFwYnh4YXhG+---____",
+            "error": "request"
+        },
+        {
+            "name": "three = of padding",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFwYA===",
+            "error": "request"
+        },
+        {
+            "name": "padding inside the base64",
+            "request": "creqAp2FpZGRlbW9hYQp=hdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFwYA",
+            "error": "request"
+        },
+        {
+            "name": "base64 with a bit set beyond the data",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFwYB",
+            "error": "request"
+        },
+        {
+            "name": "base64 a character longer than any bytes",
+            "request": "creqAp2FpZGRlbW9hYQphdWNzYXRhbYF4Gmh0dHBzOi8vbWludC5leGFtcGxlL2Nhc2h1YWRtQSBwcmljZWQgY2FsbGFz9WFwYAAAA",
             "error": "request"
         },
         {
