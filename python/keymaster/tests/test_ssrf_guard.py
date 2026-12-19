@@ -93,8 +93,11 @@ def test_non_redirect_3xx_is_returned_not_treated_as_a_redirect(status: int, mon
         async def __aexit__(self, *args):
             return False
 
-        async def request(self, method, url, headers=None, json=None, **kwargs):
-            return httpx.Response(status, request=httpx.Request(method, url))
+        def build_request(self, method, url, headers=None, json=None, **kwargs):
+            return httpx.Request(method, url, headers=headers, json=json)
+
+        async def send(self, request, **kwargs):
+            return httpx.Response(status, request=request)
 
     async def resolve(*args):
         return ["8.8.8.8"]

@@ -1413,3 +1413,35 @@ class TestPayingAPaymentRequest:
     def test_fails_without_the_funds(self, funded):
         with pytest.raises(CashuInsufficientFundsError):
             run(funded.keymaster.pay_cashu_request(_creq(101)))
+
+
+class TestCappedRead:
+    """send_capped reads a limited body without letting httpx decompress it."""
+
+    def test_refuses_a_compressed_answer(self):
+        import gzip
+
+        from keymaster.net import send_capped
+
+        seen = {}
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen["encoding"] = request.headers.get("accept-encoding")
+            return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=gzip.compress(b"0" * 10_000_000))
+
+        async def read():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+                await send_capped(client, client.build_request("GET", "http://mint.test/v1/info"), 1024)
+
+        with pytest.raises(ValueError, match="content encoding"):
+            asyncio.run(read())
+        assert seen["encoding"] == "identity"
+
+    def test_reads_a_plain_answer_within_the_limit(self):
+        from keymaster.net import send_capped
+
+        async def read():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"ok": True}))) as client:
+                return await send_capped(client, client.build_request("GET", "http://mint.test/v1/info"), 1024)
+
+        assert asyncio.run(read()).json() == {"ok": True}

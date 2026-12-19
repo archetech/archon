@@ -175,14 +175,19 @@ async def resolve_public_addresses(host: str, port: int, timeout: float) -> list
 async def send_capped(client: httpx.AsyncClient, request: httpx.Request, max_bytes: int | None = None) -> httpx.Response:
     """Send a request and read its body, refusing one larger than ``max_bytes``.
 
-    The body is counted after content decoding, so a compressed answer cannot
-    expand past the limit. The response returned holds the decoded body.
+    With a limit, the request asks for no content encoding and an encoded
+    answer is refused, because httpx decompresses each chunk whole before it
+    can be counted. With no encoding, the chunks counted are the body as sent.
     """
+    if max_bytes is not None:
+        request.headers["Accept-Encoding"] = "identity"
     response = await client.send(request, stream=True)
     try:
         if max_bytes is None:
             await response.aread()
             return response
+        if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
+            raise ValueError("the answer has a content encoding")
         chunks: list[bytes] = []
         size = 0
         async for chunk in response.aiter_bytes():
