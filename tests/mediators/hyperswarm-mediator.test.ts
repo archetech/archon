@@ -1179,6 +1179,11 @@ describe('relayMsg', () => {
         expect(relayed.map(msg => msg.type)).toStrictEqual(['queue', 'queue', 'queue', 'ping']);
         expect(relayed.slice(0, 3).map(msg => msg.data)).toStrictEqual(messages.map(json => JSON.parse(json).data));
         expect(slow.destroyed).toBe(false);
+
+        // The last write also found the buffer full; drain it so that no wait outlives the test.
+        slow.full = false;
+        slow.emit('drain');
+        await settle();
     });
 
     it('closes a slow peer that does not drain within the timeout', async () => {
