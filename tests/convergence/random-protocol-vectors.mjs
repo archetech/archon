@@ -67,8 +67,9 @@ export async function randomProtocolVector(seed) {
         const updates = r.int(5);
         for (let u = 0; u < updates; u++) {
             const live = nodes.map((_, i) => i).filter(i => !nodes[i].deleted);
-            // Mostly extend the newest live node; sometimes fork or extend a deleted node.
-            const parent = r.chance(0.12) ? r.int(nodes.length) : r.chance(0.7) ? live.at(-1) : r.pick(live);
+            // Mostly extend the newest live node; sometimes fork or extend a deleted node,
+            // which is the only choice once every branch is deleted.
+            const parent = !live.length || r.chance(0.12) ? r.int(nodes.length) : r.chance(0.7) ? live.at(-1) : r.pick(live);
             const before = nodes[parent];
             const previd = await cid(before.operation);
             const signer = before.methods.length && r.chance(0.85) ? r.pick(before.methods) : { id: did + '#key-' + (1 + r.int(3)), key: r.int(keys.length) };
@@ -135,7 +136,7 @@ export async function randomProtocolVector(seed) {
     const assetUpdates = 1 + r.int(6);
     for (let u = 0; u < assetUpdates; u++) {
         const live = assetNodes.map((_, i) => i).filter(i => !assetNodes[i].deleted);
-        const parent = r.chance(0.1) ? r.int(assetNodes.length) : r.chance(0.6) ? live.at(-1) : r.pick(live);
+        const parent = !live.length || r.chance(0.1) ? r.int(assetNodes.length) : r.chance(0.6) ? live.at(-1) : r.pick(live);
         const before = assetNodes[parent];
         const previd = await cid(before.operation);
         const signer = assetSigner(r.chance(0.9) ? before.owner : r.pick([agents[0].did, agents[1].did]), did);
