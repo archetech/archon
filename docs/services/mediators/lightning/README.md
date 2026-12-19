@@ -235,6 +235,11 @@ Detected by `did.includes('@') && !did.startsWith('did:')`. Flow:
    (comment only if memo is non-empty) and fetch it.
 6. The response's `pr` field is the BOLT11 invoice.
 
+Each of the two requests is aborted after 30 seconds, redirects and body
+included (`504`). At most 64 KB of the LNURL-pay answer is read, since its
+`metadata` may carry an image, and at most 16 KB of the invoice answer
+(`502` past either). An answer that is not a JSON object answers `502`.
+
 ### 4.2 DID (`did:cid:...`)
 
 1. Resolve the DID through the Gatekeeper; look for a service entry

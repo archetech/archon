@@ -25,7 +25,7 @@ Keymaster delegates to Drawbridge, which proxies Lightning work to the Lightning
 
 **LUD-16 Lightning Address**
 
-The Lightning mediator parses the `user@domain` string and performs two HTTP requests against the recipient's LNURL server (SSRF-protected — HTTPS required, private IPs blocked):
+The Lightning mediator parses the `user@domain` string and performs two HTTP requests against the recipient's LNURL server (SSRF-protected — HTTPS required, private IPs blocked; each request has a 30-second deadline and a cap on how much of the answer is read):
 
 1. `GET https://domain/.well-known/lnurlp/user` — retrieves the LNURL pay metadata, including the callback URL and the min/max sendable amounts.
 2. `GET {callback}?amount={msats}&comment={memo}` — requests a BOLT11 invoice for the specific amount (converted to millisats). The recipient's LNURL server asks their Lightning node to generate the invoice and returns it in the response.
