@@ -66,9 +66,49 @@ export class RedisStore implements DrawbridgeStore {
         await this.redis.hset(key, 'revoked', '1');
     }
 
-    async incrementUsage(id: string): Promise<number> {
+    async reserveUsage(id: string, maxUses: number): Promise<boolean> {
         const key = `${PREFIX}:macaroon:${id}`;
-        return await this.redis.hincrby(key, 'currentUses', 1);
+
+        // Compare and increment in one script, so that concurrent requests
+        // with a single-use macaroon cannot all read a count of zero.
+        const luaScript = `
+            local key = KEYS[1]
+            local maxUses = tonumber(ARGV[1])
+
+            if redis.call('EXISTS', key) == 0 then
+                return 0
+            end
+
+            local current = tonumber(redis.call('HGET', key, 'currentUses') or '0') or 0
+            if maxUses > 0 and current >= maxUses then
+                return 0
+            end
+
+            redis.call('HINCRBY', key, 'currentUses', 1)
+            return 1
+        `;
+
+        const result = await this.redis.eval(luaScript, 1, key, String(maxUses)) as number;
+        return result === 1;
+    }
+
+    async releaseUsage(id: string): Promise<void> {
+        const key = `${PREFIX}:macaroon:${id}`;
+
+        // Never below zero, and never recreate a record that has expired.
+        const luaScript = `
+            local key = KEYS[1]
+            if redis.call('EXISTS', key) == 0 then
+                return 0
+            end
+            local current = tonumber(redis.call('HGET', key, 'currentUses') or '0') or 0
+            if current > 0 then
+                redis.call('HINCRBY', key, 'currentUses', -1)
+            end
+            return 1
+        `;
+
+        await this.redis.eval(luaScript, 1, key);
     }
 
     async savePayment(record: PaymentRecord): Promise<void> {
@@ -141,13 +181,6 @@ export class RedisStore implements DrawbridgeStore {
         return { allowed, remaining, resetAt };
     }
 
-    async recordRequest(did: string, windowSeconds: number): Promise<void> {
-        const key = `${PREFIX}:ratelimit:${did}`;
-        const now = Math.floor(Date.now() / 1000);
-
-        await this.redis.zadd(key, now, `${now}-${randomBytes(8).toString('hex')}`);
-        await this.redis.expire(key, windowSeconds);
-    }
 
     async checkAndRecordRequest(did: string, maxRequests: number, windowSeconds: number): Promise<RateLimitResult> {
         const key = `${PREFIX}:ratelimit:${did}`;
@@ -192,7 +225,11 @@ export class RedisStore implements DrawbridgeStore {
         const resetAt = result[2];
         const remaining = Math.max(0, maxRequests - count);
 
-        return { allowed, remaining, resetAt };
+        return allowed ? { allowed, remaining, resetAt, member } : { allowed, remaining, resetAt };
+    }
+
+    async releaseRequest(did: string, member: string): Promise<void> {
+        await this.redis.zrem(`${PREFIX}:ratelimit:${did}`, member);
     }
 
     // Fixed-window cost budget. A sorted set is the right shape for counting

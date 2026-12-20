@@ -28,7 +28,9 @@ import gatekeeperConfig from '../../services/gatekeeper/server/dist/config.js';
 
 const PASSPHRASE = 'passphrase';
 // Both unit suites derive wallet keys with one PBKDF2 iteration, so the
-// fixture wallets must be encrypted the same way. The Python CLI inherits it.
+// fixture wallets must be encrypted the same way. A count below the minimum
+// is used only in test mode. The Python CLI inherits both.
+process.env.NODE_ENV = 'test';
 process.env.PBKDF2_ITERATIONS = '1';
 const SCHEMA = {
     $schema: 'http://json-schema.org/draft-07/schema#',

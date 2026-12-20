@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'crypto';
+import macaroonsJs from 'macaroons.js';
 
 import {
     caveatsToConditions,
@@ -55,6 +56,17 @@ describe('caveat encoding', () => {
         const token = createMacaroon(secret, location, caveats);
 
         expect(extractCaveats(token.macaroon)).toEqual(caveats);
+    });
+
+    it('reads the strictest max_uses when a holder appends a larger one', () => {
+        // What a holder gets by appending a caveat to a macaroon issued with max_uses = 1.
+        const attenuated = new macaroonsJs.MacaroonsBuilder(location, secret, 'abc')
+            .add_first_party_caveat('max_uses = 1')
+            .add_first_party_caveat('max_uses = 50')
+            .getMacaroon()
+            .serialize();
+
+        expect(extractCaveats(attenuated).maxUses).toBe(1);
     });
 
     it('ignores unparsable numeric caveats when decoding', () => {

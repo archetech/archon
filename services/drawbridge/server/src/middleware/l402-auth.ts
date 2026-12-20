@@ -220,10 +220,24 @@ async function handleMacaroonAuth(
         throw new RateLimitExceededError(rateLimitId);
     }
 
-    // Defer usage increment until response completes successfully
+    // Count the use before the request is served. The check above read a count
+    // that concurrent requests with the same macaroon also read, so only the
+    // store's compare-and-increment decides whether a use is left. A request
+    // that fails with a server error does not use up the macaroon, so its use
+    // is given back.
+    // The limit is the strictest of the macaroon's caveats and the stored
+    // record; 0 means unlimited.
+    const limits = [caveats.maxUses, record.maxUses].filter((n): n is number => n !== undefined && n > 0);
+    const reserved = await options.store.reserveUsage(macaroonId, limits.length ? Math.min(...limits) : 0);
+    if (!reserved) {
+        throw new InvalidMacaroonError('Macaroon verification failed');
+    }
+
     res.once('finish', () => {
-        if (res.statusCode < 500) {
-            options.store.incrementUsage(macaroonId);
+        if (res.statusCode >= 500) {
+            options.store.releaseUsage(macaroonId).catch(error => {
+                options.logger?.error?.({ err: error }, 'Failed to release macaroon use');
+            });
         }
     });
 
@@ -303,9 +317,11 @@ async function handleChallenge(
 ): Promise<void> {
     const did = req.headers['x-did'] as string | undefined;
 
-    // Check rate limit before doing work, but only record after success
+    // Record the request as it is checked, so that a burst of concurrent
+    // challenges cannot all pass before any is counted. A challenge that cannot
+    // be issued gives its place back.
     const rateLimitId = `ip:${req.ip || 'unknown'}`;
-    const rateLimitCheck = await checkLimit(
+    const rateLimitCheck = await checkAndRecordRequest(
         options.store,
         rateLimitId,
         options.rateLimitRequests,
@@ -316,6 +332,24 @@ async function handleChallenge(
         throw new RateLimitExceededError();
     }
 
+    try {
+        await issueChallenge(options, req, res, did);
+    } catch (error) {
+        if (rateLimitCheck.member) {
+            await options.store.releaseRequest(rateLimitId, rateLimitCheck.member).catch(releaseError => {
+                options.logger?.error?.({ err: releaseError }, 'Failed to release rate limit entry');
+            });
+        }
+        throw error;
+    }
+}
+
+async function issueChallenge(
+    options: L402Options,
+    req: Request,
+    res: Response,
+    did: string | undefined
+): Promise<void> {
     const scope = routeToScope(req.method, routePath(req));
     const { amountSat, operationName } = priceFor(options, req);
 
@@ -338,9 +372,6 @@ async function handleChallenge(
     if (!lightning && !cashuOffered) {
         throw new LightningUnavailableError('No payment method is available');
     }
-
-    // Record rate limit only after a challenge could be issued
-    await options.store.recordRequest(rateLimitId, options.rateLimitWindowSeconds);
 
     options.hooks?.onChallenge?.(!!did);
 

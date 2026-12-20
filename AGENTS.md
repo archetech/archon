@@ -316,6 +316,8 @@ These rules apply to coding agents working in this repository.
 
 - For internal L402 exemptions, trace both the Drawbridge validator and the upstream credentials sent by each Keymaster service runtime. Use an explicit upstream credential rather than automatically forwarding the local admin secret to a configurable remote URL. Match the configured admin key, never a source address; wrong keys must retain the normal paid path, and exemption metrics must not include secrets.
 
+- Drawbridge counts a use or a request in the same store step that checks it (`reserveUsage`, `checkAndRecordRequest`, Lua scripts in `store.ts`). A check followed by a later count, such as one in a `finish` handler, lets a burst of concurrent requests all pass before any is counted. Where an outcome should not count (a 5xx, a challenge that could not be issued), reserve first and give it back (`releaseUsage`, `releaseRequest`).
+
 - Caller-controlled public HTTPS requests must validate the destinations used by the connection, not perform a DNS preflight followed by another hostname lookup. Keep Host and TLS identity intact, revalidate redirects, reject mixed private/public DNS answers, and keep Node-only transports out of browser bundles. Test a real blocked connection as well as mocked redirect flows.
 
 - Drawbridge's limiters key on `req.ip`, which comes from `X-Forwarded-For` only through proxies listed in `ARCHON_DRAWBRIDGE_TRUST_PROXY` (an address list, as node-runner's `ARCHON_NODE_RUNNER_TRUST_PROXY`; never `true` or a hop count). No limiter keys on `X-DID`, which is an unauthenticated hint, and rotating it would give a fresh budget on every request. A paid request is limited per macaroon, a challenge or Cashu payment per address.
