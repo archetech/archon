@@ -29,7 +29,7 @@ export const REDACTED_LOG_PATHS = [
 // logged as `/cashu/:invalid`.
 export function redactLoggedUrl(url: string): string {
     if (!/^\/cashu(?=[/?#]|$)/i.test(url)) {
-        return url;
+        return redactSecretParam(url);
     }
     // Express matches the mount in any case; the rest is read after it.
     const resolved = resolveUpstreamUrl(`/cashu${url.slice('/cashu'.length)}`, '/cashu', 'http://mint.invalid');
@@ -37,6 +37,12 @@ export function redactLoggedUrl(url: string): string {
         return '/cashu/:invalid';
     }
     return `/cashu${resolved.pathname.replace(/^(\/v1\/(?:mint|melt)\/quote\/[^/]+)\/.*$/i, '$1/:quote')}`;
+}
+
+// Herald's inbound email webhook (`/names/api/inbound-email`) carries its
+// secret as the `secret` query parameter; its value is replaced.
+function redactSecretParam(url: string): string {
+    return url.replace(/([?&]secret=)[^&#]*/gi, '$1[redacted]');
 }
 
 // The production request log's options: header redaction, and the URL as

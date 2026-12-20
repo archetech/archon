@@ -11,7 +11,7 @@ import config from './config.js';
 import { RedisStore } from './store.js';
 import { byHeraldRoute, byMethod, publicRateLimit } from './middleware/public-rate-limit.js';
 import { labelLimiter, markUnrouted, requestLabel } from './metrics-path.js';
-import { devRequestLog, requestLogOptions } from './log-redaction.js';
+import { devRequestLog, redactLoggedUrl, requestLogOptions } from './log-redaction.js';
 import { buildProxyBody, proxyHeraldRequest } from './herald-proxy.js';
 import { proxyRequest } from './proxy.js';
 import { memeplexProxy } from './memeplex-proxy.js';
@@ -413,7 +413,7 @@ async function main() {
         try {
             await proxyLightningMediatorRequest(req, res, req.originalUrl, '/invoice');
         } catch (error: any) {
-            logger.error({ err: error, path: req.originalUrl }, 'Lightning mediator public invoice proxy error');
+            logger.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'Lightning mediator public invoice proxy error');
             res.status(502).json({ error: 'Upstream lightning mediator error' });
         }
     });
@@ -422,7 +422,7 @@ async function main() {
         try {
             await proxyHeraldRequest(req, res, config.heraldURL, '', '/.well-known');
         } catch (error: any) {
-            logger.error({ err: error, path: req.originalUrl }, 'Herald proxy error');
+            logger.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'Herald proxy error');
             res.status(502).json({ error: 'Upstream herald error' });
         }
     });
@@ -435,7 +435,7 @@ async function main() {
         try {
             await proxyHeraldRequest(req, res, config.heraldURL);
         } catch (error: any) {
-            logger.error({ err: error, path: req.originalUrl }, 'Herald proxy error');
+            logger.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'Herald proxy error');
             res.status(502).json({ error: 'Upstream herald error' });
         }
     });
@@ -456,7 +456,7 @@ async function main() {
         try {
             await proxyRequest(req, res, config.explorerURL, '', '/explorer');
         } catch (error: any) {
-            logger.error({ err: error, path: req.originalUrl }, 'Explorer proxy error');
+            logger.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'Explorer proxy error');
             res.status(502).json({ error: 'Upstream explorer error' });
         }
     });
@@ -493,7 +493,7 @@ async function main() {
         try {
             await proxyRequest(req, res, config.didcommURL, '/didcomm');
         } catch (error: any) {
-            logger.error({ err: error, path: req.originalUrl }, 'DIDComm proxy error');
+            logger.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'DIDComm proxy error');
             res.status(502).json({ error: 'Upstream didcomm error' });
         }
     });
@@ -511,7 +511,7 @@ async function main() {
         try {
             await proxyRequest(req, res, config.gatekeeperURL, '', '/1.0/identifiers');
         } catch (error: any) {
-            logger.error({ err: error, path: req.originalUrl }, 'Gatekeeper conformant proxy error');
+            logger.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'Gatekeeper conformant proxy error');
             res.status(502).json({ error: 'Upstream gatekeeper error' });
         }
     });

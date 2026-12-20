@@ -99,7 +99,7 @@ https://herald.example.com/names/api/inbound-email?secret=<your-secret>
 
 Replace `<your-secret>` with the same value in both places. The URL is transmitted over HTTPS so the query parameter is encrypted in transit.
 
-Requests without a valid `secret` parameter are rejected with 401. If `ARCHON_HERALD_WEBHOOK_SECRET` is not set, auth is not enforced (development only).
+Requests without a valid `secret` parameter are rejected with 401. Herald does not start when `ARCHON_HERALD_SENDGRID_API_KEY` is set and `ARCHON_HERALD_WEBHOOK_SECRET` is not. Herald and Drawbridge log the URL with the secret replaced by `[redacted]`.
 
 ### Subject Conventions
 

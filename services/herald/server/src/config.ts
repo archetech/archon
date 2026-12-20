@@ -48,6 +48,23 @@ export const SENDGRID_FROM_EMAIL = process.env.ARCHON_HERALD_SENDGRID_FROM_EMAIL
 export const SENDGRID_PARSE_DOMAIN = process.env.ARCHON_HERALD_SENDGRID_PARSE_DOMAIN || `parse.${SERVICE_DOMAIN}`;
 export const OWNER_DID = process.env.ARCHON_HERALD_OWNER_DID || '';
 export const WEBHOOK_SECRET = process.env.ARCHON_HERALD_WEBHOOK_SECRET || '';
+
+// Startup check of the inbound email webhook. With SendGrid configured, the
+// webhook delivers whatever it is sent as a dmail from the stated sender, so it
+// must not be open to anyone who finds its address. Returns the reason Herald
+// must not start, or null.
+export function webhookSecretProblem(sendgridApiKey: string, webhookSecret: string): string | null {
+    if (sendgridApiKey && !webhookSecret) {
+        return 'ARCHON_HERALD_WEBHOOK_SECRET must be set when ARCHON_HERALD_SENDGRID_API_KEY is set, and the same value used in the SendGrid Inbound Parse URL. Generate one with: openssl rand -hex 32';
+    }
+    return null;
+}
+
+// The logged form of a request URL: the value of a `secret` query parameter,
+// which the inbound email webhook carries, is replaced.
+export function redactSecretParam(url: string): string {
+    return url.replace(/([?&]secret=)[^&#]*/gi, '$1[redacted]');
+}
 // Personal Agent Protocol (Poppy) Company support; see docs/plans/poppy-1395.md.
 export const POPPY_ENABLED = process.env.ARCHON_HERALD_POPPY_ENABLED === 'true';
 export const POPPY_STORE = process.env.ARCHON_HERALD_POPPY_STORE || 'redis';

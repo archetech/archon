@@ -11,6 +11,7 @@ import {
 import { ARCHON_ADMIN_HEADER, createRequireAdminKey, matchesAdminKey } from './v1-admin.js';
 import { publicCashuMintUrl } from './cashu-proxy.js';
 import type { CreateV1RouterOptions } from './v1-router-types.js';
+import { redactLoggedUrl } from './log-redaction.js';
 
 export function createV1Router(options: CreateV1RouterOptions): express.Router {
     const {
@@ -516,7 +517,7 @@ export function createV1Router(options: CreateV1RouterOptions): express.Router {
         try {
             await proxyLightningMediatorRequest(req, res, req.originalUrl, '/api/v1/lightning');
         } catch (error: any) {
-            logger.error({ err: error, path: req.originalUrl }, 'Lightning mediator proxy error');
+            logger.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'Lightning mediator proxy error');
             res.status(502).json({ error: 'Upstream lightning mediator error' });
         }
     });

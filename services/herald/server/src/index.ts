@@ -21,6 +21,8 @@ import { createHeraldRoutes, type HeraldContext } from './routes.js';
 import {
     ADMIN_API_KEY,
     adminApiKeyProblem,
+    redactSecretParam,
+    webhookSecretProblem,
     DATA_DIR,
     GATEKEEPER_URL,
     HERALD_DATABASE_TYPE,
@@ -28,6 +30,7 @@ import {
     IPFS_API_URL,
     IPNS_KEY_NAME,
     SENDGRID_API_KEY,
+    WEBHOOK_SECRET,
     SENDGRID_FROM_EMAIL,
     SENDGRID_PARSE_DOMAIN,
     SERVICE_DOMAIN,
@@ -69,8 +72,15 @@ if (adminKeyProblem) {
     throw new Error(adminKeyProblem);
 }
 
+const webhookProblem = webhookSecretProblem(SENDGRID_API_KEY, WEBHOOK_SECRET);
+
+if (webhookProblem) {
+    throw new Error(webhookProblem);
+}
+
 const app = express();
 
+morgan.token('url', (req: express.Request) => redactSecretParam(req.originalUrl || req.url));
 app.use(morgan('dev'));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));  // OAuth2 token requests use form encoding

@@ -113,6 +113,18 @@ describe('inbound email webhook secret', () => {
         expect(response.status).toBe(401);
     });
 
+    it('rejects a secret that only begins with the configured one, and a repeated parameter', async () => {
+        const { app } = mount({ emailBridge: bridge() });
+
+        for (const query of ['secret=hook-secret-and-more', 'secret=hook-secret&secret=hook-secret']) {
+            const response = await request(app)
+                .post(`/api/inbound-email?${query}`)
+                .send({ from: 'a@b.com', to: 'alice@archon.test' });
+
+            expect(response.status).toBe(401);
+        }
+    });
+
     it('accepts a request carrying the configured secret', async () => {
         const { app } = mount({ emailBridge: bridge() });
 

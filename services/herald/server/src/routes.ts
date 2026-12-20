@@ -8,6 +8,7 @@ import { socksDispatcher } from 'fetch-socks';
 // failed` in milliseconds, long before any Tor round trip. See #916.
 import { fetch as socksFetch } from 'undici';
 import multer from 'multer';
+import { timingSafeEqual } from 'crypto';
 
 import type Keymaster from '@didcid/keymaster';
 import type KeymasterClient from '@didcid/clients/keymaster';
@@ -97,6 +98,15 @@ const CREDENTIAL_CHECK_TIMEOUT_MS = 5000;
 // disclosure scheme, which this proof format does not have. That is the default
 // publication path, so treating a failed signature as a forgery would put a
 // warning on most honest credentials. Recognised and reported for what it is.
+function secretMatches(supplied: unknown, expected: string): boolean {
+    if (typeof supplied !== 'string') {
+        return false;
+    }
+    const a = Buffer.from(supplied);
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function isRedactedPublication(vc: any): boolean {
     const subject = vc?.credentialSubject;
 
@@ -745,8 +755,10 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                 return;
             }
 
-            // Verify webhook authenticity via query parameter token
-            if (WEBHOOK_SECRET && req.query.secret !== WEBHOOK_SECRET) {
+            // The secret is a query parameter of the Inbound Parse URL configured
+            // at SendGrid. Herald does not start with SendGrid configured and no
+            // secret (webhookSecretProblem).
+            if (WEBHOOK_SECRET && !secretMatches(req.query.secret, WEBHOOK_SECRET)) {
                 console.warn('Inbound email webhook rejected: invalid or missing secret');
                 res.status(401).json({ error: 'Unauthorized' });
                 return;

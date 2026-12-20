@@ -78,6 +78,11 @@ describe('Cashu quote ID redaction', () => {
         expect(redactLoggedUrl('/api/v1/did/did:cid:x?versionSequence=2')).toBe('/api/v1/did/did:cid:x?versionSequence=2');
     });
 
+    it('replaces the Herald webhook secret', () => {
+        expect(redactLoggedUrl('/names/api/inbound-email?secret=hook-secret')).toBe('/names/api/inbound-email?secret=[redacted]');
+        expect(redactLoggedUrl('/names/api/inbound-email?x=1&secret=hook-secret')).toBe('/names/api/inbound-email?x=1&secret=[redacted]');
+    });
+
     it('is not in the production request log', async () => {
         const { lines, stream } = capture();
         const app = express();

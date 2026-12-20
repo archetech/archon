@@ -1,5 +1,6 @@
 import type express from 'express';
 import { proxyRequest } from './proxy.js';
+import { redactLoggedUrl } from './log-redaction.js';
 
 // The public face of the node's Memeplex indexer: `<node>/memeplex/api/v1/...`.
 // The index is read-only, and only its API is reachable: the mount's prefix is
@@ -25,7 +26,7 @@ export function memeplexProxy({ indexerURL, logger }: MemeplexProxyOptions): exp
         try {
             await proxyRequest(req, res, indexerURL, '/memeplex', '/api/v1');
         } catch (error: any) {
-            logger?.error({ err: error, path: req.originalUrl }, 'Memeplex indexer proxy error');
+            logger?.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'Memeplex indexer proxy error');
             res.status(502).json({ error: 'Upstream memeplex indexer error' });
         }
     };
