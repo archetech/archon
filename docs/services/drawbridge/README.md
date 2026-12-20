@@ -179,7 +179,7 @@ availability and must not become the outage it prevents.
 | --- | --- | --- |
 | `GET` | `/api/v1/l402/status` | Returns service-level L402 status: `{ enabled, lightning, pricing: [<operationKey>, ...] }`. |
 | `POST` | `/api/v1/l402/revoke` | Body: `{ macaroonId: <macaroonId> }`. Revokes the macaroon (subsequent verifications return invalid). |
-| `GET` | `/api/v1/l402/payments/:did` | List of `PaymentRecord` for the DID. |
+| `GET` | `/api/v1/l402/payments/:did` | List of `PaymentRecord` recorded with this DID label: payments whose client sent it as `X-DID`. The header is not authenticated, so a record shows which DID the payer claimed, not who paid. |
 
 All admin routes require the `X-Archon-Admin-Key` header. When the
 server `ARCHON_ADMIN_API_KEY` is unconfigured (empty), admin routes
@@ -404,7 +404,6 @@ When auth fails on a protected route, Drawbridge:
    ([§4.5](#45-cashu-payment-nut-24)).
 4. Generates a fresh macaroon ID (16 random bytes hex) and builds a
    macaroon with these caveats:
-   - `did = <header X-DID or empty>`
    - `scope =` the operation key for a priced operation, with one use. A
      default-priced pass covers the default scopes (`resolveDID`,
      `getDIDs`, `listRegistries`, `searchDIDs`) and always the operation
@@ -427,7 +426,6 @@ and serialized with the library's default (binary, base64-wrapped).
 Caveats are encoded as plain text strings of the form `<key> = <value>`:
 
 ```
-did = did:cid:bagaaiera...
 scope = resolveDID
 expiry = 1726700000
 max_uses = 100
@@ -443,6 +441,15 @@ custom implementation MUST:
 - Serialize per [the macaroons protocol v1](https://research.google/pubs/macaroons-cookies-with-contextual-caveats-for-decentralized-authorization-in-the-cloud/).
 - Include the location string `http://localhost:<port>` (yes, even on
   remote servers — the location is informational, not a routing hint).
+
+No caveat names a DID. A client may send an `X-DID` header with a challenge
+or a payment, but nothing authenticates it: Drawbridge records it only as a
+label on the macaroon and payment records (`did`, or `anonymous` when absent)
+and counts whether it was sent in `drawbridge_l402_challenges_total`. It
+grants nothing and restricts nothing. Macaroons issued by earlier versions
+may carry a `did = <DID>` caveat; verification treats it as satisfied, with
+or without the header, because any holder could read it from the macaroon
+and send it back.
 
 ### 4.3 Token redemption
 
@@ -460,7 +467,8 @@ Drawbridge's L402 middleware:
    caveats.
 3. Verifies the macaroon signature against `rootSecret`.
 4. Checks each caveat is satisfied:
-   - `did` matches the request's `X-DID` (or empty).
+   - `did`, found only in macaroons from earlier versions, is always
+     satisfied.
    - `scope` matches the operation key for the requested route.
    - `expiry > now`.
    - `currentUses < maxUses`.
@@ -517,7 +525,7 @@ curl -H "X-Cashu: $token" …
 serving, Drawbridge:
 
 1. counts the attempt against the caller's source address, not `X-DID`, which is
-   unauthenticated and attributes the payment only;
+   unauthenticated and only labels the payment record;
 2. checks the token without contacting the mint, and answers `400` if it is from
    another mint, of another unit, for less than the price, or carries spending
    conditions;
@@ -671,7 +679,7 @@ Namespace: `drawbridge:`. All values are JSON strings unless noted.
 | --- | --- | --- | --- |
 | `drawbridge:macaroon:<id>` | STRING | none | `MacaroonRecord` |
 | `drawbridge:payment:<id>` | STRING | none | `PaymentRecord` |
-| `drawbridge:payments:did:<did>` | SORTED SET | none | Payment IDs for that DID, scored by `createdAt` |
+| `drawbridge:payments:did:<did>` | SORTED SET | none | Payment IDs recorded with that DID label (the unauthenticated `X-DID`), scored by `createdAt` |
 | `drawbridge:ratelimit:<bucket>` | SORTED SET | `windowSeconds` | Sliding-window members scored by request timestamp |
 
 `MacaroonRecord`:
@@ -679,7 +687,7 @@ Namespace: `drawbridge:`. All values are JSON strings unless noted.
 ```jsonc
 {
   "id":           "<hex>",
-  "did":          "<DID or empty>",
+  "did":          "<X-DID label or anonymous>",
   "scope":        ["resolveDID", ...],
   "createdAt":    <unix ms>,
   "expiresAt":    <unix ms>,

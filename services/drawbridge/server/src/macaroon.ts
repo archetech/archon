@@ -27,9 +27,6 @@ function decodeCaveat(condition: string): { type: string; value: string } {
 export function caveatsToConditions(caveats: L402CaveatSet): string[] {
     const conditions: string[] = [];
 
-    if (caveats.did) {
-        conditions.push(encodeCaveat('did', caveats.did));
-    }
     if (caveats.scope && caveats.scope.length > 0) {
         conditions.push(encodeCaveat('scope', caveats.scope));
     }
@@ -52,9 +49,6 @@ function conditionsToCaveats(conditions: string[]): L402CaveatSet {
     for (const condition of conditions) {
         const { type, value } = decodeCaveat(condition);
         switch (type) {
-        case 'did':
-            caveats.did = value;
-            break;
         case 'scope':
             caveats.scope = value.split(',').map(s => s.trim());
             break;
@@ -93,8 +87,13 @@ export function isCaveatSatisfied(condition: string, context: CaveatContext): bo
     const { type, value } = decodeCaveat(condition);
 
     switch (type) {
+    // Drawbridge does not write a `did` caveat, but macaroons issued by
+    // earlier versions may carry one. It was compared with the request's X-DID
+    // header, which is not authenticated, and it can be read from the macaroon,
+    // so any holder could satisfy it and it restricted nothing. It is treated as
+    // satisfied, so those macaroons work with or without the header.
     case 'did':
-        return context.did === value;
+        return true;
 
     case 'scope': {
         if (!context.scope) return false;

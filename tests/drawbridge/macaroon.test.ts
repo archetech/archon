@@ -23,7 +23,6 @@ function hashOf(preimage: string): string {
 describe('caveat encoding', () => {
     it('encodes every supported caveat, joining scopes with commas', () => {
         const caveats: L402CaveatSet = {
-            did: 'did:cid:abc',
             scope: ['resolveDID', 'createDID'],
             expiry: 1800000000,
             maxUses: 5,
@@ -31,7 +30,6 @@ describe('caveat encoding', () => {
         };
 
         expect(caveatsToConditions(caveats)).toEqual([
-            'did = did:cid:abc',
             'scope = resolveDID,createDID',
             'expiry = 1800000000',
             'max_uses = 5',
@@ -42,12 +40,10 @@ describe('caveat encoding', () => {
     it('omits absent caveats and an empty scope list', () => {
         expect(caveatsToConditions({})).toEqual([]);
         expect(caveatsToConditions({ scope: [] })).toEqual([]);
-        expect(caveatsToConditions({ did: 'did:cid:abc' })).toEqual(['did = did:cid:abc']);
     });
 
     it('round-trips through a macaroon', () => {
         const caveats: L402CaveatSet = {
-            did: 'did:cid:abc',
             scope: ['resolveDID', 'createDID'],
             expiry: 1800000000,
             maxUses: 5,
@@ -70,21 +66,21 @@ describe('caveat encoding', () => {
     });
 
     it('ignores unparsable numeric caveats when decoding', () => {
-        // Build a macaroon carrying non-numeric expiry/max_uses conditions directly.
-        const token = createMacaroon(secret, location, { did: 'did:cid:abc' });
-        const decoded = extractCaveats(token.macaroon);
+        const token = new macaroonsJs.MacaroonsBuilder(location, secret, 'abc')
+            .add_first_party_caveat('expiry = soon')
+            .add_first_party_caveat('max_uses = many')
+            .getMacaroon()
+            .serialize();
+        const decoded = extractCaveats(token);
 
         expect(decoded.expiry).toBeUndefined();
         expect(decoded.maxUses).toBeUndefined();
-        expect(decoded.did).toBe('did:cid:abc');
     });
 });
 
 describe('isCaveatSatisfied', () => {
-    it('matches a did caveat only against the same did', () => {
-        expect(isCaveatSatisfied('did = did:cid:abc', { did: 'did:cid:abc' })).toBe(true);
-        expect(isCaveatSatisfied('did = did:cid:abc', { did: 'did:cid:other' })).toBe(false);
-        expect(isCaveatSatisfied('did = did:cid:abc', {})).toBe(false);
+    it('treats a did caveat from an earlier macaroon as satisfied', () => {
+        expect(isCaveatSatisfied('did = did:cid:abc', {})).toBe(true);
     });
 
     it('accepts a scope present in the allowed list', () => {
@@ -126,15 +122,15 @@ describe('isCaveatSatisfied', () => {
     });
 
     it('rejects unknown caveat types and throws on a malformed condition', () => {
-        expect(isCaveatSatisfied('unsupported = whatever', { did: 'did:cid:abc' })).toBe(false);
+        expect(isCaveatSatisfied('unsupported = whatever', { scope: 'resolveDID' })).toBe(false);
         expect(() => isCaveatSatisfied('no-equals-sign', {})).toThrow('Invalid caveat format');
     });
 });
 
 describe('createMacaroon', () => {
     it('issues a macaroon with a random id and the caveats attached', () => {
-        const first = createMacaroon(secret, location, { did: 'did:cid:abc' });
-        const second = createMacaroon(secret, location, { did: 'did:cid:abc' });
+        const first = createMacaroon(secret, location, { scope: ['resolveDID'] });
+        const second = createMacaroon(secret, location, { scope: ['resolveDID'] });
 
         expect(first.id).toMatch(/^[0-9a-f]{32}$/);
         expect(first.id).not.toBe(second.id);
@@ -161,42 +157,56 @@ describe('macaroon parsing failures', () => {
 describe('verifyMacaroon', () => {
     it('verifies a macaroon whose caveats the context satisfies', () => {
         const token = createMacaroon(secret, location, {
-            did: 'did:cid:abc',
             scope: ['resolveDID'],
             expiry: 2000,
         });
 
         const result = verifyMacaroon(secret, token.macaroon, {
-            did: 'did:cid:abc',
             scope: 'resolveDID',
             currentTime: 1999,
         });
 
         expect(result.valid).toBe(true);
         expect(result.id).toBe(token.id);
-        expect(result.caveats.did).toBe('did:cid:abc');
+    });
+
+    it('accepts an earlier macaroon carrying a did caveat whatever the request names', () => {
+        const legacy = new macaroonsJs.MacaroonsBuilder(location, secret, 'legacy')
+            .add_first_party_caveat('did = did:cid:abc')
+            .add_first_party_caveat('scope = resolveDID')
+            .add_first_party_caveat('expiry = 2000')
+            .getMacaroon()
+            .serialize();
+
+        const result = verifyMacaroon(secret, legacy, { scope: 'resolveDID', currentTime: 1999 });
+        expect(result.valid).toBe(true);
+        expect(result.caveats).toEqual({ scope: ['resolveDID'], expiry: 2000 });
+
+        // Its other caveats still apply.
+        expect(verifyMacaroon(secret, legacy, { scope: 'resolveDID', currentTime: 2001 }).valid).toBe(false);
+        expect(verifyMacaroon(secret, legacy, { scope: 'createDID', currentTime: 1999 }).valid).toBe(false);
     });
 
     it('reports invalid when a caveat is unsatisfied', () => {
-        const token = createMacaroon(secret, location, { did: 'did:cid:abc', expiry: 2000 });
+        const token = createMacaroon(secret, location, { scope: ['resolveDID'], expiry: 2000 });
 
-        const wrongDid = verifyMacaroon(secret, token.macaroon, {
-            did: 'did:cid:other',
+        const wrongScope = verifyMacaroon(secret, token.macaroon, {
+            scope: 'createDID',
             currentTime: 1999,
         });
-        expect(wrongDid.valid).toBe(false);
+        expect(wrongScope.valid).toBe(false);
 
         const expired = verifyMacaroon(secret, token.macaroon, {
-            did: 'did:cid:abc',
+            scope: 'resolveDID',
             currentTime: 2001,
         });
         expect(expired.valid).toBe(false);
     });
 
     it('reports invalid when signed with a different root secret', () => {
-        const token = createMacaroon(secret, location, { did: 'did:cid:abc' });
+        const token = createMacaroon(secret, location, { scope: ['resolveDID'] });
 
-        const result = verifyMacaroon('a-different-secret', token.macaroon, { did: 'did:cid:abc' });
+        const result = verifyMacaroon('a-different-secret', token.macaroon, { scope: 'resolveDID' });
 
         expect(result.valid).toBe(false);
     });
