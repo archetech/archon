@@ -56,7 +56,12 @@ export interface DrawbridgeStore {
     saveMacaroon(record: MacaroonRecord): Promise<void>;
     getMacaroon(id: string): Promise<MacaroonRecord | null>;
     revokeMacaroon(id: string): Promise<void>;
-    incrementUsage(id: string): Promise<number>;
+    // Counts one use of a macaroon if it has a use left, in one step, so that
+    // concurrent requests cannot all see the same count. A maxUses of 0 means
+    // unlimited. Returns false when the macaroon is unknown or used up.
+    reserveUsage(id: string, maxUses: number): Promise<boolean>;
+    // Gives back a use counted by reserveUsage.
+    releaseUsage(id: string): Promise<void>;
 
     // Payment CRUD
     savePayment(record: PaymentRecord): Promise<void>;
@@ -65,8 +70,10 @@ export interface DrawbridgeStore {
 
     // Rate limiting
     checkRateLimit(did: string, maxRequests: number, windowSeconds: number): Promise<RateLimitResult>;
-    recordRequest(did: string, windowSeconds: number): Promise<void>;
     checkAndRecordRequest(did: string, maxRequests: number, windowSeconds: number): Promise<RateLimitResult>;
+    // Removes a request recorded by checkAndRecordRequest, named by the
+    // result's member.
+    releaseRequest(did: string, member: string): Promise<void>;
     // Cost-weighted variant, for budgeting a resource rather than a request
     // count -- a single 10MB deposit and a 2KB one are not the same load.
     checkAndRecordCost(key: string, cost: number, maxCost: number, windowSeconds: number): Promise<RateLimitResult>;
@@ -116,6 +123,9 @@ export interface RateLimitResult {
     allowed: boolean;
     remaining: number;
     resetAt: number;
+    // Identifies the request recorded by checkAndRecordRequest, so that it can
+    // be given back with releaseRequest.
+    member?: string;
 }
 
 // Per-operation pricing
