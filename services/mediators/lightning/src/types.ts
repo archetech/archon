@@ -66,6 +66,8 @@ export interface LnbitsPayment {
 
 export interface LightningPaymentRecord {
     id: string;
+    // The payer's X-DID header as Drawbridge received it, or 'anonymous'. It is an
+    // unauthenticated label: it does not show who paid.
     did: string;
     method: 'lightning';
     paymentHash: string;
@@ -79,6 +81,8 @@ export interface PendingInvoiceData {
     paymentHash: string;
     macaroonId: string;
     serializedMacaroon: string;
+    // The payer's X-DID header as Drawbridge received it, or 'anonymous'. It is an
+    // unauthenticated label: it does not show who paid.
     did: string;
     scope: string[];
     amountSat: number;

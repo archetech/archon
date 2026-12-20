@@ -294,7 +294,7 @@ Type column).
 | `lightning-mediator:published:<DID>` | STRING | none | `invoiceKey` for the DID |
 | `lightning-mediator:pending:<paymentHash>` | HASH | ~ `expiresAt - now` (seconds) | `PendingInvoiceData` (stored via `hmset`) |
 | `lightning-mediator:payment:<id>` | HASH | none | `LightningPaymentRecord` (stored via `hmset`) |
-| `lightning-mediator:payments:did:<DID>` | SORTED SET | none | Payment IDs for that DID (written via `zadd`, read via `zrange`; used by `getPaymentsByDid`) |
+| `lightning-mediator:payments:did:<label>` | SORTED SET | none | Payment IDs recorded with that `did` label (written via `zadd`, read via `zrange`; used by `getPaymentsByDid`) |
 
 `PendingInvoiceData`:
 
@@ -303,7 +303,7 @@ Type column).
   "paymentHash": "<hex>",
   "macaroonId":  "<opaque id>",
   "serializedMacaroon": "<base64>",
-  "did":         "<DID>",
+  "did":         "<X-DID label or anonymous>",
   "scope":       ["<cap>", ...],
   "amountSat":   <int>,
   "expiresAt":   <unix seconds>,
@@ -316,7 +316,7 @@ Type column).
 ```jsonc
 {
   "id":            "<uuid>",
-  "did":           "<DID>",
+  "did":           "<X-DID label or anonymous>",
   "method":        "lightning",
   "paymentHash":   "<hex>",
   "amountSat":     <int>,
@@ -325,6 +325,8 @@ Type column).
   "scope":         ["<cap>", ...]
 }
 ```
+
+The `did` field of both records is the `X-DID` header Drawbridge received with the L402 challenge, or `anonymous`. Any caller can send any value there, so it labels a payment and does not show who paid.
 
 `LnbitsPayment` (returned by `/api/v1/lightning/payments`):
 
