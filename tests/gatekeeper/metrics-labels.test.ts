@@ -1,6 +1,9 @@
 import { jest } from '@jest/globals';
 import request from 'supertest';
 import { UNROUTED, createGatekeeperApp, routeLabel } from '../../services/gatekeeper/server/src/gatekeeper-api.ts';
+import config from '../../services/gatekeeper/server/src/config.js';
+
+const ADMIN_KEY = 'a'.repeat(64);
 
 // The `route` label of the Gatekeeper's request metrics. A path is a caller's to
 // choose, so a label is the pattern of the route a request matched and never
@@ -10,6 +13,7 @@ function createApp() {
     const answer = jest.fn<any>().mockResolvedValue({ didResolutionMetadata: { error: 'notFound' }, didDocument: {}, didDocumentMetadata: {} });
     const { app } = createGatekeeperApp({
         gatekeeper: new Proxy({}, { get: () => answer }) as any,
+        config: { ...config, adminApiKey: ADMIN_KEY, fallbackURL: '', confirmFallbackURL: '' },
         httpLogging: false,
     });
     return app;
@@ -17,7 +21,7 @@ function createApp() {
 
 // The distinct route labels the app has recorded.
 async function labels(app: ReturnType<typeof createApp>): Promise<string[]> {
-    const metrics = (await request(app).get('/metrics')).text;
+    const metrics = (await request(app).get('/metrics').set('X-Archon-Admin-Key', ADMIN_KEY)).text;
 
     return [...new Set([...metrics.matchAll(/http_requests_total\{[^}]*route="([^"]*)"/g)].map(match => match[1]))].sort();
 }

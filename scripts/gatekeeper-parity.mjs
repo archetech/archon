@@ -360,9 +360,10 @@ function parseMetricNames(metricsText) {
 }
 
 async function runMetricsChecks() {
+    const headers = { 'X-Archon-Admin-Key': adminKey };
     const [tsMetrics, rustMetrics] = await Promise.all([
-        fetch(`${tsBaseUrl}/metrics`).then(response => response.text()),
-        fetch(`${rustBaseUrl}/metrics`).then(response => response.text()),
+        fetch(`${tsBaseUrl}/metrics`, { headers }).then(response => response.text()),
+        fetch(`${rustBaseUrl}/metrics`, { headers }).then(response => response.text()),
     ]);
 
     const tsMetricNames = new Set(parseMetricNames(tsMetrics));

@@ -11,6 +11,7 @@ import config from './config.js';
 import { RedisStore } from './store.js';
 import { byHeraldRoute, byMethod, publicRateLimit } from './middleware/public-rate-limit.js';
 import { labelLimiter, markUnrouted, requestLabel } from './metrics-path.js';
+import { metricsRoute } from './metrics-route.js';
 import { devRequestLog, redactLoggedUrl, requestLogOptions } from './log-redaction.js';
 import { buildProxyBody, proxyHeraldRequest } from './herald-proxy.js';
 import { proxyRequest } from './proxy.js';
@@ -521,15 +522,8 @@ async function main() {
     // Mount router
     app.use('/api/v1', v1router);
 
-    // Prometheus metrics endpoint
-    app.get('/metrics', async (_req, res) => {
-        try {
-            res.set('Content-Type', register.contentType);
-            res.end(await register.metrics());
-        } catch (error: any) {
-            res.status(500).end(error.toString());
-        }
-    });
+    // Prometheus metrics endpoint, which requires the admin key
+    app.get('/metrics', ...metricsRoute(config, register));
 
     // Reached only by a request that nothing above took. It is marked for the
     // metrics, which give all such requests one label, and passed on to

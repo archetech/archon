@@ -136,6 +136,36 @@ async fn http_contract_covers_ready_version_status_admin_and_metrics() -> Result
 }
 
 #[tokio::test]
+async fn metrics_require_the_admin_key() -> Result<()> {
+    let service = spawn_json().await?;
+    let url = format!("{}/metrics", service.root_url);
+
+    let response = service.client.get(&url).send().await?;
+    assert_eq!(response.status().as_u16(), 401);
+    assert!(!response.text().await?.contains("gatekeeper_dids_total"));
+
+    let response = service
+        .client
+        .get(&url)
+        .header("x-archon-admin-key", "wrong-admin-key")
+        .send()
+        .await?;
+    assert_eq!(response.status().as_u16(), 401);
+    assert!(!response.text().await?.contains("gatekeeper_dids_total"));
+
+    let response = service
+        .client
+        .get(&url)
+        .header("x-archon-admin-key", ADMIN_KEY)
+        .send()
+        .await?;
+    assert_eq!(response.status().as_u16(), 200);
+    assert!(response.text().await?.contains("gatekeeper_dids_total"));
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn universal_resolver_surface_returns_fixture_stable_did_resolution_result() -> Result<()> {
     let service = spawn_json().await?;
     let create = create_agent_operation(21, "2026-04-11T12:03:00.495Z", "local");
