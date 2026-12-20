@@ -79,6 +79,12 @@ The service reads the same core Gatekeeper env vars:
 - `ARCHON_GATEKEEPER_FALLBACK_TIMEOUT`
 - `ARCHON_DATA_DIR`
 
+It also reads `ARCHON_GATEKEEPER_IPFS_TIMEOUT` (milliseconds, default `120000`):
+the most time a request to IPFS may take. For a read streamed to a caller
+(`GET /ipfs/stream/:cid`), it is the most time IPFS may take to send its
+response headers or each part of the body, and the read as a whole has no
+deadline.
+
 Backend-specific runtime knobs:
 
 - `ARCHON_REDIS_URL` for `ARCHON_GATEKEEPER_DB=redis`

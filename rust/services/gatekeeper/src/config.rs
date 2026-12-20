@@ -21,6 +21,7 @@ pub(crate) struct Config {
     pub(crate) fallback_url: String,
     pub(crate) confirm_fallback_url: String,
     pub(crate) fallback_timeout_ms: u64,
+    pub(crate) ipfs_timeout_ms: u64,
     pub(crate) max_queue_size: usize,
     pub(crate) git_commit: String,
     pub(crate) version: String,
@@ -67,6 +68,7 @@ impl Config {
             ),
             confirm_fallback_url: env_var_or_default("ARCHON_GATEKEEPER_CONFIRM_FALLBACK_URL", ""),
             fallback_timeout_ms: env_parse("ARCHON_GATEKEEPER_FALLBACK_TIMEOUT", 5000)?,
+            ipfs_timeout_ms: env_parse("ARCHON_GATEKEEPER_IPFS_TIMEOUT", 120_000)?,
             max_queue_size: env_parse("ARCHON_GATEKEEPER_MAX_QUEUE_SIZE", 10_000)?,
             git_commit: env::var("GIT_COMMIT")
                 .unwrap_or_else(|_| "unknown".to_string())

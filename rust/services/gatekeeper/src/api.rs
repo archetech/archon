@@ -2810,10 +2810,18 @@ async fn read_stream(
         ask.push(("length", (last - first + 1).to_string()));
     }
     let url = format!("{}/cat", state.config.ipfs_url.trim_end_matches('/'));
-    let response = match state.client.post(url).query(&ask).send().await {
+    // The stream client has no total deadline, so that a read the caller
+    // receives slowly is not cut off. Each wait for IPFS has one instead: for
+    // the response headers here, and for each part of the body below.
+    let wait = Duration::from_millis(state.config.ipfs_timeout_ms);
+    let sent = tokio::time::timeout(wait, state.stream_client.post(url).query(&ask).send()).await;
+    let response = match sent.map(|sent| sent.map_err(Some)).unwrap_or(Err(None)) {
         Ok(response) => response,
         Err(error) => {
-            error!("ipfs stream cat request failed: {error}");
+            match error {
+                Some(error) => error!("ipfs stream cat request failed: {error}"),
+                None => error!("ipfs stream cat request timed out"),
+            }
             record_metrics(
                 &state,
                 label,
@@ -2840,11 +2848,65 @@ async fn read_stream(
         start.elapsed().as_secs_f64(),
     );
 
-    let stream = response.bytes_stream();
+    // Without a size, the CID may be one the node cannot find, which IPFS
+    // keeps searching for while the request is open, so its first bytes must
+    // arrive within STREAM_START.
+    let first = if size.is_none() {
+        wait.min(STREAM_START)
+    } else {
+        wait
+    };
     builder
         .status(status)
-        .body(Body::from_stream(stream))
+        .body(Body::from_stream(paced(response, first, wait, cid)))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+// How long a stream read of a CID whose size could not be found waits for its
+// first bytes, as in the TypeScript port.
+const STREAM_START: Duration = Duration::from_secs(10);
+
+// The body of a `cat` response, ended with an error when IPFS sends nothing
+// for `first` before the first part or for `wait` before any later one. The
+// wait starts only when the next part is asked for, so a caller that receives
+// slowly is not counted against IPFS. The error closes the connection, and
+// the caller sees a short body.
+fn paced(
+    response: reqwest::Response,
+    first: Duration,
+    wait: Duration,
+    cid: String,
+) -> impl futures_util::Stream<Item = std::io::Result<Bytes>> {
+    use futures_util::StreamExt;
+
+    let body = response.bytes_stream().boxed();
+    futures_util::stream::unfold(Some((body, first)), move |reading| {
+        let cid = cid.clone();
+        async move {
+            let (mut body, limit) = reading?;
+            match tokio::time::timeout(limit, body.next()).await {
+                Ok(Some(Ok(chunk))) => Some((Ok(chunk), Some((body, wait)))),
+                Ok(Some(Err(error))) => {
+                    error!("ipfs stream body read failed: {error}");
+                    Some((Err(std::io::Error::other(error)), None))
+                }
+                Ok(None) => None,
+                Err(_) => {
+                    error!(
+                        "ipfs stream of {cid} sent nothing for {} ms",
+                        limit.as_millis()
+                    );
+                    Some((
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "IPFS sent nothing in time",
+                        )),
+                        None,
+                    ))
+                }
+            }
+        }
+    })
 }
 
 // The status and length headers of an answer from a file of `size` bytes:

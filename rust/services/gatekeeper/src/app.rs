@@ -40,6 +40,10 @@ use crate::{
 pub(crate) struct AppState {
     pub(crate) config: Config,
     pub(crate) client: Client,
+    // The client for `cat` reads streamed to a caller. It has no total
+    // deadline, because such a read lasts as long as the caller takes to
+    // receive it; `read_stream` bounds the wait for each part instead.
+    pub(crate) stream_client: Client,
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) store: Arc<Mutex<JsonDb>>,
     pub(crate) import_admission: Arc<tokio::sync::RwLock<()>>,
@@ -196,10 +200,18 @@ async fn shutdown_signal() {
     info!("shutdown signal received, draining in-flight requests");
 }
 
+// How long a connection to IPFS or a fallback resolver may take to open.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 fn build_state(config: Config) -> Result<AppState> {
     let metrics = Arc::new(Metrics::new(&config)?);
     let client = Client::builder()
-        .timeout(Duration::from_secs(120))
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(Duration::from_millis(config.ipfs_timeout_ms))
+        .build()
+        .context("failed to create HTTP client")?;
+    let stream_client = Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
         .build()
         .context("failed to create HTTP client")?;
     let store = Arc::new(Mutex::new(JsonDb::load(&config)?));
@@ -207,6 +219,7 @@ fn build_state(config: Config) -> Result<AppState> {
     Ok(AppState {
         config: config.clone(),
         client,
+        stream_client,
         metrics,
         store,
         import_queue: Arc::new(Mutex::new(Vec::new())),
