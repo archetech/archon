@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import { ContextProviders } from "./contexts/ContextProviders";
 import PopupContent from "./components/PopupContent";
 import NostrApproval from "./components/NostrApproval";
+import { fromExtensionPage } from "./utils/sender";
 import "./static/extension.css";
 
 const params = new URLSearchParams(window.location.search);
@@ -30,9 +31,12 @@ const PopupUI = () => {
         }
         const handleMessage = (
             message: any,
-            _: chrome.runtime.MessageSender,
+            sender: chrome.runtime.MessageSender,
             sendResponse: (response?: any) => void
         ) => {
+            if (!fromExtensionPage(sender)) {
+                return;
+            }
             if (message.action === "SHOW_POPUP_AUTH") {
                 if (message.grant) {
                     setPendingGrant(message.grant);

@@ -1,4 +1,5 @@
 import {openBrowserValues} from "../contexts/UIContext";
+import { SENDER_REFUSED, senderMayAsk } from "../utils/sender";
 
 const DEFAULT_GATEKEEPER_URL = "http://localhost:4224";
 
@@ -77,6 +78,13 @@ chrome.runtime.onStartup.addListener(async () => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    // Only the content script's actions are answered for a web page's content
+    // script; every other action only for the extension's own pages.
+    if (!senderMayAsk(message, sender)) {
+        sendResponse({ error: SENDER_REFUSED });
+        return false;
+    }
+
     if (message.action === "REQUEST_POPUP_CREDENTIAL" || message.action === "OPEN_CREDENTIAL_TAB") {
         chrome.action.openPopup().then(() => {
             chrome.runtime.sendMessage({

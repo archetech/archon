@@ -5,12 +5,16 @@ import { ContextProviders } from "./contexts/ContextProviders";
 import type { openBrowserValues } from "./contexts/UIContext";
 import "./static/extension.css";
 import { RefreshMode } from './contexts/UIContext';
+import { fromExtensionPage } from "./utils/sender";
 
 const BrowserUI = () => {
     const [openBrowser, setOpenBrowser] = useState<openBrowserValues | undefined>(undefined);
     const [browserRefresh, setBrowserRefresh] = useState<RefreshMode>(RefreshMode.NONE);
 
-    chrome.runtime.onMessage.addListener((request, _, sendResponse) => {
+    chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+        if (!fromExtensionPage(sender)) {
+            return;
+        }
         if (request.type === "PING_BROWSER") {
             sendResponse({ ack: true });
         } else if (request.type === "LOAD_BROWSER_CONTENTS") {
