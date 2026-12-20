@@ -33,6 +33,9 @@ const folded = (text: string) => text.normalize('NFKC').toLowerCase();
 // A character of a script written without spaces between words.
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
+// Whether a string contains a character of a script written without spaces.
+export const isUnspaced = (text: string): boolean => UNSPACED.test(text);
+
 // The words of a query, or undefined when it is longer than QUERY_LENGTH,
 // has more than QUERY_WORDS words, or has none.
 export function queryWords(query: string): string[] | undefined {
@@ -53,6 +56,13 @@ function searchable(parts: string[]): string {
     return parts.map(part => folded(part).split(SEPARATOR).filter(word => word !== '').map(word => ` ${word}`).join('')).join('');
 }
 
+// What a text must contain to match each of `words`: a word that contains a
+// character of a script written without spaces matches anywhere, and any
+// other word matches after a space, at the start of a word of the text.
+export function needlesOf(words: readonly string[]): string[] {
+    return words.map(word => (isUnspaced(word) ? word : ` ${word}`));
+}
+
 // A test of whether texts (from `searchTextOf`, `bodyText` or `nameText`)
 // match every one of `words` (from `queryWords`), made once for a query and
 // applied to the texts of each publication or name. Each word may be matched
@@ -60,7 +70,7 @@ function searchable(parts: string[]): string {
 // character and every text begins with a space, so matching the texts one by
 // one is the same as matching them joined.
 export function matcher(words: readonly string[]): (...texts: string[]) => boolean {
-    const needles = words.map(word => (UNSPACED.test(word) ? word : ` ${word}`));
+    const needles = needlesOf(words);
 
     return (...texts) => needles.every(needle => texts.some(text => text.includes(needle)));
 }
