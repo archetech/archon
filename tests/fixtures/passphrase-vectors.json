@@ -1,0 +1,34 @@
+{
+    "description": "Wallet mnemonics encrypted with encryptWithPassphrase (PBKDF2-HMAC-SHA512, AES-256-GCM). The iteration count is not stored in the blob; each vector records the count it was encrypted with.",
+    "passphrase": "correct horse battery staple",
+    "plaintext": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+    "vectors": [
+        {
+            "description": "encrypted with the minimum count",
+            "iterations": 100000,
+            "blob": {
+                "salt": "AAECAwQFBgcICQoLDA0ODw==",
+                "iv": "oKCgoKCgoKCgoKCg",
+                "data": "sNoz0Gw4ayHJ1vclDmmcGmUY/EtemRRhClxI3s39MV13InSTPI2RbItdczfBr89dORM9Da0w5efDIqn4XduLCHZURbCaveUN5BlvJ0XgDatFG0dY/cpcEFJeUThfX2WjtFwrn90gNi9f8AYMbQ=="
+            }
+        },
+        {
+            "description": "encrypted with one iteration (PBKDF2_ITERATIONS=1)",
+            "iterations": 1,
+            "blob": {
+                "salt": "EBESExQVFhcYGRobHB0eHw==",
+                "iv": "oaGhoaGhoaGhoaGh",
+                "data": "kIF60LFoICGLX+FfTP7d82RrO1GYHkOQXVa8tsWgKZD9mp6PqE2CICUl3y8ce+PyMIULlpI5imrHdAkRq6JsfDfwib1y7Fx74OnIf8nEsaa5zWKl7eMYUqGNspROjcCYVMdAj/yTyqvgZWO5ew=="
+            }
+        },
+        {
+            "description": "encrypted with a count above the minimum",
+            "iterations": 150000,
+            "blob": {
+                "salt": "ICEiIyQlJicoKSorLC0uLw==",
+                "iv": "oqKioqKioqKioqKi",
+                "data": "mtcelV2irwyX30QPty1uGCEulfd7p74K3U68Mo/v1CriJ/LyTiyod1bNpV+vlFew9s12iDhQFnrv7+yzlUp7bmvWRhK+9KNrejq3/amMqBmqjhvPHKyUMuuSV8sAbTAL6avs/vHBYzQ8ieypUg=="
+            }
+        }
+    ]
+}

@@ -294,8 +294,10 @@ result back with `version` and `seed`.
 - Random 16-byte salt
 - Random 12-byte IV
 - Key: `PBKDF2(SHA-512, passphrase, salt, c=100000, dkLen=32)`
-  - `c` overridable via `PBKDF2_ITERATIONS` env var (decryption uses
-    whatever `c` was used at encrypt time — there's no parameter stored)
+  - `PBKDF2_ITERATIONS` can raise `c` above 100000. A lower value is used
+    only when `NODE_ENV=test`; otherwise encryption uses 100000 and logs a
+    warning. `c` is not stored with the ciphertext, so decryption tries the
+    encryption count first and then the configured count, if different
   - **Implementations MUST use `c=100000` as the default** to interop with
     existing wallets
 - Cipher: AES-256-GCM with the derived key and the random IV
@@ -1385,7 +1387,7 @@ labels.
 | `ARCHON_KEYMASTER_UPLOAD_LIMIT` | `10mb` | Body cap for `/files`, `/images`, dmail attachments. |
 | `ARCHON_ADMIN_API_KEY` | empty | Admin auth header value. |
 | `GIT_COMMIT` | `unknown` | Build commit. |
-| `PBKDF2_ITERATIONS` | `100000` | Override PBKDF2 cost for `encryptWithPassphrase`. **Implementations MUST keep `100000` as the default to interop with existing wallets.** |
+| `PBKDF2_ITERATIONS` | `100000` | PBKDF2 cost for `encryptWithPassphrase`. Values below `100000` are ignored unless `NODE_ENV=test`. **Implementations MUST keep `100000` as the default and the minimum to interop with existing wallets.** |
 
 ### 15.3 Startup sequence
 
