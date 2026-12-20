@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import express from 'express';
@@ -296,6 +297,59 @@ export function headOf(described: Described, site: string, address?: string, roo
     ].join('\n    ');
 }
 
+// The Content-Security-Policy of the pages and of every file served with
+// them. The pages load only their own scripts, styles and fonts, and reach
+// only their own origin, where Drawbridge also serves the node's routes:
+// images and avatars from the service, recordings and PDFs from the node's
+// stream route, and every API call. Anything else that a stranger's text
+// could make them load or run is refused.
+//
+// - `script-src` allows the pages' own scripts, each inline script of the
+//   page by its hash (the theme script in `index.html`), and WebAssembly,
+//   which PDF.js's worker compiles to decode images and colour profiles. The
+//   worker is served with this policy too, so it needs the same allowance.
+// - `style-src 'self'`: the stylesheets are files. React sets element styles
+//   through the DOM, which a policy does not restrict.
+// - `style-src-attr 'unsafe-inline'`: rehype-katex parses KaTeX's markup,
+//   which sizes its parts with `style` attributes, in an inert template
+//   element, and each such attribute is otherwise reported as a violation.
+//   The parsed styles are applied through React either way. The pages render
+//   no HTML from a user's text, so no `style` attribute in a page comes from
+//   one, and a style can load nothing that `img-src` and `font-src` refuse.
+// - `font-src 'self' data:`: KaTeX's fonts are files, except one small enough
+//   that the build writes it into the stylesheet as a `data:` address.
+// - `img-src` and `media-src 'self'`: embedded images, avatars and recordings
+//   are read from the service and the node on this origin.
+// - `connect-src 'self'`: the service, the indexer and the node, and PDF.js's
+//   reads of a PDF and of its own data files.
+// - `worker-src 'self'`: PDF.js's worker.
+// - `frame-ancestors 'none'`: no other site may show the pages in a frame.
+// - `form-action 'self'`, `base-uri 'none'`, `object-src 'none'`.
+const POLICY = [
+    "default-src 'none'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "style-src 'self'",
+    "style-src-attr 'unsafe-inline'",
+    "font-src 'self' data:",
+    "img-src 'self'",
+    "media-src 'self'",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+    "base-uri 'none'",
+    "object-src 'none'",
+];
+
+// The policy for a page, which allows each script written inline in it by
+// its hash. The page is the service's own build, never a user's text.
+export function pagePolicy(html = ''): string {
+    const hashes = Array.from(html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/gi), ([, code]) =>
+        ` 'sha256-${createHash('sha256').update(code, 'utf8').digest('base64')}'`);
+
+    return POLICY.map(directive => (directive.startsWith('script-src ') ? `${directive}${hashes.join('')}` : directive)).join('; ');
+}
+
 export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, labellers, feed, previews, isDid, blocked = () => false, wait = 4000 }: PageOptions): express.Router {
     // A path with a slash after it is another address, from which the page's
     // files would be looked for a directory further down.
@@ -332,6 +386,7 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
             html = html.replace(/<\/head>/, () => `    <meta name="memepool:feed" content="${escape(feed)}" />\n</head>`);
         }
         res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Content-Security-Policy', pagePolicy(html));
         res.type('html').send(html);
     };
 
@@ -357,7 +412,8 @@ export function pageRoutes({ pagesDir, site, publicURL, walletURL, featured, lab
         await page(res, up, described && headOf(described, site, root && `${root}${req.path}`, root));
     };
 
-    router.get('/', async (req, res) => {
+    // The build's own name for the landing page, which would otherwise be served as a file without the hashes of its inline scripts.
+    router.get(['/', '/index.html'], async (req, res) => {
         await page(res, './', headOf({ title: site, line: LANDING, kind: 'website' }, site, root && `${root}${req.path}`, root));
     });
     // The landing address's articles and papers, which the page shows as tabs of its timeline.

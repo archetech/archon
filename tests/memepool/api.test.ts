@@ -17,6 +17,7 @@ import type { Operation } from '@didcid/gatekeeper/types';
 import { KINDS, MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
 import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_LIMIT, GRANTS_KEPT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile, servesAvatar } from '../../services/memepool/src/api.ts';
+import { pagePolicy } from '../../services/memepool/src/pages.ts';
 
 // The Memepool service: a Memeplex client whose key the service holds. Users
 // sign in with a wallet, grant the service, and publish through it. The
@@ -1897,6 +1898,7 @@ describe('an author\'s avatar', () => {
         expect(served.status).toBe(200);
         expect(served.headers['content-type']).toBe('image/png');
         expect(served.headers['x-content-type-options']).toBe('nosniff');
+        expect(served.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
         expect(served.headers['cache-control']).toBe('private, max-age=300');
         expect(Buffer.compare(served.body, image)).toBe(0);
         expect(limits).toStrictEqual([AVATAR_LIMIT]);
@@ -1907,7 +1909,12 @@ describe('an author\'s avatar', () => {
     }, 120_000);
 
     it('is not found for an identity that names none, for one that does not exist, and for what is no DID', async () => {
-        expect((await avatarOf(aliceDid)).status).toBe(404);
+        const none = await avatarOf(aliceDid);
+
+        // An answer with no image is still sandboxed, as every answer of the route is.
+        expect(none.status).toBe(404);
+        expect(none.headers['x-content-type-options']).toBe('nosniff');
+        expect(none.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
         expect((await avatarOf('did:cid:bagaaieranosuchidentityaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).status).toBe(404);
         expect((await avatarOf('alice')).status).toBe(404);
 
@@ -2484,6 +2491,7 @@ describe('an embedded image', () => {
         expect(served.status).toBe(200);
         expect(served.headers['content-type']).toBe('image/png');
         expect(served.headers['x-content-type-options']).toBe('nosniff');
+        expect(served.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
         expect(served.headers['cache-control']).toBe('private, max-age=31536000, immutable');
         expect(Buffer.compare(served.body, first)).toBe(0);
         expect(limits).toStrictEqual([IMAGE_LIMIT]);
@@ -2493,8 +2501,11 @@ describe('an embedded image', () => {
 
     it('is not found without a version, at a version that is not the asset\'s, or for what is no DID', async () => {
         const did = await alice.createImage(await picture(255), { registry: 'hyperswarm' });
+        const none = await imageAt(did);
 
-        expect((await imageAt(did)).status).toBe(404);
+        expect(none.status).toBe(404);
+        expect(none.headers['x-content-type-options']).toBe('nosniff');
+        expect(none.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
         expect((await imageAt(did, 'bafyreinotaversionofthisasset')).status).toBe(404);
         const version = await versionOf(did);
         const resolved = jest.spyOn(service, 'resolveDID');
@@ -3727,6 +3738,11 @@ describe('failures of the node, and services without some parts', () => {
             const script = await request(app).get('/assets/app.js');
 
             expect([script.status, script.headers['cache-control']]).toStrictEqual([200, 'public, max-age=31536000, immutable']);
+            // A file, such as PDF.js's worker, is served under the pages' policy, which allows no inline script.
+            expect(script.headers['content-security-policy']).toBe(pagePolicy());
+            expect(pagePolicy()).not.toMatch(/sha256-/);
+            // The API is not.
+            expect((await request(app).get('/api/v1/ready')).headers['content-security-policy']).toBeUndefined();
         }
         finally {
             await rm(dir, { recursive: true, force: true });
