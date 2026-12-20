@@ -59,8 +59,9 @@ describe('caveat encoding', () => {
     });
 
     it('reads the strictest max_uses when a holder appends a larger one', () => {
-        const token = createMacaroon(secret, location, { maxUses: 1 });
-        const attenuated = macaroonsJs.MacaroonsBuilder.modify(macaroonsJs.MacaroonsBuilder.deserialize(token.macaroon))
+        // What a holder gets by appending a caveat to a macaroon issued with max_uses = 1.
+        const attenuated = new macaroonsJs.MacaroonsBuilder(location, secret, 'abc')
+            .add_first_party_caveat('max_uses = 1')
             .add_first_party_caveat('max_uses = 50')
             .getMacaroon()
             .serialize();
