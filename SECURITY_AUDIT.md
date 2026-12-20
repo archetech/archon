@@ -20,7 +20,7 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | H-03 | ❌ Still present: `cors()` with all origins on TS Keymaster and Gatekeeper, `CorsLayer` with `Any` on the Rust Gatekeeper. Services added since the audit do the same: the DIDComm service and the HTTP APIs of the Satoshi, Zcash, Ethereum, Solana and Filecoin wallets | — |
 | H-04 | ✅ Fixed: `sqlite3`, and the `node-gyp`/`tar` chain under it, are gone from the runtime tree (`node:sqlite`); `@hono/node-server` is now 2.x; `ip` is no longer a dependency, and the IPFS peering guard uses `isPrivateHostname` from `@didcid/common/net` | #963, #1674 |
 | M-01 | ❌ Still present: `X-DID` is unauthenticated, and no service sets `trust proxy` | — |
-| M-02 | ❌ Still present: usage is still incremented on `finish`, after the check | — |
+| M-02 | ✅ Fixed in #2267: the store compares and increments a macaroon's use count in one Redis script before the request is served, and a 402 challenge is recorded against the rate limit when it is checked | #2267 |
 | M-03 | ⚠️ Reduced, not fixed: 42 `error.toString()` sites (was 182), and Keymaster's shared error helper still sends raw error text; the Python service's exception handlers return `str(exc)` | #1111 |
 | M-04 | ❌ Still present: the webhook still fails open when the secret is unset, and the secret is still a query parameter | — |
 | M-05 | ⚠️ Partially fixed: `sample.env` ships `CHANGE_ME` placeholders for `ARCHON_ADMIN_API_KEY` and `ARCHON_PASSPHRASE`. Both Gatekeepers, both Keymasters, Drawbridge and Herald refuse to start with the placeholder admin key; both Keymasters only warn about the placeholder passphrase, because a wallet already encrypted with it is re-encrypted through a running Keymaster. The `bitcoin.conf` test-network credentials are unchanged | #1017, #1070, #2209 |
@@ -239,6 +239,8 @@ The `did` caveat is verified against `req.headers['x-did']` — client-controlle
 **Location:** `services/drawbridge/server/src/middleware/l402-auth.ts:180-185`
 
 Usage increments are deferred to `res.once('finish')`. N concurrent requests with the same priced (single-use) macaroon all read `currentUses = 0` before any increment lands and all pass. Check-and-increment must be atomic in the store (Redis `INCR` + compare in a Lua script, or conditional at verification time).
+
+**Status:** ✅ Fixed in #2267. `reserveUsage` compares and increments the use count in one Redis Lua script before the request proceeds, and a use is given back only when the upstream answers with a server error.
 
 ### M-03: Error messages leak internals to clients — 182 sites
 
