@@ -10,7 +10,9 @@ import type { Relation } from './validate.js';
 import type { Passage } from './passage.js';
 import { entryDids, readCollection } from './collection.js';
 import type { CollectionDocument, CollectionEntry } from './collection.js';
-import { FIND_KINDS, bodyOf, bodyText, claimedName, isBoost, matcher, nameText, searchTextOf } from './find.js';
+import { FIND_KINDS, bodyOf, bodyText, claimedName, isBoost, matcher, nameText, needlesOf, searchTextOf } from './find.js';
+import { WordIndex } from './find-index.js';
+import type { Candidates } from './find-index.js';
 import { leadOf, previewOf } from './excerpt.js';
 import type { Lead, Preview } from './excerpt.js';
 
@@ -185,6 +187,16 @@ export const WALK_ENTRIES = 20_000;
 // one more than this, which tells the caller that the list was cut.
 export const FIND_RESULTS = 1000;
 
+// How many publications may change, and how many characters of search text
+// and body words they may have, before the changes are taken into the indexes
+// the find views read (`FindIndex`). Until then, a find view tests each
+// publication that changed along with what the indexes give.
+const FIND_PENDING = 2000;
+const FIND_PENDING_TEXT = 4_000_000;
+
+// How many indexes of one level are merged into one of the next.
+const FIND_MERGE = 4;
+
 // Content on IPFS that the publications held refer to by CID, which whoever
 // runs the index reads and hands over. Each CID is read once for every
 // publication that refers to it, so an edit that keeps it reads nothing, and
@@ -237,6 +249,11 @@ class Fetched<T> {
 
     wantedCids(): IterableIterator<string> {
         return this.wanted.values();
+    }
+
+    // The DIDs that refer to a CID.
+    referrers(cid: string): Iterable<string> {
+        return this.refs.get(cid) ?? [];
     }
 
     // Hands over the text stored under a CID, or undefined when it could not
@@ -372,7 +389,30 @@ interface Filed {
     related?: string[];
     // The CID of the document of a published collection.
     document?: string;
+    // The key in `byLabel` of a tag object.
+    label?: string;
     chain: string[];
+}
+
+// An index of posts and papers the find views list: the publications, newest
+// first by when their creation was anchored, the words of each one's search
+// text and body (`words`), each one's own tags (`tags`), and the untitled
+// posts, the articles and the papers apart (`categories`). Each is named by
+// its place in `list`, and every list of places is ascending.
+interface FindIndex {
+    list: Findable[];
+    // How many entries are no longer in use, since their publications changed.
+    unused: number;
+    // How many times its entries were merged from indexes of a lower level.
+    level: number;
+    words: WordIndex;
+    tags: Map<string, Int32Array>;
+    categories: [Int32Array, Int32Array, Int32Array];
+}
+
+// The place of a publication among `FindIndex.categories`.
+function categoryOf(publication: Publication): number {
+    return kindOf(publication) === 'paper' ? 2 : isArticle(publication) ? 1 : 0;
 }
 
 export class MemeplexIndex {
@@ -404,6 +444,9 @@ export class MemeplexIndex {
     // The publications, by their first DID, whose version shown states a
     // relation to each object.
     private byRelated = new Map<string, Set<string>>();
+    // The tag objects, by their first DID, of each author and tag, under
+    // `labelKey`: where the labels an author applied are found.
+    private byLabel = new Map<string, Set<string>>();
     // The grants each user created, by the controller of the grant's creation,
     // and the user each grant is filed under.
     private byUser = new Map<string, Set<string>>();
@@ -502,6 +545,7 @@ export class MemeplexIndex {
         }
         this.bodyStore.dropUnreferenced();
         this.documentStore.dropUnreferenced();
+        this.settleFind();
     }
 
     // Whether an object's creation is attributed on its own, which an object
@@ -664,6 +708,9 @@ export class MemeplexIndex {
             for (const related of before.related ?? []) {
                 this.unlink(this.byRelated, related, did);
             }
+            if (before.label !== undefined) {
+                this.unlink(this.byLabel, before.label, did);
+            }
             this.bodyStore.unlink(before.body, did);
             this.documentStore.unlink(before.document, did);
             for (const member of before.chain) {
@@ -672,9 +719,10 @@ export class MemeplexIndex {
                 }
             }
             this.filed.delete(did);
-            this.changes += 1;
         }
-        this.publications.delete(did);
+        if (this.publications.delete(did)) {
+            this.findChanged(did);
+        }
         this.searchTexts.delete(did);
         this.unchainedOf.delete(did);
     }
@@ -690,7 +738,6 @@ export class MemeplexIndex {
 
         this.publications.set(did, publication);
         this.searchTexts.set(did, searchTextOf(publication.memeplex!));
-        this.changes += 1;
         for (const member of filed.chain) {
             this.firstOf.set(member, did);
         }
@@ -730,6 +777,11 @@ export class MemeplexIndex {
                 this.link(this.byRelated, each, did);
             }
         }
+        // A tag object, filed under its author and tag.
+        if (kindOf(publication) === 'tag' && typeof publication.memeplex!.tag === 'string') {
+            filed.label = MemeplexIndex.labelKey(author, publication.memeplex!.tag);
+            this.link(this.byLabel, filed.label, did);
+        }
         // The body of a published article or paper, which a search reads.
         const body = publication.state === 'published' ? bodyOf(publication.memeplex!) : undefined;
 
@@ -746,6 +798,7 @@ export class MemeplexIndex {
         }
 
         this.filed.set(did, filed);
+        this.findChanged(did);
     }
 
     // The users the version shown of a publication mentions, each with when
@@ -1307,12 +1360,26 @@ export class MemeplexIndex {
     }
 
     // What the views that find publications and authors read (find.ts). Each
-    // publication's search text is built when it is filed, so a search is a
-    // scan of strings. `changes` counts every change to what is filed, and the
-    // publications those views list are sorted once for each count.
+    // publication's search text is built when it is filed. The find views read
+    // a few indexes of the publications they list (`FindIndex`), and the
+    // publications that changed since the latest index was made, which they
+    // test one by one (`findDirty`). Each listed publication has its entry in
+    // one index (`findOwner`), and an entry in any other is no longer read.
+    // Once more than FIND_PENDING publications have changed, or their texts
+    // are longer than FIND_PENDING_TEXT, they make a new index of level 0, and
+    // FIND_MERGE indexes of one level are merged into one of the next, so that
+    // there are few indexes and an entry is copied once for each level it
+    // rises (`settleFind`). This happens after the change that takes a count
+    // past its limit, never in a find view.
+    // `findVersion` counts the changes to `findDirty`.
     private searchTexts = new Map<string, string>();
-    private changes = 0;
-    private findable: { at: number; list: Findable[] } = { at: -1, list: [] };
+    private findIndexes: FindIndex[] = [];
+    private findOwner = new Map<string, FindIndex>();
+    private findDirty = new Set<string>();
+    // At least how many characters of text the publications in `findDirty` have.
+    private findDirtyText = 0;
+    private findVersion = 0;
+    private dirtyFound: { at: number; list: Findable[] } = { at: -1, list: [] };
     // The name each agent gives itself, from the last version of its history.
     // Every DID the node has is handed to the index, agents too, so a name is
     // kept current by the same reads that keep publications current.
@@ -1329,24 +1396,193 @@ export class MemeplexIndex {
         }
     }
 
-    // The posts and papers published and not withdrawn, without boosts,
-    // newest first by when their creation was anchored, as a timeline is.
-    private listed(): Findable[] {
-        if (this.findable.at !== this.changes) {
-            const kinds: readonly string[] = FIND_KINDS;
-            const list = [...this.publications.values()]
-                .filter(each => each.state === 'published' && kinds.includes(kindOf(each)!) && !isBoost(each.memeplex!))
-                .map(publication => ({
-                    publication,
-                    time: createdTime(publication),
-                    text: this.searchTexts.get(publication.did!) ?? '',
-                    body: this.filed.get(publication.did!)?.body,
-                }));
+    private static labelKey(author: string, tag: string): string {
+        return `${author}\n${tag}`;
+    }
 
-            this.findable = { at: this.changes, list: list.sort(newestCreatedFirst) };
+    // Records that what the find views read of a publication may have
+    // changed, and how much text a find view may now test for it.
+    private findChanged(did: string): void {
+        this.findDirty.add(did);
+        this.findDirtyText += (this.searchTexts.get(did)?.length ?? 0) + (this.bodyStore.get(this.filed.get(did)?.body)?.words.length ?? 0);
+        this.findVersion += 1;
+    }
+
+    // A publication as the find views read it, when they list it: a post or a
+    // paper published and not withdrawn, and not a boost.
+    private findable(did: string): Findable | undefined {
+        const publication = this.publications.get(did);
+
+        return publication && publication.state === 'published' && (FIND_KINDS as readonly string[]).includes(kindOf(publication)!)
+            && !isBoost(publication.memeplex!)
+            ? { publication, time: createdTime(publication), text: this.searchTexts.get(did) ?? '', body: this.filed.get(did)?.body }
+            : undefined;
+    }
+
+    // The texts a search matches a publication against: its search text and
+    // the words of its body, where the body has been read.
+    private findTexts(each: Findable): string[] {
+        return [each.text, this.bodyStore.get(each.body)?.words ?? ''];
+    }
+
+    // The publications the find views list that changed since the latest
+    // index was made, in the order they are listed.
+    private changedFound(): Findable[] {
+        if (this.dirtyFound.at !== this.findVersion) {
+            this.dirtyFound = {
+                at: this.findVersion,
+                list: [...this.findDirty].flatMap(did => this.findable(did) ?? []).sort(newestCreatedFirst),
+            };
         }
 
-        return this.findable.list;
+        return this.dirtyFound.list;
+    }
+
+    // Makes an index of level 0 of the publications that changed once there
+    // are more than FIND_PENDING or their texts are longer than
+    // FIND_PENDING_TEXT, merges FIND_MERGE indexes of one level into
+    // one of the next while there are that many, and makes again an index
+    // more than half of whose entries are no longer in use.
+    private settleFind(): void {
+        if (this.findDirty.size <= FIND_PENDING && this.findDirtyText <= FIND_PENDING_TEXT) {
+            return;
+        }
+
+        const changed = this.changedFound();
+
+        for (const did of this.findDirty) {
+            const before = this.findOwner.get(did);
+
+            if (before) {
+                before.unused += 1;
+                this.findOwner.delete(did);
+            }
+        }
+        this.findDirty = new Set();
+        this.findDirtyText = 0;
+        this.findVersion += 1;
+
+        let indexes = [...this.findIndexes, this.ownedFind([], changed, 0)];
+
+        for (let level = 0; ; level++) {
+            const these = indexes.filter(index => index.level === level);
+
+            if (these.length === 0 && indexes.every(index => index.level < level)) {
+                break;
+            }
+            if (these.length >= FIND_MERGE) {
+                indexes = [...indexes.filter(index => index.level !== level), this.ownedFind(these, [], level + 1)];
+            }
+        }
+        this.findIndexes = indexes
+            .map(index => (index.unused * 2 > index.list.length ? this.ownedFind([index], [], index.level) : index))
+            .filter(index => index.list.length > 0);
+    }
+
+    // The index of the entries in use of `parts` and of `added`, which is in
+    // the order a find view lists, at `level`, made the owner of each of its
+    // entries.
+    private ownedFind(parts: FindIndex[], added: Findable[], level: number): FindIndex {
+        const index = { ...this.mergedFind(parts.map(part => ({ index: part, keeps: (did: string) => this.findOwner.get(did) === part })), added), level };
+
+        for (const { publication } of index.list) {
+            this.findOwner.set(publication.did!, index);
+        }
+
+        return index;
+    }
+
+    // The index of the entries of `parts` that each keeps, and of `added`,
+    // which is in the order a find view lists. The entries kept keep their
+    // words, which are taken from their index; only the texts of `added` are
+    // read.
+    private mergedFind(parts: { index: FindIndex; keeps: (did: string) => boolean }[], added: Findable[]): Omit<FindIndex, 'level'> {
+        const list: Findable[] = [];
+        const moved = parts.map(({ index }) => new Int32Array(index.list.length).fill(-1));
+        const texts: { entry: number; texts: string[] }[] = [];
+        const at = parts.map(() => 0);
+        let next = 0;
+
+        for (;;) {
+            let from = -1;
+
+            for (const [which, { index, keeps }] of parts.entries()) {
+                while (at[which] < index.list.length && !keeps(index.list[at[which]].publication.did!)) {
+                    at[which] += 1;
+                }
+                if (at[which] < index.list.length
+                    && (from === -1 || newestCreatedFirst(index.list[at[which]], parts[from].index.list[at[from]]) < 0)) {
+                    from = which;
+                }
+            }
+            if (next < added.length && (from === -1 || newestCreatedFirst(added[next], parts[from].index.list[at[from]]) < 0)) {
+                texts.push({ entry: list.length, texts: this.findTexts(added[next]) });
+                list.push(added[next++]);
+            }
+            else if (from !== -1) {
+                moved[from][at[from]] = list.length;
+                list.push(parts[from].index.list[at[from]++]);
+            }
+            else {
+                break;
+            }
+        }
+
+        const tags = new Map<string, number[]>();
+        const categories: [number[], number[], number[]] = [[], [], []];
+
+        for (const [place, { publication }] of list.entries()) {
+            categories[categoryOf(publication)].push(place);
+            for (const tag of Array.isArray(publication.memeplex!.tags) ? new Set(publication.memeplex!.tags) : []) {
+                if (typeof tag === 'string') {
+                    const places = tags.get(tag);
+
+                    if (places) {
+                        places.push(place);
+                    }
+                    else {
+                        tags.set(tag, [place]);
+                    }
+                }
+            }
+        }
+
+        return {
+            list,
+            unused: 0,
+            words: WordIndex.of(parts.map(({ index }, which) => ({ index: index.words, moved: moved[which] })), list.length, texts),
+            tags: new Map([...tags].map(([tag, places]) => [tag, Int32Array.from(places)])),
+            categories: categories.map(places => Int32Array.from(places)) as FindIndex['categories'],
+        };
+    }
+
+    // The places in an index of the posts and papers of the kinds asked for,
+    // with `titled`, of the posts that have a title or those that have none.
+    private static categoriesFor(index: FindIndex, kinds: readonly string[], titled: boolean | undefined): Int32Array[] {
+        return [
+            kinds.includes('post') && titled !== true ? index.categories[0] : undefined,
+            kinds.includes('post') && titled !== false ? index.categories[1] : undefined,
+            kinds.includes('paper') ? index.categories[2] : undefined,
+        ].filter(each => each !== undefined);
+    }
+
+    // The places in several ascending lists of distinct places, ascending.
+    private static *merged(lists: Int32Array[]): Generator<number> {
+        const at = lists.map(() => 0);
+
+        for (;;) {
+            let next = -1;
+
+            for (const [which, list] of lists.entries()) {
+                if (at[which] < list.length && (next === -1 || list[at[which]] < lists[next][at[next]])) {
+                    next = which;
+                }
+            }
+            if (next === -1) {
+                return;
+            }
+            yield lists[next][at[next]++];
+        }
     }
 
     // The listed publications that pass `matches`, of the kinds asked for and,
@@ -1354,16 +1590,63 @@ export class MemeplexIndex {
     // a timeline takes them. Blocked publications and those of the authors in
     // `hides` are left out. At most FIND_RESULTS + 1: a list one longer than
     // FIND_RESULTS says that more match than a view lists.
-    private finding(matches: (found: Findable) => boolean, kinds: readonly string[], titled: boolean | undefined, hides: Hidden): Publication[] {
+    //
+    // `narrow` gives, for an index, the places of the publications in it that
+    // can pass `matches`, or nothing when any can. `extra` names more
+    // publications that can, by their first DIDs. From each index, the fewer
+    // of those and of the publications of the kinds asked for are read, with
+    // the publications that changed since the indexes were made and those
+    // `extra` names, and each is tested in full.
+    private finding(
+        matches: (found: Findable) => boolean,
+        kinds: readonly string[],
+        titled: boolean | undefined,
+        hides: Hidden,
+        narrow?: (index: FindIndex) => Candidates,
+        extra: ReadonlySet<string> = NONE,
+    ): Publication[] {
+        const read = (index: FindIndex, current: (did: string) => boolean) => {
+            const categories = MemeplexIndex.categoriesFor(index, kinds, titled);
+            const narrowed = narrow?.(index);
+            const places = narrowed && narrowed.count < categories.reduce((sum, each) => sum + each.length, 0)
+                ? narrowed.entries()
+                : MemeplexIndex.merged(categories);
+
+            return (function* () {
+                for (const place of places) {
+                    const each = index.list[place];
+
+                    if (current(each.publication.did!)) {
+                        yield each;
+                    }
+                }
+            })();
+        };
+        const extras = [...extra].filter(did => !this.findDirty.has(did)).flatMap(did => this.findable(did) ?? []);
+        const others = extras.length > 0 ? [...this.changedFound(), ...extras].sort(newestCreatedFirst) : this.changedFound();
+        const sources = [
+            ...this.findIndexes.map(index => read(index, did => this.findOwner.get(did) === index && !this.findDirty.has(did) && !extra.has(did))),
+            others.values(),
+        ];
+        const heads = sources.map(source => source.next());
         const found: Publication[] = [];
 
-        for (const each of this.listed()) {
-            if (found.length > FIND_RESULTS) {
+        while (found.length <= FIND_RESULTS) {
+            let from = -1;
+
+            for (const [which, head] of heads.entries()) {
+                if (!head.done && (from === -1 || newestCreatedFirst(head.value, heads[from].value as Findable) < 0)) {
+                    from = which;
+                }
+            }
+            if (from === -1) {
                 break;
             }
 
+            const each = heads[from].value as Findable;
             const { publication } = each;
 
+            heads[from] = sources[from].next();
             if (matches(each) && kinds.includes(kindOf(publication)!)
                 && (titled === undefined || kindOf(publication) !== 'post' || isArticle(publication) === titled)
                 && !this.excluded(publication, hides)) {
@@ -1377,11 +1660,15 @@ export class MemeplexIndex {
     // The posts and papers whose version shown matches every one of `words`
     // (from `queryWords`) in its title, subtitle, summary, inline text, own
     // tags or, for an article or a paper, the body handed over for it, newest
-    // first by when their creation was anchored.
+    // first by when their creation was anchored. The index gives the
+    // publications that contain the query word with the fewest.
     search(words: readonly string[], kinds: readonly string[] = FIND_KINDS, titled?: boolean, hides: Hidden = NONE): Publication[] {
         const matches = matcher(words);
+        const narrow = (index: FindIndex) => needlesOf(words).map(needle => index.words.lookup(needle))
+            .reduce((fewest, each) => (each.count < fewest.count ? each : fewest));
 
-        return this.finding(each => matches(each.text, (each.body !== undefined ? this.bodyStore.get(each.body)?.words : undefined) ?? ''), kinds, titled, hides);
+        return this.finding(each => matches(each.text, (each.body !== undefined ? this.bodyStore.get(each.body)?.words : undefined) ?? ''),
+            kinds, titled, hides, narrow);
     }
 
     // The posts and papers whose version shown lists `tag` among its own
@@ -1394,19 +1681,24 @@ export class MemeplexIndex {
         const labelled = this.labelledWith(tag, labellers, hides);
 
         return this.finding(({ publication }) => (Array.isArray(publication.memeplex!.tags) && publication.memeplex!.tags.includes(tag))
-            || labelled.has(publication.did!), kinds, titled, hides);
+            || labelled.has(publication.did!), kinds, titled, hides, index => {
+            const places = index.tags.get(tag) ?? new Int32Array(0);
+
+            return { count: places.length, entries: () => places };
+        }, labelled);
     }
 
     // The first DIDs of the publications to which one of `labellers` applied
-    // `tag` as a label. The labellers' own tag objects are where to look, and
-    // each publication one of them targets is checked with `labels`, so that
-    // this list and the labels a read reports cannot disagree.
+    // `tag` as a label. The labellers' own tag objects with that tag are where
+    // to look, and each publication one of them targets is checked with
+    // `labels`, so that this list and the labels a read reports cannot
+    // disagree.
     private labelledWith(tag: string, labellers: ReadonlySet<string>, hides: Hidden): Set<string> {
         const found = new Set<string>();
         const checked = new Set<string>();
 
         for (const labeller of labellers) {
-            for (const object of this.under(this.byAuthor, labeller, hides)) {
+            for (const object of this.under(this.byLabel, MemeplexIndex.labelKey(labeller, tag), hides)) {
                 const { target } = object.memeplex!;
                 const first = typeof target === 'string' ? this.firstOf.get(target) : undefined;
 
@@ -1488,6 +1780,10 @@ export class MemeplexIndex {
     // refers to any more is not kept.
     setBody(cid: string, text: string | undefined): void {
         this.bodyStore.set(cid, text);
+        for (const did of this.bodyStore.referrers(cid)) {
+            this.findChanged(did);
+        }
+        this.settleFind();
     }
 
     // What a list shows of an article or paper in place of a summary: an
