@@ -1,5 +1,6 @@
 import type express from 'express';
 import { proxyRequest } from './proxy.js';
+import { redactLoggedUrl } from './log-redaction.js';
 
 // The public face of the node's Memepool service: its pages at `<node>/memepool/`
 // and its API at `<node>/memepool/api/v1/...`. The mount's prefix is stripped.
@@ -57,7 +58,7 @@ export function memepoolProxy({ memepoolURL, logger }: MemepoolProxyOptions): ex
         try {
             await proxyRequest(req, res, memepoolURL, '/memepool', api ? '/api/v1' : undefined, '/memepool');
         } catch (error: any) {
-            logger?.error({ err: error, path: req.originalUrl }, 'Memepool proxy error');
+            logger?.error({ err: error, path: redactLoggedUrl(req.originalUrl) }, 'Memepool proxy error');
             res.status(502).json({ error: 'Upstream memepool error' });
         }
     };
