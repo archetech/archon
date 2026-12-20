@@ -1,5 +1,5 @@
 {
-    "description": "The data of assets, and how each is read as a grant request: the app it names, with the member of the request that does not have the shape every request has when there is one, or null when the data holds no one request. Both Keymasters run it: tests/keymaster/grant.test.ts and python/keymaster/tests/test_grant.py.",
+    "description": "The data of assets, and how each is read as a grant request: the app it names, with the member of the request that does not have the shape every request has when there is one, or null when the data holds no one request. Both Keymasters run it: tests/keymaster/grant.test.ts and python/keymaster/tests/test_grant.py. A case with \"signable\": false holds data that no Keymaster can sign, so it is only read, never created as an asset.",
     "cases": [
         {
             "name": "the least a request holds",
@@ -868,6 +868,36 @@
             "expect": {
                 "app": "example",
                 "fault": "v"
+            }
+        },
+        {
+            "name": "a v too large for a double, which JavaScript reads as Infinity",
+            "signable": false,
+            "data": {
+                "exampleGrantRequest": {
+                    "registries": [
+                        "BTC:mainnet"
+                    ],
+                    "v": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+                }
+            },
+            "expect": {
+                "app": "example",
+                "fault": "v"
+            }
+        },
+        {
+            "name": "a v larger than any safe integer but finite",
+            "data": {
+                "exampleGrantRequest": {
+                    "registries": [
+                        "BTC:mainnet"
+                    ],
+                    "v": 18446744073709551616
+                }
+            },
+            "expect": {
+                "app": "example"
             }
         },
         {
