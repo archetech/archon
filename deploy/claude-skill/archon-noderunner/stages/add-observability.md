@@ -23,7 +23,7 @@ Two containers only, no funding, no external credentials. But per operator prefe
 
 5. **Verify not-public.** From outside the tailnet, `curl -k https://<domain>:3000` and `curl -k https://<domain>:9090` should both fail. Only from a tailnet peer should Grafana / Prometheus resolve.
 
-6. **Prometheus targets.** Archon mediators expose `/metrics` on their internal container ports. Prometheus's default scrape config discovers them via docker labels. Verify by hitting `http://prometheus:9090/targets` (from a tailnet peer) — should show gatekeeper, keymaster, and any enabled mediators as UP.
+6. **Prometheus targets.** Archon mediators expose `/metrics` on their internal container ports. Prometheus's default scrape config discovers them via docker labels. Verify by hitting `http://prometheus:9090/targets` (from a tailnet peer) — should show gatekeeper, keymaster, and any enabled mediators as UP. Gatekeeper and Drawbridge serve `/metrics` only with the admin key; the Prometheus container writes `ARCHON_ADMIN_API_KEY` to a file and sends it as `X-Archon-Admin-Key`, so a target DOWN with 401 means Prometheus was started without the key.
 
 7. **Grafana bootstrap.** Log in with `admin` + the generated password. Add Prometheus as a data source (`http://prometheus:9090`). Load starter dashboards if present at `deploy/observability/grafana-dashboards/` (not yet shipped; deferred to a follow-up).
 

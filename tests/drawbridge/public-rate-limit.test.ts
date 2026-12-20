@@ -320,7 +320,7 @@ describe('public route mounts', () => {
     };
 
     // Mounted on `app` but not a proxy: the authenticated router carries its own
-    // auth and the paid path's limiter, and /metrics is a local read.
+    // auth and the paid path's limiter, and /metrics requires the admin key.
     const EXEMPT = ['/api/v1', '/metrics'];
 
     // Every way Express takes a mount, and both quote styles, so a route added

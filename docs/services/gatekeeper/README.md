@@ -119,7 +119,7 @@ unhandled paths.
 | `GET` | `/api/v1/changes` | no | Query `since`, `limit`. Returns `{ "epoch": string, "sequence": number, "changes": [{ "did": string, "sequence": number }] }`, the DIDs whose accepted histories changed after a sequence, oldest first. See [§9.4](#94-get-apiv1changes). |
 | `GET` | `/api/v1/search` | no | Query `q`. Returns array of DIDs whose `didDocumentData` contains the query string. Empty `q` returns `[]`. |
 | `POST` | `/api/v1/query` | no | Body: `{ "where": {...} }`. See [§9](#9-search-and-structured-query). MUST return HTTP 400 `{"error":"`where` must be an object"}` if `where` is missing or not an object. |
-| `GET` | `/metrics` | no | Prometheus exposition. See [§13](#13-prometheus-metrics-contract). |
+| `GET` | `/metrics` | yes | Prometheus exposition. See [§13](#13-prometheus-metrics-contract). |
 | `*` | `/api/*` (unmatched) | no | HTTP 404 with body `{"message":"Endpoint not found"}`. |
 
 ### 2.2 Admin authentication
@@ -1836,8 +1836,15 @@ A value of `0` for either interval disables the loop.
 
 ## 13. Prometheus metrics contract
 
-Exposed at `GET /metrics`. The Gatekeeper-specific metric names, types, and
-label sets MUST be exactly:
+Exposed at `GET /metrics`, which requires the admin key in the
+`X-Archon-Admin-Key` header like the other admin routes (see
+[§2.2](#22-admin-authentication)): a missing or wrong key gets 401, and with no
+key configured the route answers 403. The metrics include request counts by
+route and queue sizes, and port 4224 is published on all interfaces by default.
+The bundled Prometheus sends the key (see `observability/prometheus/prometheus.yml`);
+any other scraper must send it too.
+
+The Gatekeeper-specific metric names, types, and label sets MUST be exactly:
 
 | Metric | Type | Labels |
 | --- | --- | --- |

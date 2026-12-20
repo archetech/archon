@@ -9,6 +9,17 @@
     "/metrics": {
       "get": {
         "summary": "Retrieve Prometheus metrics",
+        "description": "Requires the admin API key in the X-Archon-Admin-Key header.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Archon-Admin-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Prometheus text exposition metrics.",
@@ -19,6 +30,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Missing or wrong admin API key."
+          },
+          "403": {
+            "description": "No admin API key is configured."
           },
           "500": {
             "description": "Internal Server Error.",

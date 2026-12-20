@@ -2,6 +2,9 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Gatekeeper and Drawbridge serve /metrics only with the admin key. The
+# container's entrypoint writes ARCHON_ADMIN_API_KEY to /tmp/admin-key
+# (docker/compose/observability.yml).
 scrape_configs:
   - job_name: 'prometheus'
     static_configs:
@@ -11,6 +14,9 @@ scrape_configs:
     static_configs:
       - targets: ['gatekeeper:4224']
     metrics_path: '/metrics'
+    http_headers:
+      X-Archon-Admin-Key:
+        files: ['/tmp/admin-key']
 
   - job_name: 'keymaster'
     static_configs:
@@ -21,6 +27,9 @@ scrape_configs:
     static_configs:
       - targets: ['drawbridge:4222']
     metrics_path: '/metrics'
+    http_headers:
+      X-Archon-Admin-Key:
+        files: ['/tmp/admin-key']
 
   - job_name: 'hyperswarm-mediator'
     static_configs:

@@ -1,13 +1,19 @@
 services:
   prometheus:
     profiles: ["observability"]
-    image: prom/prometheus:v2.51.0
+    image: prom/prometheus:v2.55.1
     user: "${ARCHON_UID}:${ARCHON_GID}"
+    environment:
+      - ARCHON_ADMIN_API_KEY=${ARCHON_ADMIN_API_KEY}
     volumes:
       - ../../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
       - ../../data/prometheus:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
+    # Gatekeeper and Drawbridge serve /metrics only with the admin key.
+    # Prometheus cannot read the environment in its configuration, so the key
+    # is written to a file that the scrape jobs send as X-Archon-Admin-Key.
+    entrypoint: ["/bin/sh", "-c", "umask 077 && printf '%s' \"$$ARCHON_ADMIN_API_KEY\" > /tmp/admin-key && exec /bin/prometheus \"$$@\"", "prometheus"]
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"

@@ -2930,7 +2930,12 @@ fn sized(
     }
 }
 
-pub(crate) async fn get_metrics(State(state): State<AppState>) -> Response {
+// The metrics describe how the node is used and operated, so they require the
+// admin key like the other admin routes.
+pub(crate) async fn get_metrics(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(response) = require_admin_key(&state, &headers) {
+        return response;
+    }
     let encoder = TextEncoder::new();
     let metric_families = state.metrics.registry.gather();
     let mut buffer = Vec::new();

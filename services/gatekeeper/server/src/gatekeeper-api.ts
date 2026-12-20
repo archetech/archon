@@ -10,7 +10,7 @@ import { CheckDIDsResult } from '@didcid/gatekeeper/types';
 import { installProcessGuards } from '@didcid/common/process-guards';
 import { createIdentifiersRouter } from './identifiers-router.js';
 import { createV1Router } from './v1-router.js';
-import { checkAdminApiKey } from './v1-admin.js';
+import { checkAdminApiKey, createRequireAdminKey } from './v1-admin.js';
 import defaultConfig from './config.js';
 import promClient from 'prom-client';
 import pino from 'pino';
@@ -155,6 +155,13 @@ export function createGatekeeperApp(options: CreateGatekeeperAppOptions) {
      * /metrics:
      *   get:
      *     summary: Retrieve Prometheus metrics
+     *     description: Requires the admin API key in the X-Archon-Admin-Key header.
+     *     parameters:
+     *       - in: header
+     *         name: X-Archon-Admin-Key
+     *         required: true
+     *         schema:
+     *           type: string
      *     responses:
      *       200:
      *         description: Prometheus text exposition metrics.
@@ -162,6 +169,10 @@ export function createGatekeeperApp(options: CreateGatekeeperAppOptions) {
      *           text/plain:
      *             schema:
      *               type: string
+     *       401:
+     *         description: Missing or wrong admin API key.
+     *       403:
+     *         description: No admin API key is configured.
      *       500:
      *         description: Internal Server Error.
      *         content:
@@ -169,8 +180,9 @@ export function createGatekeeperApp(options: CreateGatekeeperAppOptions) {
      *             schema:
      *               type: string
      */
-    // Prometheus metrics endpoint
-    app.get('/metrics', async (req, res) => {
+    // Prometheus metrics endpoint. The metrics describe how the node is used
+    // and operated, so they require the admin key like the other admin routes.
+    app.get('/metrics', createRequireAdminKey(config), async (req, res) => {
         try {
             res.set('Content-Type', register.contentType);
             res.end(await register.metrics());

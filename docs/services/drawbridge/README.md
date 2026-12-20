@@ -94,7 +94,7 @@ Binds to `${ARCHON_BIND_ADDRESS}:${ARCHON_DRAWBRIDGE_PORT}` (default
 | `GET` | `/memeplex/**` | Forwarded to the node's [Memeplex indexer](../memeplex-indexer/README.md) (path prefix `/memeplex` stripped). Only the indexer's `/api/v1` is reachable; any other path is 400, and any method but `GET` or `HEAD` is 405. **501** if the node runs no indexer. |
 | `GET`, `POST`, `PUT`, `DELETE` | `/memepool/**` | Forwarded to the node's [Memepool service](../memepool/README.md) (path prefix `/memepool` stripped). Under `/memepool/api` only the service's `/api/v1` is reachable, by these methods; another path there is 400. Anything else under the mount is one of the service's pages or their files, and is only read: another method is 405 (a preflight is answered by the node's CORS handling, as on every mount). `/memepool` redirects to `/memepool/`. Cookies the service sets are set for `/memepool`, so a browser sends them to Memepool and to nothing else on the host. **501** if the node runs no Memepool. |
 | `*` | `/1.0/identifiers/**` | Forwarded verbatim to the Gatekeeper's standards-conformant DID resolution / dereferencing surface (`/1.0/identifiers/:did`, `/:did/data`, `/:did/registration`; see [Gatekeeper spec §2.6](../gatekeeper/README.md)). **Not paywalled** — public DID resolution for interop with universal resolvers, which do not speak L402. Proxied unchanged (no prefix stripped), so the Gatekeeper's resolution triple, raw dereferenced resources, and status/error shapes pass through intact. |
-| `GET` | `/metrics` | Prometheus exposition. |
+| `GET` | `/metrics` | Prometheus exposition. Requires the admin key in `X-Archon-Admin-Key`; see [§9](#9-prometheus-metrics-contract). |
 
 When using the bundled Tor onion, Drawbridge probes a SOCKS connection to
 its published hidden service every 60 seconds. The
@@ -763,6 +763,12 @@ SIGTERM/SIGINT → close HTTP listener → disconnect Redis → exit 0.
 ---
 
 ## 9. Prometheus metrics contract
+
+Exposed at `GET /metrics` on the public port. It requires `ARCHON_ADMIN_API_KEY`
+in the `X-Archon-Admin-Key` header, checked as on the admin routes: a missing
+or wrong key gets 401, and with no key configured the route answers 403. The
+bundled Prometheus sends the key (see `observability/prometheus/prometheus.yml`);
+any other scraper must send it too.
 
 | Metric | Type | Labels |
 | --- | --- | --- |

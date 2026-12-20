@@ -30,7 +30,7 @@ export function matchesAdminKey(header: string | string[] | undefined, expected?
 
 // Admin API key middleware — admin routes require a matching X-Archon-Admin-Key
 // header. This provides defense-in-depth even when running behind a reverse proxy.
-export function createRequireAdminKey(config: DrawbridgeApiConfig): express.RequestHandler {
+export function createRequireAdminKey(config: Pick<DrawbridgeApiConfig, 'adminApiKey'>): express.RequestHandler {
     return function requireAdminKey(req: express.Request, res: express.Response, next: express.NextFunction): void {
         if (!config.adminApiKey) {
             res.status(403).json({ error: 'Admin API key not configured' });
