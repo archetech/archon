@@ -32,6 +32,7 @@ async function main(): Promise<void> {
         project: config.project,
         gitCommit: config.gitCommit,
         clientDir: config.clientDir,
+        trustProxy: config.trustProxy,
         nodeConfig,
         jobs,
         lifecycle: new Lifecycle({ project: config.project, docker, nodeConfig }),

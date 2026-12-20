@@ -52,6 +52,7 @@ describe('loadConfig', () => {
             clientDir: null,
             gitCommit: 'unknown',
             image: 'ghcr.io/archetech/node-runner',
+            trustProxy: null,
         });
     });
 
@@ -64,6 +65,7 @@ describe('loadConfig', () => {
             ARCHON_NODE_RUNNER_DOCKER_SOCKET: '/run/docker.sock',
             ARCHON_NODE_RUNNER_CLIENT_DIR: '/app/client',
             ARCHON_NODE_RUNNER_IMAGE: 'example/node-runner:test',
+            ARCHON_NODE_RUNNER_TRUST_PROXY: ' 172.16.0.0/12 ',
             GIT_COMMIT: 'abc1234',
         })).toEqual({
             port: 5000,
@@ -74,6 +76,7 @@ describe('loadConfig', () => {
             clientDir: '/app/client',
             gitCommit: 'abc1234',
             image: 'example/node-runner:test',
+            trustProxy: '172.16.0.0/12',
         });
     });
 });

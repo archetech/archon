@@ -38,8 +38,21 @@ working once the password is set.
 
 ## Signing in
 
-Password and setup-code guesses are checked one at a time, and each failure
-doubles the delay before the next check, up to 30 seconds. A session lasts
+Failed password and setup-code guesses are counted per client address (per
+/64 for IPv6). One client's guesses are checked one at a time, and each
+failure doubles the delay before that client's next check, up to 30 seconds.
+The delay holds back only that client, so someone else guessing wrong does not
+delay your login. A correct guess clears the client's count.
+
+node-runner sees a client by the address of its connection. Through an SSH
+tunnel or a reverse proxy on the same host, that is the Docker network's
+gateway (for example `172.18.0.1`) for every client. Behind a reverse proxy,
+set `ARCHON_NODE_RUNNER_TRUST_PROXY` in `.env` to the address or subnet the
+proxy connects from, comma separated for several, so that node-runner takes
+the client from the proxy's `X-Forwarded-For`. Without it, `X-Forwarded-For`
+is ignored.
+
+A session lasts
 until 12 hours pass without a request, until you log out, or until the
 password is reset. Sessions are held in memory, so restarting node-runner ends
 them too.

@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { existsSync } from 'fs';
 import { join } from 'path';
-import { Auth, MIN_PASSWORD_LENGTH, SESSION_TTL_MS } from './auth.js';
+import { Auth, MIN_PASSWORD_LENGTH, SESSION_TTL_MS, sourceKey } from './auth.js';
 import type { DockerApi } from './docker.js';
 import type { JobRunner } from './jobs.js';
 import { parseActionRequest, type Lifecycle } from './lifecycle.js';
@@ -25,6 +25,10 @@ export interface AppDependencies {
     updates?: Updates;
     // How often a live log stream checks whether its containers changed.
     watchIntervalMs?: number;
+    // Addresses or subnets of reverse proxies whose X-Forwarded-For names the
+    // client, in Express's `trust proxy` list form. Without it the client is
+    // the connection's own address.
+    trustProxy?: string | null;
 }
 
 export function readCookie(header: string | undefined, name: string): string | undefined {
@@ -99,6 +103,11 @@ export function createApp(deps: AppDependencies): express.Express {
     const app = express();
 
     app.disable('x-powered-by');
+    // A list of addresses only: `true` or a hop count would trust whatever
+    // X-Forwarded-For a client sends.
+    if (deps.trustProxy) {
+        app.set('trust proxy', deps.trustProxy.split(',').map(s => s.trim()).filter(Boolean));
+    }
     app.use((_req, res, next) => {
         res.setHeader('X-Frame-Options', 'DENY');
         res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -129,7 +138,7 @@ export function createApp(deps: AppDependencies): express.Express {
 
     api.post('/setup', async (req, res) => {
         try {
-            const token = await auth.setup(String(req.body?.code ?? ''), req.body?.password);
+            const token = await auth.setup(String(req.body?.code ?? ''), req.body?.password, sourceKey(req.ip));
             setSessionCookie(req, res, token);
             res.json({ ok: true });
         }
@@ -140,7 +149,7 @@ export function createApp(deps: AppDependencies): express.Express {
 
     api.post('/login', async (req, res) => {
         try {
-            const token = await auth.login(req.body?.password);
+            const token = await auth.login(req.body?.password, sourceKey(req.ip));
             setSessionCookie(req, res, token);
             res.json({ ok: true });
         }
