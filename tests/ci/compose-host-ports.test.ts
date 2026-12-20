@@ -51,8 +51,27 @@ function hostPorts(ports: unknown): string[] {
     });
 }
 
+// The host address each published port binds to when its variables are unset;
+// an empty string means every interface.
+function hostAddresses(ports: unknown): string[] {
+    if (!Array.isArray(ports)) {
+        return [];
+    }
+
+    return ports.map(port => {
+        if (typeof port !== 'string') {
+            return typeof port?.host_ip === 'string' ? withDefaults(port.host_ip) : '';
+        }
+
+        const parts = withDefaults(port).split('/')[0].split(':');
+
+        return parts.length >= 3 ? parts.slice(0, -2).join(':') : '';
+    });
+}
+
 const files = readdirSync(COMPOSE_DIR).filter(file => /\.ya?ml$/.test(file));
 const publishers = new Map<string, string[]>();
+const mediatorBinds: Record<string, string[]> = {};
 
 for (const file of files) {
     const services = parseYaml(readFileSync(join(COMPOSE_DIR, file), 'utf-8'), { merge: true })?.services ?? {};
@@ -60,6 +79,10 @@ for (const file of files) {
     for (const [name, service] of Object.entries<{ ports?: unknown }>(services)) {
         for (const port of new Set(hostPorts(service.ports))) {
             publishers.set(port, [...publishers.get(port) ?? [], `${file}:${name}`]);
+        }
+
+        if (name.includes('mediator') && Array.isArray(service.ports)) {
+            mediatorBinds[`${file}:${name}`] = hostAddresses(service.ports);
         }
     }
 }
@@ -78,5 +101,19 @@ describe('compose host ports', () => {
             .map(([port, services]) => [port.replace('/tcp', ''), services.sort()]));
 
         expect(collisions).toStrictEqual(KNOWN_COLLISIONS);
+    });
+
+    // A mediator's port carries its metrics and, for the Lightning mediator, an
+    // API that Drawbridge proxies on the compose network. Docker publishes ports
+    // ahead of the host firewall, so each one binds to loopback unless the
+    // operator sets another address.
+    it('publishes every mediator port on loopback by default', () => {
+        expect(mediatorBinds['drawbridge.yml:lightning-mediator']).toStrictEqual(['127.0.0.1']);
+
+        const exposed = Object.entries(mediatorBinds)
+            .filter(([, binds]) => binds.some(bind => bind !== '127.0.0.1'))
+            .map(([service]) => service);
+
+        expect(exposed).toStrictEqual([]);
     });
 });

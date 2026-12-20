@@ -45,7 +45,9 @@ balance — all actual Lightning state lives in LNbits and CLN.
 ## 2. HTTP API contract
 
 The service binds to `${ARCHON_BIND_ADDRESS}:${ARCHON_LIGHTNING_MEDIATOR_PORT}`
-(default `0.0.0.0:4235`). Routes live under `/api/v1` with three
+(default `0.0.0.0:4235`). In Docker, compose publishes the port on
+`${ARCHON_LIGHTNING_MEDIATOR_HOST_BIND:-127.0.0.1}`; Drawbridge reaches the
+mediator at `http://lightning-mediator:4235` on the compose network. Routes live under `/api/v1` with three
 unversioned routes (`/ready`, `/version`, `/metrics`) plus a single
 public endpoint (`/invoice/:did`).
 
@@ -360,6 +362,7 @@ Redis instance is shared with the reference TypeScript service.
 | --- | --- | --- |
 | `ARCHON_LIGHTNING_MEDIATOR_PORT` | `4235` | HTTP listen port. |
 | `ARCHON_BIND_ADDRESS` | `0.0.0.0` | |
+| `ARCHON_LIGHTNING_MEDIATOR_HOST_BIND` | `127.0.0.1` | Compose only: the host interface the port is published on. |
 | `ARCHON_ADMIN_API_KEY` | empty | **Required**; empty → all admin routes 403. |
 | `ARCHON_LIGHTNING_INVOICE_API_KEY` | empty | The key internal clients such as Memepool send to `/api/v1/lightning/recipient-invoice`. Empty → that route refuses every request. |
 | `ARCHON_LIGHTNING_MEDIATOR_REDIS_URL` | `${ARCHON_REDIS_URL:-redis://localhost:6379}` | |

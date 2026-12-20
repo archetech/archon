@@ -154,6 +154,10 @@ Responsibilities split along the existing `cipher` ↔ `keymaster` line (the sam
 - **`keymaster`** orchestrates: resolve the recipient DID → its X25519 `keyAgreement`
   public JWK; derive the agent's own X25519 (and secp256k1 signing) keys from the wallet;
   call `cipher` to pack; on unpack, resolve the *sender's* DID to verify authcrypt/JWS.
+  Unpack also applies the spec's layer consistency checks and rejects the message when
+  one fails: an authcrypt message's `from` must be the DID of the envelope's `skid`; a
+  signed message's `from`, when present, must be the DID of the JWS signer's `kid`; and a
+  signed authcrypt message must be signed by the same DID that authenticated it.
   Private keys never leave the process holding the wallet — in a self-custody browser
   wallet, that's the browser.
 - **`didcomm-node`** is used only in tests as an **interop oracle** to prove our envelopes
