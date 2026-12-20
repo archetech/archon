@@ -1898,7 +1898,12 @@ or under neither, is labelled `/:unrouted`.
 ### 13.2 Counter semantics
 
 - `did_operations_total` is incremented exactly once per `POST /api/v1/did`
-  call, with `status: "success"` or `"error"`.
+  call, with `status: "success"` or `"error"`. `operation` is the body's
+  `type` when it is `create`, `update` or `delete`, and `registry` is the
+  body's `registration.registry` when it is one of the node's supported
+  registries (`GET /api/v1/registries`); any other value, including a missing
+  one, is labelled `other`. The body is the caller's, and each distinct label
+  value would otherwise be a series kept for the life of the process.
 - `events_queue_size{registry}` is the **per-registry** count of events
   currently in the import queue (in-memory). Refreshed on the periodic
   status loop and on certain admin actions.
