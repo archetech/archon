@@ -463,12 +463,15 @@ Drawbridge's L402 middleware:
    - `did` matches the request's `X-DID` (or empty).
    - `scope` matches the operation key for the requested route.
    - `expiry > now`.
-   - `currentUses < maxUses` (incremented on every accepted request).
+   - `currentUses < maxUses`.
    - `payment_hash` matches the now-verified preimage.
 5. Looks up the persisted macaroon record; rejects if revoked.
-6. Allows the request to proceed; on the response `finish` event, if
-   the upstream status was `< 500`, increments `currentUses` in the
-   store.
+6. Counts the use before the request proceeds: the store compares
+   `currentUses` with `maxUses` and increments it in one step, and
+   rejects the request when no use is left. Concurrent requests with
+   a single-use macaroon therefore admit exactly one. If the upstream
+   answers with a status `>= 500`, the use is given back when the
+   response finishes.
 
 On any failure: HTTP 401 with a fresh 402 challenge.
 
@@ -626,6 +629,11 @@ authenticated request adds an entry; if more than `rateLimitMax`
 entries fall in the last `rateLimitWindow` seconds, the request is
 rejected with HTTP
 429 `{ "error": "Rate limit exceeded", "resetAt": <unix> }`.
+The check and the entry are made in one Redis script, so a burst of
+concurrent requests cannot pass the check before any of them is
+counted. A 402 challenge is counted the same way when it is checked;
+if no challenge can be issued (no payment method is available), its
+entry is removed.
 
 Defaults: 100 requests / 60 seconds. Configured via:
 

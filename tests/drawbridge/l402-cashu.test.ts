@@ -79,13 +79,14 @@ function store(): DrawbridgeStore & { payments: PaymentRecord[] } {
         saveMacaroon: jest.fn(async () => {}),
         getMacaroon: jest.fn(async () => null),
         revokeMacaroon: jest.fn(async () => {}),
-        incrementUsage: jest.fn(async () => 1),
+        reserveUsage: jest.fn(async () => true),
+        releaseUsage: jest.fn(async () => {}),
         savePayment: jest.fn(async (record: PaymentRecord) => { payments.push(record); }),
         getPayment: jest.fn(async () => null),
         getPaymentsByDid: jest.fn(async () => []),
         checkRateLimit: jest.fn(async () => ALLOWED),
-        recordRequest: jest.fn(async () => {}),
         checkAndRecordRequest: jest.fn(async () => ALLOWED),
+        releaseRequest: jest.fn(async () => {}),
         checkAndRecordCost: jest.fn(async () => ALLOWED),
     } as any;
 }
@@ -176,7 +177,8 @@ describe('the 402 challenge', () => {
         expect(res.headers.has('WWW-Authenticate')).toBe(false);
         expect(res.body.acceptedMethods).toEqual(['cashu']);
         expect(res.body.macaroon).toBeUndefined();
-        expect(s.recordRequest).toHaveBeenCalledTimes(1);
+        expect(mockCheckAndRecordRequest).toHaveBeenCalledTimes(1);
+        expect(s.releaseRequest).not.toHaveBeenCalled();
     });
 
     it('offers Cashu alone on a node without a Lightning mediator', async () => {
@@ -188,9 +190,10 @@ describe('the 402 challenge', () => {
 
     it('answers 503 when no method can be offered', async () => {
         const s = store();
+        mockCheckAndRecordRequest.mockResolvedValueOnce({ ...ALLOWED, member: 'entry-1' });
         const { res } = await call(options(s, { lightningMediatorUrl: '', cashu: cashu(false) }));
         expect(res.statusCode).toBe(503);
-        expect(s.recordRequest).not.toHaveBeenCalled();
+        expect(s.releaseRequest).toHaveBeenCalledWith('ip:127.0.0.1', 'entry-1');
     });
 });
 

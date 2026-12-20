@@ -119,13 +119,19 @@ function createMockStore(): DrawbridgeStore {
                 macaroons.set(id, { ...record, revoked: true });
             }
         }),
-        incrementUsage: jest.fn(async (id: string) => {
+        reserveUsage: jest.fn(async (id: string, maxUses: number) => {
             const record = macaroons.get(id);
-            const currentUses = (record?.currentUses || 0) + 1;
-            if (record) {
-                macaroons.set(id, { ...record, currentUses });
+            if (!record || (maxUses > 0 && record.currentUses >= maxUses)) {
+                return false;
             }
-            return currentUses;
+            macaroons.set(id, { ...record, currentUses: record.currentUses + 1 });
+            return true;
+        }),
+        releaseUsage: jest.fn(async (id: string) => {
+            const record = macaroons.get(id);
+            if (record && record.currentUses > 0) {
+                macaroons.set(id, { ...record, currentUses: record.currentUses - 1 });
+            }
         }),
         savePayment: jest.fn(async (record: PaymentRecord) => {
             payments.push(record);
@@ -133,8 +139,8 @@ function createMockStore(): DrawbridgeStore {
         getPayment: jest.fn(async (id: string) => payments.find(payment => payment.id === id) || null),
         getPaymentsByDid: jest.fn(async (did: string) => payments.filter(payment => payment.did === did)),
         checkRateLimit: jest.fn(async () => rateLimitResult),
-        recordRequest: jest.fn(async () => {}),
         checkAndRecordRequest: jest.fn(async () => rateLimitResult),
+        releaseRequest: jest.fn(async () => {}),
         // The cost-weighted variant. Absent from this fake, so anything reaching
         // it in a test would have hit `undefined is not a function` rather than
         // a missing-method failure anyone could read.
@@ -199,7 +205,7 @@ describe('Drawbridge L402 mediator integration', () => {
         expect(onChallenge).not.toHaveBeenCalled();
         expect(mockCreateL402Invoice).not.toHaveBeenCalled();
         expect(mockVerifyMacaroon).not.toHaveBeenCalled();
-        expect(store.recordRequest).not.toHaveBeenCalled();
+        expect(mockCheckAndRecordRequest).not.toHaveBeenCalled();
         expect(store.saveMacaroon).not.toHaveBeenCalled();
     });
 
@@ -267,7 +273,8 @@ describe('Drawbridge L402 mediator integration', () => {
         );
         expect(mockSavePendingL402Invoice).toHaveBeenCalledTimes(1);
         expect(store.saveMacaroon).toHaveBeenCalledTimes(1);
-        expect(store.recordRequest).toHaveBeenCalledTimes(1);
+        expect(mockCheckAndRecordRequest).toHaveBeenCalledWith(store, 'ip:127.0.0.1', 100, 60);
+        expect(store.releaseRequest).not.toHaveBeenCalled();
     });
 
     it('skips L402 for unprotected routes', async () => {
@@ -334,6 +341,11 @@ describe('Drawbridge L402 mediator integration', () => {
         const res = createMockResponse();
         const next = jest.fn<any>();
 
+        mockCheckAndRecordRequest.mockResolvedValueOnce({
+            allowed: false,
+            remaining: 0,
+            resetAt: 12345,
+        });
         mockCheckLimit.mockResolvedValue({
             allowed: false,
             remaining: 0,
@@ -629,8 +641,78 @@ describe('Drawbridge L402 mediator integration', () => {
         finishHandler?.();
 
         expect(next).toHaveBeenCalledTimes(1);
-        expect(store.incrementUsage).toHaveBeenCalledWith('mac-123');
+        expect(store.reserveUsage).toHaveBeenCalledWith('mac-123', 0);
+        expect(store.releaseUsage).not.toHaveBeenCalled();
         expect(successHook).toHaveBeenCalledWith('success');
+    });
+
+    it('gives a use back when the request fails with a server error', async () => {
+        const store = createMockStore();
+        const middleware = createL402Middleware(createOptions(store));
+        let finishHandler: (() => void) | undefined;
+        const res = {
+            ...createMockResponse(),
+            once: (_event: string, handler: () => void) => {
+                finishHandler = handler;
+            },
+        };
+        await store.saveMacaroon({
+            id: 'mac-123',
+            did: 'anonymous',
+            scope: ['resolveDID'],
+            createdAt: Math.floor(Date.now() / 1000),
+            expiresAt: Math.floor(Date.now() / 1000) + 300,
+            maxUses: 1,
+            currentUses: 0,
+            paymentHash: 'a'.repeat(64),
+            revoked: false,
+        });
+        mockExtractCaveats.mockReturnValue({ paymentHash: 'a'.repeat(64), maxUses: 1 });
+
+        await middleware({
+            method: 'POST',
+            path: '/api/v1/did/resolve',
+            headers: { authorization: 'L402 serialized-macaroon:proof' },
+            ip: '127.0.0.1',
+        } as any, res as any, jest.fn(() => { res.statusCode = 502; }));
+        expect((await store.getMacaroon('mac-123'))!.currentUses).toBe(1);
+
+        finishHandler?.();
+        await new Promise(resolve => setImmediate(resolve));
+
+        expect(store.releaseUsage).toHaveBeenCalledWith('mac-123');
+        expect((await store.getMacaroon('mac-123'))!.currentUses).toBe(0);
+    });
+
+    it('refuses a request when the store has no use left, whatever the count it read', async () => {
+        const store = createMockStore();
+        const middleware = createL402Middleware(createOptions(store));
+        await store.saveMacaroon({
+            id: 'mac-123',
+            did: 'anonymous',
+            scope: ['resolveDID'],
+            createdAt: Math.floor(Date.now() / 1000),
+            expiresAt: Math.floor(Date.now() / 1000) + 300,
+            maxUses: 1,
+            currentUses: 0,
+            paymentHash: 'a'.repeat(64),
+            revoked: false,
+        });
+        mockExtractCaveats.mockReturnValue({ paymentHash: 'a'.repeat(64), maxUses: 1 });
+        (store.reserveUsage as jest.Mock<any>).mockResolvedValueOnce(false);
+        const res = createMockResponse();
+        const next = jest.fn();
+
+        await middleware({
+            method: 'POST',
+            path: '/api/v1/did/resolve',
+            headers: { authorization: 'L402 serialized-macaroon:proof' },
+            ip: '127.0.0.1',
+        } as any, res as any, next);
+
+        expect(store.reserveUsage).toHaveBeenCalledWith('mac-123', 1);
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(401);
     });
 
     it('returns 403 when L402 auth raises an insufficient scope error', async () => {
@@ -680,11 +762,19 @@ describe('Drawbridge L402 mediator integration', () => {
         const res = createMockResponse();
 
         mockCreateL402Invoice.mockRejectedValueOnce(new LightningUnavailableError());
+        mockCheckAndRecordRequest.mockResolvedValueOnce({
+            allowed: true,
+            remaining: 99,
+            resetAt: Math.floor(Date.now() / 1000) + 60,
+            member: 'entry-1',
+        });
 
         await middleware(req, res as any, jest.fn<any>());
 
         expect(res.statusCode).toBe(503);
         expect(res.body).toEqual({ error: 'Lightning service unavailable' });
+        // No challenge was issued, so the request does not count against the limit.
+        expect(store.releaseRequest).toHaveBeenCalledWith('ip:127.0.0.1', 'entry-1');
     });
 
     it('returns 500 on unexpected middleware errors', async () => {
