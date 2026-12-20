@@ -22,13 +22,13 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | M-01 | ❌ Still present: `X-DID` is unauthenticated, and no service sets `trust proxy` | — |
 | M-02 | ❌ Still present: usage is still incremented on `finish`, after the check | — |
 | M-03 | ⚠️ Reduced, not fixed: 42 `error.toString()` sites (was 182), and Keymaster's shared error helper still sends raw error text; the Python service's exception handlers return `str(exc)` | #1111 |
-| M-04 | ❌ Still present: the webhook still fails open when the secret is unset, and the secret is still a query parameter | — |
+| M-04 | ✅ Fixed: Herald does not start with SendGrid configured and no webhook secret, compares the secret in constant time, and Herald and Drawbridge log the webhook URL with the secret replaced. The secret stays a query parameter of the Inbound Parse URL configured at SendGrid | #2265 |
 | M-05 | ⚠️ Partially fixed: `sample.env` ships `CHANGE_ME` placeholders for `ARCHON_ADMIN_API_KEY` and `ARCHON_PASSPHRASE`. Both Gatekeepers, both Keymasters, Drawbridge and Herald refuse to start with the placeholder admin key; both Keymasters only warn about the placeholder passphrase, because a wallet already encrypted with it is re-encrypted through a running Keymaster. The `bitcoin.conf` test-network credentials are unchanged | #1017, #1070, #2209 |
 | M-06 | ❌ Still present in both ports | — |
 | M-07 | ✅ Fixed: the consent page escapes `client.name` and every other value it shows, and draws its QR code on the server, so it loads no third-party script | #2208 |
 | L-01–L-04 | ❌ Still present (L-04 also applies to the Python Keymaster's `/metrics`) | — |
 | L-05 | ✅ Fixed: `/invoice/:did` is rate-limited | #1046 |
-| L-06 | ✅ Fixed for the admin key in both Keymaster ports. The TS `/login` passphrase comparison (H-02) is constant-time since #2207; Herald's webhook secret comparison (M-04) is still not | #1048, #2207 |
+| L-06 | ✅ Fixed for the admin key in both Keymaster ports. The TS `/login` passphrase comparison (H-02) is constant-time since #2207; Herald's webhook secret comparison (M-04) is constant-time since #2265 | #1048, #2207 |
 | L-07 | ❌ Still present (`apps/browser-extension/src/contentScript/contentScript.ts`) | — |
 | L-08 | ⚠️ Corrected: `.npmrc` already set `minimum-release-age` and Dependabot already had a cooldown at the audited commit, and `@capacitor/core` was `^7.4.4`, not an alpha; all services have since moved to Express 5 (#1024). `@noble/ciphers` is still 0.x | #1024 |
 
@@ -250,6 +250,8 @@ e.g. `res.status(500).json({ error: error.toString() })` in `v1-search-router.ts
 **Location:** `services/herald/server/src/routes.ts:374-376`
 
 `if (WEBHOOK_SECRET && req.query.secret !== WEBHOOK_SECRET)` — when `ARCHON_HERALD_WEBHOOK_SECRET` is unset (default `''` in config), the SendGrid inbound-parse webhook accepts forged email from anyone. The secret is also passed as a **query parameter**, which lands in access logs and proxy histories. Use a header and fail closed.
+
+✅ Fixed in #2265: Herald refuses to start when `ARCHON_HERALD_SENDGRID_API_KEY` is set and `ARCHON_HERALD_WEBHOOK_SECRET` is not (`webhookSecretProblem` in `services/herald/server/src/config.ts`), compares the secret with `timingSafeEqual`, and Herald's and Drawbridge's request logs replace the `secret` query value with `[redacted]`. The secret stays in the query, since the Inbound Parse URL configured at SendGrid is what carries it.
 
 ### M-05: Insecure defaults committed in `sample.env` and `data/btc-*/bitcoin.conf`
 
