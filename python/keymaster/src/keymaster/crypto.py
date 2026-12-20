@@ -3,12 +3,14 @@ from __future__ import annotations
 from base64 import b64decode, b64encode, urlsafe_b64decode, urlsafe_b64encode
 import hashlib
 import json
+import logging
 import os
 import re
 from typing import Any
 
 from bip_utils import Bip32Slip10Ed25519, Bech32Decoder, Bech32Encoder, Bip32Secp256k1, Bip39SeedGenerator
 from coincurve import PrivateKey, PublicKeyXOnly
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -16,7 +18,9 @@ from mnemonic import Mnemonic
 import rfc8785
 
 
-ENC_ITER_DEFAULT = 100_000
+# The fewest PBKDF2 iterations a wallet is encrypted with. The TypeScript
+# Keymaster uses the same value (MIN_ITERATIONS in @didcid/cipher/passphrase).
+MIN_ITERATIONS = 100_000
 IV_LEN = 12
 SALT_LEN = 16
 TAG_LEN = 16
@@ -39,16 +43,55 @@ def ub64url(value: str) -> bytes:
     return urlsafe_b64decode((value + padding).encode("ascii"))
 
 
-def get_iterations() -> int:
+_warned_below_minimum = False
+
+
+def _configured_iterations() -> int | None:
+    """PBKDF2_ITERATIONS as configured, or None when it is unset or not a positive integer."""
     raw = os.environ.get("PBKDF2_ITERATIONS")
-    if raw:
-        try:
-            parsed = int(raw)
-            if parsed > 0:
-                return parsed
-        except ValueError:
-            pass
-    return ENC_ITER_DEFAULT
+    if not raw:
+        return None
+    match = re.match(r"\s*[+-]?[0-9]+", raw)
+    if not match:
+        return None
+    parsed = int(match.group(0))
+    return parsed if parsed > 0 else None
+
+
+def encryption_iterations() -> int:
+    """The iteration count used to encrypt.
+
+    PBKDF2_ITERATIONS can raise it above MIN_ITERATIONS; a lower value is used
+    only when NODE_ENV is "test", so that test suites can encrypt wallets quickly.
+    """
+    global _warned_below_minimum
+    configured = _configured_iterations()
+    if configured is None:
+        return MIN_ITERATIONS
+    if configured >= MIN_ITERATIONS or os.environ.get("NODE_ENV") == "test":
+        return configured
+    if not _warned_below_minimum:
+        _warned_below_minimum = True
+        logging.getLogger(__name__).warning(
+            "PBKDF2_ITERATIONS=%d is below the minimum of %d; encrypting with %d",
+            configured,
+            MIN_ITERATIONS,
+            MIN_ITERATIONS,
+        )
+    return MIN_ITERATIONS
+
+
+def decryption_iterations() -> list[int]:
+    """The iteration counts tried, in order, to decrypt.
+
+    The count is not stored with the ciphertext, so a wallet encrypted with the
+    configured count before the minimum applied is still read with that count.
+    """
+    counts = [encryption_iterations()]
+    configured = _configured_iterations()
+    if configured is not None and configured not in counts:
+        counts.append(configured)
+    return counts
 
 
 def generate_mnemonic() -> str:
@@ -207,7 +250,7 @@ def verify_schnorr(msg_hash: str, sig_hex: str, pubkey_hex: str) -> bool:
 def encrypt_with_passphrase(plaintext: str, password: str) -> dict[str, str]:
     salt = os.urandom(SALT_LEN)
     iv = os.urandom(IV_LEN)
-    key = hashlib.pbkdf2_hmac("sha512", password.encode("utf-8"), salt, get_iterations(), dklen=32)
+    key = hashlib.pbkdf2_hmac("sha512", password.encode("utf-8"), salt, encryption_iterations(), dklen=32)
     data = AESGCM(key).encrypt(iv, plaintext.encode("utf-8"), None)
     return {"salt": b64(salt), "iv": b64(iv), "data": b64(data)}
 
@@ -216,9 +259,15 @@ def decrypt_with_passphrase(blob: dict[str, str], password: str) -> str:
     salt = ub64(blob["salt"])
     iv = ub64(blob["iv"])
     data = ub64(blob["data"])
-    key = hashlib.pbkdf2_hmac("sha512", password.encode("utf-8"), salt, get_iterations(), dklen=32)
-    plaintext = AESGCM(key).decrypt(iv, data, None)
-    return plaintext.decode("utf-8")
+    *earlier, last = decryption_iterations()
+    for count in earlier:
+        key = hashlib.pbkdf2_hmac("sha512", password.encode("utf-8"), salt, count, dklen=32)
+        try:
+            return AESGCM(key).decrypt(iv, data, None).decode("utf-8")
+        except InvalidTag:
+            pass
+    key = hashlib.pbkdf2_hmac("sha512", password.encode("utf-8"), salt, last, dklen=32)
+    return AESGCM(key).decrypt(iv, data, None).decode("utf-8")
 
 
 def concat_kdf(shared_secret: bytes, key_bit_length: int, algorithm_id: str, apu: bytes = b"", apv: bytes = b"") -> bytes:

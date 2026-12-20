@@ -175,7 +175,7 @@ Three consequences worth understanding:
 
 ### Mnemonic at rest
 
-The mnemonic is stored encrypted, never in plaintext: PBKDF2-HMAC-SHA512 at **100,000 iterations** (`PBKDF2_ITERATIONS` overrides it) over a 16-byte random salt, then AES-GCM with a 12-byte random IV.
+The mnemonic is stored encrypted, never in plaintext: PBKDF2-HMAC-SHA512 at **100,000 iterations** over a 16-byte random salt, then AES-GCM with a 12-byte random IV. `PBKDF2_ITERATIONS` can raise the count but not lower it: a smaller value is used only when `NODE_ENV=test`, and otherwise both Keymasters encrypt with 100,000 and log a warning. The count is not stored with the ciphertext, so decryption tries the encryption count and then the configured count, which keeps a wallet encrypted with a lower configured count readable while that value is still set. Such a wallet is re-encrypted with 100,000 iterations when its passphrase is changed.
 
 ### Not configurable
 
@@ -196,7 +196,7 @@ Given the curve-matching argument above, this is defensible. It would only be wo
 | RNG | two implementations (`@noble/hashes`, `@noble/secp256k1`); both throw rather than degrading |
 | Entropy origin | thermal noise (RDSEED, interrupt timing) → kernel CSPRNG → OpenSSL DRBG |
 | Main RNG risk | cloned VM images / shipped seed files |
-| Mnemonic at rest | PBKDF2-SHA512 100k iters + AES-GCM |
+| Mnemonic at rest | PBKDF2-SHA512, at least 100k iters, + AES-GCM |
 | TS / Python parity | both fixed at 128 bits |
 
 ---
