@@ -105,3 +105,10 @@ def test_reads_the_count_as_parseint_does(env) -> None:
     env("150000abc", "production")
 
     assert crypto.encryption_iterations() == 150000
+
+
+def test_treats_a_value_parseint_cannot_read_as_unset(env) -> None:
+    # parseInt does not skip U+001C, which Python's \s matches.
+    env("\x1c150000", "production")
+
+    assert crypto.encryption_iterations() == MIN_ITERATIONS

@@ -54,7 +54,11 @@ def _configured_iterations() -> int | None:
     match = re.match(r"\s*[+-]?[0-9]+", raw)
     if not match:
         return None
-    parsed = int(match.group(0))
+    try:
+        parsed = int(match.group(0))
+    except ValueError:
+        # Python's \s also matches separators that JavaScript's parseInt does not skip.
+        return None
     return parsed if parsed > 0 else None
 
 
