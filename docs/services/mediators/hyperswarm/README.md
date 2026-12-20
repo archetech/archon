@@ -197,7 +197,8 @@ queue) rather than from its DB. The receiver MUST:
 
 1. `importBatch` the payload (as with `batch`).
 2. Append the sender's peer key to `relays`.
-3. Forward the message to every other peer not already in `relays`.
+3. Forward the message to every other peer not already in `relays`, without
+   waiting for any of them to read it (§4.4).
 
 ### 3.4 `sync` message
 
@@ -399,7 +400,8 @@ Interval: `ARCHON_HYPR_EXPORT_INTERVAL` seconds (default `2`). On each tick:
       from the server queue. A part that cannot be added is not cleared.
    b. Build a `queue` message (`{ type: "queue", data: part, ... }`) and relay
       it to every connected peer (`relays: []`). The next part waits until every
-      peer whose connection reported its buffer full has drained, as in §4.3.
+      peer has been written the part and has drained, or has been closed for
+      not reading (§4.4).
    If a part cannot be cleared the tick stops there: that part and the ones
    after it stay queued for the next tick.
    c. Merge what is held (§4.5). On a tick that sent nothing, held operations
@@ -480,6 +482,26 @@ the drain timeout is (§4.3), and what was queued for it is dropped. Nothing is
 lost, since neither side keeps state between messages: the next connection
 compares again. Memory therefore grows with the number of connected peers, up to
 that bound each.
+
+Relays (a `queue` received from one peer and forwarded to the others, the parts
+of this node's own outbound queue, and `ping`) go through an outbox per
+connection. While a connection takes what it is written, a relay is written at
+once. Once it reports its buffer full, further relays wait in its outbox, in
+order, and are written one at a time as it drains. A relay to one slow peer
+therefore delays no other peer and does not hold up the processing of further
+messages. What waits for one connection, together with the message written and
+not yet drained, is bounded at 16 MB, sixteen gossiped parts (§4.1), which a peer
+reading at 20 Mbit/s takes in under seven seconds. A relay that would take the
+outbox past that, or a write that does not drain within the drain timeout
+(§4.3), destroys the connection and drops what waited for it
+(`mediator_relay_backlog_closes_total` counts the former). Nothing is lost: the
+peer connects again and reconciles (§3.4), which finds the operations it missed.
+Every relay goes to every peer but the one it came from, so the messages waiting
+in different outboxes are mostly the same strings and are held once.
+
+The stale check (§6.2) cannot catch such a peer, because it
+counts from the last message the peer sent, and a peer that pings but never
+reads keeps sending.
 
 A task that fails (a Gatekeeper error while reading heads or exporting) also
 closes its connection, since an exchange cannot resume without a new `sync`, and
@@ -623,6 +645,7 @@ Gatekeeper / Keymaster cleanup — those are HTTP clients.
 | `mediator_duplicate_batches_total` | counter | (none) |
 | `mediator_refused_batches_total` | counter | (none) — batches refused because the import queue was full |
 | `mediator_refused_connections_total` | counter | (none) — connections closed beyond the most the mediator holds |
+| `mediator_relay_backlog_closes_total` | counter | (none) — connections closed because what waited to be relayed to the peer passed 16 MB |
 | `mediator_sync_total` | counter | `mode` (`full`/`reconciled`/`equal`) — how peers' `sync` was answered |
 | `mediator_sync_dids_requested_total` | counter | (none) — DIDs asked for with `want` |
 | `mediator_sync_dids_answered_total` | counter | (none) — DIDs peers asked for |

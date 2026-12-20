@@ -228,7 +228,7 @@ interface Options {
     start?: boolean;
     // Changes the fakes before main runs.
     prepare?: (fakes: { gatekeeper: ReturnType<typeof fakeGatekeeper> }) => void;
-    limits?: { importTasks?: number; importBytes?: number; batchesSeen?: number; connections?: number };
+    limits?: { importTasks?: number; importBytes?: number; batchesSeen?: number; connections?: number; relayBytes?: number };
 }
 
 // Configures the mediator with fakes and, unless asked not to, runs main as the
@@ -1099,6 +1099,108 @@ describe('relayMsg', () => {
         conn.emit('drain');
         await relayed;
         expect(conn.ofType('ping')).toHaveLength(1);
+    });
+
+    // A queue message from `origin`, as receiveMsg is given it.
+    function gossip(): string {
+        return JSON.stringify({ type: 'queue', node: 'origin-node', relays: [], data: [operation()] });
+    }
+
+    // The length of the message relayed for it, which adds the origin to `relays`.
+    function relayedBytes(json: string): number {
+        const msg = JSON.parse(json);
+        msg.relays.push(hex('origin'));
+        return Buffer.byteLength(JSON.stringify(msg));
+    }
+
+    it('holds a bounded backlog for a peer that stops reading and closes it, while other peers keep receiving', async () => {
+        const messages = Array.from({ length: 6 }, gossip);
+        const size = relayedBytes(messages[0]);
+        // Room for the message being written and two more.
+        const { join } = await setup({ limits: { relayBytes: 3 * size + 10 } });
+        await join('origin');
+        const slow = await join('slow');
+        const healthy = await join('healthy');
+        await settle();
+        slow.full = true;
+        const closes = await metric('mediator_relay_backlog_closes_total');
+
+        for (const json of messages.slice(0, 3)) {
+            // Returns although the slow peer has not drained.
+            await mediator.receiveMsg(hex('origin'), json);
+        }
+        await settle();
+
+        // One message is written to the slow peer; the rest wait.
+        expect(slow.ofType('queue')).toHaveLength(1);
+        expect(slow.destroyed).toBe(false);
+        expect(healthy.ofType('queue')).toHaveLength(3);
+
+        await mediator.receiveMsg(hex('origin'), messages[3]);
+        await settle();
+
+        expect(slow.destroyed).toBe(true);
+        expect(slow.ofType('queue')).toHaveLength(1);
+        expect(await metric('mediator_relay_backlog_closes_total')).toBe(closes + 1);
+        expect(logged(`closing connection with: ${shortName(hex('slow'))}`)).toBe(true);
+        expect(Object.keys(mediator.connectionInfo)).not.toContain(hex('slow'));
+
+        for (const json of messages.slice(4)) {
+            await mediator.receiveMsg(hex('origin'), json);
+        }
+        await settle();
+
+        expect(healthy.destroyed).toBe(false);
+        expect(healthy.ofType('queue').map(msg => msg.data)).toStrictEqual(messages.map(json => JSON.parse(json).data));
+    });
+
+    it('writes to a slow peer in order, the ping behind the relays, as it drains', async () => {
+        const { join } = await setup();
+        await join('origin');
+        const slow = await join('slow');
+        await settle();
+        slow.full = true;
+        const messages = Array.from({ length: 3 }, gossip);
+        const before = slow.written.length;
+
+        for (const json of messages) {
+            await mediator.receiveMsg(hex('origin'), json);
+        }
+        await mediator.relayMsg({ type: 'ping', time: CREATED, node: 'test-node', relays: [], peers: [] } as any);
+        await settle();
+        expect(slow.written.length - before).toBe(1);
+
+        for (let i = 0; i < 3; i++) {
+            slow.emit('drain');
+            await settle();
+        }
+
+        const relayed = slow.messages().slice(-4);
+        expect(relayed.map(msg => msg.type)).toStrictEqual(['queue', 'queue', 'queue', 'ping']);
+        expect(relayed.slice(0, 3).map(msg => msg.data)).toStrictEqual(messages.map(json => JSON.parse(json).data));
+        expect(slow.destroyed).toBe(false);
+
+        // The last write also found the buffer full; drain it so that no wait outlives the test.
+        slow.full = false;
+        slow.emit('drain');
+        await settle();
+    });
+
+    it('closes a slow peer that does not drain within the timeout', async () => {
+        const { join } = await setup();
+        await join('origin');
+        const slow = await join('slow');
+        await settle();
+        slow.full = true;
+
+        fakeTimers();
+        await mediator.receiveMsg(hex('origin'), gossip());
+        await settle();
+        expect(slow.destroyed).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(DRAIN_TIMEOUT_MS);
+        await settle();
+        expect(slow.destroyed).toBe(true);
     });
 });
 
