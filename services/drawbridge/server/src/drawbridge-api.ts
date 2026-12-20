@@ -26,6 +26,7 @@ import { loadPricingFromEnv } from './pricing.js';
 import { createV1Router } from './v1-router.js';
 import { ARCHON_ADMIN_HEADER, adminApiKeyProblem } from './v1-admin.js';
 import { OnionReachability } from './onion-reachability.js';
+import { applyTrustProxy } from './trust-proxy.js';
 import type { L402Options, DrawbridgeStore } from './types.js';
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
@@ -169,6 +170,7 @@ async function proxyLightningMediatorRequest(
 
 async function main() {
     const app = express();
+    applyTrustProxy(app, config.trustProxy);
     const v1router = express.Router();
     const defaultCors = cors(DEFAULT_CORS_OPTIONS);
     const heraldCors = cors({

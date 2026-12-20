@@ -47,6 +47,8 @@ const config = {
     torHostnameFile: process.env.ARCHON_DRAWBRIDGE_TOR_HOSTNAME_FILE || '/data/tor/hostname',
     torProxy: process.env.ARCHON_DRAWBRIDGE_TOR_PROXY ?? 'tor:9050',
     adminApiKey: process.env.ARCHON_ADMIN_API_KEY || '',
+    // Reverse proxies whose X-Forwarded-For names the client; see trust-proxy.ts.
+    trustProxy: process.env.ARCHON_DRAWBRIDGE_TRUST_PROXY?.trim() || null,
     // The node's Keymaster, which redeems Cashu payments (#1596) into the
     // identity ARCHON_NODE_ID. Its admin key is given explicitly rather than
     // taken from ARCHON_ADMIN_API_KEY, so the local secret is never sent to a

@@ -160,9 +160,9 @@ receives after dot-segment removal. Its 429 carries `Retry-After` and an empty J
 body: Poppy defines no error code for a rate limit.
 
 **Per-source keying applies only when the source identifies a client**, exactly
-as on `/didcomm`: `trust proxy` is not configured, so behind the bundled Tor
-container or any reverse proxy every request arrives from one private address
-and only the global bucket binds. See [DIDComm spec §5.2.1](../didcomm/README.md#521-rate-limiting-at-the-edge)
+as on `/didcomm`: behind the bundled Tor container, or a reverse proxy that is
+not trusted, every request arrives from one private address and only the global
+bucket binds. See [Client address](#client-address-behind-a-reverse-proxy). See [DIDComm spec §5.2.1](../didcomm/README.md#521-rate-limiting-at-the-edge)
 for why keying on it anyway would be worse than not keying at all.
 
 A request refused by its per-source bucket is not charged to the global one:
@@ -622,8 +622,8 @@ disabling L402 entirely.
 
 ## 6. Rate limiting
 
-Per-DID sliding window stored in Redis. Request ledger key:
-`drawbridge:ratelimit:<did>` (a sorted set of per-request members
+Sliding window stored in Redis. Request ledger key:
+`drawbridge:ratelimit:<bucket>` (a sorted set of per-request members
 scored by timestamp, TTL = `rateLimitWindow` seconds). Each
 authenticated request adds an entry; if more than `rateLimitMax`
 entries fall in the last `rateLimitWindow` seconds, the request is
@@ -640,9 +640,26 @@ Defaults: 100 requests / 60 seconds. Configured via:
 - `ARCHON_DRAWBRIDGE_RATE_LIMIT_MAX`
 - `ARCHON_DRAWBRIDGE_RATE_LIMIT_WINDOW`
 
-Anonymous (unauthenticated) requests are rate-limited per-IP. The DID
-used for rate-limiting is read from the `X-DID` request header (the L402
-middleware also uses this header for the macaroon's `did` caveat).
+A request with a macaroon is limited per macaroon
+(`drawbridge:ratelimit:macaroon:<id>`). Challenges and Cashu payments are
+limited per client address (`drawbridge:ratelimit:ip:<address>`). `X-DID`
+picks no bucket: it is an unauthenticated hint, and a caller could change it
+on every request for a fresh budget.
+
+### Client address behind a reverse proxy
+
+The client address is Express's `req.ip`. By default it is the connection's
+own address and `X-Forwarded-For` is ignored, so behind a reverse proxy every
+client has the proxy's address and shares one bucket. Set
+`ARCHON_DRAWBRIDGE_TRUST_PROXY` to the address or subnet the proxy connects
+from (comma separated for several; Express's `trust proxy` list form, which
+also accepts `loopback`, `linklocal` and `uniquelocal`). Drawbridge then takes
+the client from `X-Forwarded-For`, walking back from the connection through
+the trusted hops, so an address a client puts in the header itself is not
+used. The list holds addresses only: an entry such as `true`, which would
+trust any `X-Forwarded-For`, stops Drawbridge at startup. The proxy must set the header from the connection
+it received, as nginx's `proxy_add_x_forwarded_for` does. The bundled Tor
+container sends no `X-Forwarded-For`, so listing it gains nothing.
 
 ---
 
@@ -655,7 +672,7 @@ Namespace: `drawbridge:`. All values are JSON strings unless noted.
 | `drawbridge:macaroon:<id>` | STRING | none | `MacaroonRecord` |
 | `drawbridge:payment:<id>` | STRING | none | `PaymentRecord` |
 | `drawbridge:payments:did:<did>` | SORTED SET | none | Payment IDs for that DID, scored by `createdAt` |
-| `drawbridge:ratelimit:<did>` | SORTED SET | `windowSeconds` | Sliding-window members scored by request timestamp |
+| `drawbridge:ratelimit:<bucket>` | SORTED SET | `windowSeconds` | Sliding-window members scored by request timestamp |
 
 `MacaroonRecord`:
 

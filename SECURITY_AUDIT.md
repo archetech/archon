@@ -19,7 +19,7 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | H-02 | ✅ Key disclosure fixed in both ports: `/login` answers 403 when no passphrase is configured, and both services refuse to start without one. Both ports compare the passphrase in constant time. ⚠️ Still open: neither port rate-limits `/login` | #1048, #2207 |
 | H-03 | ❌ Still present: `cors()` with all origins on TS Keymaster and Gatekeeper, `CorsLayer` with `Any` on the Rust Gatekeeper. Services added since the audit do the same: the DIDComm service and the HTTP APIs of the Satoshi, Zcash, Ethereum, Solana and Filecoin wallets | — |
 | H-04 | ✅ Fixed: `sqlite3`, and the `node-gyp`/`tar` chain under it, are gone from the runtime tree (`node:sqlite`); `@hono/node-server` is now 2.x; `ip` is no longer a dependency, and the IPFS peering guard uses `isPrivateHostname` from `@didcid/common/net` | #963, #1674 |
-| M-01 | ❌ Still present: `X-DID` is unauthenticated, and no service sets `trust proxy` | — |
+| M-01 | ✅ Fixed in #2268 for Drawbridge's rate limits: no limiter keys on `X-DID` (paid requests are limited per macaroon, challenges and Cashu payments per address), and `ARCHON_DRAWBRIDGE_TRUST_PROXY` sets `trust proxy` to a list of proxy addresses. The macaroon's `did` caveat is still compared with the unauthenticated `X-DID`, so it binds the token to nothing | #2268 |
 | M-02 | ✅ Fixed in #2267: the store compares and increments a macaroon's use count in one Redis script before the request is served, and a 402 challenge is recorded against the rate limit when it is checked | #2267 |
 | M-03 | ⚠️ Reduced, not fixed: 42 `error.toString()` sites (was 182), and Keymaster's shared error helper still sends raw error text; the Python service's exception handlers return `str(exc)` | #1111 |
 | M-04 | ✅ Fixed: Herald does not start with SendGrid configured and no webhook secret, compares the secret in constant time, and Herald and Drawbridge log the webhook URL with the secret replaced. The secret stays a query parameter of the Inbound Parse URL configured at SendGrid | #2265 |
@@ -233,6 +233,8 @@ Runtime-relevant (selection):
 **Location:** `services/drawbridge/server/src/middleware/l402-auth.ts:133,169`
 
 The `did` caveat is verified against `req.headers['x-did']` — client-controlled, never authenticated. The caveat therefore binds the token to nothing (any holder restates any DID). Rate limits are likewise keyed on `did || ip`, so rotating fake `X-DID` values evades per-identity limits. `req.ip` is used without `trust proxy` configuration (`grep -rn "trust proxy" services/ --include=*.ts` returns nothing), so behavior behind the documented nginx proxy will either collapse all clients to one IP or trust spoofed X-Forwarded-For, depending on deployment.
+
+**Status:** ✅ Fixed in #2268 for the rate limits. A paid request is limited per macaroon and a challenge or Cashu payment per client address; no limiter keys on `X-DID`. `ARCHON_DRAWBRIDGE_TRUST_PROXY` lists the proxies whose `X-Forwarded-For` names the client; unset, the header is ignored. The `did` caveat is still checked against `X-DID` and so still binds the token to nothing.
 
 ### M-02: `max_uses` race allows single-use token replay
 

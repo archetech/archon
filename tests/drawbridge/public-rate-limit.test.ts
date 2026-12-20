@@ -51,9 +51,9 @@ function mount(store: DrawbridgeStore, overrides: Record<string, unknown> = {}) 
 }
 
 describe('isMeaningfulSource', () => {
-    // `trust proxy` is not configured, so a request through the bundled Tor
-    // container or any reverse proxy arrives from a private address. Keying a
-    // per-source bucket on that would throttle every such client together.
+    // A request through the bundled Tor container, or a reverse proxy that is
+    // not trusted, arrives from a private address. Keying a per-source bucket
+    // on that would throttle every such client together.
     it.each(['127.0.0.1', '::1', '10.1.2.3', '172.16.0.9', '192.168.1.5', '169.254.1.1', '100.64.0.1', 'fd00::1', 'fe80::1', '::ffff:10.0.0.1', 'unknown', ''])(
         'treats %s as not identifying a client', (ip) => {
             expect(isMeaningfulSource(ip)).toBe(false);

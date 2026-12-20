@@ -135,6 +135,9 @@ services:
       # publish-didcomm). Without this the endpoint falls back to the Tor onion.
       - ARCHON_DRAWBRIDGE_PUBLIC_HOST=${ARCHON_DRAWBRIDGE_PUBLIC_HOST:-}
       - ARCHON_DRAWBRIDGE_TOR_PROXY=${ARCHON_DRAWBRIDGE_TOR_PROXY-tor:9050}
+      # Reverse proxies whose X-Forwarded-For names the client (comma
+      # separated addresses or subnets). Empty: X-Forwarded-For is ignored.
+      - ARCHON_DRAWBRIDGE_TRUST_PROXY=${ARCHON_DRAWBRIDGE_TRUST_PROXY:-}
       - ARCHON_REDIS_URL=redis://redis:6379
       - ARCHON_DRAWBRIDGE_L402_ENABLED=${ARCHON_DRAWBRIDGE_L402_ENABLED:-false}
       # INSECURE DEV STUB (#121): treats any request carrying X-Subscription-DID
@@ -148,8 +151,9 @@ services:
       - ARCHON_DRAWBRIDGE_RATE_LIMIT_WINDOW=${ARCHON_DRAWBRIDGE_RATE_LIMIT_WINDOW:-60}
       # Public /didcomm passthrough. Unauthenticated by design, so it gets its
       # own budgets. Per-source applies only when the source identifies a
-      # client -- behind Tor or a reverse proxy it does not, and those are
-      # limited globally only.
+      # client -- behind Tor, or a reverse proxy not listed in
+      # ARCHON_DRAWBRIDGE_TRUST_PROXY, it does not, and those are limited
+      # globally only.
       - ARCHON_DRAWBRIDGE_DIDCOMM_READ_PER_SOURCE=${ARCHON_DRAWBRIDGE_DIDCOMM_READ_PER_SOURCE:-300}
       - ARCHON_DRAWBRIDGE_DIDCOMM_READ_GLOBAL=${ARCHON_DRAWBRIDGE_DIDCOMM_READ_GLOBAL:-3000}
       # Deposits are budgeted in bytes: a request ceiling loose enough for
