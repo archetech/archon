@@ -17,7 +17,7 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | C-01 | ✅ Fixed | #866 |
 | H-01 | ✅ Fixed: both Keymaster ports fail closed, refuse to start without a key, and compare it in constant time | #1048 |
 | H-02 | ✅ Key disclosure fixed in both ports: `/login` answers 403 when no passphrase is configured, and both services refuse to start without one. Both ports compare the passphrase in constant time. ⚠️ Still open: neither port rate-limits `/login` | #1048, #2207 |
-| H-03 | ❌ Still present: `cors()` with all origins on TS Keymaster and Gatekeeper, `CorsLayer` with `Any` on the Rust Gatekeeper. Services added since the audit do the same: the DIDComm service and the HTTP APIs of the Satoshi, Zcash, Ethereum, Solana and Filecoin wallets | — |
+| H-03 | ✅ Accepted: CORS still allows every origin on these services, but every route that reads or changes private data now requires `X-Archon-Admin-Key` (H-01 fix), which a page on another origin does not have. None of them authenticates with cookies, so a browser sends no credentials of its own. See the finding | #868, #1048 |
 | H-04 | ✅ Fixed: `sqlite3`, and the `node-gyp`/`tar` chain under it, are gone from the runtime tree (`node:sqlite`); `@hono/node-server` is now 2.x; `ip` is no longer a dependency, and the IPFS peering guard uses `isPrivateHostname` from `@didcid/common/net` | #963, #1674 |
 | M-01 | ✅ Fixed in #2268 for Drawbridge's rate limits: no limiter keys on `X-DID` (paid requests are limited per macaroon, challenges and Cashu payments per address), and `ARCHON_DRAWBRIDGE_TRUST_PROXY` sets `trust proxy` to a list of proxy addresses. The macaroon's `did` caveat is still compared with the unauthenticated `X-DID`, so it binds the token to nothing | #2268 |
 | M-02 | ✅ Fixed in #2267: the store compares and increments a macaroon's use count in one Redis script before the request is served, and a 402 challenge is recorded against the rate limit when it is checked | #2267 |
@@ -209,6 +209,8 @@ Additionally, on both ports: passphrase comparison is non-constant-time (`!==` /
 
 **Remediation:** Default-deny origin list; allow only configured wallet origins.
 
+✅ Accepted, not changed. The attack above needed H-01: protected routes that answered without a key. Since #868 (Gatekeeper) and #1048 (Keymaster), every protected route requires `X-Archon-Admin-Key`, and the wallet APIs of the chain mediators require it on every route that reads or spends from the wallet (`requireAdminKey`). A page on another origin can send requests but does not know the key, and none of these services uses cookies, so the browser adds no credentials. The routes left open (DID resolution, `/ready`, `/version`, Keymaster's `/login`, which needs the passphrase) are public by design. An origin list would also have to name the standalone clients, which call Keymaster and the Gatekeeper from their own origin.
+
 ### H-04: Vulnerable dependencies in runtime paths
 
 **Severity:** 🟠 High
@@ -330,7 +332,7 @@ other tracking surface.
 | H-01 | No TLS | ℹ️ Unchanged by design (reverse proxy terminates TLS; nginx example provided) |
 | H-02 | No security headers | ⚠️ Still absent on TS services |
 | H-03 | No rate limiting | ⚠️ Proxy-level only; Drawbridge has app-level limiting (with M-01 caveats); Keymaster/Gatekeeper none |
-| H-04 | CORS-all | ❌ Still present (H-03 this report) |
+| H-04 | CORS-all | ✅ Accepted (H-03 this report): protected routes require the admin key header |
 | H-05 | Root containers | ⚠️ Partial (compose `user:` on some services; Dockerfiles unchanged — herald flagged by semgrep) |
 | H-06 | `.gitignore` missing data exclusions | ✅ Resolved — `data/.gitignore` excludes `*.json`, `*.db`, and each service/chain data dir |
 | H-07 | `<all_urls>` extension | ⚠️ Present, partially mitigated (L-02) |
@@ -368,7 +370,7 @@ other tracking surface.
 1. **C-01** — ✅ Done: PR #866, merged 2026-08-08. Any L402 deployment running a build older than that merge is still bypassable and should be updated.
 2. **H-02** — ✅ Key disclosure done: #1048; constant-time passphrase comparison: #2207. Remaining: rate limiting on `/login`.
 3. **H-01** — ✅ Done: Gatekeeper in #868, Keymaster in #1048. Do **not** "fix" this by host-binding Gatekeeper's compose port — that port is public by design for DID resolution; the admin key is the control.
-4. **H-03** — CORS allowlist.
+4. **H-03** — ✅ Accepted: every protected route requires the admin key header, so allowing every origin exposes nothing a page could not already request without credentials.
 5. **H-04** — ✅ Done: `sqlite3` removed (#963), `ip` removed (#1674), `@hono/node-server` on 2.x. The vulnerable `@libp2p/kad-dht` no longer ships: `@didcid/ipfs` dropped Helia (#1078), and the copy `filecoin-pin` brings to the Filecoin wallet is 16.3.0 (#1078).
 6. **M-01/M-02** — Stop trusting `X-DID`; atomic check-and-increment for macaroon uses.
 7. **M-03** — Generic client-facing error messages; log internals server-side only.
