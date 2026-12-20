@@ -94,6 +94,7 @@ mod tests {
             fallback_url: String::new(),
             confirm_fallback_url: String::new(),
             fallback_timeout_ms: 0,
+            ipfs_timeout_ms: 120_000,
             max_queue_size: 100,
             git_commit: "test".to_string(),
             version: "test".to_string(),
@@ -131,6 +132,7 @@ mod tests {
         let state = AppState {
             config: config.clone(),
             client: Client::builder().build().expect("client should build"),
+            stream_client: Client::builder().build().expect("client should build"),
             metrics: Arc::new(Metrics::new(&config).expect("metrics should build")),
             store: Arc::new(Mutex::new(db)),
             import_queue: Arc::new(Mutex::new(Vec::new())),
