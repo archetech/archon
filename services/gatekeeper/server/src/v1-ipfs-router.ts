@@ -2,6 +2,7 @@ import express from 'express';
 import { ContentTooLargeError } from '@didcid/common/errors';
 import { servedType, STORED_BYTES_HEADERS } from '@didcid/common/utils';
 import type { CreateV1RouterOptions } from './v1-router-types.js';
+import { sendErrorText } from './error-text.js';
 
 // A size as the limits are written: a number of bytes, or of `kb` or `mb`, in
 // either case. It is read as the Rust port reads one.
@@ -93,7 +94,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
             res.status(413).json({ error: ContentTooLargeError.type, limit: error.limit });
             return;
         }
-        res.status(500).send(String(error));
+        sendErrorText(res, 500, error);
     };
 
     // Every answer of a route that reads stored bytes, errors included, has
@@ -139,7 +140,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
             const response = await gatekeeper.addJSON(req.body);
             res.send(response);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -184,7 +185,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
             const response = await gatekeeper.getJSON(req.params.cid);
             res.json(response);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -223,7 +224,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
             const response = await gatekeeper.addText(req.body);
             res.send(response);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -339,7 +340,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
             const response = await gatekeeper.addData(data);
             res.send(response);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -451,7 +452,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
             const cid = await gatekeeper.addDataStream(req);
             res.send(cid);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -610,7 +611,7 @@ export function createIpfsRouter(options: CreateV1RouterOptions): express.Router
             }
             res.removeHeader('Content-Length');
             res.removeHeader('Content-Range');
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
 
