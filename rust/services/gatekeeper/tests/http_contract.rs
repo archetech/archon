@@ -695,3 +695,65 @@ async fn http_contract_matches_resolution_error_and_supported_registry_semantics
 
     Ok(())
 }
+
+// The body of `POST /did` is the caller's, so the operation and registry
+// labels of `did_operations_total` come only from a fixed set.
+#[tokio::test]
+async fn did_operation_labels_take_only_known_values() -> Result<()> {
+    let service = spawn_json().await?;
+    let huge = "x".repeat(1_000_000);
+
+    let create = create_agent_operation(31, "2026-04-11T12:03:00.495Z", "local");
+    let response = service
+        .client
+        .post(format!("{}/did", service.base_url))
+        .json(&create)
+        .send()
+        .await?;
+    assert!(response.status().is_success());
+
+    for body in [
+        json!({ "type": huge, "registration": { "registry": huge } }),
+        json!({ "type": "made-up-type", "registration": { "registry": "made-up-registry" } }),
+        json!({ "type": "update", "registration": { "registry": "BTC:mainnet" } }),
+        json!({ "type": "delete", "registration": { "registry": "hyperswarm" } }),
+        json!({ "type": 7, "registration": { "registry": ["local"] } }),
+        json!({}),
+    ] {
+        let response = service
+            .client
+            .post(format!("{}/did", service.base_url))
+            .json(&body)
+            .send()
+            .await?;
+        assert!(!response.status().is_success());
+    }
+
+    let response = service
+        .client
+        .get(format!("{}/metrics", service.root_url))
+        .header("x-archon-admin-key", ADMIN_KEY)
+        .send()
+        .await?;
+    assert!(response.status().is_success());
+    let metrics = response.text().await?;
+    let mut series: Vec<&str> = metrics
+        .lines()
+        .filter(|line| line.starts_with("did_operations_total{"))
+        .map(|line| line.rsplit_once(' ').unwrap().0)
+        .collect();
+    series.sort();
+    assert_eq!(
+        series,
+        [
+            "did_operations_total{operation=\"create\",registry=\"local\",status=\"success\"}",
+            "did_operations_total{operation=\"delete\",registry=\"hyperswarm\",status=\"error\"}",
+            "did_operations_total{operation=\"other\",registry=\"other\",status=\"error\"}",
+            "did_operations_total{operation=\"update\",registry=\"other\",status=\"error\"}",
+        ]
+    );
+    assert!(!metrics.contains("made-up"));
+    assert!(metrics.len() < 1_000_000);
+
+    Ok(())
+}

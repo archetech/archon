@@ -174,23 +174,38 @@ pub(crate) async fn generate_did(
     }
 }
 
+const OPERATION_TYPES: [&str; 3] = ["create", "update", "delete"];
+
+// The `operation` label is the operation's type when it is one of the three
+// types, and the `registry` label is the operation's registry when the node
+// supports it; any other value is labelled `other`. The body is the caller's,
+// and every distinct label value is a series kept for the life of the process.
+// The TypeScript Gatekeeper applies the same rule.
+pub(crate) fn did_operation_labels(payload: &Value, supported: &[String]) -> (String, String) {
+    let operation = payload
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|value| OPERATION_TYPES.contains(value))
+        .unwrap_or("other");
+    let registry = payload
+        .get("registration")
+        .and_then(|v| v.get("registry"))
+        .and_then(Value::as_str)
+        .filter(|value| supported.iter().any(|item| item == value))
+        .unwrap_or("other");
+    (operation.to_string(), registry.to_string())
+}
+
 pub(crate) async fn create_did(
     State(state): State<AppState>,
     Json(payload): Json<Value>,
 ) -> Response {
     let start = Instant::now();
-    let op_type = payload
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
-    let registry = payload
-        .get("registration")
-        .and_then(|v| v.get("registry"))
-        .and_then(Value::as_str)
-        .unwrap_or("unknown")
-        .to_string();
     let result = handle_did_operation(&state, &payload).await;
+    let (op_type, registry) = {
+        let supported = state.supported_registries.lock().await;
+        did_operation_labels(&payload, &supported)
+    };
 
     match result {
         Ok(result_value) => {

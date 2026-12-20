@@ -10,10 +10,36 @@ import {
 } from './confirm-fallback.js';
 import { sendErrorText } from './error-text.js';
 
+const OPERATION_TYPES = ['create', 'update', 'delete'];
+
+// The `operation` label is the operation's type when it is one of the three
+// types, and the `registry` label is the operation's registry when the node
+// supports it; any other value is labelled `other`. The body is the caller's,
+// and every distinct label value is a series kept for the life of the process.
+// The Rust Gatekeeper applies the same rule.
+export function didOperationLabels(operation: any, registries: string[]): { operation: string; registry: string } {
+    const type = operation?.type;
+    const registry = operation?.registration?.registry;
+    return {
+        operation: typeof type === 'string' && OPERATION_TYPES.includes(type) ? type : 'other',
+        registry: typeof registry === 'string' && registries.includes(registry) ? registry : 'other',
+    };
+}
+
 export function createDidRouter(options: CreateV1RouterOptions): express.Router {
     const { gatekeeper, config, logger, didOperationsTotal } = options;
     const requireAdminKey = createRequireAdminKey(config);
     const router = express.Router();
+
+    async function operationLabels(operation: any): Promise<{ operation: string; registry: string }> {
+        let registries: string[] = [];
+        try {
+            registries = await gatekeeper.listRegistries();
+        } catch {
+            // Without the list, no registry is recognized.
+        }
+        return didOperationLabels(operation, registries);
+    }
 
     /**
      * @swagger
@@ -204,20 +230,16 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
     router.post('/did', async (req, res) => {
         try {
             const operation = req.body;
-            const opType = operation?.type || 'unknown';
-            const registry = operation?.registration?.registry || 'unknown';
             let result;
             if (operation && operation.type === "create") {
                 result = await gatekeeper.createDID(operation);
             } else {
                 result = await gatekeeper.updateDID(operation);
             }
-            didOperationsTotal.inc({ operation: opType, registry, status: 'success' });
+            didOperationsTotal.inc({ ...await operationLabels(operation), status: 'success' });
             res.json(result);
         } catch (error: any) {
-            const opType = req.body?.type || 'unknown';
-            const registry = req.body?.registration?.registry || 'unknown';
-            didOperationsTotal.inc({ operation: opType, registry, status: 'error' });
+            didOperationsTotal.inc({ ...await operationLabels(req.body), status: 'error' });
             console.error(error);
             // A full queue is temporary: the node accepts the operation once
             // its mediator clears some of the queue.
