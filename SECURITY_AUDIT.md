@@ -24,7 +24,7 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | M-03 | ⚠️ Reduced, not fixed: 42 `error.toString()` sites (was 182), and Keymaster's shared error helper still sends raw error text; the Python service's exception handlers return `str(exc)` | #1111 |
 | M-04 | ✅ Fixed: Herald does not start with SendGrid configured and no webhook secret, compares the secret in constant time, and Herald and Drawbridge log the webhook URL with the secret replaced. The secret stays a query parameter of the Inbound Parse URL configured at SendGrid | #2265 |
 | M-05 | ⚠️ Partially fixed: `sample.env` ships `CHANGE_ME` placeholders for `ARCHON_ADMIN_API_KEY` and `ARCHON_PASSPHRASE`. Both Gatekeepers, both Keymasters, Drawbridge and Herald refuse to start with the placeholder admin key; both Keymasters only warn about the placeholder passphrase, because a wallet already encrypted with it is re-encrypted through a running Keymaster. The `bitcoin.conf` test-network credentials are unchanged | #1017, #1070, #2209 |
-| M-06 | ❌ Still present in both ports | — |
+| M-06 | ✅ Fixed: both Keymasters encrypt with at least 100,000 PBKDF2 iterations; `PBKDF2_ITERATIONS` can lower the count only when `NODE_ENV=test` | #2269 |
 | M-07 | ✅ Fixed: the consent page escapes `client.name` and every other value it shows, and draws its QR code on the server, so it loads no third-party script | #2208 |
 | L-01 | ✅ Fixed: the background answers the passphrase, state and Nostr approval actions only for the extension's own pages, and refuses them from the content script | #2264 |
 | L-02–L-04 | ❌ Still present (L-04 also applies to the Python Keymaster's `/metrics`) | — |
@@ -265,6 +265,8 @@ e.g. `res.status(500).json({ error: error.toString() })` in `v1-search-router.ts
 
 `PBKDF2_ITERATIONS` accepts any value > 0, silently weakening wallet-at-rest encryption below the 100k default (e.g. `PBKDF2_ITERATIONS=1`). Enforce a minimum (e.g. 100,000) and warn on override. (Feb M-12 — still present.)
 
+✅ Fixed in #2269: both Keymasters encrypt with at least 100,000 iterations (`MIN_ITERATIONS` in `packages/cipher/src/passphrase.ts` and `python/keymaster/src/keymaster/crypto.py`). `PBKDF2_ITERATIONS` can raise the count; a lower value is used only when `NODE_ENV=test`, and is otherwise ignored with a warning. The count is not stored with the ciphertext, so decryption also tries the configured count, and a wallet encrypted with a lower count stays readable until its passphrase is changed, which re-encrypts it with 100,000 iterations.
+
 ### M-07: Stored-XSS-capable OAuth client name + third-party CDN script without SRI
 
 **Location:** `services/herald/server/src/oauth/index.ts:274,323`
@@ -341,7 +343,7 @@ other tracking surface.
 | M-09 | Broad volume mounts | ✅ Improved — services now bind per-service subdirectories (`data/herald`, `data/drawbridge`, …) rather than all of `data/` |
 | M-10 | Untrusted page→extension messaging | ✅ Improved — validated allowlist |
 | M-11 | `wasm-unsafe-eval` in extension CSP | ⚠️ Present, accepted — required by crypto deps (L-03 this report) |
-| M-12 | PBKDF2 env override | ❌ Still present (M-06) |
+| M-12 | PBKDF2 env override | ✅ Fixed in #2269 (M-06) |
 | L-01 | `mongo:8.0` not patch-pinned | ❌ Still present — `docker/compose/core.yml:3` |
 | L-02 | Build tools in final image | ✅ Fixed — `docker/Dockerfile.hyperswarm` is now two-stage (#995), and the toolchain install was dropped (#1047) |
 | L-03 | CLI container idles on `tail -f` | ❌ Still present — `docker/Dockerfile.cli:21`; accepted (interactive `docker compose exec` container) |
