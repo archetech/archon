@@ -41,7 +41,7 @@ function store(): DrawbridgeStore {
     } as unknown as DrawbridgeStore;
 }
 
-function drawbridge(cashuMintURL = mintURL) {
+function drawbridge(cashuMintURL = mintURL, logger = { warn: jest.fn(), error: jest.fn() }) {
     const app = express();
     app.use(express.json());
     const { rateLimit, proxy } = cashuProxyHandlers({
@@ -53,7 +53,7 @@ function drawbridge(cashuMintURL = mintURL) {
             cashuRateLimitWindow: 60,
             adminApiKey: ADMIN_KEY,
         },
-        logger: { warn: jest.fn(), error: jest.fn() },
+        logger,
     });
     app.use('/cashu', rateLimit, proxy);
     return app;
@@ -188,5 +188,16 @@ describe('the /cashu mint proxy', () => {
         const response = await request(drawbridge('http://127.0.0.1:1')).get('/cashu/v1/info');
 
         expect(response.status).toBe(502);
+    });
+
+    it('logs a failed quote check without the quote ID', async () => {
+        const logger = { warn: jest.fn(), error: jest.fn() };
+        const response = await request(drawbridge('http://127.0.0.1:1', logger))
+            .get('/cashu/v1/mint/quote/bolt11/01a1a73f-quote-secret');
+
+        expect(response.status).toBe(502);
+        expect(logger.error).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(logger.error.mock.calls[0][0])).not.toContain('quote-secret');
+        expect((logger.error.mock.calls[0][0] as { path: string }).path).toBe('/cashu/v1/mint/quote/bolt11/:quote');
     });
 });

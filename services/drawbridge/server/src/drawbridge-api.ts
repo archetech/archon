@@ -1,6 +1,5 @@
 import express from 'express';
 import cors from 'cors';
-import morgan from 'morgan';
 import pino from 'pino';
 import pinoHttp from 'pino-http';
 import { register, Counter, Gauge, Histogram, collectDefaultMetrics } from 'prom-client';
@@ -12,7 +11,7 @@ import config from './config.js';
 import { RedisStore } from './store.js';
 import { byHeraldRoute, byMethod, publicRateLimit } from './middleware/public-rate-limit.js';
 import { labelLimiter, markUnrouted, requestLabel } from './metrics-path.js';
-import { REDACTED_LOG_PATHS } from './log-redaction.js';
+import { devRequestLog, requestLogOptions } from './log-redaction.js';
 import { buildProxyBody, proxyHeraldRequest } from './herald-proxy.js';
 import { proxyRequest } from './proxy.js';
 import { memeplexProxy } from './memeplex-proxy.js';
@@ -187,9 +186,9 @@ async function main() {
     });
 
     if (process.env.NODE_ENV === 'production') {
-        app.use((pinoHttp as any)({ logger, redact: { paths: REDACTED_LOG_PATHS, censor: '[redacted]' } }));
+        app.use((pinoHttp as any)(requestLogOptions(logger)));
     } else {
-        app.use(morgan('dev'));
+        app.use(devRequestLog());
     }
 
     app.use(express.json({ limit: '10mb' }));
