@@ -23,7 +23,7 @@ import httpx
 from . import cashu_crypto as cc
 from .didcomm_protocols import cashu_token, is_cashu_token_message
 from .errors import KeymasterError
-from .net import fetch_public_https
+from .net import fetch_public_https, send_capped
 
 UNIT = "sat"
 REQUEST_TIMEOUT_SECONDS = 30.0
@@ -31,6 +31,9 @@ REQUEST_TIMEOUT_SECONDS = 30.0
 # fetch_public_https needs a number for its deadline, so this is an hour, after
 # which the record stays open and the quote is polled.
 MELT_TIMEOUT_SECONDS = 3600.0
+# How much of a mint's answer is read. The largest answers, a restore batch
+# and the signatures of a swap, are tens of kilobytes.
+RESPONSE_LIMIT = 1024 * 1024
 RESTORE_BATCH = 100
 RESTORE_EMPTY_BATCHES = 3
 
@@ -53,6 +56,18 @@ OUTPUTS_PENDING = 11004
 # a melt's fee reserve is never returned; without NUT-09 ecash could not be
 # recovered from the mnemonic.
 REQUIRED_NUTS = ("7", "8", "9")
+
+# The fees a mint may charge before the wallet refuses to spend there: one sat
+# per input (NUT-02), and a melt's fee reserve of 5% of the invoice or 10 sats,
+# whichever is more. Mints commonly charge no input fee and reserve 1-2% with a
+# minimum of 2 sats, as the node's own mint does by default.
+MAX_INPUT_FEE_PPK = 1000
+MELT_FEE_PERCENT = 5
+MELT_FEE_MIN = 10
+
+
+def max_melt_fee(amount: int) -> int:
+    return max(MELT_FEE_MIN, -(-amount * MELT_FEE_PERCENT // 100))
 
 DEFAULT_PORTS = {"https": 443, "http": 80}
 
@@ -177,15 +192,17 @@ async def _plain_fetch(
     headers: dict[str, str] | None = None,
     json_body: Any | None = None,
     timeout: float = REQUEST_TIMEOUT_SECONDS,
+    max_bytes: int | None = None,
 ) -> httpx.Response:
     async with httpx.AsyncClient(timeout=timeout) as client:
-        return await client.request(method, url, headers=headers, json=json_body)
+        return await send_capped(client, client.build_request(method, url, headers=headers, json=json_body), max_bytes)
 
 
 class CashuMintClient:
-    def __init__(self, base: str, request: MintFetch) -> None:
+    def __init__(self, base: str, request: MintFetch, headers: dict[str, str] | None = None) -> None:
         self.base = base
         self._request = request
+        self._headers = headers or {}
         self._key_cache: dict[str, dict[str, str]] = {}
 
     async def _call(self, path: str, body: Any = None, timeout: float = REQUEST_TIMEOUT_SECONDS) -> Any:
@@ -193,9 +210,10 @@ class CashuMintClient:
             response = await self._request(
                 "GET" if body is None else "POST",
                 f"{self.base}{path}",
-                None if body is None else {"Content-Type": "application/json"},
+                {**self._headers, **({} if body is None else {"Content-Type": "application/json"})} or None,
                 body,
                 timeout,
+                RESPONSE_LIMIT,
             )
         except (httpx.HTTPError, OSError, ValueError) as exc:
             raise CashuUnavailableError(f"{self.base}: {exc}") from exc
@@ -358,8 +376,14 @@ class CashuWallet:
     def _client_for(self, url: str, entry: dict[str, Any] | None = None) -> CashuMintClient:
         node = self._node_url()
         if entry and entry.get("node") and entry["node"] == node:
-            return CashuMintClient(f"{node}/cashu", self.node_fetch)
+            return self._node_client(node)
         return CashuMintClient(url, self.public_fetch)
+
+    def _node_client(self, node: str) -> CashuMintClient:
+        # The credential configured for the node's upstream is also sent to the
+        # node's mint at <upstream>/cashu.
+        upstream_headers = getattr(self.host.gatekeeper, "upstream_headers", None)
+        return CashuMintClient(f"{node}/cashu", self.node_fetch, upstream_headers() if upstream_headers else None)
 
     async def _mutate(self, mutator: Callable[[dict[str, Any]], Awaitable[Any]]) -> Any:
         # On a copy, so a refusal part way through leaves the wallet as it was.
@@ -502,8 +526,15 @@ class CashuWallet:
         if not entry["operations"]:
             del entry["operations"]
 
-    async def _active_keyset(self, ctx: _MintContext) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    async def _active_keyset(self, ctx: _MintContext, spending: bool = True) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """``spending`` refuses a mint that charges more than MAX_INPUT_FEE_PPK on any
+        keyset; claiming a paid mint quote spends nothing and is not refused."""
         keysets = await ctx.client.keysets()
+        if spending:
+            costly = next((keyset for keyset in keysets if (keyset.get("input_fee_ppk") or 0) > MAX_INPUT_FEE_PPK), None)
+            if costly:
+                raise CashuMintUnsupportedError(
+                    f"{ctx.url} charges an input fee of {costly['input_fee_ppk']} ppk, more than {MAX_INPUT_FEE_PPK}")
         candidates = [keyset for keyset in keysets if keyset.get("active")]
         if not candidates:
             raise CashuUnavailableError(f"{ctx.url} has no active {UNIT} keyset")
@@ -849,7 +880,7 @@ class CashuWallet:
             return "open"
 
         if not op["outputs"]:
-            keyset, _ = await self._active_keyset(ctx)
+            keyset, _ = await self._active_keyset(ctx, False)
 
             async def assign(wallet: dict[str, Any]) -> None:
                 stored = self._find_op(await self._entry_of(wallet, ctx), op_id)
@@ -1072,7 +1103,7 @@ class CashuWallet:
         if not node or not url:
             raise CashuUnavailableError("this node offers no Cashu mint; use addCashuMint to add another")
         normalized = normalize_mint_url(url)
-        client = CashuMintClient(f"{node}/cashu", self.node_fetch)
+        client = self._node_client(node)
         await self._require_nuts(client, normalized)
         listed = {keyset["id"] for keyset in await client.keysets()}
 
@@ -1304,6 +1335,11 @@ class CashuWallet:
         quote = await ctx.client.create_melt_quote(bolt11)
         if quote["amount"] != (msat + 999) // 1000:
             raise CashuMintUnsupportedError(f"the mint quoted {quote['amount']} sats for an invoice of {msat} msat")
+        fee_reserve = quote.get("fee_reserve")
+        if (not isinstance(fee_reserve, int) or isinstance(fee_reserve, bool) or fee_reserve < 0
+                or fee_reserve > max_melt_fee(quote["amount"])):
+            raise CashuMintUnsupportedError(
+                f"the mint asks a fee reserve of {fee_reserve} sats on {quote['amount']}, more than {max_melt_fee(quote['amount'])}")
         keyset, keysets = await self._active_keyset(ctx)
         target = quote["amount"] + quote["fee_reserve"]
         op_id = secrets.token_hex(16)

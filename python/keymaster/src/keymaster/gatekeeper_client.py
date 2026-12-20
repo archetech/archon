@@ -103,10 +103,16 @@ class GatekeeperClient:
     def __init__(self, base_url: str, api_key: str | None = None):
         api = base_url.rstrip("/")
         self.url = api
+        self._api_key = api_key
         self._client = _GatekeeperHTTP(httpx.AsyncClient(
             base_url=f"{api}/api/v1", timeout=GATEKEEPER_TIMEOUT_SECONDS,
             headers={"X-Archon-Admin-Key": api_key} if api_key else {},
         ))
+
+    def upstream_headers(self) -> dict[str, str]:
+        """The credential this client sends to its configured upstream, for a caller
+        that reaches another route of the same upstream, such as its /cashu mint."""
+        return {"X-Archon-Admin-Key": self._api_key} if self._api_key else {}
 
     async def close(self) -> None:
         await self._client.aclose()

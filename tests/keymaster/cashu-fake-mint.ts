@@ -63,10 +63,18 @@ export class FakeMint {
     mintQuotes = new Map<string, MintQuote>();
     meltQuotes = new Map<string, MeltQuote>();
     requests: string[] = [];
+    // The admin key header of each request, or null where it had none.
+    adminKeys: (string | null)[] = [];
+    // When set, the answer to /v1/keysets is padded to this many bytes.
+    padKeysets?: number;
     // The invoice a mint quote carries; a test can make it dishonest.
     invoiceFor: (amount: number) => string = signedInvoice;
     // What a melt quote says the invoice costs; a test can make it dishonest.
-    meltAmountOverride?: number;
+    meltAmountOverride?: number | string;
+    // Where requests to the mint's API are redirected, when set.
+    redirectTo?: string;
+    // The fee reserve a melt quote asks for.
+    feeReserve = 10;
     // The fee the Lightning payment of a melt actually costs.
     meltRoutingFee = 1;
     meltOutcome: 'PAID' | 'PENDING' | 'UNPAID' = 'PAID';
@@ -258,8 +266,9 @@ export class FakeMint {
             const quote = `xq${++this.next}`;
             const section = decodeBolt11(body.request).sections.find(item => item.name === 'amount');
             const amount = this.meltAmountOverride ?? Math.ceil(Number(section?.value ?? 0) / 1000);
-            this.meltQuotes.set(quote, { amount, fee_reserve: 10, state: 'UNPAID', request: body.request });
-            return { quote, amount, unit: 'sat', fee_reserve: 10, state: 'UNPAID', expiry: Math.floor(Date.now() / 1000) + 600 };
+            // A string amount is sent as given but kept as a number, as a mint would store it.
+            this.meltQuotes.set(quote, { amount: Number(amount), fee_reserve: this.feeReserve, state: 'UNPAID', request: body.request });
+            return { quote, amount, unit: 'sat', fee_reserve: this.feeReserve, state: 'UNPAID', expiry: Math.floor(Date.now() / 1000) + 600 };
         }
         if (method === 'GET' && path.startsWith('/v1/melt/quote/bolt11/')) {
             const id = path.split('/').pop()!;
@@ -338,6 +347,11 @@ export class FakeMint {
     }
 
     private async handle(req: http.IncomingMessage, res: http.ServerResponse, raw: string): Promise<void> {
+        if (this.redirectTo && req.url!.includes('/v1/')) {
+            res.writeHead(307, { Location: `${this.redirectTo}${req.url}` });
+            res.end();
+            return;
+        }
         if (req.url!.startsWith('/didcomm/')) {
             res.setHeader('Content-Type', 'application/json');
             try {
@@ -353,6 +367,8 @@ export class FakeMint {
         }
         const path = req.url!.replace(/^\/cashu/, '');
         this.requests.push(`${req.method} ${path}`);
+        const adminKey = req.headers['x-archon-admin-key'];
+        this.adminKeys.push(typeof adminKey === 'string' ? adminKey : null);
         await this.onRequest?.(path);
         res.setHeader('Content-Type', 'application/json');
         try {
@@ -369,6 +385,10 @@ export class FakeMint {
             if (result === undefined) {
                 res.statusCode = 404;
                 res.end(JSON.stringify({ detail: 'not found' }));
+                return;
+            }
+            if (path === '/v1/keysets' && this.padKeysets) {
+                res.end(JSON.stringify({ ...(result as object), padding: 'x'.repeat(this.padKeysets) }));
                 return;
             }
             res.end(JSON.stringify(result));

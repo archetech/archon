@@ -277,6 +277,98 @@ class TestMeltQuoteAmount:
         assert funded_small.mint.requests == []
 
 
+class TestWhatAMintMayCharge:
+    def test_melts_with_a_fee_reserve_of_5_percent(self, bed):
+        run(bed.keymaster.add_cashu())
+        bed.fund(2000)
+        bed.mint.fee_reserve = 50
+
+        assert run(bed.keymaster.melt_cashu(signed_invoice(1000)))["paid"] is True
+
+    def test_refuses_a_melt_whose_fee_reserve_is_more_than_5_percent_and_10_sats(self, bed):
+        run(bed.keymaster.add_cashu())
+        bed.fund(2000)
+        bed.mint.fee_reserve = 51
+
+        with pytest.raises(CashuMintUnsupportedError, match="fee reserve of 51 sats"):
+            run(bed.keymaster.melt_cashu(signed_invoice(1000)))
+        bed.mint.fee_reserve = 11
+        with pytest.raises(CashuMintUnsupportedError):
+            run(bed.keymaster.melt_cashu(signed_invoice(100)))
+
+        balance = bed.balance()
+        assert (balance["spendable"], balance["inFlight"]) == (2000, 0)
+        assert "POST /v1/melt/bolt11" not in bed.mint.requests
+
+    def test_refuses_to_spend_at_a_mint_that_charges_more_than_one_sat_per_input(self, bed):
+        run(bed.keymaster.add_cashu())
+        bed.fund(1000)
+        bed.mint.input_fee_ppk = 1001
+
+        with pytest.raises(CashuMintUnsupportedError, match="input fee of 1001 ppk"):
+            run(bed.keymaster.send_cashu(10))
+        with pytest.raises(CashuMintUnsupportedError):
+            run(bed.keymaster.melt_cashu(signed_invoice(10)))
+
+        balance = bed.balance()
+        assert (balance["spendable"], balance["inFlight"]) == (1000, 0)
+
+    def test_still_claims_a_paid_mint_quote_at_such_a_mint(self, bed):
+        run(bed.keymaster.add_cashu())
+        bed.mint.input_fee_ppk = 2000
+
+        bed.fund(100)
+
+        assert bed.balance()["spendable"] == 100
+
+    def test_reads_no_more_than_1_mib_of_a_mints_answer(self, bed):
+        bed.mint.pad_keysets = 1024 * 1024
+
+        with pytest.raises(CashuUnavailableError, match="larger than 1048576 bytes"):
+            run(bed.keymaster.add_cashu())
+        assert run(bed.keymaster.list_cashu_mints()) == []
+
+
+class TestTheNodeMintsCredential:
+    @staticmethod
+    def mint_keys(bed) -> list:
+        """The admin key header of each request to the mint's API."""
+        return [key for key, request in zip(bed.mint.admin_keys, bed.mint.requests) if " /v1/" in request]
+
+    def test_sends_the_upstream_credential_to_the_node_mint(self, bed):
+        bed.gatekeeper.upstream_headers = lambda: {"X-Archon-Admin-Key": "upstream-key"}
+
+        run(bed.keymaster.add_cashu())
+        bed.fund(10)
+
+        assert self.mint_keys(bed) and all(key == "upstream-key" for key in self.mint_keys(bed))
+
+    def test_sends_none_where_the_node_has_no_upstream_credential(self, bed):
+        run(bed.keymaster.add_cashu())
+
+        assert self.mint_keys(bed) and all(key is None for key in self.mint_keys(bed))
+
+    def test_never_sends_it_to_an_outside_mint(self, bed):
+        bed.gatekeeper.upstream_headers = lambda: {"X-Archon-Admin-Key": "upstream-key"}
+        fetch = bed.mint.fetch
+
+        async def public(method, url, *args):
+            return await fetch(method, url.replace("https://outside.example", "http://x"), *args)
+
+        bed.keymaster.cashu.public_fetch = public
+        run(bed.keymaster.add_cashu_mint("https://outside.example"))
+        run(bed.keymaster.create_cashu_mint_quote(10, "https://outside.example"))
+
+        assert self.mint_keys(bed) and all(key is None for key in self.mint_keys(bed))
+
+
+def test_the_gatekeeper_client_names_its_upstream_credential():
+    from keymaster.gatekeeper_client import GatekeeperClient
+
+    assert GatekeeperClient("http://drawbridge:4222", api_key="secret").upstream_headers() == {"X-Archon-Admin-Key": "secret"}
+    assert GatekeeperClient("http://drawbridge:4222").upstream_headers() == {}
+
+
 class TestMinting:
     # A quote's invoice comes from the mint and may be paid automatically, so an
     # outside mint must not be able to ask for more than the wallet asked for.
@@ -1321,3 +1413,35 @@ class TestPayingAPaymentRequest:
     def test_fails_without_the_funds(self, funded):
         with pytest.raises(CashuInsufficientFundsError):
             run(funded.keymaster.pay_cashu_request(_creq(101)))
+
+
+class TestCappedRead:
+    """send_capped reads a limited body without letting httpx decompress it."""
+
+    def test_refuses_a_compressed_answer(self):
+        import gzip
+
+        from keymaster.net import send_capped
+
+        seen = {}
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen["encoding"] = request.headers.get("accept-encoding")
+            return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=gzip.compress(b"0" * 10_000_000))
+
+        async def read():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+                await send_capped(client, client.build_request("GET", "http://mint.test/v1/info"), 1024)
+
+        with pytest.raises(ValueError, match="content encoding"):
+            asyncio.run(read())
+        assert seen["encoding"] == "identity"
+
+    def test_reads_a_plain_answer_within_the_limit(self):
+        from keymaster.net import send_capped
+
+        async def read():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"ok": True}))) as client:
+                return await send_capped(client, client.build_request("GET", "http://mint.test/v1/info"), 1024)
+
+        assert asyncio.run(read()).json() == {"ok": True}

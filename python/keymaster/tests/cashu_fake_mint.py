@@ -21,6 +21,10 @@ from keymaster.cashu_crypto import (
     public_key_hex,
     verify_mint_quote,
 )
+from keymaster.net import send_capped
+
+# Taken before a test can stand in for httpx.AsyncClient (FakeRelay).
+_AsyncClient = httpx.AsyncClient
 
 
 class MintRefusal(Exception):
@@ -59,10 +63,16 @@ class FakeMint:
         self.mint_quotes: dict[str, dict[str, Any]] = {}
         self.melt_quotes: dict[str, dict[str, Any]] = {}
         self.requests: list[str] = []
+        # The admin key header of each request, or None where it had none.
+        self.admin_keys: list[str | None] = []
+        # When set, the answer to /v1/keysets is padded to this many bytes.
+        self.pad_keysets: int | None = None
         # The invoice a mint quote carries; a test can make it dishonest.
         self.invoice_for = signed_invoice
         # What a melt quote says the invoice costs; a test can make it dishonest.
         self.melt_amount_override = None
+        # The fee reserve a melt quote asks for.
+        self.fee_reserve = 10
         self.melt_routing_fee = 1
         self.melt_outcome = "PAID"
         # Mints differ here: NUT-00 lists 11003, cdk-mintd sends 20006 on a mint.
@@ -188,7 +198,7 @@ class FakeMint:
             quote = f"xq{self._next}"
             msat = decode_bolt11(body["request"]).amount_msat
             amount = self.melt_amount_override if self.melt_amount_override is not None else math.ceil(int(msat or 0) / 1000)
-            self.melt_quotes[quote] = {"amount": amount, "fee_reserve": 10, "state": "UNPAID", "request": body["request"]}
+            self.melt_quotes[quote] = {"amount": amount, "fee_reserve": self.fee_reserve, "state": "UNPAID", "request": body["request"]}
             return {"quote": quote, "unit": "sat", "expiry": int(time.time()) + 600, **self.melt_quotes[quote]}
         if method == "GET" and path.startswith("/v1/melt/quote/bolt11/"):
             quote = path.rsplit("/", 1)[1]
@@ -217,9 +227,19 @@ class FakeMint:
             return {"outputs": found, "signatures": [self.signed[output["B_"]] for output in found]}
         return None
 
-    async def fetch(self, method: str, url: str, headers: Any = None, json_body: Any = None, timeout: float = 30.0) -> httpx.Response:
+    async def fetch(
+        self, method: str, url: str, headers: Any = None, json_body: Any = None, timeout: float = 30.0,
+        max_bytes: int | None = None,
+    ) -> httpx.Response:
+        response = await self._answer(method, url, headers, json_body)
+        # Read as the real fetches read, so that max_bytes applies.
+        async with _AsyncClient(transport=httpx.MockTransport(lambda _request: response)) as client:
+            return await send_capped(client, client.build_request(method, url), max_bytes)
+
+    async def _answer(self, method: str, url: str, headers: Any, json_body: Any) -> httpx.Response:
         path = httpx.URL(url).path.removeprefix("/cashu")
         self.requests.append(f"{method} {path}")
+        self.admin_keys.append((headers or {}).get("X-Archon-Admin-Key"))
         if self.on_request:
             await self.on_request(path)
         refusal = self._refuse.pop(path, None)
@@ -234,6 +254,8 @@ class FakeMint:
             raise httpx.ReadError("connection lost")
         if result is None:
             return httpx.Response(404, json={"detail": "not found"})
+        if path == "/v1/keysets" and self.pad_keysets:
+            return httpx.Response(200, json={**result, "padding": "x" * self.pad_keysets})
         return httpx.Response(200, json=result)
 
 
