@@ -2,7 +2,6 @@ import type { CashuPayments } from './cashu-payment.js';
 
 // L402 caveat set — conditions encoded into macaroons
 export interface L402CaveatSet {
-    did?: string;
     scope?: string[];
     expiry?: number;       // Unix timestamp
     maxUses?: number;
@@ -36,7 +35,6 @@ export interface LightningPaymentResult {
 
 // Caveat verification context
 export interface CaveatContext {
-    did?: string;
     scope?: string;
     currentTime?: number;
     currentUses?: number;
@@ -66,6 +64,7 @@ export interface DrawbridgeStore {
     // Payment CRUD
     savePayment(record: PaymentRecord): Promise<void>;
     getPayment(id: string): Promise<PaymentRecord | null>;
+    // Payments recorded with this DID label (PaymentRecord.did).
     getPaymentsByDid(did: string): Promise<PaymentRecord[]>;
 
     // Rate limiting
@@ -83,6 +82,8 @@ export interface DrawbridgeStore {
 // Persisted macaroon record
 export interface MacaroonRecord {
     id: string;
+    // The X-DID header the client sent, or 'anonymous'. It is not
+    // authenticated and is kept only as a label.
     did: string;
     scope: string[];
     createdAt: number;
@@ -96,6 +97,8 @@ export interface MacaroonRecord {
 // Persisted payment record
 export interface PaymentRecord {
     id: string;
+    // The X-DID header the client sent, or 'anonymous'. It is not
+    // authenticated and is kept only as a label.
     did: string;
     method: 'lightning' | 'cashu';
     // Empty for a Cashu payment, which has no invoice or macaroon.
@@ -111,6 +114,8 @@ export interface PendingInvoiceData {
     paymentHash: string;
     macaroonId: string;
     serializedMacaroon: string;
+    // The X-DID header the client sent, or 'anonymous'. It is not
+    // authenticated and is kept only as a label.
     did: string;
     scope: string[];
     amountSat: number;

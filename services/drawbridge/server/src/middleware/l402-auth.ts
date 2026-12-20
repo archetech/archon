@@ -162,6 +162,15 @@ export function createL402Middleware(options: L402Options): RequestHandler {
     };
 }
 
+// The DID a caller names in X-DID, if any. Nothing authenticates it: any caller
+// can send any value. It is recorded as a label on macaroon and payment records
+// and counted in metrics, and it decides nothing: no caveat, limit or access
+// check reads it.
+function claimedDid(req: Request): string | undefined {
+    const value = req.headers['x-did'];
+    return typeof value === 'string' && value ? value : undefined;
+}
+
 async function handleMacaroonAuth(
     options: L402Options,
     l402: { macaroon: string; proof: string },
@@ -170,7 +179,6 @@ async function handleMacaroonAuth(
     next: NextFunction
 ): Promise<void> {
     const scope = routeToScope(req.method, routePath(req));
-    const did = req.headers['x-did'] as string | undefined;
 
     const caveats = extractCaveats(l402.macaroon);
 
@@ -192,7 +200,6 @@ async function handleMacaroonAuth(
 
     // Verify macaroon HMAC chain and all caveats
     const context = {
-        did,
         scope,
         currentTime: Math.floor(Date.now() / 1000),
         currentUses: record.currentUses,
@@ -266,10 +273,10 @@ async function handleCashuPayment(
     next: NextFunction
 ): Promise<void> {
     const cashu = options.cashu!;
-    // X-DID is an unauthenticated hint: it attributes the payment but must not
-    // pick the rate-limit bucket, or rotating it would let unpaid callers drive
+    // X-DID only labels the payment record (see claimedDid). It must not pick
+    // the rate-limit bucket, or rotating it would let unpaid callers drive
     // redemption work without limit. The source address does, as for a challenge.
-    const did = req.headers['x-did'] as string | undefined;
+    const label = claimedDid(req);
     const bucket = `ip:${req.ip || 'unknown'}`;
 
     const rateLimitResult = await checkAndRecordRequest(
@@ -297,7 +304,7 @@ async function handleCashuPayment(
     const now = Math.floor(Date.now() / 1000);
     await options.store.savePayment({
         id: randomBytes(16).toString('hex'),
-        did: did || 'anonymous',
+        did: label || 'anonymous',
         method: 'cashu',
         paymentHash: '',
         amountSat: received,
@@ -315,7 +322,7 @@ async function handleChallenge(
     req: Request,
     res: Response
 ): Promise<void> {
-    const did = req.headers['x-did'] as string | undefined;
+    const label = claimedDid(req);
 
     // Record the request as it is checked, so that a burst of concurrent
     // challenges cannot all pass before any is counted. A challenge that cannot
@@ -333,7 +340,7 @@ async function handleChallenge(
     }
 
     try {
-        await issueChallenge(options, req, res, did);
+        await issueChallenge(options, req, res, label);
     } catch (error) {
         if (rateLimitCheck.member) {
             await options.store.releaseRequest(rateLimitId, rateLimitCheck.member).catch(releaseError => {
@@ -348,7 +355,7 @@ async function issueChallenge(
     options: L402Options,
     req: Request,
     res: Response,
-    did: string | undefined
+    label: string | undefined
 ): Promise<void> {
     const scope = routeToScope(req.method, routePath(req));
     const { amountSat, operationName } = priceFor(options, req);
@@ -360,7 +367,7 @@ async function issueChallenge(
 
     if (options.lightningMediatorUrl) {
         try {
-            lightning = await createLightningChallenge(options, did, scope, amountSat, operationName);
+            lightning = await createLightningChallenge(options, label, scope, amountSat, operationName);
         } catch (error) {
             if (!(error instanceof LightningUnavailableError) || !cashuOffered) {
                 throw error;
@@ -373,7 +380,7 @@ async function issueChallenge(
         throw new LightningUnavailableError('No payment method is available');
     }
 
-    options.hooks?.onChallenge?.(!!did);
+    options.hooks?.onChallenge?.(!!label);
 
     if (lightning) {
         res.setHeader('WWW-Authenticate',
@@ -407,7 +414,7 @@ async function issueChallenge(
 // Creates the invoice, macaroon and pending record for an L402 challenge.
 async function createLightningChallenge(
     options: L402Options,
-    did: string | undefined,
+    label: string | undefined,
     scope: string,
     amountSat: number,
     operationName: string | undefined
@@ -422,8 +429,9 @@ async function createLightningChallenge(
     const expiryTime = Math.floor(Date.now() / 1000) + options.defaults.expirySeconds;
     const maxUses = operationName ? 1 : undefined; // Single-use for priced operations
 
+    // The caveats name no DID: X-DID is not authenticated, so a caveat compared
+    // with it would restrict nothing.
     const caveatSet: L402CaveatSet = {
-        did: did || undefined,
         // A default-priced pass covers the default scopes and, always, the
         // request it was bought for.
         scope: operationName ? [scope] : [...new Set([...options.defaults.scopes, scope])],
@@ -437,7 +445,7 @@ async function createLightningChallenge(
     // Save macaroon record
     const macaroonRecord: MacaroonRecord = {
         id: token.id,
-        did: did || 'anonymous',
+        did: label || 'anonymous',
         scope: caveatSet.scope || options.defaults.scopes,
         createdAt: Math.floor(Date.now() / 1000),
         expiresAt: expiryTime,
@@ -453,7 +461,7 @@ async function createLightningChallenge(
         paymentHash: invoice.paymentHash,
         macaroonId: token.id,
         serializedMacaroon: token.macaroon,
-        did: did || 'anonymous',
+        did: label || 'anonymous',
         scope: caveatSet.scope || options.defaults.scopes,
         amountSat,
         expiresAt: expiryTime,
@@ -571,7 +579,9 @@ export async function handleL402Status(
     });
 }
 
-// Admin handler: get payments for a DID
+// Admin handler: list the payments recorded with a DID label. The label is the
+// unauthenticated X-DID the payer sent, so these are payments that claimed the
+// DID, not payments proven to come from it.
 export async function handleGetPayments(
     options: L402Options,
     req: Request,
