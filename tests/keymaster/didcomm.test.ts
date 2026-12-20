@@ -655,6 +655,108 @@ describe('authenticated sender binding', () => {
     });
 });
 
+describe('signed sender binding', () => {
+    // A foreign agent can sign with its own key and write any DID as `from`.
+    async function forgeSigned(signerName: string, recipientDid: string, claimedFrom: string | undefined, authcrypt = false) {
+        const signerDid = (await keymaster.fetchIdInfo(signerName)).did;
+        const keypair = await keymaster.fetchKeyPair(signerName);
+        const recipientDoc = await keymaster.resolveDID(recipientDid);
+        const recipientKa = (keymaster as any).didcomm.resolveKeyAgreement(recipientDoc);
+        const message: Record<string, unknown> = {
+            id: 'signed-1',
+            typ: 'application/didcomm-plain+json',
+            type: 'https://didcomm.org/basicmessage/2.0/message',
+            to: [recipientDid],
+            body: { content: 'signed' },
+        };
+        if (claimedFrom !== undefined) {
+            message.from = claimedFrom;
+        }
+        const options: any = { signer: { kid: `${signerDid}#key-1`, privateJwk: keypair!.privateJwk } };
+        if (authcrypt) {
+            const senderKa = await keymaster.fetchDidCommKeyPair(signerName);
+            options.sender = { kid: `${signerDid}#key-agreement-1`, privateJwk: senderKa.privateJwk };
+        }
+        return packDidCommMessage(message, [recipientKa], options);
+    }
+
+    async function setup() {
+        const aliceDid = await keymaster.createId('Alice');
+        const malloryDid = await keymaster.createId('Mallory');
+        const bobDid = await keymaster.createId('Bob');
+        await keymaster.publishDidComm('https://alice.example/didcomm', 'Alice');
+        await keymaster.publishDidComm('https://mallory.example/didcomm', 'Mallory');
+        await keymaster.publishDidComm('https://bob.example/didcomm', 'Bob');
+        return { aliceDid, malloryDid, bobDid };
+    }
+
+    it('rejects an anoncrypt message whose from is not the signer', async () => {
+        const { aliceDid, bobDid } = await setup();
+        const packed = await forgeSigned('Mallory', aliceDid, bobDid);
+
+        await expect(keymaster.unpackDidComm(packed, { name: 'Alice' }))
+            .rejects.toThrow(/signer mismatch/);
+    });
+
+    it('rejects a signed message whose from is not a string', async () => {
+        const { aliceDid } = await setup();
+        const packed = await forgeSigned('Mallory', aliceDid, null as unknown as string);
+
+        await expect(keymaster.unpackDidComm(packed, { name: 'Alice' }))
+            .rejects.toThrow(/signer mismatch/);
+    });
+
+    it('accepts an anoncrypt message whose from is the signer', async () => {
+        const { aliceDid, malloryDid } = await setup();
+        const packed = await forgeSigned('Mallory', aliceDid, malloryDid);
+        const { message, metadata } = await keymaster.unpackDidComm(packed, { name: 'Alice' });
+
+        expect(message.from).toBe(malloryDid);
+        expect(metadata.authenticated).toBe(false);
+        expect(metadata.nonRepudiation).toBe(true);
+        expect(metadata.signer).toBe(`${malloryDid}#key-1`);
+    });
+
+    it('accepts a signed anoncrypt message without from', async () => {
+        const { aliceDid, bobDid } = await setup();
+        const packed = await keymaster.packDidComm({ type: 'https://x/1/msg', body: {} }, aliceDid, { name: 'Bob', anoncrypt: true, sign: true });
+        const { message, metadata } = await keymaster.unpackDidComm(packed, { name: 'Alice' });
+
+        expect(message.from).toBeUndefined();
+        expect(metadata.nonRepudiation).toBe(true);
+        expect(metadata.signer).toBe(`${bobDid}#key-1`);
+    });
+
+    it('rejects an authcrypt message signed by someone other than the sender', async () => {
+        const { aliceDid, bobDid } = await setup();
+        // Signed by Mallory, authcrypted by Bob, with no from to compare.
+        const signerKeypair = await keymaster.fetchKeyPair('Mallory');
+        const malloryDid = (await keymaster.fetchIdInfo('Mallory')).did;
+        const bobKa = await keymaster.fetchDidCommKeyPair('Bob');
+        const recipientKa = (keymaster as any).didcomm.resolveKeyAgreement(await keymaster.resolveDID(aliceDid));
+        const packed = packDidCommMessage(
+            { id: 'signed-2', typ: 'application/didcomm-plain+json', type: 'https://x/1/msg', to: [aliceDid], body: {} },
+            [recipientKa],
+            {
+                signer: { kid: `${malloryDid}#key-1`, privateJwk: signerKeypair!.privateJwk },
+                sender: { kid: `${bobDid}#key-agreement-1`, privateJwk: bobKa.privateJwk },
+            },
+        );
+
+        await expect(keymaster.unpackDidComm(packed, { name: 'Alice' }))
+            .rejects.toThrow(/signed by .* but is authenticated as/);
+    });
+
+    it('accepts an authcrypt message signed by its sender', async () => {
+        const { aliceDid, malloryDid } = await setup();
+        const packed = await forgeSigned('Mallory', aliceDid, malloryDid, true);
+        const { metadata } = await keymaster.unpackDidComm(packed, { name: 'Alice' });
+
+        expect(metadata.authenticated).toBe(true);
+        expect(metadata.nonRepudiation).toBe(true);
+    });
+});
+
 describe('DIDComm gateway transport helpers', () => {
     it('delivers routed messages as Forward envelopes and mediates the valid ones', async () => {
         const base = useDidCommGateway();
