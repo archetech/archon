@@ -27,7 +27,8 @@ The sections below describe the audited commit, `daf2c2ac`, and their file and l
 | M-06 | ✅ Fixed: both Keymasters encrypt with at least 100,000 PBKDF2 iterations; `PBKDF2_ITERATIONS` can lower the count only when `NODE_ENV=test` | #2269 |
 | M-07 | ✅ Fixed: the consent page escapes `client.name` and every other value it shows, and draws its QR code on the server, so it loads no third-party script | #2208 |
 | L-01 | ✅ Fixed: the background answers the passphrase, state and Nostr approval actions only for the extension's own pages, and refuses them from the content script | #2264 |
-| L-02–L-04 | ❌ Still present (L-04 also applies to the Python Keymaster's `/metrics`) | — |
+| L-02–L-03 | ❌ Still present | — |
+| L-04 | ⚠️ Partially fixed in #2273: Drawbridge and both Gatekeeper ports require the admin key (`X-Archon-Admin-Key`) for `/metrics`, and the bundled Prometheus sends it. Keymaster's `/metrics` (TypeScript and Python) is still served without the key; its host port is bound to `127.0.0.1` by default | #2273 |
 | L-05 | ✅ Fixed: `/invoice/:did` is rate-limited | #1046 |
 | L-06 | ✅ Fixed for the admin key in both Keymaster ports. The TS `/login` passphrase comparison (H-02) is constant-time since #2207; Herald's webhook secret comparison (M-04) is constant-time since #2265 | #1048, #2207 |
 | L-07 | ❌ Still present (`apps/browser-extension/src/contentScript/contentScript.ts`) | — |
@@ -286,7 +287,7 @@ The consent page interpolates `client.name` unescaped into HTML. Client registra
 | L-01 | Extension `GET_PASSPHRASE` (and state handlers) have no `sender` validation — any extension context (incl. content scripts on `<all_urls>`) can read the session passphrase. Current content scripts don't relay it, but one careless relay addition exposes it to every web page. ✅ Fixed in #2264: every action except the content script's handoffs and NIP-07 requests is answered only for an extension page (`apps/browser-extension/src/utils/sender.ts`). | `apps/browser-extension/src/background/background.ts:179-180` |
 | L-02 | `<all_urls>` content script + host permissions persist (Feb H-07). Partially mitigated: handoff messages now validate (`isDidLike`, action allowlist) and NIP-07 has per-origin consent with auto-approve list. | `apps/browser-extension/src/static/manifest.json` |
 | L-03 | `wasm-unsafe-eval` in extension CSP (Feb M-11) — required by crypto deps; document and scope tightly. | manifest.json |
-| L-04 | `/metrics` publicly mounted before auth middleware on TS services. | keymaster-api.ts:150, gatekeeper-api.ts:161 |
+| L-04 | `/metrics` publicly mounted before auth middleware on TS services. ⚠️ Partially fixed in #2273: Drawbridge, the TypeScript Gatekeeper and the Rust Gatekeeper require the admin key for `/metrics`. Keymaster's `/metrics` stays open; its host port is bound to `127.0.0.1` by default (`ARCHON_KEYMASTER_HOST_BIND`). | keymaster-api.ts:150, gatekeeper-api.ts:161 |
 | L-05 | Public `GET /invoice/:did` on Drawbridge creates invoices via the Lightning mediator with no auth — resource-abuse/spam vector (rate limiting not applied on this path). ✅ Fixed in #1046: the route is now rate-limited. | drawbridge-api.ts:397 |
 | L-06 | Admin-key comparison not timing-safe in TS Keymaster (`!==`) or the Python service (plain `!=`; `hmac.compare_digest` is used nowhere under `python/keymaster_service/src/`). ✅ Both Gatekeeper ports fixed in #868 (`timingSafeEqual` / `constant_time_eq`), and both Keymaster ports in #1048 (`timingSafeEqual` / `hmac.compare_digest`); Drawbridge and Herald were already constant-time for the admin key. The TS Keymaster compares with `timingSafeEqual` in `services/keymaster/server/src/keymaster-admin.ts`, and the Python service with `hmac.compare_digest` in `_secret_matches` in `python/keymaster_service/src/keymaster_service/app.py`. | `keymaster-admin.ts`, `keymaster_service/app.py:131` |
 | L-07 | `window.postMessage(..., "*")` for NIP-07 responses (semgrep `wildcard-postmessage-configuration`); low impact since responses target the requesting page, but `messageTargetOrigin` is available and unused there. | contentScript.ts:28-40 |
@@ -356,7 +357,7 @@ other tracking surface.
 | L-06 | `@noble/ciphers` on 0.x | ❌ Still present (folded into L-08 this report) |
 | L-07 | `@capacitor/core` alpha | ✅ Not applicable — `@capacitor/core` was already `^7.4.4` at the audited commit (see L-08) |
 | L-08 | Express 4.x maintenance mode | ✅ Fixed — all services on Express 5 (#1024) |
-| L-09 | `/metrics` public | ❌ Still present (L-04 this report) |
+| L-09 | `/metrics` public | ⚠️ Partially fixed in #2273 for Drawbridge and both Gatekeeper ports; Keymaster's `/metrics` stays open and is bound to localhost by default (L-04 this report) |
 | L-10 | Redis unauthenticated | ⚠️ Unchanged, accepted — no `requirepass`, but bound `127.0.0.1:6379` and docker-network-isolated |
 | L-11 | Bitcoin RPC hardcoded creds | ⚠️ Unchanged, accepted — test networks only; host ports localhost-bound (carried into M-05) |
 | L-12 | MongoDB unauthenticated | ⚠️ Unchanged, accepted — no auth, but bound `127.0.0.1:27017` and docker-network-isolated |
