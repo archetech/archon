@@ -65,7 +65,9 @@ function conditionsToCaveats(conditions: string[]): L402CaveatSet {
         }
         case 'max_uses': {
             const maxUses = parseInt(value, 10);
-            if (!isNaN(maxUses)) caveats.maxUses = maxUses;
+            // A holder can append caveats but not remove them, and verification
+            // checks each one, so the strictest limit is the one that applies.
+            if (!isNaN(maxUses)) caveats.maxUses = Math.min(maxUses, caveats.maxUses ?? maxUses);
             break;
         }
         case 'payment_hash':

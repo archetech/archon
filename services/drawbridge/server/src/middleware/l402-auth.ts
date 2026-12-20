@@ -222,7 +222,10 @@ async function handleMacaroonAuth(
     // store's compare-and-increment decides whether a use is left. A request
     // that fails with a server error does not use up the macaroon, so its use
     // is given back.
-    const reserved = await options.store.reserveUsage(macaroonId, caveats.maxUses ?? record.maxUses);
+    // The limit is the strictest of the macaroon's caveats and the stored
+    // record; 0 means unlimited.
+    const limits = [caveats.maxUses, record.maxUses].filter((n): n is number => n !== undefined && n > 0);
+    const reserved = await options.store.reserveUsage(macaroonId, limits.length ? Math.min(...limits) : 0);
     if (!reserved) {
         throw new InvalidMacaroonError('Macaroon verification failed');
     }
