@@ -8,6 +8,7 @@ import {
     resolveFromConfirmFallback,
     shouldTryConfirmFallback,
 } from './confirm-fallback.js';
+import { sendErrorText } from './error-text.js';
 
 export function createDidRouter(options: CreateV1RouterOptions): express.Router {
     const { gatekeeper, config, logger, didOperationsTotal } = options;
@@ -34,7 +35,7 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
         try {
             res.json(await gatekeeper.getGenesis(req.params.did as string));
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
 
@@ -220,7 +221,7 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
             console.error(error);
             // A full queue is temporary: the node accepts the operation once
             // its mediator clears some of the queue.
-            res.status(error?.type === QueueFullError.type ? 503 : 500).send(error.toString());
+            sendErrorText(res, error?.type === QueueFullError.type ? 503 : 500, error);
         }
     });
     
@@ -690,7 +691,7 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
             res.json(dids);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -731,7 +732,7 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
             res.json(response);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -805,7 +806,7 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
             res.json(response);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
 
@@ -875,7 +876,7 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
                 return;
             }
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
 
@@ -1053,7 +1054,7 @@ export function createDidRouter(options: CreateV1RouterOptions): express.Router 
             res.json(response);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
 

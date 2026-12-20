@@ -1,6 +1,7 @@
 import express from 'express';
 import { createRequire } from 'module';
 import type { CreateV1RouterOptions } from './v1-router-types.js';
+import { sendErrorText } from './error-text.js';
 
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json');
@@ -27,7 +28,7 @@ export function createHealthRouter(options: CreateV1RouterOptions): express.Rout
         try {
             res.json(isReady());
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -140,7 +141,7 @@ export function createHealthRouter(options: CreateV1RouterOptions): express.Rout
             const status = await getStatus();
             res.json(status);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
 

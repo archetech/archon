@@ -2,6 +2,7 @@ import express from 'express';
 import { InvalidParameterError } from '@didcid/common/errors';
 import type { CreateV1RouterOptions } from './v1-router-types.js';
 import { createRequireAdminKey } from './v1-admin.js';
+import { sendErrorText } from './error-text.js';
 
 // An absent parameter uses the gatekeeper's default. A repeated value, or a
 // count that is not plain digits, is passed on as invalid.
@@ -94,7 +95,7 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
             res.json(response);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -312,7 +313,7 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
             res.json(response);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -416,7 +417,7 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
             res.json(response);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -492,7 +493,7 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
             res.json(queue);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -570,7 +571,7 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
             res.json(queue);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -601,7 +602,7 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
             res.json(registries);
         } catch (error: any) {
             console.error(error);
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -634,7 +635,7 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
             await gatekeeper.resetDb();
             res.json(true);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -676,7 +677,7 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
             const response = await gatekeeper.verifyDb();
             res.json(response);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -735,7 +736,7 @@ export function createSyncRouter(options: CreateV1RouterOptions): express.Router
             const response = await gatekeeper.processEvents();
             res.json(response);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
 

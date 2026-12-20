@@ -1,6 +1,7 @@
 import express from 'express';
 import type { CreateV1RouterOptions } from './v1-router-types.js';
 import { createRequireAdminKey } from './v1-admin.js';
+import { sendErrorText } from './error-text.js';
 
 export function createBlockRouter(options: CreateV1RouterOptions): express.Router {
     const { gatekeeper } = options;
@@ -37,7 +38,7 @@ export function createBlockRouter(options: CreateV1RouterOptions): express.Route
         try {
             res.json(await gatekeeper.rewindRegistry(req.params.registry as string, req.body.fromHeight));
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
 
@@ -83,7 +84,7 @@ export function createBlockRouter(options: CreateV1RouterOptions): express.Route
             const block = await gatekeeper.getBlock(registry);
             res.json(block);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -145,7 +146,7 @@ export function createBlockRouter(options: CreateV1RouterOptions): express.Route
             const block = await gatekeeper.getBlock(registry, parsedBlockId);
             res.json(block);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
     
@@ -203,7 +204,7 @@ export function createBlockRouter(options: CreateV1RouterOptions): express.Route
             const ok = await gatekeeper.addBlock(registry, block);
             res.json(ok);
         } catch (error: any) {
-            res.status(500).send(error.toString());
+            sendErrorText(res, 500, error);
         }
     });
 
