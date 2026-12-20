@@ -209,7 +209,7 @@ Additionally, on both ports: passphrase comparison is non-constant-time (`!==` /
 
 **Remediation:** Default-deny origin list; allow only configured wallet origins.
 
-✅ Accepted, not changed. The attack above needed H-01: protected routes that answered without a key. Since #868 (Gatekeeper) and #1048 (Keymaster), every protected route requires `X-Archon-Admin-Key`, and the wallet APIs of the chain mediators require it on every route that reads or spends from the wallet (`requireAdminKey`; only `/wallet/version` is open). A page on another origin can send requests but does not know the key, and none of these services uses cookies, so the browser adds no credentials. The routes left open (DID resolution, `/ready`, `/version`, Keymaster's `/login`, which needs the passphrase) are public by design. An origin list would also have to name the standalone clients, which call Keymaster and the Gatekeeper from their own origin.
+✅ Accepted, not changed. The attack above needed H-01: protected routes that answered without a key. Since #868 (Gatekeeper) and #1048 (Keymaster), every protected route requires `X-Archon-Admin-Key`, and the wallet APIs of the chain mediators require it on every route that reads or spends from the wallet (`requireAdminKey`). A page on another origin can send requests but does not know the key, and none of these services uses cookies, so the browser adds no credentials. The routes left open (DID resolution, `/ready`, `/version`, Keymaster's `/login`, which needs the passphrase) are public by design. An origin list would also have to name the standalone clients, which call Keymaster and the Gatekeeper from their own origin.
 
 ### H-04: Vulnerable dependencies in runtime paths
 
