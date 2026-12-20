@@ -312,14 +312,15 @@ never reaches the relay, so charging it would let one source drain the bucket
 that is supposed to hold when sources are shared.
 
 **The per-source bucket applies only when the source identifies a client.**
-`trust proxy` is not configured, so a request via the bundled Tor container
-or any reverse proxy arrives from a private address that every such client
+A request via the bundled Tor container, or a reverse proxy that Drawbridge
+does not trust, arrives from a private address that every such client
 shares. Keying on it would throttle all of them together — and, worse,
 would refuse them at the per-source ceiling long before the global one was
 reached, so the global backstop could never do its job. Private, loopback,
-link-local and CGNAT sources are therefore limited globally only. Configure
-`trust proxy` if you terminate TLS at a proxy and want per-source limiting
-to work.
+link-local and CGNAT sources are therefore limited globally only. If you
+terminate TLS at a proxy and want per-source limiting to work, list the proxy
+in `ARCHON_DRAWBRIDGE_TRUST_PROXY` (see the
+[Drawbridge README](../drawbridge/README.md#client-address-behind-a-reverse-proxy)).
 
 The global budget is blunt by nature: during a flood it turns away
 legitimate senders too. That is still better than the storage-full

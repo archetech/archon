@@ -121,7 +121,7 @@ export function createL402Middleware(options: L402Options): RequestHandler {
             if (error instanceof RateLimitExceededError) {
                 const result = await checkLimit(
                     options.store,
-                    error.bucket ?? (req.headers['x-did'] as string || 'anonymous'),
+                    error.bucket ?? `ip:${req.ip || 'unknown'}`,
                     options.rateLimitRequests,
                     options.rateLimitWindowSeconds
                 );
@@ -205,8 +205,11 @@ async function handleMacaroonAuth(
         throw new InvalidMacaroonError('Macaroon verification failed');
     }
 
-    // Enforce rate limits
-    const rateLimitId = did || `ip:${req.ip || 'unknown'}`;
+    // A paid request is limited per macaroon. X-DID is an unauthenticated hint
+    // and must not pick the bucket, or rotating it would give a fresh budget on
+    // every request. The macaroon is what the caller paid for, and a different
+    // one costs another payment.
+    const rateLimitId = `macaroon:${macaroonId}`;
     const rateLimitResult = await checkAndRecordRequest(
         options.store,
         rateLimitId,
@@ -214,7 +217,7 @@ async function handleMacaroonAuth(
         options.rateLimitWindowSeconds
     );
     if (!rateLimitResult.allowed) {
-        throw new RateLimitExceededError();
+        throw new RateLimitExceededError(rateLimitId);
     }
 
     // Defer usage increment until response completes successfully

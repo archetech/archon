@@ -22,13 +22,15 @@ import { checkAndRecordRequest } from '../rate-limiter.js';
 //             is all it takes to fill the DIDComm relay's storage cap. Omit
 //             the byte budgets on a surface that stores nothing.
 //
-// Each is bucketed per-source and globally. Per-source is only applied when the
-// source is actually meaningful: `trust proxy` is not configured, so behind a
-// reverse proxy or the bundled Tor container every request arrives from one
-// private address. Applying a per-source ceiling there would throttle all such
-// traffic to a fraction of the global allowance and the global bucket -- the
-// one that is supposed to hold when sources are shared -- would never be
-// reached. So a private/loopback source is limited globally only.
+// Each is bucketed per-source and globally. The source is `req.ip`: the
+// connection's address, or the client named in X-Forwarded-For by a proxy
+// listed in ARCHON_DRAWBRIDGE_TRUST_PROXY. Per-source is only applied when the
+// source is actually meaningful: behind the bundled Tor container, or a reverse
+// proxy that is not listed, every request arrives from one private address.
+// Applying a per-source ceiling there would throttle all such traffic to a
+// fraction of the global allowance and the global bucket -- the one that is
+// supposed to hold when sources are shared -- would never be reached. So a
+// private/loopback source is limited globally only.
 
 export interface PublicRateLimitOptions {
     store: DrawbridgeStore;
