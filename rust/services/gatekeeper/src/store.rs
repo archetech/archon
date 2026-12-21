@@ -1,4 +1,4 @@
-use crate::history_view::{history_entries, apply_transition};
+use crate::history_view::{history_entries, Transitions};
 use std::{
     borrow::Cow, collections::HashMap, env, fs, net::IpAddr, path::PathBuf, sync::Mutex as StdMutex,
 };
@@ -431,6 +431,83 @@ impl JsonDb {
         self.set_events_unindexed(did, events)?;
         self.event_index.set(did, &indexed);
         Ok(())
+    }
+
+    /// Replaces the accepted event at `index`, keeping the events after it.
+    pub(crate) fn replace_event(
+        &mut self,
+        did: &str,
+        index: usize,
+        event: EventRecord,
+    ) -> Result<()> {
+        self.rewrite_events(did, event, |events, event| {
+            if let Some(slot) = events.get_mut(index) {
+                *slot = event;
+            }
+        })
+    }
+
+    /// Keeps the accepted events before `index` and appends `event` after them.
+    pub(crate) fn branch_events(
+        &mut self,
+        did: &str,
+        index: usize,
+        event: EventRecord,
+    ) -> Result<()> {
+        self.rewrite_events(did, event, |events, event| {
+            events.truncate(index);
+            events.push(event);
+        })
+    }
+
+    // Writes a history changed by one event, as `set_events` would write it:
+    // every event carries its opid and its operation. A history held in memory
+    // is changed where it is stored, so the write costs what the change does
+    // rather than a copy of the whole history; any other backend reads the
+    // history, changes it and writes it back.
+    fn rewrite_events(
+        &mut self,
+        did: &str,
+        event: EventRecord,
+        change: impl FnOnce(&mut Vec<EventRecord>, EventRecord),
+    ) -> Result<()> {
+        if matches!(
+            self.backend,
+            DbBackend::Redis { .. } | DbBackend::Sqlite { .. } | DbBackend::Mongo { .. }
+        ) {
+            let mut events = self.get_events(did);
+            for current in &mut events {
+                if current.opid.is_none() {
+                    current.opid = generate_json_cid(&current.operation).ok();
+                }
+            }
+            change(&mut events, event);
+            return self.set_events(did, events);
+        }
+        let suffix = Self::did_suffix(did)?;
+        if let Some(opid) = event.opid.as_ref() {
+            self.data.ops.insert(opid.clone(), event.operation.clone());
+        }
+        let ops = &mut self.data.ops;
+        let events = self.data.dids.entry(suffix).or_default();
+        for current in events.iter_mut() {
+            if current.operation.is_null() {
+                if let Some(operation) = current.opid.as_ref().and_then(|opid| ops.get(opid)) {
+                    current.operation = operation.clone();
+                }
+            }
+            if current.opid.is_none() {
+                current.opid = generate_json_cid(&current.operation).ok();
+            }
+            if let Some(opid) = current.opid.as_ref() {
+                if !ops.contains_key(opid) {
+                    ops.insert(opid.clone(), current.operation.clone());
+                }
+            }
+        }
+        change(events, event);
+        self.event_index.set(did, events);
+        self.save()
     }
 
     fn delete_events(&mut self, did: &str) -> Result<()> {
@@ -2404,16 +2481,18 @@ impl JsonDb {
             .and_then(Value::as_str)
             .map(ToString::to_string);
         // The event whose blocks bound the version returned, with the registry
-        // and version it was applied under. The blocks are looked up once, for
-        // the version the walk ends on.
-        let mut bounded: Option<(String, String, &EventRecord)> = anchor_registry
+        // and version it was applied under: the update or deletion that made
+        // the version, or none for the creation. The blocks are looked up
+        // once, for the version the walk ends on.
+        let mut bounded: Option<(&str, Option<&EventRecord>, &EventRecord)> = anchor_registry
             .as_deref()
-            .map(|registry| (registry.to_string(), state.version_id.clone(), anchor));
+            .map(|registry| (registry, None, anchor));
 
+        // The walk keeps references into the history and copies only the
+        // version it ends on.
+        let mut walked = Transitions::new();
         for (event, expected_registry, event_confirmed) in history_entries(events).skip(1) {
-            let operation_time = standard_datetime(&event.time);
-
-            if target_id.as_deref() == Some(state.version_id.as_str()) {
+            if target_id.as_deref() == Some(walked.version_id(&state.version_id)) {
                 break;
             }
 
@@ -2422,7 +2501,7 @@ impl JsonDb {
             }
 
             if let Some(version_sequence) = options.version_sequence {
-                if state.version_sequence == version_sequence {
+                if walked.version_sequence(state.version_sequence) == version_sequence {
                     break;
                 }
             }
@@ -2437,16 +2516,25 @@ impl JsonDb {
                 // Signature verification is handled by higher-level resolver paths.
             }
 
-            apply_transition(&mut state, event, did, operation_time);
+            walked.push(event);
 
             if let Some(registry) = expected_registry {
-                bounded = Some((registry.to_string(), state.version_id.clone(), event));
+                bounded = Some((registry, walked.version_event(), event));
             }
         }
 
-        state.timestamp = bounded.and_then(|(registry, version_id, event)| {
-            self.build_timestamp(&registry, &version_id, event)
+        let timestamp = bounded.and_then(|(registry, version, event)| {
+            let version_id = match version {
+                Some(version) => version
+                    .opid
+                    .clone()
+                    .unwrap_or_else(|| generate_json_cid(&version.operation).unwrap_or_default()),
+                None => state.version_id.clone(),
+            };
+            self.build_timestamp(registry, &version_id, event)
         });
+        walked.apply(&mut state, did);
+        state.timestamp = timestamp;
 
         // The requested operation is not in the accepted history this resolution
         // walked: unknown, displaced by a preferred sibling, or (with confirm)

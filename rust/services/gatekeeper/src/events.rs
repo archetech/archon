@@ -711,6 +711,15 @@ pub(crate) async fn import_event_impl(state: &AppState, mut event: EventRecord) 
     status
 }
 
+// Whether an accepted event is the operation with this CID. An event stored
+// without its opid is identified by its operation's CID.
+fn has_opid(event: &EventRecord, opid: &str) -> bool {
+    match &event.opid {
+        Some(known) => known == opid,
+        None => generate_json_cid(&event.operation).ok().as_deref() == Some(opid),
+    }
+}
+
 pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> ImportStatus {
     let valid_ordinal = if is_unanchored_registry(&event.registry) {
         event.ordinal.as_ref().is_none_or(|items| {
@@ -778,33 +787,42 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
     event.opid = Some(opid.clone());
 
     let result = with_did_lock(state, &did, || async {
-        let mut current_events = {
+        // The accepted history is read where it is stored and only what this
+        // import compares is copied out. Replay imports every event of a
+        // history through here, so copying the whole history for each event
+        // would make replay quadratic in the history's length.
+        let (current_len, duplicate) = {
             let store = state.store.lock().await;
-            let mut events = store.get_events(&did);
-            for current in &mut events {
-                if current.opid.is_none() {
-                    current.opid = generate_json_cid(&current.operation).ok();
-                }
-            }
-            events
+            let events = store.events_of(&did);
+            let duplicate = events
+                .iter()
+                .position(|item| has_opid(item, &opid))
+                .map(|index| {
+                    (
+                        index,
+                        expected_registry_for_index(&events, index),
+                        events[index].registry.clone(),
+                        events[index].ordinal.clone(),
+                    )
+                });
+            (events.len(), duplicate)
         };
 
-        if let Some(index) = current_events.iter().position(|item| item.opid.as_deref() == Some(&opid)) {
-            let expected_registry = expected_registry_for_index(&current_events, index);
+        if let Some((index, expected_registry, current_registry, current_ordinal)) = duplicate {
             let earlier_anchor = expected_registry.as_deref().is_some_and(|registry| {
                 !is_unanchored_registry(registry)
                     && registry == event.registry.as_str()
             }) && compare_ordinals(
                 event.ordinal.as_ref(),
-                current_events[index].ordinal.as_ref(),
+                current_ordinal.as_ref(),
             ).is_lt();
             // A late predecessor can make a later anchor apply first. Earlier
             // anchors still need the predecessor authorization performed below.
-            if expected_registry.as_deref() == Some(current_events[index].registry.as_str()) && !earlier_anchor {
+            if expected_registry.as_deref() == Some(current_registry.as_str()) && !earlier_anchor {
                 if trace {
                     info!(
                         "process_events merged reason=duplicate_already_confirmed current_registry={} expected_registry={} {}",
-                        current_events[index].registry,
+                        current_registry,
                         expected_registry.as_deref().unwrap_or("-"),
                         summarize_record_event(&event)
                     );
@@ -849,10 +867,9 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
                     return ImportStatus::Rejected;
                 }
 
-                current_events[index] = event.clone();
                 {
                     let mut store = state.store.lock().await;
-                    let _ = store.set_events(&did, current_events);
+                    let _ = store.replace_event(&did, index, event.clone());
                 }
                 if trace {
                     info!(
@@ -867,7 +884,7 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
             if trace {
                 info!(
                     "process_events merged reason=duplicate_unexpected_registry current_registry={} event_registry={} expected_registry={} did={} opid={}",
-                    current_events[index].registry,
+                    current_registry,
                     event.registry,
                     expected_registry.as_deref().unwrap_or("-"),
                     did,
@@ -877,7 +894,7 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
             return ImportStatus::Merged;
         }
 
-        if !current_events.is_empty()
+        if current_len > 0
             && event
                 .operation
                 .get("previd")
@@ -889,16 +906,31 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
                     "process_events rejected reason=missing_previd did={} opid={} current_events={}",
                     did,
                     opid,
-                    current_events.len()
+                    current_len
                 );
             }
             return ImportStatus::Rejected;
         }
 
         let previd = event.operation.get("previd").and_then(Value::as_str).unwrap_or_default();
-        let previd = state.store.lock().await.canonical_reference(previd);
-        let index = current_events.iter().position(|item| item.opid.as_deref() == Some(previd.as_str()));
-        if !current_events.is_empty() && index.is_none() {
+        // The predecessor's position, and where it has a successor, that
+        // successor and the registry it is expected on.
+        let (previd, index, successor) = {
+            let store = state.store.lock().await;
+            let previd = store.canonical_reference(previd);
+            let events = store.events_of(&did);
+            let index = events.iter().position(|item| has_opid(item, &previd));
+            let successor = index
+                .filter(|index| index + 1 < events.len())
+                .map(|index| {
+                    (
+                        expected_registry_for_index(&events, index + 1),
+                        events[index + 1].clone(),
+                    )
+                });
+            (previd, index, successor)
+        };
+        if current_len > 0 && index.is_none() {
             return ImportStatus::Deferred;
         }
         let previous = if let Some(index) = index {
@@ -926,7 +958,7 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
                         error,
                         did,
                         opid,
-                        current_events.len()
+                        current_len
                     );
                 }
                 return ImportStatus::Deferred;
@@ -938,13 +970,13 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
                     "process_events rejected reason=verify_false did={} opid={} current_events={}",
                     did,
                     opid,
-                    current_events.len()
+                    current_len
                 );
             }
             return ImportStatus::Rejected;
         }
 
-        if current_events.is_empty() {
+        if current_len == 0 {
             let added = {
                 let mut store = state.store.lock().await;
                 store.add_create_event(&did, event.clone()).is_ok()
@@ -970,7 +1002,7 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
             return ImportStatus::Deferred;
         };
 
-        if index == current_events.len() - 1 {
+        let Some((expected_registry, next_event)) = successor else {
             let added = {
                 let mut store = state.store.lock().await;
                 store.add_followup_event(&did, event.clone()).is_ok()
@@ -996,16 +1028,12 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
                 }
                 ImportStatus::Rejected
             };
-        }
+        };
 
-        let expected_registry = expected_registry_for_index(&current_events, index + 1);
-        let next_event = &current_events[index + 1];
-        if compare_successors(expected_registry.as_deref(), &event, next_event).is_lt() {
-            let mut new_sequence = current_events[..=index].to_vec();
-            new_sequence.push(event.clone());
+        if compare_successors(expected_registry.as_deref(), &event, &next_event).is_lt() {
             {
                 let mut store = state.store.lock().await;
-                let _ = store.set_events(&did, new_sequence);
+                let _ = store.branch_events(&did, index + 1, event.clone());
             }
             if trace {
                 info!(
@@ -1027,7 +1055,7 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
                 opid,
                 previd,
                 index,
-                current_events.len(),
+                current_len,
                 expected_registry.as_deref().unwrap_or("-"),
                 event.registry
             );
