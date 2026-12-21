@@ -91,7 +91,7 @@ jobs:
 
       # The downloaded artifact is in the working directory.
       - name: Create Release and Upload APK
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5
         with:
           files: archon-wallet.apk
           fail_on_unmatched_files: true
@@ -146,7 +146,7 @@ jobs:
           name: browser-extensions
 
       - name: Upload the extensions to the release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5
         with:
           files: archon-wallet-*.zip
           fail_on_unmatched_files: true
