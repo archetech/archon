@@ -489,7 +489,7 @@ impl JsonDb {
             self.data.ops.insert(opid.clone(), event.operation.clone());
         }
         let ops = &mut self.data.ops;
-        let events = self.data.dids.entry(suffix).or_default();
+        let events = self.data.dids.entry(suffix.clone()).or_default();
         for current in events.iter_mut() {
             if current.operation.is_null() {
                 if let Some(operation) = current.opid.as_ref().and_then(|opid| ops.get(opid)) {
@@ -506,8 +506,12 @@ impl JsonDb {
             }
         }
         change(events, event);
-        self.event_index.set(did, events);
-        self.save()
+        // As `set_events` does, the index follows the history only once it is saved.
+        self.save()?;
+        if let Some(events) = self.data.dids.get(&suffix) {
+            self.event_index.set(did, events);
+        }
+        Ok(())
     }
 
     fn delete_events(&mut self, did: &str) -> Result<()> {
