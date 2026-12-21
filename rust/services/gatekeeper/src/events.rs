@@ -923,10 +923,13 @@ pub(crate) async fn import_event_once(state: &AppState, event: EventRecord) -> I
             let successor = index
                 .filter(|index| index + 1 < events.len())
                 .map(|index| {
-                    (
-                        expected_registry_for_index(&events, index + 1),
-                        events[index + 1].clone(),
-                    )
+                    // Successors are ordered by opid, so one stored without
+                    // it takes its operation's CID, as `has_opid` reads it.
+                    let mut next = events[index + 1].clone();
+                    if next.opid.is_none() {
+                        next.opid = generate_json_cid(&next.operation).ok();
+                    }
+                    (expected_registry_for_index(&events, index + 1), next)
                 });
             (previd, index, successor)
         };
