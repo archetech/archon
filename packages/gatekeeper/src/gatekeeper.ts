@@ -2167,6 +2167,9 @@ export default class Gatekeeper implements GatekeeperInterface {
         const replay = new Gatekeeper({ db: overlay, ipfs: this.ipfs, didPrefix: this.didPrefix, registries: this.supportedRegistries });
         replay.replayOperationIds = new WeakMap();
         replay.replayNormalized = new WeakSet();
+        // Share the public-key cache and verification results with the
+        // importer, which has usually just verified the same signatures.
+        replay.cipher = this.cipher;
         // Only self-controlled agents can authorize another DID. Complete
         // those independent histories first, then replay their assets once.
         // The journal stays in the store and is read a batch at a time: at

@@ -4,6 +4,8 @@ use cid::Cid;
 use k256::ecdsa::{signature::hazmat::PrehashVerifier, Signature as K256Signature, VerifyingKey};
 use multihash_codetable::{Code, MultihashDigest};
 use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Mutex, OnceLock};
 
 use crate::{
     is_valid_registry, Config,
@@ -474,6 +476,55 @@ pub(crate) fn public_jwk_to_sec1_bytes(public_jwk: &Value) -> Result<Vec<u8>> {
     Ok(compressed)
 }
 
+/// The number of verification results `verify_sig` keeps.
+pub(crate) const VERIFICATION_MEMO_SIZE: usize = 4096;
+
+/// Results of `verify_sig`, keyed by the message hash, the proof value as given and the
+/// compressed key. Verification is a pure function of these, so the memo is shared by every
+/// Gatekeeper in the process: a repeated verification returns the stored result. Only results
+/// are stored; an input that fails to parse fails again each time.
+struct VerificationMemo {
+    results: HashMap<String, bool>,
+    order: VecDeque<String>,
+}
+
+impl VerificationMemo {
+    fn get(&self, key: &str) -> Option<bool> {
+        self.results.get(key).copied()
+    }
+
+    fn insert(&mut self, key: String, valid: bool) {
+        if self.results.contains_key(&key) {
+            return;
+        }
+        while self.order.len() >= VERIFICATION_MEMO_SIZE {
+            if let Some(oldest) = self.order.pop_front() {
+                self.results.remove(&oldest);
+            }
+        }
+        self.order.push_back(key.clone());
+        self.results.insert(key, valid);
+    }
+}
+
+fn verification_memo() -> &'static Mutex<VerificationMemo> {
+    static MEMO: OnceLock<Mutex<VerificationMemo>> = OnceLock::new();
+    MEMO.get_or_init(|| {
+        Mutex::new(VerificationMemo {
+            results: HashMap::new(),
+            order: VecDeque::new(),
+        })
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn verification_memo_len() -> usize {
+    verification_memo()
+        .lock()
+        .map(|memo| memo.results.len())
+        .unwrap_or(0)
+}
+
 fn verify_sig(msg_hash_hex: &str, proof_value: &str, public_jwk: &Value) -> Result<bool> {
     let msg_hash = hex_to_bytes(msg_hash_hex)?;
     // proof_value and the JWK are caller-supplied data; a parse failure is a validation error,
@@ -482,11 +533,27 @@ fn verify_sig(msg_hash_hex: &str, proof_value: &str, public_jwk: &Value) -> Resu
         base64url_to_bytes(proof_value).with_context(|| "Invalid operation: proof")?;
     let compressed_key =
         public_jwk_to_sec1_bytes(public_jwk).with_context(|| "Invalid operation: publicJwk")?;
+    // A stored result means these same inputs already parsed below and verified to it.
+    let memo_key = format!(
+        "{msg_hash_hex}:{proof_value}:{}",
+        bytes_to_hex(&compressed_key)
+    );
+    if let Some(valid) = verification_memo()
+        .lock()
+        .ok()
+        .and_then(|memo| memo.get(&memo_key))
+    {
+        return Ok(valid);
+    }
     let verifying_key = VerifyingKey::from_sec1_bytes(&compressed_key)
         .with_context(|| "Invalid operation: publicJwk")?;
     let signature =
         K256Signature::from_slice(&sig_bytes).with_context(|| "Invalid operation: proof")?;
-    Ok(verifying_key.verify_prehash(&msg_hash, &signature).is_ok())
+    let valid = verifying_key.verify_prehash(&msg_hash, &signature).is_ok();
+    if let Ok(mut memo) = verification_memo().lock() {
+        memo.insert(memo_key, valid);
+    }
+    Ok(valid)
 }
 
 fn hex_to_bytes(value: &str) -> Result<Vec<u8>> {
@@ -1055,5 +1122,68 @@ mod canonicalization_vectors {
             assert_eq!(canonical_json(&value), case["canonical"].as_str().unwrap(), "{}", case["name"]);
             assert_eq!(generate_json_cid(&value).unwrap(), case["cid"]);
         }
+    }
+}
+
+#[cfg(test)]
+mod verification_memo_tests {
+    use super::{bytes_to_hex, verification_memo_len, verify_sig, VERIFICATION_MEMO_SIZE};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use k256::ecdsa::{signature::hazmat::PrehashSigner, Signature, SigningKey};
+    use serde_json::{json, Value};
+    use sha2::{Digest, Sha256};
+
+    fn jwk(key: &SigningKey) -> Value {
+        let point = key.verifying_key().to_encoded_point(false);
+        json!({
+            "kty": "EC",
+            "crv": "secp256k1",
+            "x": URL_SAFE_NO_PAD.encode(point.x().unwrap()),
+            "y": URL_SAFE_NO_PAD.encode(point.y().unwrap()),
+        })
+    }
+
+    fn signed(key: &SigningKey, message: &str) -> (String, Signature) {
+        let hash = Sha256::digest(message.as_bytes());
+        let signature: Signature = key.sign_prehash(&hash).unwrap();
+        (bytes_to_hex(&hash), signature)
+    }
+
+    #[test]
+    fn a_repeated_verification_returns_the_same_result() {
+        let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let other = SigningKey::from_slice(&[8u8; 32]).unwrap();
+        let (hash, signature) = signed(&key, "a repeated verification");
+        let proof = URL_SAFE_NO_PAD.encode(signature.to_bytes());
+
+        // A high-S copy of the same signature, which verification rejects.
+        let (r, s) = signature.split_scalars();
+        let high = Signature::from_scalars(r.to_bytes(), (-*s).to_bytes()).unwrap();
+        let high_proof = URL_SAFE_NO_PAD.encode(high.to_bytes());
+
+        for _ in 0..3 {
+            assert!(verify_sig(&hash, &proof, &jwk(&key)).unwrap());
+            assert!(!verify_sig(&hash, &proof, &jwk(&other)).unwrap());
+            assert!(!verify_sig(&hash, &high_proof, &jwk(&key)).unwrap());
+            // An input that cannot be parsed is an error every time.
+            assert!(verify_sig(&hash, "not base64url!", &jwk(&key)).is_err());
+            assert!(verify_sig(&hash, &URL_SAFE_NO_PAD.encode([1u8; 10]), &jwk(&key)).is_err());
+        }
+    }
+
+    #[test]
+    fn the_memo_stays_bounded() {
+        let key = SigningKey::from_slice(&[9u8; 32]).unwrap();
+        let public = jwk(&key);
+        let (hash, signature) = signed(&key, "bounded");
+        let proof = URL_SAFE_NO_PAD.encode(signature.to_bytes());
+        for index in 0..VERIFICATION_MEMO_SIZE + 100 {
+            // Each distinct message hash is a distinct entry; none of them verifies.
+            let other = bytes_to_hex(&Sha256::digest(format!("bounded {index}").as_bytes()));
+            assert!(!verify_sig(&other, &proof, &public).unwrap());
+            assert!(verification_memo_len() <= VERIFICATION_MEMO_SIZE);
+        }
+        assert!(verify_sig(&hash, &proof, &public).unwrap());
+        assert!(verification_memo_len() <= VERIFICATION_MEMO_SIZE);
     }
 }
