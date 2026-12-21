@@ -238,9 +238,34 @@ describe('authorize endpoint', () => {
             scope: 'openid',
         });
         expect(response.body.challengeURL).toContain('challenge=did:cid:challenge');
-        expect(keymasterImpl.createChallenge).toHaveBeenCalledWith(expect.objectContaining({
-            oauth: expect.objectContaining({ client_id: 'demo-client', state: 'xyz' }),
-        }));
+        // The challenge is gossiped, so it carries none of the client's parameters.
+        const [contents, options] = keymasterImpl.createChallenge.mock.calls[0];
+        expect(Object.keys(contents)).toEqual(['callback']);
+        expect(JSON.stringify(contents)).not.toContain('xyz');
+        expect(Date.parse(options.validUntil) - Date.now()).toBeLessThanOrEqual(10 * 60 * 1000);
+    });
+
+    it('refuses a state longer than 1024 characters without creating a challenge', async () => {
+        keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:challenge') };
+
+        const response = await request(app)
+            .get(`/oauth/authorize${validQuery}&state=${'s'.repeat(1025)}`)
+            .set('Accept', 'application/json');
+
+        expect(response.status).toBe(400);
+        expect(response.body.error).toBe('invalid_request');
+        expect(keymasterImpl.createChallenge).not.toHaveBeenCalled();
+    });
+
+    it('refuses a repeated state parameter', async () => {
+        keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:challenge') };
+
+        const response = await request(app)
+            .get(`/oauth/authorize${validQuery}&state=a&state=b`)
+            .set('Accept', 'application/json');
+
+        expect(response.status).toBe(400);
+        expect(keymasterImpl.createChallenge).not.toHaveBeenCalled();
     });
 
     it('serves an HTML consent page by default', async () => {
@@ -394,6 +419,72 @@ describe('grafana membership gate', () => {
 
         expect(response.status).toBe(200);
         expect(response.body.success).toBe(true);
+    });
+});
+
+describe('unfinished authorizations', () => {
+    const query = '?client_id=demo-client&redirect_uri=http://localhost:3001/callback&response_type=code';
+
+    function answer(challenge: string) {
+        keymasterImpl = {
+            verifyResponse: jest.fn<any>().mockResolvedValue({ match: true, challenge, responder: 'did:cid:someone' }),
+        };
+        return request(app).post('/oauth/callback').send({ response: 'did:cid:response' });
+    }
+
+    it('expire ten minutes after they start', async () => {
+        const now = Date.now();
+        const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+        try {
+            keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:late') };
+            await request(app).get(`/oauth/authorize${query}`).set('Accept', 'application/json').expect(200);
+
+            clock.mockReturnValue(now + 10 * 60 * 1000 + 1);
+            const late = await answer('did:cid:late');
+            expect(late.status).toBe(400);
+            expect(late.body.error).toBe('unknown_challenge');
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
+    it('can still be completed within ten minutes', async () => {
+        const now = Date.now();
+        const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+        try {
+            keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:in-time') };
+            await request(app).get(`/oauth/authorize${query}`).set('Accept', 'application/json').expect(200);
+
+            clock.mockReturnValue(now + 10 * 60 * 1000);
+            expect((await answer('did:cid:in-time')).status).toBe(200);
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
+    it('send the state back encoded, so it cannot add to the query', async () => {
+        const state = 'a&code=forged#frag ment';
+        keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:encoded') };
+        await request(app)
+            .get(`/oauth/authorize${query}&state=${encodeURIComponent(state)}`)
+            .set('Accept', 'application/json')
+            .expect(200);
+
+        const callback = await answer('did:cid:encoded');
+        expect(callback.status).toBe(200);
+        const redirect = new URL(callback.body.redirect);
+        expect(redirect.searchParams.getAll('code')).toHaveLength(1);
+        expect(redirect.searchParams.get('code')).toMatch(/^[0-9a-f]{64}$/);
+        expect(redirect.searchParams.get('state')).toBe(state);
+        expect(redirect.hash).toBe('');
+    });
+
+    it('send no state back when the client sent none', async () => {
+        keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:stateless') };
+        await request(app).get(`/oauth/authorize${query}`).set('Accept', 'application/json').expect(200);
+
+        const callback = await answer('did:cid:stateless');
+        expect(new URL(callback.body.redirect).searchParams.has('state')).toBe(false);
     });
 });
 
