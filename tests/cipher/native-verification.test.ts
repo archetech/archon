@@ -1,4 +1,4 @@
-import CipherNode from '@didcid/cipher/node';
+import CipherNode, { VERIFICATION_MEMO_SIZE } from '@didcid/cipher/node';
 import { base64url } from 'multiformats/bases/base64';
 
 const cipher = new CipherNode();
@@ -61,5 +61,36 @@ describe('native ECDSA message verification', () => {
             expect(await cipher.verifyMessage(message, signature, key)).toBe(false);
             expect(cipher.verifySig(digest, signature, key)).toBe(false);
         }
+    });
+
+    it('returns the same result for a repeated verification', async () => {
+        const memo = new CipherNode();
+        const { publicJwk, privateJwk } = memo.generateJwk(new Uint8Array(32).fill(5));
+        const other = memo.generateJwk(new Uint8Array(32).fill(6)).publicJwk;
+        const message = 'repeated verification';
+        const signature = memo.signHash(memo.hashMessage(message), privateJwk);
+        const highS = signature.slice(0, 64) +
+            (order - BigInt('0x' + signature.slice(64))).toString(16).padStart(64, '0');
+        const invalidX = { ...publicJwk, x: base64url.baseEncode(new Uint8Array(32).fill(255)) };
+        for (let round = 0; round < 3; round++) {
+            expect(await memo.verifyMessage(message, signature, publicJwk)).toBe(true);
+            expect(await memo.verifyMessage(message, signature, other)).toBe(false);
+            expect(await memo.verifyMessage('other message', signature, publicJwk)).toBe(false);
+            expect(await memo.verifyMessage(message, highS, publicJwk)).toBe(false);
+            expect(await memo.verifyMessage(message, signature, invalidX)).toBe(false);
+            await expect(memo.verifyMessage(message, '00'.repeat(64), publicJwk)).rejects.toThrow();
+        }
+    });
+
+    it('keeps a bounded number of verification results', async () => {
+        const memo = new CipherNode();
+        const { publicJwk, privateJwk } = memo.generateJwk(new Uint8Array(32).fill(7));
+        const signature = memo.signHash(memo.hashMessage('bounded'), privateJwk);
+        for (let index = 0; index < VERIFICATION_MEMO_SIZE + 100; index++) {
+            expect(await memo.verifyMessage(`bounded ${index}`, signature, publicJwk)).toBe(false);
+        }
+        expect(memo.verificationMemoSize).toBe(VERIFICATION_MEMO_SIZE);
+        expect(await memo.verifyMessage('bounded', signature, publicJwk)).toBe(true);
+        expect(memo.verificationMemoSize).toBe(VERIFICATION_MEMO_SIZE);
     });
 });
