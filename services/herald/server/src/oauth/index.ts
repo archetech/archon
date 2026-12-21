@@ -91,7 +91,11 @@ const router = Router();
 // In-memory stores (replace with DB in production)
 const authCodes: Map<string, AuthCode> = new Map();
 const accessTokens: Map<string, AccessToken> = new Map();
-const authRedirects: Map<string, string> = new Map();
+const authRedirects: Map<string, { url: string; expires_at: number }> = new Map();
+
+// OAuth sets no limit on `state`; this is far more than a client's CSRF value needs.
+const MAX_STATE_LENGTH = 1024;
+const PENDING_AUTH_LIFETIME_MS = 10 * 60 * 1000;
 
 // Registered OAuth clients
 const clients: Map<string, OAuthClient> = new Map();
@@ -193,11 +197,30 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
     const pendingAuths: Map<string, {
         client_id: string;
         redirect_uri: string;
-        state: string;
+        state?: string;
         scope: string;
         challenge: string;
         code_challenge?: string;
+        expires_at: number;
     }> = new Map();
+
+    // Anyone can start an authorization, so what one leaves behind must not
+    // outlive it: an unfinished authorization lasts as long as its challenge,
+    // and expired codes, tokens and redirects are removed on the next request.
+    function removeExpired(now: number) {
+        for (const [key, pending] of pendingAuths) {
+            if (now > pending.expires_at) pendingAuths.delete(key);
+        }
+        for (const [key, redirect] of authRedirects) {
+            if (now > redirect.expires_at) authRedirects.delete(key);
+        }
+        for (const [key, authCode] of authCodes) {
+            if (now > authCode.expires_at) authCodes.delete(key);
+        }
+        for (const [key, token] of accessTokens) {
+            if (now > token.expires_at) accessTokens.delete(key);
+        }
+    }
     const adminApiKey = process.env.ARCHON_ADMIN_API_KEY || process.env.ARCHON_HERALD_ADMIN_API_KEY || '';
     const adminHeaderName = 'x-archon-admin-key';
 
@@ -262,6 +285,13 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                 });
             }
 
+            if (state !== undefined && (typeof state !== 'string' || state.length > MAX_STATE_LENGTH)) {
+                return res.status(400).json({
+                    error: 'invalid_request',
+                    error_description: `state must be a string of at most ${MAX_STATE_LENGTH} characters`
+                });
+            }
+
             const pkceError = pkceChallengeError(code_challenge, code_challenge_method);
             if (pkceError) {
                 return res.status(400).json({
@@ -270,27 +300,27 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
                 });
             }
 
-            // Create DID challenge with OAuth context
+            const now = Date.now();
+            removeExpired(now);
+
+            // The challenge is gossiped to every node, so it carries only the
+            // callback; the client's parameters stay here.
             const drawbridgePublicHost = process.env.ARCHON_DRAWBRIDGE_PUBLIC_HOST || `http://localhost:${process.env.ARCHON_DRAWBRIDGE_PORT || 4222}`;
             const publicUrl = `${drawbridgePublicHost.replace(/\/$/, '')}/names`;
-            const challenge = await keymaster().createChallenge({
-                callback: `${publicUrl}/oauth/callback`,
-                oauth: {
-                    client_id,
-                    redirect_uri,
-                    scope: scope || 'openid profile',
-                    state: state || ''
-                }
-            });
+            const challenge = await keymaster().createChallenge(
+                { callback: `${publicUrl}/oauth/callback` },
+                { validUntil: new Date(now + PENDING_AUTH_LIFETIME_MS).toISOString() }
+            );
 
             // Store pending authorization
             pendingAuths.set(challenge, {
                 client_id: client_id as string,
                 redirect_uri: redirect_uri as string,
-                state: (state as string) || '',
+                state: state as string | undefined,
                 scope: (scope as string) || 'openid profile',
                 challenge,
-                code_challenge: code_challenge as string | undefined
+                code_challenge: code_challenge as string | undefined,
+                expires_at: now + PENDING_AUTH_LIFETIME_MS
             });
 
             // Return challenge for client to display
@@ -434,7 +464,7 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             const challengeDID = verify.challenge;
             const userDID = verify.responder;
 
-            // Find pending authorization
+            removeExpired(Date.now());
             const pending = pendingAuths.get(challengeDID);
             if (!pending) {
                 return res.status(400).json({ error: 'unknown_challenge' });
@@ -470,13 +500,18 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
 
             // Store redirect for polling
             const redirectKey = `redirect:${challengeDID}`;
-            const redirectUrl = `${pending.redirect_uri}?code=${code}&state=${pending.state}`;
-            authRedirects.set(redirectKey, redirectUrl);
-            console.log('Stored redirect:', { redirectKey, redirectUrl });
+            const redirect = new URL(pending.redirect_uri);
+            redirect.searchParams.set('code', code);
+            if (pending.state !== undefined) {
+                redirect.searchParams.set('state', pending.state);
+            }
+            const redirectUrl = redirect.href;
+            authRedirects.set(redirectKey, { url: redirectUrl, expires_at: authCode.expires_at });
+            console.log('Stored redirect:', { redirectKey });
 
-            res.json({ 
-                success: true, 
-                redirect: `${pending.redirect_uri}?code=${code}&state=${pending.state}`
+            res.json({
+                success: true,
+                redirect: redirectUrl
             });
         } catch (error: any) {
             console.error('OAuth callback error:', error);
@@ -492,12 +527,10 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
         const { challenge } = req.query;
         const redirectKey = `redirect:${challenge}`;
         const redirect = authRedirects.get(redirectKey);
-        
-        console.log('Poll check:', { challenge, redirectKey, hasRedirect: !!redirect });
-        
-        if (redirect) {
+
+        if (redirect && Date.now() <= redirect.expires_at) {
             authRedirects.delete(redirectKey);
-            return res.json({ redirect });
+            return res.json({ redirect: redirect.url });
         }
         
         res.json({ pending: true });
