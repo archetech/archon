@@ -197,7 +197,7 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
     const pendingAuths: Map<string, {
         client_id: string;
         redirect_uri: string;
-        state: string;
+        state?: string;
         scope: string;
         challenge: string;
         code_challenge?: string;
@@ -316,7 +316,7 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             pendingAuths.set(challenge, {
                 client_id: client_id as string,
                 redirect_uri: redirect_uri as string,
-                state: (state as string) || '',
+                state: state as string | undefined,
                 scope: (scope as string) || 'openid profile',
                 challenge,
                 code_challenge: code_challenge as string | undefined,
@@ -502,7 +502,7 @@ export function createOAuthRoutes(getKeymaster: () => any, getMemberByDID: (did:
             const redirectKey = `redirect:${challengeDID}`;
             const redirect = new URL(pending.redirect_uri);
             redirect.searchParams.set('code', code);
-            if (pending.state) {
+            if (pending.state !== undefined) {
                 redirect.searchParams.set('state', pending.state);
             }
             const redirectUrl = redirect.href;

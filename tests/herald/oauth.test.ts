@@ -479,6 +479,14 @@ describe('unfinished authorizations', () => {
         expect(redirect.hash).toBe('');
     });
 
+    it('send an empty state back when the client sent one', async () => {
+        keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:empty-state') };
+        await request(app).get(`/oauth/authorize${query}&state=`).set('Accept', 'application/json').expect(200);
+
+        const callback = await answer('did:cid:empty-state');
+        expect(new URL(callback.body.redirect).searchParams.get('state')).toBe('');
+    });
+
     it('send no state back when the client sent none', async () => {
         keymasterImpl = { createChallenge: jest.fn<any>().mockResolvedValue('did:cid:stateless') };
         await request(app).get(`/oauth/authorize${query}`).set('Accept', 'application/json').expect(200);
