@@ -1,4 +1,4 @@
-FROM elementsproject/lightningd:v26.06.10
+FROM elementsproject/lightningd:v26.12.1
 
 COPY docker/cln/entrypoint.sh /usr/local/bin/cln-entrypoint
 COPY docker/cln/healthcheck.sh /usr/local/bin/cln-healthcheck
