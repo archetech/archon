@@ -92,7 +92,7 @@
   "license": "MIT",
   "dependencies": {
     "@noble/ciphers": "^0.4.1",
-    "@noble/curves": "^2.5.0",
+    "@noble/curves": "^2.5.1",
     "@noble/hashes": "^2.4.0",
     "@noble/secp256k1": "^2.0.0",
     "@scure/bip32": "^2.5.0",

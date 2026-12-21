@@ -38,7 +38,7 @@
     "@didcid/cipher": "^0.8.0",
     "@didcid/clients": "^0.5.0",
     "@didcid/keymaster": "^0.10.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "dotenv": "^16.4.5",
     "zod": "^4.6.7"
   },
