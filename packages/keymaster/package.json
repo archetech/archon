@@ -184,10 +184,10 @@
     "commander": "^11.1.0",
     "dotenv": "^16.4.5",
     "file-type": "^21.3.2",
-    "image-size": "^2.3.0",
+    "image-size": "^2.4.0",
     "ioredis": "^5.4.1",
     "light-bolt11-decoder": "^3.2.0",
-    "mongodb": "^7.10.0",
+    "mongodb": "^7.10.1",
     "multiformats": "^13.0.0"
   },
   "repository": {
