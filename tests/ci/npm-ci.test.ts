@@ -1,7 +1,8 @@
+import { jest } from '@jest/globals';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { allows, missingNative } from '../../scripts/npm-ci.mjs';
+import { allows, missingNative, npmCi } from '../../scripts/npm-ci.mjs';
 
 let dir: string;
 
@@ -96,5 +97,52 @@ describe('missingNative', () => {
         mkdirSync(join(dir, 'packages/workspace'), { recursive: true });
 
         expect(missingNative(dir, LINUX)).toStrictEqual(['native-linux@2.0.0', 'native-linux@3.0.0']);
+    });
+});
+
+describe('npmCi', () => {
+    const runs = (...statuses: (number | null)[]) => {
+        const calls: string[][] = [];
+        const run = (args: string[]) => {
+            calls.push(args);
+            return statuses[calls.length - 1];
+        };
+        return { calls, run };
+    };
+
+    beforeEach(() => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('runs npm ci once when it succeeds', () => {
+        const { calls, run } = runs(0);
+
+        expect(npmCi(['--omit=dev'], run)).toBe(0);
+        expect(calls).toStrictEqual([['ci', '--omit=dev']]);
+    });
+
+    it('runs npm ci once more when it fails, and succeeds if that run does', () => {
+        const { calls, run } = runs(1, 0);
+
+        expect(npmCi([], run)).toBe(0);
+        expect(calls).toStrictEqual([['ci'], ['ci']]);
+    });
+
+    it('returns the status of the second run when both fail', () => {
+        const { calls, run } = runs(1, 2);
+
+        expect(npmCi([], run)).toBe(2);
+        expect(calls).toHaveLength(2);
+    });
+
+    it('treats an npm killed by a signal as a failure', () => {
+        const { calls, run } = runs(null, null);
+
+        expect(npmCi([], run)).toBe(1);
+        expect(calls).toHaveLength(2);
     });
 });
