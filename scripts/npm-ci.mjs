@@ -85,16 +85,22 @@ export function missingNative(dir, { platform = process.platform, arch = process
 }
 
 // Runs `npm ci` with these arguments, once more if it fails, and returns the
-// exit status of the last run.
-export function npmCi(args, run = npmArgs => spawnSync('npm', npmArgs, { stdio: 'inherit' }).status) {
-    let status = run(['ci', ...args]);
+// exit status of the last run. `run` returns what `spawnSync` does: a status,
+// or a null status and the signal that ended npm.
+/**
+ * @param {string[]} args
+ * @param {(npmArgs: string[]) => { status: number | null, signal?: string | null }} [run]
+ */
+export function npmCi(args, run = npmArgs => spawnSync('npm', npmArgs, { stdio: 'inherit' })) {
+    let result = run(['ci', ...args]);
 
-    if (status !== 0) {
-        console.error(`npm ci exited with status ${status}. Installing again.`);
-        status = run(['ci', ...args]);
+    if (result.status !== 0) {
+        const ended = result.status === null ? `was ended by ${result.signal ?? 'a signal'}` : `exited with status ${result.status}`;
+        console.error(`npm ci ${ended}. Installing again.`);
+        result = run(['ci', ...args]);
     }
 
-    return status ?? 1;
+    return result.status ?? 1;
 }
 
 function install(args) {

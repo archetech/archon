@@ -105,7 +105,8 @@ describe('npmCi', () => {
         const calls: string[][] = [];
         const run = (args: string[]) => {
             calls.push(args);
-            return statuses[calls.length - 1];
+            const status = statuses[calls.length - 1];
+            return { status, signal: status === null ? 'SIGKILL' : null };
         };
         return { calls, run };
     };
@@ -144,5 +145,6 @@ describe('npmCi', () => {
 
         expect(npmCi([], run)).toBe(1);
         expect(calls).toHaveLength(2);
+        expect(console.error).toHaveBeenCalledWith('npm ci was ended by SIGKILL. Installing again.');
     });
 });
