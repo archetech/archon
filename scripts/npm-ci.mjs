@@ -7,6 +7,12 @@
 // (#2064). An install that leaves one out is run once more before this fails,
 // naming each package that is missing.
 //
+// An `npm ci` that fails outright is also run once more: a dropped connection
+// to the registry part way through fails the install, and under emulation an
+// install takes minutes, which leaves plenty of time for one to drop (#991).
+// `npm ci` removes node_modules before it installs, so a second run starts
+// clean.
+//
 // Usage: node npm-ci.mjs [npm ci arguments]
 
 import { spawnSync } from 'node:child_process';
@@ -78,11 +84,30 @@ export function missingNative(dir, { platform = process.platform, arch = process
     return missing;
 }
 
-function install(args) {
-    const npm = spawnSync('npm', ['ci', ...args], { stdio: 'inherit' });
+// Runs `npm ci` with these arguments, once more if it fails, and returns the
+// exit status of the last run. `run` returns what `spawnSync` does: a status,
+// or a null status and the signal that ended npm.
+/**
+ * @param {string[]} args
+ * @param {(npmArgs: string[]) => { status: number | null, signal?: string | null }} [run]
+ */
+export function npmCi(args, run = npmArgs => spawnSync('npm', npmArgs, { stdio: 'inherit' })) {
+    let result = run(['ci', ...args]);
 
-    if (npm.status !== 0) {
-        process.exit(npm.status ?? 1);
+    if (result.status !== 0) {
+        const ended = result.status === null ? `was ended by ${result.signal ?? 'a signal'}` : `exited with status ${result.status}`;
+        console.error(`npm ci ${ended}. Installing again.`);
+        result = run(['ci', ...args]);
+    }
+
+    return result.status ?? 1;
+}
+
+function install(args) {
+    const status = npmCi(args);
+
+    if (status !== 0) {
+        process.exit(status);
     }
 
     // Whether dev dependencies were left out, as npm works it out from these
