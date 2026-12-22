@@ -340,6 +340,22 @@ $ git pull
 $ ./start-node
 ```
 
+`./start-node` builds every image from the checkout, with the node stopped.
+To run the images published for a release instead, check out that release and
+start with `--pull`. The images are pulled while the node is still running,
+and the node is then restarted on them without building:
+
+```
+$ git fetch --tags
+$ git checkout v0.16.0
+$ ./start-node --pull
+```
+
+The compose files name the images without a tag, so `--pull` fetches the
+latest release's images. Use it from a checkout of that release: the compose
+files and `sample.env` of a newer checkout may expect what those images do not
+have yet. Code you changed yourself needs a build.
+
 If you are running only the core services, keep `COMPOSE_PROFILES` empty when
 restarting:
 

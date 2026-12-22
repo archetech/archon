@@ -1,8 +1,28 @@
 #!/usr/bin/env bash
 set -e
 
+# Usage: ./start-node [--pull] [service...]
+#
+# Without --pull, every image is built from this checkout with the node
+# stopped. With --pull, the published images of the services, and of the
+# services they depend on, are pulled while the node is still running, and
+# the node is then restarted on them without building.
+# Images without a tag in the compose files are the latest release's.
+
+pull=false
+if [ "$1" = "--pull" ]; then
+    pull=true
+    shift
+fi
+
 export GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 
-docker compose down
-docker compose build "$@"
-docker compose up "$@"
+if [ "$pull" = true ]; then
+    docker compose pull --include-deps "$@"
+    docker compose down
+    docker compose up --no-build "$@"
+else
+    docker compose down
+    docker compose build "$@"
+    docker compose up "$@"
+fi

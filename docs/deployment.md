@@ -850,7 +850,7 @@ Earlier releases ran CLN v25.12 in `ghcr.io/lightning-goats/cl-hive-node`, which
 
 1. Stop the stack and copy `./data/cln-mainnet/`, including `tor/`.
 2. In `tor` or `hybrid` mode, add `tor` to `COMPOSE_PROFILES`. In `clearnet` or `hybrid` mode, set `ARCHON_CLN_P2P_BIND=0.0.0.0`; in `tor` mode leave it unset. Remove `ARCHON_CLN_VERSION`, `ARCHON_CLN_GOVERNANCE_MODE` and `ARCHON_CLN_ARCHON_VERSION` from `.env`; nothing reads them.
-3. Start with `./start-node` from a checkout, which builds both the CLN and Tor images (a bare `docker compose up` would build only the missing CLN image and keep an older Tor image that cannot serve CLN's onion), or pull and start from a release. CLN migrates its database to the new schema on first start. The previous config is kept as `./data/cln-mainnet/bitcoin/config.cl-hive.bak`.
+3. Start with `./start-node` from a checkout, which builds both the CLN and Tor images (a bare `docker compose up` would build only the missing CLN image and keep an older Tor image that cannot serve CLN's onion), or pull and start from a release with `./start-node --pull` from a checkout of that release. CLN migrates its database to the new schema on first start. The previous config is kept as `./data/cln-mainnet/bitcoin/config.cl-hive.bak`.
 4. Check that `lightning-cli --lightning-dir=/data/lightning/bitcoin --network=bitcoin getinfo` (in `cln-mainnet-node`) shows the same `id` and, in `tor` or `hybrid` mode, the same onion under `address`; that `listpeerchannels` shows the same channels in `CHANNELD_NORMAL`; and that Drawbridge can issue an invoice.
 
 Splicing is now on: CLN enables it by default since v26.04, where cl-hive left it off.
