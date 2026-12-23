@@ -104,6 +104,36 @@ export class EmailBridge {
         };
     }
 
+    // Names for an inbound email's attachments as dmail attachments, in the
+    // order given. A dmail attachment's name is at most 32 characters, has no
+    // control characters, is not only dots, and cannot be "dmail", which names
+    // the message itself. A file name that breaks one of these rules, or
+    // repeats an earlier one, is changed so that every attachment is kept.
+    // A name that is shortened keeps its extension when the extension is at
+    // most ten characters with the dot; a longer one is treated as part of
+    // the name.
+    attachmentNames(fileNames: (string | undefined)[]): string[] {
+        const max = 32;
+        const used = new Set<string>();
+        return fileNames.map((given, index) => {
+            let name = (given ?? '').replace(/\p{Cc}/gu, '').trim();
+            if (!name || /^\.+$/.test(name) || name === 'dmail') {
+                name = `attachment-${index + 1}`;
+            }
+            const dot = name.lastIndexOf('.');
+            const extension = dot > 0 && name.length - dot <= 10 ? name.slice(dot) : '';
+            const fit = (stem: string, suffix: string) =>
+                `${stem.slice(0, max - suffix.length - extension.length).trimEnd()}${suffix}${extension}`;
+            const stem = extension ? name.slice(0, dot) : name;
+            let candidate = name.length > max ? fit(stem, '') : name;
+            for (let n = 2; used.has(candidate); n++) {
+                candidate = fit(stem, `-${n}`);
+            }
+            used.add(candidate);
+            return candidate;
+        });
+    }
+
     extractReplyToken(toAddress: string): string | null {
         // Match reply+<token>@parse.domain.com
         const match = toAddress.match(/reply\+([a-f0-9]+)@/i);

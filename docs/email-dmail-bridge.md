@@ -80,6 +80,8 @@ Tokens expire after 30 days (configurable).
 
 **Inbound:** SendGrid Inbound Parse webhook at `/api/inbound-email`.
 
+Each attachment of an inbound email is added to the dmail as an attachment, named after its file name (at most 32 characters, with a number added to a repeated name). An attachment larger than the Keymaster accepts (`ARCHON_KEYMASTER_UPLOAD_LIMIT`, 10 MB by default) is left out and the rest of the email is delivered. Drawbridge passes this route up to 35 MB, covering SendGrid's 30 MB limit for an email. An email Herald will not deliver is still answered `200`, because SendGrid retries any other answer until it gives up.
+
 **DNS setup:**
 - Domain authentication: SPF, DKIM, DMARC records on the sending domain
 - Inbound Parse: MX record on the parse subdomain (e.g., `parse.4tress.org`) pointing to `mx.sendgrid.net`

@@ -177,6 +177,57 @@ describe('EmailBridge.parseInboundEmail', () => {
     });
 });
 
+describe('EmailBridge.attachmentNames', () => {
+    it('keeps file names a dmail attachment can have', () => {
+        const { bridge } = createBridge();
+        expect(bridge.attachmentNames(['photo.png', 'report.pdf'])).toEqual(['photo.png', 'report.pdf']);
+    });
+
+    it('names an attachment with no usable name by its position', () => {
+        const { bridge } = createBridge();
+        expect(bridge.attachmentNames([undefined, '', '   ', '..', 'dmail'])).toEqual([
+            'attachment-1', 'attachment-2', 'attachment-3', 'attachment-4', 'attachment-5',
+        ]);
+    });
+
+    it('removes control characters', () => {
+        const { bridge } = createBridge();
+        expect(bridge.attachmentNames(['bad\u0000na\nme.txt'])).toEqual(['badname.txt']);
+    });
+
+    it('shortens a long name to 32 characters, keeping its extension', () => {
+        const { bridge } = createBridge();
+        const [name] = bridge.attachmentNames(['a very long file name for a quarterly report.pdf']);
+        expect(name.length).toBeLessThanOrEqual(32);
+        expect(name.endsWith('.pdf')).toBe(true);
+        expect(name.startsWith('a very long file name')).toBe(true);
+    });
+
+    it('treats an extension longer than ten characters as part of the name', () => {
+        const { bridge } = createBridge();
+        const [name] = bridge.attachmentNames(['quarterly-figures.verylongextension']);
+        expect(name).toBe('quarterly-figures.verylongextens');
+    });
+
+    it('makes repeated names distinct', () => {
+        const { bridge } = createBridge();
+        expect(bridge.attachmentNames(['image.png', 'image.png', 'image.png', 'image-2.png'])).toEqual([
+            'image.png', 'image-2.png', 'image-3.png', 'image-2-2.png',
+        ]);
+    });
+
+    it('keeps a shortened repeated name within 32 characters', () => {
+        const { bridge } = createBridge();
+        const long = 'x'.repeat(40) + '.jpeg';
+        const names = bridge.attachmentNames([long, long]);
+        expect(names[0]).not.toBe(names[1]);
+        for (const name of names) {
+            expect(name.length).toBeLessThanOrEqual(32);
+            expect(name.endsWith('.jpeg')).toBe(true);
+        }
+    });
+});
+
 describe('EmailBridge address parsing', () => {
     const { bridge } = createBridge();
 
