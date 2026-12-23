@@ -106,8 +106,11 @@ in DID documents may be unreachable; restarting Tor with its existing keys
 restores the same onion. Check that `tor` is in `COMPOSE_PROFILES` and the Tor
 container is running. DIDComm endpoint discovery reuses a result for at most
 30 seconds so public requests cannot trigger an unbounded number of Tor circuits.
-The probe has a five-second timeout, and the periodic check keeps the metric
-current between discovery requests. It does not alter
+The probe has a five-second timeout. Tor can keep reusing a circuit that no
+longer works while the onion is still reachable, so a failed probe is repeated
+once on a new circuit, with a 20-second timeout, before the onion counts as
+unreachable. The periodic check keeps the metric current between discovery
+requests. It does not alter
 `/ready` or the config-only `/capabilities` response.
 
 ### 2.1.1 Rate limiting on the public routes
