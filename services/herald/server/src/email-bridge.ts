@@ -109,6 +109,9 @@ export class EmailBridge {
     // control characters, is not only dots, and cannot be "dmail", which names
     // the message itself. A file name that breaks one of these rules, or
     // repeats an earlier one, is changed so that every attachment is kept.
+    // A name that is shortened keeps its extension when the extension is at
+    // most ten characters with the dot; a longer one is treated as part of
+    // the name.
     attachmentNames(fileNames: (string | undefined)[]): string[] {
         const max = 32;
         const used = new Set<string>();

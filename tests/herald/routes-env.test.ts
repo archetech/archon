@@ -155,7 +155,7 @@ describe('inbound email attachments', () => {
         ({ EmailBridge } = await import('../../services/herald/server/src/email-bridge.ts'));
     });
 
-    function setup(addDmailAttachment?: (did: string, name: string, buffer: Buffer) => Promise<boolean>) {
+    function setup(addDmailAttachment?: (did: string, name: string, buffer: Buffer) => Promise<boolean>, replyToken = false) {
         const calls: string[] = [];
         const keymaster = {
             setCurrentId: jest.fn<any>().mockResolvedValue(true),
@@ -170,10 +170,11 @@ describe('inbound email attachments', () => {
             isConfigured: jest.fn<any>().mockReturnValue(true),
             parseInboundEmail: jest.fn<any>((body: any) =>
                 body.from && body.to ? { ...body, subject: body.subject ?? '', text: body.text ?? '' } : null),
-            extractReplyToken: jest.fn<any>().mockReturnValue(null),
+            extractReplyToken: jest.fn<any>().mockReturnValue(replyToken ? 'tok' : null),
             extractEmailAddress: jest.fn<any>((v: string) => v),
             extractRecipientName: jest.fn<any>().mockReturnValue('alice'),
-            lookupToken: jest.fn<any>().mockResolvedValue(null),
+            lookupToken: jest.fn<any>().mockResolvedValue(
+                replyToken ? { senderDid: 'did:cid:carol', originalDmailDid: 'did:cid:original' } : null),
             storeEmailMapping: jest.fn<any>().mockResolvedValue(undefined),
             attachmentNames: (names: (string | undefined)[]) => EmailBridge.prototype.attachmentNames(names),
         };
@@ -203,6 +204,37 @@ describe('inbound email attachments', () => {
         expect(keymaster.addDmailAttachment).toHaveBeenCalledWith('did:cid:dmail', 'photo.png', png);
         expect(keymaster.addDmailAttachment).toHaveBeenCalledWith('did:cid:dmail', 'notes.txt', Buffer.from('notes'));
         expect(calls).toEqual(['create', 'attach photo.png', 'attach notes.txt', 'send']);
+    });
+
+    it('adds attachments to a reply before it is sent', async () => {
+        const { app, keymaster, calls } = setup(undefined, true);
+
+        const response = await request(app)
+            .post('/api/inbound-email?secret=hook-secret')
+            .field('from', 'bob@example.com')
+            .field('to', 'reply+tok@parse.archon.test')
+            .field('text', 'Reply with files.')
+            .attach('attachment1', png, 'photo.png')
+            .attach('attachment2', Buffer.from('notes'), 'notes.txt');
+
+        expect(response.body).toEqual({ ok: true, action: 'delivered', dmailDid: 'did:cid:dmail' });
+        expect(keymaster.createDmail.mock.calls[0][0]).toMatchObject({ to: ['did:cid:carol'], reference: 'did:cid:original' });
+        expect(calls).toEqual(['create', 'attach photo.png', 'attach notes.txt', 'send']);
+    });
+
+    it('logs an attachment the Keymaster does not add, and delivers the rest', async () => {
+        const { app, calls } = setup(async (_did, name) => name !== 'photo.png');
+
+        const response = await request(app)
+            .post('/api/inbound-email?secret=hook-secret')
+            .field('from', 'bob@example.com')
+            .field('to', 'alice@archon.test')
+            .attach('attachment1', png, 'photo.png')
+            .attach('attachment2', Buffer.from('notes'), 'notes.txt');
+
+        expect(response.body.action).toBe('delivered');
+        expect(calls).toEqual(['create', 'attach photo.png', 'attach notes.txt', 'send']);
+        expect(warnSpy).toHaveBeenCalledWith('Inbound email attachment attachment1 not added to did:cid:dmail');
     });
 
     it('still delivers the email when the Keymaster refuses an attachment', async () => {

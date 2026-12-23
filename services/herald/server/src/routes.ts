@@ -801,7 +801,9 @@ export function createHeraldRoutes(ctx: HeraldContext): {
         const names = ctx.emailBridge!.attachmentNames(list.map(file => file.originalname));
         for (const [index, file] of list.entries()) {
             try {
-                await ctx.keymaster.addDmailAttachment(dmailDid, names[index], file.buffer);
+                if (!await ctx.keymaster.addDmailAttachment(dmailDid, names[index], file.buffer)) {
+                    console.warn(`Inbound email attachment ${file.fieldname} not added to ${dmailDid}`);
+                }
             } catch (error) {
                 console.warn(`Inbound email attachment ${file.fieldname} not added to ${dmailDid}:`, error);
             }

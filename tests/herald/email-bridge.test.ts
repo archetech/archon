@@ -203,6 +203,12 @@ describe('EmailBridge.attachmentNames', () => {
         expect(name.startsWith('a very long file name')).toBe(true);
     });
 
+    it('treats an extension longer than ten characters as part of the name', () => {
+        const { bridge } = createBridge();
+        const [name] = bridge.attachmentNames(['quarterly-figures.verylongextension']);
+        expect(name).toBe('quarterly-figures.verylongextens');
+    });
+
     it('makes repeated names distinct', () => {
         const { bridge } = createBridge();
         expect(bridge.attachmentNames(['image.png', 'image.png', 'image.png', 'image-2.png'])).toEqual([
