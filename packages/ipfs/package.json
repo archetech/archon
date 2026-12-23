@@ -75,7 +75,7 @@
   "license": "MIT",
   "dependencies": {
     "@didcid/common": "^0.7.0",
-    "axios": "^1.22.0",
+    "axios": "^1.23.0",
     "canonicalize": "^2.0.0",
     "kubo-rpc-client": "^5.1.0",
     "multiformats": "^13.3.3"
