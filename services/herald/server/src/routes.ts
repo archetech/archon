@@ -42,11 +42,13 @@ import {
     WEBHOOK_SECRET,
 } from './config.js';
 
-// Limits on an inbound email's parts. Drawbridge passes Herald at most 10 MB
-// of multipart body, and the Keymaster accepts a dmail attachment of at most
-// 10 MB by default; these only bound a request that reaches Herald directly.
-const INBOUND_FILE_LIMIT = 10 * 1024 * 1024;
-const INBOUND_FIELD_LIMIT = 10 * 1024 * 1024;
+// Limits on an inbound email's parts. SendGrid sends an email of up to
+// 30 MB, and Drawbridge passes this route up to 35 MB of multipart body, so
+// any part of an email SendGrid accepts is read. An attachment larger than
+// the Keymaster accepts (10 MB by default) is then left out of the dmail and
+// the rest of the email is delivered.
+const INBOUND_FILE_LIMIT = 35 * 1024 * 1024;
+const INBOUND_FIELD_LIMIT = 35 * 1024 * 1024;
 const INBOUND_FILES_LIMIT = 50;
 
 // An object, so tests can substitute it. SOCKS-dispatched requests deliberately
