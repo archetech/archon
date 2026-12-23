@@ -42,6 +42,13 @@ import {
     WEBHOOK_SECRET,
 } from './config.js';
 
+// Limits on an inbound email's parts. Drawbridge passes Herald at most 10 MB
+// of multipart body, and the Keymaster accepts a dmail attachment of at most
+// 10 MB by default; these only bound a request that reaches Herald directly.
+const INBOUND_FILE_LIMIT = 10 * 1024 * 1024;
+const INBOUND_FIELD_LIMIT = 10 * 1024 * 1024;
+const INBOUND_FILES_LIMIT = 50;
+
 // An object, so tests can substitute it. SOCKS-dispatched requests deliberately
 // bypass globalThis.fetch, so a test cannot observe them by stubbing that --
 // and mocking the 'undici' module does not work either, because this file
@@ -747,24 +754,64 @@ export function createHeraldRoutes(ctx: HeraldContext): {
     });
 
     // Email bridge: inbound email webhook (SendGrid Inbound Parse)
-    const inboundEmailUpload = multer();
-    router.post('/api/inbound-email', inboundEmailUpload.none(), async (req: Request, res: Response) => {
+    //
+    // SendGrid sends an email as a multipart form: its text parts as fields
+    // and each attachment as a file part (attachment1, attachment2, ...). It
+    // retries any answer that is not 2xx until it gives up, so an email this
+    // route will never accept is answered 200 with what was done instead.
+    // The bridge and the secret are checked before the body is read, so that
+    // a caller without the secret cannot make Herald buffer an upload.
+    const inboundEmailUpload = multer({
+        storage: multer.memoryStorage(),
+        limits: { fileSize: INBOUND_FILE_LIMIT, files: INBOUND_FILES_LIMIT, fieldSize: INBOUND_FIELD_LIMIT },
+    }).any();
+    const inboundEmailGate = (req: Request, res: Response, next: NextFunction) => {
+        if (!ctx.emailBridge?.isConfigured()) {
+            res.status(404).json({ error: 'Email bridge not configured' });
+            return;
+        }
+
+        // The secret is a query parameter of the Inbound Parse URL configured
+        // at SendGrid. Herald does not start with SendGrid configured and no
+        // secret (webhookSecretProblem).
+        if (WEBHOOK_SECRET && !secretMatches(req.query.secret, WEBHOOK_SECRET)) {
+            console.warn('Inbound email webhook rejected: invalid or missing secret');
+            res.status(401).json({ error: 'Unauthorized' });
+            return;
+        }
+
+        inboundEmailUpload(req, res, (error?: unknown) => {
+            if (error instanceof multer.MulterError) {
+                const part = error.field ? ` (${error.field})` : '';
+                console.warn(`Inbound email not accepted: ${error.code}${part}`);
+                res.status(200).json({ ok: true, action: 'too-large' });
+                return;
+            }
+            next(error);
+        });
+    };
+    // Adds an inbound email's attachments to its dmail before it is sent. One
+    // that the Keymaster refuses is logged and left out, and the rest of the
+    // email is still delivered.
+    const attachInboundFiles = async (dmailDid: string, files: Request['files']) => {
+        const list = Array.isArray(files) ? files : [];
+        if (list.length === 0) {
+            return;
+        }
+        const names = ctx.emailBridge!.attachmentNames(list.map(file => file.originalname));
+        for (const [index, file] of list.entries()) {
+            try {
+                await ctx.keymaster.addDmailAttachment(dmailDid, names[index], file.buffer);
+            } catch (error) {
+                console.warn(`Inbound email attachment ${file.fieldname} not added to ${dmailDid}:`, error);
+            }
+        }
+    };
+    router.post('/api/inbound-email', inboundEmailGate, async (req: Request, res: Response) => {
+        // The gate has checked that the bridge is configured.
+        const emailBridge = ctx.emailBridge!;
         try {
-            if (!ctx.emailBridge?.isConfigured()) {
-                res.status(404).json({ error: 'Email bridge not configured' });
-                return;
-            }
-
-            // The secret is a query parameter of the Inbound Parse URL configured
-            // at SendGrid. Herald does not start with SendGrid configured and no
-            // secret (webhookSecretProblem).
-            if (WEBHOOK_SECRET && !secretMatches(req.query.secret, WEBHOOK_SECRET)) {
-                console.warn('Inbound email webhook rejected: invalid or missing secret');
-                res.status(401).json({ error: 'Unauthorized' });
-                return;
-            }
-
-            const email = ctx.emailBridge.parseInboundEmail(req.body);
+            const email = emailBridge.parseInboundEmail(req.body);
             if (!email) {
                 console.warn('Inbound email missing required fields');
                 res.status(400).json({ error: 'Missing from or to fields' });
@@ -778,9 +825,9 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                 return;
             }
 
-            const token = ctx.emailBridge.extractReplyToken(email.to);
+            const token = emailBridge.extractReplyToken(email.to);
             if (token) {
-                const tokenData = await ctx.emailBridge.lookupToken(token);
+                const tokenData = await emailBridge.lookupToken(token);
                 if (!tokenData) {
                     console.warn(`Inbound email with expired/unknown token from ${email.from}`);
                     res.status(200).json({ ok: true, action: 'token-expired' });
@@ -788,7 +835,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                 }
 
                 // Reply to an outbound email: create dmail to original sender
-                const replyFromEmail = ctx.emailBridge.extractEmailAddress(email.from) || email.from;
+                const replyFromEmail = emailBridge.extractEmailAddress(email.from) || email.from;
                 await ctx.keymaster.setCurrentId(SERVICE_NAME);
                 const dmailMessage = {
                     to: [tokenData.senderDid],
@@ -798,16 +845,17 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                     reference: tokenData.originalDmailDid,
                 };
                 const dmailDid = await ctx.keymaster.createDmail(dmailMessage, { registry: 'hyperswarm' });
+                await attachInboundFiles(dmailDid, req.files);
                 const noticeDid = await ctx.keymaster.sendDmail(dmailDid);
 
-                await ctx.emailBridge.storeEmailMapping(dmailDid, replyFromEmail, tokenData.senderDid);
+                await emailBridge.storeEmailMapping(dmailDid, replyFromEmail, tokenData.senderDid);
                 console.log(`Inbound email from ${email.from} → dmail ${dmailDid} to ${tokenData.senderDid} (notice: ${noticeDid})`);
                 res.status(200).json({ ok: true, action: 'delivered', dmailDid });
                 return;
             }
 
             // No reply token — try to resolve recipient as a Herald name
-            const recipientName = ctx.emailBridge.extractRecipientName(email.to);
+            const recipientName = emailBridge.extractRecipientName(email.to);
             if (!recipientName) {
                 console.warn(`Inbound email with no recognizable recipient from ${email.from} to ${email.to}`);
                 res.status(200).json({ ok: true, action: 'no-recipient-ignored' });
@@ -822,7 +870,7 @@ export function createHeraldRoutes(ctx: HeraldContext): {
             }
 
             // Unsolicited inbound: create dmail from Herald to the named recipient
-            const senderEmail = ctx.emailBridge.extractEmailAddress(email.from) || email.from;
+            const senderEmail = emailBridge.extractEmailAddress(email.from) || email.from;
             await ctx.keymaster.setCurrentId(SERVICE_NAME);
             const dmailMessage = {
                 to: [recipientDid],
@@ -831,9 +879,10 @@ export function createHeraldRoutes(ctx: HeraldContext): {
                 body: email.text || '(no text content)',
             };
             const dmailDid = await ctx.keymaster.createDmail(dmailMessage, { registry: 'hyperswarm' });
+            await attachInboundFiles(dmailDid, req.files);
             const noticeDid = await ctx.keymaster.sendDmail(dmailDid);
 
-            await ctx.emailBridge.storeEmailMapping(dmailDid, senderEmail, recipientDid);
+            await emailBridge.storeEmailMapping(dmailDid, senderEmail, recipientDid);
             console.log(`Inbound email from ${email.from} → dmail ${dmailDid} to ${recipientName} (${recipientDid}) (notice: ${noticeDid})`);
             res.status(200).json({ ok: true, action: 'delivered', dmailDid });
         } catch (error) {

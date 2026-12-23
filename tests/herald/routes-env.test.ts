@@ -148,6 +148,125 @@ describe('inbound email webhook secret', () => {
     });
 });
 
+describe('inbound email attachments', () => {
+    let EmailBridge: any;
+
+    beforeAll(async () => {
+        ({ EmailBridge } = await import('../../services/herald/server/src/email-bridge.ts'));
+    });
+
+    function setup(addDmailAttachment?: (did: string, name: string, buffer: Buffer) => Promise<boolean>) {
+        const calls: string[] = [];
+        const keymaster = {
+            setCurrentId: jest.fn<any>().mockResolvedValue(true),
+            createDmail: jest.fn<any>(async () => { calls.push('create'); return 'did:cid:dmail'; }),
+            addDmailAttachment: jest.fn<any>(async (did: string, name: string, buffer: Buffer) => {
+                calls.push(`attach ${name}`);
+                return addDmailAttachment ? addDmailAttachment(did, name, buffer) : true;
+            }),
+            sendDmail: jest.fn<any>(async () => { calls.push('send'); return 'did:cid:notice'; }),
+        };
+        const emailBridge = {
+            isConfigured: jest.fn<any>().mockReturnValue(true),
+            parseInboundEmail: jest.fn<any>((body: any) =>
+                body.from && body.to ? { ...body, subject: body.subject ?? '', text: body.text ?? '' } : null),
+            extractReplyToken: jest.fn<any>().mockReturnValue(null),
+            extractEmailAddress: jest.fn<any>((v: string) => v),
+            extractRecipientName: jest.fn<any>().mockReturnValue('alice'),
+            lookupToken: jest.fn<any>().mockResolvedValue(null),
+            storeEmailMapping: jest.fn<any>().mockResolvedValue(undefined),
+            attachmentNames: (names: (string | undefined)[]) => EmailBridge.prototype.attachmentNames(names),
+        };
+        const db = createDb({ 'did:cid:alice': { name: 'alice' } });
+        const { app } = mount({ keymaster, emailBridge, db });
+        return { app, keymaster, calls };
+    }
+
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+
+    it('delivers an email with attachments, adding each to the dmail before it is sent', async () => {
+        const { app, keymaster, calls } = setup();
+
+        const response = await request(app)
+            .post('/api/inbound-email?secret=hook-secret')
+            .field('from', 'bob@example.com')
+            .field('to', 'alice@archon.test')
+            .field('subject', 'Photo')
+            .field('text', 'See attached.')
+            .field('attachments', '2')
+            .attach('attachment1', png, 'photo.png')
+            .attach('attachment2', Buffer.from('notes'), 'notes.txt');
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ ok: true, action: 'delivered', dmailDid: 'did:cid:dmail' });
+        expect(keymaster.createDmail.mock.calls[0][0]).toMatchObject({ to: ['did:cid:alice'], body: 'See attached.' });
+        expect(keymaster.addDmailAttachment).toHaveBeenCalledWith('did:cid:dmail', 'photo.png', png);
+        expect(keymaster.addDmailAttachment).toHaveBeenCalledWith('did:cid:dmail', 'notes.txt', Buffer.from('notes'));
+        expect(calls).toEqual(['create', 'attach photo.png', 'attach notes.txt', 'send']);
+    });
+
+    it('still delivers the email when the Keymaster refuses an attachment', async () => {
+        const { app, calls } = setup(async (_did, name) => {
+            if (name === 'photo.png') throw new Error('too large');
+            return true;
+        });
+
+        const response = await request(app)
+            .post('/api/inbound-email?secret=hook-secret')
+            .field('from', 'bob@example.com')
+            .field('to', 'alice@archon.test')
+            .field('text', 'Two files.')
+            .attach('attachment1', png, 'photo.png')
+            .attach('attachment2', Buffer.from('notes'), 'notes.txt');
+
+        expect(response.body.action).toBe('delivered');
+        expect(calls).toEqual(['create', 'attach photo.png', 'attach notes.txt', 'send']);
+    });
+
+    it('accepts a text part larger than 1 MB', async () => {
+        const { app, keymaster } = setup();
+        const html = '<p>' + 'x'.repeat(1_500_000) + '</p>';
+
+        const response = await request(app)
+            .post('/api/inbound-email?secret=hook-secret')
+            .field('from', 'bob@example.com')
+            .field('to', 'alice@archon.test')
+            .field('text', 'Newsletter')
+            .field('html', html);
+
+        expect(response.body.action).toBe('delivered');
+        expect(keymaster.createDmail).toHaveBeenCalled();
+    });
+
+    it('answers 200 without delivering an email with more attachments than the limit', async () => {
+        const { app, keymaster } = setup();
+        let req = request(app)
+            .post('/api/inbound-email?secret=hook-secret')
+            .field('from', 'bob@example.com')
+            .field('to', 'alice@archon.test');
+        for (let i = 1; i <= 51; i++) req = req.attach(`attachment${i}`, Buffer.from(`file ${i}`), `f${i}.txt`);
+
+        const response = await req;
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ ok: true, action: 'too-large' });
+        expect(keymaster.createDmail).not.toHaveBeenCalled();
+    });
+
+    it('refuses a request without the secret before reading its attachments', async () => {
+        const { app, keymaster } = setup();
+
+        const response = await request(app)
+            .post('/api/inbound-email')
+            .field('from', 'bob@example.com')
+            .field('to', 'alice@archon.test')
+            .attach('attachment1', png, 'photo.png');
+
+        expect(response.status).toBe(401);
+        expect(keymaster.createDmail).not.toHaveBeenCalled();
+    });
+});
+
 describe('LNURLp callback over Tor', () => {
     const originalFetch = global.fetch;
 
