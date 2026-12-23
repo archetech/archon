@@ -39,6 +39,14 @@ it('repeats a failed attempt on a new circuit', async () => {
     expect(destroy).toHaveBeenCalledTimes(2);
 });
 
+it('bounds the first attempt by the timeout given, and the new circuit by its own', async () => {
+    createConnection.mockRejectedValueOnce(new Error('Proxy connection timed out'));
+    await probeOnion(onion, 4222, 'tor:9050', 2_000);
+
+    expect((createConnection.mock.calls[0][0] as any).timeout).toBe(2_000);
+    expect((createConnection.mock.calls[1][0] as any).timeout).toBe(20_000);
+});
+
 it('fails when the attempt on a new circuit also fails', async () => {
     createConnection.mockRejectedValueOnce(new Error('Proxy connection timed out'))
         .mockRejectedValueOnce(new Error('Socks5 proxy rejected connection - Failure'));

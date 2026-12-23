@@ -3,14 +3,14 @@ import { SocksClient } from 'socks';
 
 // The usual circuit is normally open already, so it answers quickly. Building
 // a new one takes several seconds.
-const PROBE_TIMEOUT_MS = 5_000;
 const NEW_CIRCUIT_TIMEOUT_MS = 20_000;
 
 // A SOCKS CONNECT to the published onion proves that Tor can reach the hidden
 // service and establish its forwarding socket. The hostname file alone does not.
 // Tor can keep reusing a circuit that no longer works while the onion is still
-// reachable, so a failed attempt is repeated once on a new circuit.
-export async function probeOnion(hostname: string, port: number, proxyAddress: string): Promise<void> {
+// reachable, so a failed attempt is repeated once on a new circuit. `timeout`
+// bounds the first attempt; the attempt on a new circuit has its own.
+export async function probeOnion(hostname: string, port: number, proxyAddress: string, timeout = 5_000): Promise<void> {
     if (!/^[a-z2-7]{56}\.onion$/.test(hostname)) {
         throw new Error('invalid Tor v3 hostname');
     }
@@ -31,7 +31,7 @@ export async function probeOnion(hostname: string, port: number, proxyAddress: s
         socket.destroy();
     };
     try {
-        await connect(PROBE_TIMEOUT_MS);
+        await connect(timeout);
     } catch {
         // Tor does not share circuits between different SOCKS credentials
         // (IsolateSOCKSAuth, on by default), so unused ones get a new circuit.
