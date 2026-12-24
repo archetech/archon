@@ -81,7 +81,6 @@ Three pull requests, each useful without the next.
 - Keeping a backup's content in IPFS with only its CID in the operation. A backup is for when the node that held the wallet is lost, and IPFS content is held only where it is pinned, which is usually that node. The operation is gossiped to other nodes; its IPFS content is not.
 - Listing assets from the Gatekeeper instead of keeping a local list. Every listing would tell a remote Gatekeeper's operator which identity is asking, where the local list never does and recovery does so once.
 
-## Open questions
+## Open question
 
-- Which wallet holds the 11,892 owned DIDs in #2304: the node's Keymaster wallet or the Memepool service's own wallet (`data/memepool/wallet.json`). This decides whether a wallet that must be backed up already cannot be.
 - Whether a controller index in the Gatekeeper (step 2, proposed) is acceptable, or recovery should page through every DID.
