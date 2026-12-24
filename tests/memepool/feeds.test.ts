@@ -748,6 +748,41 @@ describe('reading through a feed', () => {
         expect((await aliceAgent.get(`/api/v1/relations/${post}?feed=${feed}&relation=uses&relation=corrects`)).status).toBe(400);
     }, 180_000);
 
+    it('passes on an author\'s pinned publications, under the feed\'s lists', async () => {
+        const aliceAgent = await granted(alice);
+        const { keymaster: carol, did: carolDid } = await keymasterFor('carol');
+        const carolAgent = await granted(carol);
+        const indexer = new IndexerClient(indexerURL);
+        const pinning = async (agent: typeof aliceAgent, text: string) => {
+            const did = (await agent.post('/api/v1/objects').send({ kind: 'post', text })).body.did;
+
+            await anchor();
+            await agent.post('/api/v1/objects').send({ kind: 'tag', target: did, targetVersion: (await indexer.publication(did))!.versions[0].opid, tag: 'pinned' });
+            return did;
+        };
+        const alicePinned = await pinning(aliceAgent, 'Read this first.');
+        const carolPinned = await pinning(carolAgent, 'Carol\'s introduction.');
+
+        await anchor();
+
+        const { did: feed } = (await aliceAgent.post('/api/v1/feeds').send(feedOf([carolDid], { hides: [carolDid], labellers: [], hideLabels: [] }))).body;
+        const compare = async (service: [string, string][], indexer: [string, string][] = service) => {
+            const served = await aliceAgent.get(`/api/v1/pinned?${new URLSearchParams([...service, ['feed', feed]])}`);
+            const direct = await fetch(`${indexerURL}/api/v1/pinned?${new URLSearchParams([...indexer, ['hides', carolDid]])}`);
+
+            expect([served.status, served.body]).toEqual([direct.status, await direct.json()]);
+            return served;
+        };
+
+        expect((await compare([['author', aliceDid]])).body.publications.map((each: { did: string }) => each.did)).toStrictEqual([alicePinned]);
+        expect((await compare([['author', aliceDid], ['limit', '1'], ['offset', '1']])).body.publications).toStrictEqual([]);
+        // Carol is hidden in the feed, and her pin is left out; read directly, it is there.
+        expect((await compare([['author', carolDid]])).body.publications).toStrictEqual([]);
+        expect((await indexer.pinned(carolDid)).publications.map(each => each.did)).toStrictEqual([carolPinned]);
+        expect((await aliceAgent.get(`/api/v1/pinned?feed=${feed}`)).status).toBe(400);
+        expect((await aliceAgent.get(`/api/v1/pinned?author=someone&feed=${feed}`)).status).toBe(400);
+    }, 180_000);
+
     it('passes on a collection\'s contents and the collections a publication is published in, under the feed\'s lists', async () => {
         const [aliceAgent, bobAgent] = [await granted(alice), await granted(bob)];
         const { keymaster: carol, did: carolDid } = await keymasterFor('carol');

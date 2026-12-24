@@ -123,6 +123,13 @@ beforeAll(async () => {
     await record('replyM2', await respond('M2', { kind: 'reply', text: 'On M2.' }, 540));
     await record('tagB', await respond('B', { kind: 'tag', tag: 'later' }, 550));
 
+    // Alice's pins: on M, which a chain makes part of F's publication, and on
+    // R, which she takes back.
+    const pin = (name: string) => ({ memeplex: { ...by(alice, 'gWeb'), kind: 'tag', target: d[name], targetVersion: versionOf(name), tag: 'pinned' } });
+
+    await record('pinM', await History.create(web, pin('M'), 560));
+    await record('pinR', await (await History.create(web, pin('R'), 570)).delete(web, 580));
+
     // Publications that state relations to objects of the chains. relA, of
     // Alice's, is a translation of M, then corrects F instead, then is
     // withdrawn. relB, of Bob's, uses T. relD, of Alice's, is part of R, and
@@ -199,6 +206,7 @@ function views(index: MemeplexIndex): unknown {
         activity: authors.map(author => ids(index.activity(author))),
         feeds: authors.map(author => ids(index.feeds(author))),
         collections: authors.map(author => ids(index.collections(author))),
+        pinned: authors.map(author => index.pinned(author).map(({ publication, pin }) => [publication.did, pin.did])),
         documents: index.documents,
         recent: ids(index.recent()),
         search: ids(index.search(['chain'])),
@@ -359,6 +367,20 @@ describe('an index kept up to date', () => {
             bobGrant: [full('bobGrant')], gWeb: [full('gWeb')], F: [full('F')], C: [full('C'), removed], B: [full('B')],
             rateC: [full('rateC')], rateB: [full('rateB')], tagB: [full('tagB')],
         }, 300)).toStrictEqual([]);
+    });
+
+    it('lists a pin under the publication of the chain its target is part of, through chain changes and a withdrawn pin', () => {
+        expect(disagreements({
+            gWeb: [full('gWeb')], gEnd: [first('gEnd'), full('gEnd')], F: [full('F')], M: [full('M'), removed, full('M')], T: [full('T')],
+            pinM: [full('pinM')],
+        }, 300)).toStrictEqual([]);
+        expect(disagreements({
+            gWeb: [full('gWeb')], gEnd: [first('gEnd')], F: [full('F')], R: [full('R')], M: [full('M'), alt.M], pinM: [full('pinM'), removed], pinR: stages.get(d.pinR)!,
+        }, 300)).toStrictEqual([]);
+
+        const index = fill([d.gWeb, d.gEnd, d.F, d.M, d.pinM].map((did): [string, Versions] => [did, did === d.gEnd ? first('gEnd') : full(nameOf(did))]));
+
+        expect(index.pinned(alice.did).map(each => each.publication.did)).toStrictEqual([d.F]);
     });
 
     it('files the relations a publication states under the target\'s publication, through edits, a withdrawal and chain changes on either side', () => {

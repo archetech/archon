@@ -950,6 +950,26 @@ coauthor is shown as "listed by the publisher". An attributed deletion withdraws
 the tag; an attributed edit can move its confirmation to a new revision. Read the
 tag's publication state in both cases.
 
+### Pins
+
+An author pins a publication of their own to their profile by publishing a `tag`
+with the value `pinned` on it, with `targetVersion` set to the publication's
+current version. Unpinning is withdrawing the tag. This is a reader convention,
+like the `coauthor` tag: it changes nothing about what is valid or attributed,
+and needs only a grant that allows `memeplex:tag`.
+
+Only the author's own pins count. A pin counts while its tag is attributed and
+not withdrawn, its author is the author of the publication it names, and that
+publication is published and is a post, paper, reply, feed or collection. A `pinned` tag by anyone else pins nothing, and clients
+do not show `pinned` as an ordinary tag or label.
+
+A pin follows the publication, not the version. It names one version, as every
+tag does, but a client shows the publication as it is now, and a pin on any
+object of a [chain](memeplex-1436.md#continuing-a-publication) pins the chain's
+publication. A pinned publication that is withdrawn is not shown as pinned.
+An author may have several pins; a client lists them newest first, by when each
+tag was anchored.
+
 ### Feeds
 
 A `feed` is a published way of reading: which authors to show, which to hide,
@@ -1386,6 +1406,10 @@ reading order (`previous`, `next`), each with the version its entry names, where
 it names one (`previousVersion`, `nextVersion`), and the title its entry gives,
 where it gives one (`previousTitle`, `nextTitle`). `/collections?author=` lists an author's
 published collections.
+
+`/pinned?author=` lists the publications an author [pinned](#pins), newest pin
+first, each with the tag that pins it (`pin`), through the reader's block lists,
+hidden authors and labels.
 
 ### Moderation
 

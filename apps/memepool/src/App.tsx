@@ -5,7 +5,7 @@ import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
-import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, Preferences, Preview, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState, ZapInvoice } from './api';
+import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, PinnedPublication, Preferences, Preview, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState, ZapInvoice } from './api';
 import Markdown, { Embeds, FileCard, MathLine, MathText, Thumbnail, ViewPdf, embedOf, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
@@ -443,7 +443,7 @@ function homeFeed(reader: string, site: SiteDefaults): FeedDocument {
 const collapsingLabels = (publication: Publication | undefined, me: string): Label[] =>
     (!publication?.labels || (me !== '' && publication.memeplex?.author === me)
         ? []
-        : publication.labels.filter(each => each.hides === true && !each.passage && each.author !== me));
+        : publication.labels.filter(each => each.hides === true && !each.passage && each.author !== me && each.tag !== PINNED));
 
 // Labels as a line of text: each tag, and who applied it.
 function LabelList({ labels }: { labels: Label[] }) {
@@ -475,8 +475,10 @@ function LabelList({ labels }: { labels: Label[] }) {
 // of the passage: where the text is open, each is shown at its passage once
 // the passage is checked.
 function Labels({ publication }: { publication: Publication }) {
-    const whole = publication.labels?.filter(each => !each.passage) ?? [];
-    const passages = publication.labels?.filter(each => each.passage) ?? [];
+    // A `pinned` tag is its author's pin, which is no label.
+    const labels = publication.labels?.filter(each => each.tag !== PINNED) ?? [];
+    const whole = labels.filter(each => !each.passage);
+    const passages = labels.filter(each => each.passage);
 
     return (
         <>
@@ -523,6 +525,17 @@ const when = (publication: Publication) => {
 
 // The only sign that something of the reader's waits to be anchored, which is a tooltip.
 const WAITS = 'Waiting to be anchored';
+
+// The tag an author puts on a publication of their own to pin it to their
+// profile (docs/plans/memeplex-reference-1436.md, "Pins"). It is shown as the
+// pin, never as a tag badge or a label, from anyone. The pages pin one
+// publication at a time.
+const PINNED = 'pinned';
+// The kinds an author's page lists, which are the kinds a pin counts for.
+const PINNABLE = ['post', 'paper', 'reply', 'feed', 'collection'];
+
+// The responses without `pinned` tags, which are not shown as badges.
+const withoutPins = (responses: Responses): Responses => ({ ...responses, tags: responses.tags.filter(each => each.tag !== PINNED) });
 
 // What the tooltip on a publication's time says: when it was anchored.
 const anchoredWhen = (publication: Publication) => (when(publication) ? `Anchored ${when(publication)}` : undefined);
@@ -1771,7 +1784,7 @@ const IMAGE_BYTES = 10_000_000;
 // way to open a publication, how an embed is shown, and what of the reader's
 // responses waits, how the reader blocks an author, and how publications are read with
 // the labels of the labellers in effect.
-function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, saving, reading, drafts, rows, children }: {
+function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding, moving, embedding, upload, blocking, siteBlocking, saving, reading, drafts, rows, pinning, children }: {
     visit: (did: string) => void; open: (publication: Publication, inThread?: boolean) => void; gone: () => number; embedding: Embedding;
     // How a link to a publication asks for one of its versions to be shown.
     showVersion?: (did: string, version: string) => void;
@@ -1788,6 +1801,8 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
     saving?: Saving;
     // What the row of actions under a listed publication acts with.
     rows?: { api: Api; me: Me; grants: Set<string>; reply: (publication: Publication) => void };
+    // The reader's pins and how they are changed.
+    pinning?: Pinning;
 }) {
     return (
         <Publications.Provider value={reading}>
@@ -1802,7 +1817,7 @@ function Ways({ visit, open, showVersion, naming, gone, withdrawals, responding,
                                             <Blocks.Provider value={blocking}>
                                                 <SiteBlocks.Provider value={siteBlocking}>
                                                     <ShowsVersion.Provider value={showVersion}>
-                                                        <Names.Provider value={naming}><DraftsContext.Provider value={drafts}><Saves.Provider value={saving}><Rows.Provider value={rows}>{children}</Rows.Provider></Saves.Provider></DraftsContext.Provider></Names.Provider>
+                                                        <Names.Provider value={naming}><DraftsContext.Provider value={drafts}><Saves.Provider value={saving}><Rows.Provider value={rows}><Pins.Provider value={pinning}>{children}</Pins.Provider></Rows.Provider></Saves.Provider></DraftsContext.Provider></Names.Provider>
                                                     </ShowsVersion.Provider>
                                                 </SiteBlocks.Provider>
                                             </Blocks.Provider>
@@ -2168,8 +2183,11 @@ const blockItems = ({ me, hides, block }: Blocking, author: string) => (block &&
     ? [{ label: hides.has(author) ? 'Unblock' : 'Block', act: () => block(author, !hides.has(author)) }]
     : []);
 
-function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCollect, undo, full, answers, waiting, reader, past, unread, quote, under = false, bare = false, pending }: {
+function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCollect, onPin, undo, full, answers, waiting, reader, past, unread, quote, under = false, bare = false, pending }: {
     publication: Publication; onOpen?: (publication: Publication) => void; opened?: boolean; onWithdraw?: () => Promise<string | void>;
+    // Offers to pin the publication, the reader's own, to their profile, or
+    // to unpin it where it is pinned.
+    onPin?: { pinned: boolean; act: () => Promise<string | void> | void };
     // The words of its target that a response quotes, where its passage was
     // checked against the target's text, and how its place there is shown.
     quote?: { exact: string; onShow?: () => void };
@@ -2240,6 +2258,7 @@ function Post({ publication, onOpen, opened, onWithdraw, onMove, onRetract, onCo
         ...(onWithdraw ? [{ label: 'Withdraw', act: onWithdraw }] : []),
         ...(onMove ? [{ label: 'Move…', act: onMove }] : []),
         ...(onCollect ? [{ label: 'Add to collection…', act: onCollect }] : []),
+        ...(onPin ? [{ label: onPin.pinned ? 'Unpin from profile' : 'Pin to profile', act: onPin.act }] : []),
         { label: 'Copy link', act: copying(link, `Could not copy. The link is ${link}`) },
         ...(shownVersion(publication) && !waiting
             ? [{ label: 'Copy embed', act: copying(embedFor(publication), `Could not copy. The embed is ${embedFor(publication)}`) }]
@@ -5815,7 +5834,8 @@ function Respond({ api, me, grants, target, version, past = false, onBoosts, onR
     // out: they are shown as done, and the service has yet to say they are.
     const [trying, setTrying] = useState<Pending[]>([]);
     const here = pending.all.filter(each => each.target === target.did);
-    const all = read && withPending(read, [...here, ...trying], me);
+    // Pins are shown on the author's page, and are no badges.
+    const all = read && withoutPins(withPending(read, [...here, ...trying], me));
     // The tags on the whole version, which are the badges here.
     const whole = all && wholeVersion(all);
     // What is counted and shown, which may be one version's. What the reader
@@ -6787,6 +6807,208 @@ function SelectionMenu({ selection, children }: { selection: unknown; children: 
     );
 }
 
+// A pin of the reader's: the publication it pins, by its first DID, and the
+// tag object that pins it, with its head and the grant it is held under,
+// which is where it is withdrawn. `waits` marks a pin made here that the
+// indexer does not list yet, and `publication` is the publication as the
+// indexer lists it, where it does.
+interface OwnPin {
+    target: string;
+    did: string;
+    head?: string;
+    grant?: string;
+    waits?: true;
+    publication?: Publication;
+}
+
+// The reader's pins and how they are changed. `own` is null until the
+// indexer has been read, and for a visitor.
+interface Pinning {
+    own: OwnPin[] | null;
+    // Pins a publication of the reader's, after taking back every other pin.
+    pin: (publication: Publication) => Promise<void>;
+    // Takes back the reader's pins of a publication.
+    unpin: (target: string) => Promise<void>;
+}
+
+const Pins = createContext<Pinning | undefined>(undefined);
+
+// The reader's pins as the indexer lists them, with what the reader did here
+// that it does not list yet: a pin made here is shown at once, and one taken
+// back is not shown. A pin waits until the indexer lists it, and one taken
+// back until the indexer shows its tag withdrawn. They are kept with the
+// reader's other responses (`Pendings`), so that an open publication's
+// responses also settle them. They are read again with the timeline (`reads`).
+function usePins(api: Api, me: Me, responding: { all: Pending[]; change: (change: (all: Pending[]) => Pending[]) => void }, reads: number): Pinning {
+    const visitor = me === VISITOR;
+    const { all, change } = responding;
+    const [listed, setListed] = useState<PinnedPublication[] | null>(null);
+    const waiting = useRef(all);
+
+    waiting.current = all;
+    useEffect(() => {
+        if (visitor) {
+            return undefined;
+        }
+
+        let stale = false;
+
+        api.pinned(me.did).then(page => { if (!stale) setListed(page.publications); }, () => undefined);
+
+        return () => { stale = true; };
+    }, [api, me.did, visitor, reads]);
+
+    // A pin listed waits no more. A pin taken back that the indexer does not
+    // list waits no more once its tag shows as withdrawn: until its
+    // withdrawal is anchored, the indexer may list it again.
+    useEffect(() => {
+        if (!listed) {
+            return undefined;
+        }
+
+        let stale = false;
+        const shown = new Set(listed.map(each => each.pin.did));
+        const pins = waiting.current.filter(each => each.tag === PINNED);
+        const made = pins.filter(each => !each.withdrawn && shown.has(each.did));
+        const taken = pins.filter(each => each.withdrawn && !shown.has(each.did));
+
+        if (made.length > 0) {
+            change(now => now.filter(each => each.withdrawn || !made.some(pin => pin.did === each.did)));
+        }
+        Promise.all(taken.map(each => api.publication(each.did).then(read => read?.state === 'withdrawn', () => false))).then(done => {
+            const ended = taken.filter((_, at) => done[at]);
+
+            if (!stale && ended.length > 0) {
+                change(now => now.filter(each => !each.withdrawn || !ended.some(pin => pin.did === each.did)));
+            }
+        });
+
+        return () => { stale = true; };
+    }, [api, listed, change]);
+
+    const own = useMemo((): OwnPin[] | null => {
+        if (visitor || listed === null) {
+            return null;
+        }
+
+        const pins = all.filter(each => each.tag === PINNED);
+        const taken = new Set(pins.filter(each => each.withdrawn).map(each => each.did));
+        const fromIndexer = listed.filter(each => !taken.has(each.pin.did)).map((each): OwnPin => ({
+            target: each.did!, did: each.pin.did, ...(each.pin.head ? { head: each.pin.head } : {}), ...(each.pin.grant ? { grant: each.pin.grant } : {}), publication: each,
+        }));
+        // What waits, newest first, as the indexer lists pins.
+        const made = pins.filter(each => !each.withdrawn && !taken.has(each.did) && !fromIndexer.some(pin => pin.did === each.did)).reverse()
+            .map((each): OwnPin => ({ target: each.target, did: each.did, ...(me.grant ? { grant: me.grant } : {}), waits: true }));
+
+        return [...made, ...fromIndexer];
+    }, [visitor, listed, all, me.grant]);
+
+    // Takes back one pin. Where another site holds it, the service continues
+    // it and withdraws the continuation, which is what the withdrawal waits on.
+    const takeBack = useCallback(async (each: OwnPin) => {
+        const at = each.head ?? each.did;
+        const changed = await api.withdraw(at);
+        const via = changed && changed !== at ? changed : undefined;
+
+        change(now => [...now.filter(one => one.did !== each.did), { target: each.target, did: each.did, withdrawn: true, tag: PINNED, what: 'Your pin', ...(via ? { via } : {}) }]);
+    }, [api, change]);
+    const pin = useCallback(async (publication: Publication) => {
+        for (const each of own ?? []) {
+            await takeBack(each);
+        }
+
+        const version = shownVersion(publication);
+        const did = await api.publish({ kind: 'tag', target: publication.did, targetVersion: version, tag: PINNED });
+
+        change(now => [...now, { target: publication.did!, did, ...(version ? { version } : {}), tag: PINNED, what: 'Your pin' }]);
+    }, [api, change, own, takeBack]);
+    const unpin = useCallback(async (target: string) => {
+        for (const each of (own ?? []).filter(one => one.target === target)) {
+            await takeBack(each);
+        }
+    }, [own, takeBack]);
+
+    return useMemo(() => ({ own, pin, unpin }), [own, pin, unpin]);
+}
+
+// The publications an author pinned to their profile, newest pin first, each
+// marked Pinned, above the tabs of the author's page so that they show
+// whichever tab is open. The reader's own (`own`) are shown as their pins
+// here leave them; anyone else's are read from the indexer.
+function PinnedList({ api, author, own, onOpen }: {
+    api: Api; author: string; own?: OwnPin[] | null; onOpen: (publication: Publication, inThread?: boolean) => void;
+}) {
+    const reads = useContext(Reads);
+    const [listed, setListed] = useState<Publication[] | null>(null);
+    // The publications pins made here name, which the indexer does not list yet, by DID.
+    const [named, setNamed] = useState<Record<string, Publication | null>>({});
+    const theirs = own === undefined;
+
+    useEffect(() => {
+        if (!theirs) {
+            return undefined;
+        }
+
+        let stale = false;
+
+        api.pinned(author).then(page => { if (!stale) setListed(page.publications); }, () => { if (!stale) setListed([]); });
+
+        return () => { stale = true; };
+    }, [api, author, theirs, reads]);
+
+    const unnamed = (own ?? []).filter(each => !each.publication && named[each.target] === undefined).map(each => each.target);
+    const unnamedKey = [...new Set(unnamed)].join(' ');
+
+    useEffect(() => {
+        for (const did of unnamedKey ? unnamedKey.split(' ') : []) {
+            api.publication(did).then(
+                read => setNamed(now => ({ ...now, [did]: read ?? null })),
+                () => setNamed(now => ({ ...now, [did]: null })),
+            );
+        }
+    }, [api, unnamedKey]);
+
+    const shown = new Set<string>();
+    const items = (own
+        ? own.map(each => ({ publication: each.publication ?? named[each.target] ?? undefined, waits: Boolean(each.waits) }))
+        : (listed ?? []).map(publication => ({ publication, waits: false })))
+        .filter((each): each is { publication: Publication; waits: boolean } => {
+            const did = each.publication?.did;
+
+            if (!did || shown.has(did) || each.publication!.state !== 'published') {
+                return false;
+            }
+            shown.add(did);
+            return true;
+        });
+
+    if (items.length === 0) {
+        return null;
+    }
+
+    return (
+        <section className="pinned" aria-label="Pinned">
+            {items.map(({ publication, waits }) => {
+                const kind = publication.memeplex?.kind;
+
+                return (
+                    <div key={publication.did} className="pinned-item">
+                        <p className="muted pin-mark" title={waits ? WAITS : undefined}>Pinned</p>
+                        {kind === 'feed' || kind === 'collection'
+                            ? (
+                                <Collapsed publication={publication} what={kind === 'feed' ? 'Feed' : 'Collection'}>
+                                    <Labels publication={publication} />
+                                    {kind === 'feed' ? <FeedItem publication={publication} /> : <CollectionItem publication={publication} />}
+                                </Collapsed>
+                            )
+                            : <Post publication={publication} answers onOpen={opened => (opened.did === publication.did ? onOpen(publication, true) : onOpen(opened))} />}
+                    </div>
+                );
+            })}
+        </section>
+    );
+}
+
 function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onDismiss, onBack, onWithdrawn, onRead, onBoosts, onRelated, onRetract, showing, marked, onlyAtFirst = false, reread = 0, replying }: {
     api: Api; me: Me; grants: Set<string>; root: Publication; mine: boolean; waiting: Waiting[];
     // Changes each time the reader asks to reply from a list: the reply box is brought into view, ready to write in.
@@ -7113,6 +7335,54 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
     const retracting = onRetract && may(me, 'memeplex:post') && !gone ? onRetract : undefined;
     // Where the post is being moved to, where it is.
     const movingTo = moving.where.get(root.did ?? '');
+    // Pinning the reader's own published publication to their profile, and
+    // unpinning it. The pages pin one publication: pinning another takes the
+    // pin back from the one pinned, which the reader is asked about first, as
+    // they are about unpinning a pin another site holds.
+    const pins = useContext(Pins);
+    const [askingPin, setAskingPin] = useState<'pin' | 'unpin' | null>(null);
+    const [pinning, setPinning] = useState(false);
+    const [pinError, setPinError] = useState('');
+    const pinnable = Boolean(pins?.own && root.did && root.memeplex?.author === me.did && root.state === 'published' && !gone
+        && may(me, 'memeplex:tag') && shownVersion(root) && PINNABLE.includes(String(root.memeplex.kind)));
+    const pinsHere = pins?.own?.filter(each => each.target === root.did) ?? [];
+    const pinsElsewhere = pins?.own?.filter(each => each.target !== root.did) ?? [];
+    const heldOff = (list: OwnPin[]) => list.some(each => !(each.grant !== undefined && grants.has(each.grant)));
+    const changePin = async (which: 'pin' | 'unpin') => {
+        setPinning(true);
+        setPinError('');
+        try {
+            if (which === 'pin') {
+                await pins!.pin(root);
+            }
+            else {
+                await pins!.unpin(root.did!);
+            }
+            setAskingPin(null);
+        }
+        catch (failure) {
+            setPinError(message(failure));
+        }
+        finally {
+            setPinning(false);
+        }
+    };
+    const pinAct = () => {
+        if (pinsHere.length > 0) {
+            if (heldOff(pinsHere)) {
+                setAskingPin('unpin');
+            }
+            else {
+                void changePin('unpin');
+            }
+        }
+        else if (pinsElsewhere.length > 0) {
+            setAskingPin('pin');
+        }
+        else {
+            void changePin('pin');
+        }
+    };
 
     // An editor open when the post stops being the reader's to change, by a
     // move from here or another tab or a grant that ends, is closed: what it
@@ -7565,6 +7835,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                             onMove={root.memeplex?.author === me.did && root.state === 'published' && !gone && !movingTo ? () => setMoveShown(true) : undefined}
                             onRetract={retracting && (() => retracting(root))}
                             onCollect={collectable ? () => setCollecting(true) : undefined}
+                            onPin={pinnable ? { pinned: pinsHere.length > 0, act: pinAct } : undefined}
                         />
                     </Passages.Provider>
                     {selected && (
@@ -7594,6 +7865,19 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
                     </Ask>
                 )}
                 {withdrawError && <p role="alert" className="error">{withdrawError}</p>}
+                {askingPin && (
+                    <Ask
+                        label={askingPin === 'pin' ? 'Pin to profile' : 'Unpin from profile'}
+                        busy={pinning}
+                        onContinue={() => void changePin(askingPin)}
+                        onCancel={() => setAskingPin(null)}
+                    >
+                        {askingPin === 'pin'
+                            ? `Memepool pins one publication to your profile. Pinning this unpins the one pinned now.${heldOff(pinsElsewhere) ? ' That pin is held by another site: unpinning it continues it here, and the other site can no longer change it.' : ''}`
+                            : 'This pin is held by another site. Unpinning it continues it here, and the other site can no longer change it.'}
+                    </Ask>
+                )}
+                {pinError && <p role="alert" className="error">{pinError}</p>}
                 {elsewhere && !gone && !movingTo && (
                     <p className="muted note">This {kindIn(root.memeplex)} is held {heldBy(root.memeplex?.grant, holderHost)}. Changing it here continues it under your grant to this site.</p>
                 )}
@@ -11311,7 +11595,7 @@ function waitingWhat(each: Waiting): string {
 }
 
 function pendingWhat(each: Pending): string {
-    const made = each.boost ? (each.text !== undefined ? 'Quote post' : 'Boost') : each.tag !== undefined ? `Tag ${each.tag}` : 'Response';
+    const made = each.boost ? (each.text !== undefined ? 'Quote post' : 'Boost') : each.tag === PINNED ? 'Pin to profile' : each.tag !== undefined ? `Tag ${each.tag}` : 'Response';
 
     return each.withdrawn
         ? `Taking back: ${each.what ?? made} on ${short(each.target)}`
@@ -12026,6 +12310,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         }
     }, [me.did]);
     const responding = useMemo(() => ({ all: pendings, change }), [pendings, change]);
+    // The reader's pins, read again with the timeline.
+    const pinning = usePins(api, me, responding, refreshes);
     // What the reader has withdrawn, whichever post it was of, and the
     // responses they took back, that may be shown until the indexer agrees,
     // which are as long as this browser keeps them.
@@ -13077,7 +13363,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const nowhere = visitor && !open && (!author || notifying || settingsShown || savedShown) && !guide && !publishedPage && !finding;
 
     return (
-        <Ways drafts={drafts} visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} saving={saving} reading={reading} rows={rows}>
+        <Ways drafts={drafts} visit={visit} open={opening} showVersion={showVersion} naming={naming} gone={gone} withdrawals={withdrawals} responding={responding} moving={moving} embedding={embedding} upload={uploads} blocking={blocking} siteBlocking={siteBlocklists.blocking} saving={saving} reading={reading} rows={rows} pinning={pinning}>
             {askingDrafts && <SigningOutDrafts drafts={drafts} onDone={askingDrafts} />}
             {/* A link to something the pages show is followed within them, and
                 not by asking the service for the page anew. */}
@@ -13285,14 +13571,21 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                                     <Copy text={linkTo({ author, list: listing })} label="Copy link" unable={`Could not copy. The link is ${linkTo({ author, list: listing })}`} />
                                     <Copy text={author} label="Copy DID" unable={`Could not copy. The DID is ${author}`} />
                                 </p>
-                                <Tabs
-                                    label="What of this author's is listed"
-                                    tabs={[['posts', 'Posts'], ['articles', 'Articles'], ['papers', 'Papers'], ['replies', 'Replies'], ['feeds', 'Feeds'], ['collections', 'Collections']]}
-                                    selected={listing}
-                                    onSelect={list}
-                                    panel="author-list"
-                                />
                             </section>
+                        )}
+                        {author && (
+                            <Reads.Provider value={refreshes}>
+                                <PinnedList key={author} api={api} author={author} own={author === me.did && !visitor ? pinning.own : undefined} onOpen={opening} />
+                            </Reads.Provider>
+                        )}
+                        {author && (
+                            <Tabs
+                                label="What of this author's is listed"
+                                tabs={[['posts', 'Posts'], ['articles', 'Articles'], ['papers', 'Papers'], ['replies', 'Replies'], ['feeds', 'Feeds'], ['collections', 'Collections']]}
+                                selected={listing}
+                                onSelect={list}
+                                panel="author-list"
+                            />
                         )}
                         {(blockers.length > 0 || publishedBlockers.length > 0) && (
                             <section className="card" aria-labelledby="blocked-by">

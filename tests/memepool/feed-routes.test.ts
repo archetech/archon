@@ -90,7 +90,7 @@ function indexerWith(reads: Partial<FeedIndexer>): FeedIndexer {
     const none = async () => { throw new Error('not asked of this indexer'); };
 
     return {
-        publication: none, timeline: none, activity: none, thread: none, boosts: none, tags: none, responses: none, relations: none,
+        publication: none, timeline: none, activity: none, pinned: none, thread: none, boosts: none, tags: none, responses: none, relations: none,
         search: none, tagged: none, recent: none, authors: none,
         ...reads,
     } as FeedIndexer;
@@ -258,6 +258,8 @@ describe('a read through a feed', () => {
             `/activity?feed=${home}&limit=many`,
             `/publications/${OBJECT}?feed=${home}&versionId=a&versionId=b`,
             `/relations/${OBJECT}?feed=${home}&offset=-1`,
+            `/pinned?feed=${home}&author=${OBJECT}&limit=many`,
+            `/pinned?feed=${home}`,
         ];
 
         for (const path of refused) {

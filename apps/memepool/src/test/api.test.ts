@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, createApi, FeedChanged, FeedConflict, RESPONSES_LIMIT, StillPublished } from '../api';
+import { ApiError, createApi, FeedChanged, FeedConflict, PINS_LIMIT, RESPONSES_LIMIT, StillPublished } from '../api';
 import type {
     AdminBlocklists, AdminRegistries, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, AttachedFile, FeedAt, FeedDocument,
     FeedList, FileRef, FoundAuthor, Me, MoveResult, Moves, Publication, PublishedFeed, Reply, Responses, Saved, SeenState, ZapInvoice,
@@ -486,6 +486,17 @@ describe('reads of publications', () => {
             `/memeplex/api/v1/relations/${encodeURIComponent(DID)}`,
             `/memeplex/api/v1/relations/${encodeURIComponent(DID)}?offset=20`,
             `/memepool/api/v1/relations/${encodeURIComponent(DID)}?offset=20&feed=${encodeURIComponent(OTHER)}`,
+        ]);
+    });
+
+    it('reads an author\'s pins as one page of the largest size, from the indexer and through a feed', async () => {
+        const { api, asked } = faked([[200, { total: 1, publications: [POST] }], [200, { total: 1, publications: [POST] }]]);
+
+        expect(await api.pinned(DID)).toEqual({ total: 1, publications: [POST] });
+        await api.through(OTHER).pinned(DID);
+        expect(asked.map(each => each.url)).toEqual([
+            `/memeplex/api/v1/pinned?author=${encodeURIComponent(DID)}&limit=${PINS_LIMIT}`,
+            `/memepool/api/v1/pinned?author=${encodeURIComponent(DID)}&limit=${PINS_LIMIT}&feed=${encodeURIComponent(OTHER)}`,
         ]);
     });
 

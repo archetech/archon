@@ -59,6 +59,7 @@ All routes return JSON. They are `GET` routes; the reads that take lists are als
 | `/api/v1/activity?author=<did>&kind=&limit=&offset=` | `{ total, publications }`: what other people did to one author's publications, newest first. That is every published object by someone else whose target is one of the author's objects (replies, boosts, quote posts, tags and ratings), every published paper by someone else that lists the author in `authors`, and every published post, paper and reply by someone else whose version shown lists the author in `mentions`. Each is listed at its creation, except one listed only for a mention that began after its creation, which is listed when the mention began and has `mentionedAt`, that time: when the first was anchored of the attributed versions, up to the version shown, that all mention the author. Withdrawn objects are left out. With `kind` parameters, only those kinds among `post`, `paper`, `reply`, `rating` and `tag`. `limit` is 1 to 500, default 50. |
 | `/api/v1/feeds?author=<did>&limit=&offset=` | `{ total, publications }`: the feeds one author has published, newest first. Withdrawn feeds are left out. A feed is in no timeline, activity list or thread, so this is the only list it is in; `/api/v1/publications/:did` serves one like any object. `limit` is 1 to 500, default 50. |
 | `/api/v1/collections?author=<did>&limit=&offset=` | `{ total, publications }`: the collections one author has published, newest first. Withdrawn collections are left out. A collection is in no timeline, activity list, thread or search. `limit` is 1 to 500, default 50. |
+| `/api/v1/pinned?author=<did>&limit=&offset=` | `{ total, publications }`: the publications one author pinned to their profile, newest pin first by when the tag was anchored. A pin is a published `tag` with the value `pinned` by the author on a publication of theirs that is published: a post, paper, reply, feed or collection. Anyone else's `pinned` tag pins nothing. A pin names a version, as any tag does, and the publication is given as it is now; a pin on any object of a chain pins the chain's publication, and a publication pinned twice is listed once. Each publication has `pin`, `{ did, head, grant, version }`: the tag that pins it, which its author withdraws to unpin it, as `applied` in `/api/v1/tags/:did` gives a tag. A blocked or hidden publication is left out, and so is a blocked pin. `limit` is 1 to 500, default 50. |
 | `/api/v1/threads/:did` | The replies to an object and the replies to those, as a flat list in reading order, each with its `depth`. A withdrawn reply stays as a tombstone. A blocked reply, or a reply by an author in `hides`, is left out along with every reply under it. The DID of any object of a chain gives the responses to every object in it, here and in the four routes below. |
 | `/api/v1/boosts/:did` | The posts that name the object as their target. |
 | `/api/v1/ratings/:did` | `{ ratings, mean }`: the rating that counts for each author, and their mean on the scale from 0 to 1. |
@@ -75,11 +76,11 @@ All routes return JSON. They are `GET` routes; the reads that take lists are als
 
 An object with no attributed version appears in no view: a claim is not a publication.
 
-`/api/v1/publications/:did` (with or without `versionId`), `/api/v1/timeline`, `/api/v1/activity`, `/api/v1/threads/:did`, `/api/v1/relations/:did`, `/api/v1/search`, `/api/v1/tagged` and `/api/v1/recent` also take `labellers=<did>,<did>,…` and `hideLabels=<label>,<label>,…`. See [Labels](#6-labels).
+`/api/v1/publications/:did` (with or without `versionId`), `/api/v1/timeline`, `/api/v1/activity`, `/api/v1/pinned`, `/api/v1/threads/:did`, `/api/v1/relations/:did`, `/api/v1/search`, `/api/v1/tagged` and `/api/v1/recent` also take `labellers=<did>,<did>,…` and `hideLabels=<label>,<label>,…`. See [Labels](#6-labels).
 
 Those reads, and `/api/v1/boosts/:did`, `/api/v1/ratings/:did`, `/api/v1/tags/:did`, `/api/v1/responses` and `/api/v1/authors`, also take `hides=<did>,<did>,…`: authors whose publications the read leaves out.
 
-- A timeline, activity list or boost list does not include them, and their ratings and tags are not counted.
+- A timeline, activity list, list of pins or boost list does not include them, and their ratings and tags are not counted.
 - A relation one of them states is in neither `related` nor `/api/v1/relations/:did`. The same holds for a relation stated by a blocked publication.
 - A member of a collection by one of them, or a blocked one, is left out of `contents`, and a collection by one of them, or a blocked one, is in no `publishedIn`.
 - A reply by one of them is left out of a thread along with every reply under it, and an object by one of them has no thread.
@@ -99,7 +100,7 @@ A query is limited by the length of a URL, so the reads that take lists are also
 
 | Field | Query equivalent |
 | --- | --- |
-| `authors` | an array of DIDs: the `author` parameters of `/timeline`, or the one of `/activity` |
+| `authors` | an array of DIDs: the `author` parameters of `/timeline`, or the one of `/activity` or `/pinned` |
 | `labellers`, `hides` | arrays of DIDs, of any length |
 | `hideLabels` | an array of labels, of any length |
 | `kind` | an array of kinds |
