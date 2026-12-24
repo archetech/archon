@@ -13600,6 +13600,22 @@ describe('published feeds', () => {
     const section = (heading: string) => screen.getByRole('heading', { name: heading }).closest('section') as HTMLElement;
     const names = (root: HTMLElement) => [...root.querySelectorAll('.identity .mono')].map(each => each.getAttribute('title'));
 
+    it('reads through the current feed at a new scope once a published feed it includes has a new version', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB], { includes: [PUBLISHED] })]]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const scopes = () => vi.mocked(api.through).mock.calls.filter(([feed]) => feed === HOME).map(([, scope]) => scope as string);
+
+        await screen.findByText('From Carol.');
+        await waitFor(() => expect(api.published).toHaveBeenCalledWith(PUBLISHED));
+        // The version the page was first read with does not change the scope.
+        expect(scopes().some(scope => scope.includes('bafyfeedversion'))).toBe(false);
+
+        state.publishedFeeds[PUBLISHED] = bobs({ version: 'bafyrepublished', hides: [] });
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(scopes().some(scope => scope.includes(`${PUBLISHED} bafyrepublished`))).toBe(true));
+    });
+
     it('publishes a feed after a confirmation that lists who it follows and blocks, with what its included feeds add', async () => {
         const { api, state } = keeping([
             [HOME, homeOf([BOB], { hides: [DAVE], includes: [WORK] })],

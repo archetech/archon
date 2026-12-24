@@ -545,8 +545,9 @@ export interface Api {
     // publication, in the same way of reading, while it is in flight and for
     // `PUBLICATION_KEPT_MS` after, unless `reread` is called.
     publication(did: string): Promise<Publication | undefined>;
-    // Drops the publications kept as they are, and the revisions kept that
-    // found none, so that the next ask reads anew, as a Refresh does.
+    // Drops the publications kept as they are and every revision kept, so
+    // that the next ask reads anew, with current labels and moderation, as a
+    // Refresh does.
     reread(): void;
     // While reads wait because the node refused one with 429, a promise that
     // settles when they are sent again; otherwise nothing.
@@ -559,7 +560,8 @@ export interface Api {
     // to it cites. 'no-revision' when that version is not in its history: no
     // other version stands in for it.
     // A version's contents never change, so a publication found at the
-    // version is kept for the life of the page, for each way of reading (the
+    // version is kept until `reread` (which also drops it, since its labels
+    // and moderation can change), for each way of reading (the
     // feed read through, at the scope `through` was given or the published
     // feed's version, or the labellers asked for). 'no-revision' and "nothing
     // the reader can be shown" are given for `PUBLICATION_KEPT_MS`, and until
@@ -817,6 +819,13 @@ class NotKept extends Error {}
 
 type Revision = Publication | 'no-revision' | undefined;
 
+// A revision kept, with when it stops being given, and whether it has been read.
+interface RevisionKept {
+    found: Promise<Revision>;
+    until: number;
+    settled: boolean;
+}
+
 // The answer to one entry of a batch read: what the single read would have
 // answered.
 interface Entry {
@@ -885,11 +894,11 @@ interface PageKept {
     // still in flight is kept too, so that every embed of one asks once.
     files: Map<string, Promise<EmbeddedFile | null>>;
     // By the way of reading, then by DID and version, with when the answer
-    // stops being given: never for a publication found at the version, and
-    // `PUBLICATION_KEPT_MS` after it was read for any other answer, since the
-    // indexer may not have read the version yet. A read still in flight is
-    // kept too.
-    revisions: Map<string, Map<string, { found: Promise<Revision>; until: number }>>;
+    // stops being given: until `reread` for a publication found at the
+    // version, and `PUBLICATION_KEPT_MS` after it was read for any other
+    // answer, since the indexer may not have read the version yet. A read
+    // still in flight is kept too.
+    revisions: Map<string, Map<string, RevisionKept>>;
     // The version of each published feed that `published` last read, which
     // is the scope of a read through that feed: a new version of its lists
     // starts a fresh set of revisions.
@@ -956,10 +965,16 @@ export function createApi(
     };
     const querying = (query: URLSearchParams) => (String(query) ? `?${query}` : '');
     // While the node refuses reads, they wait until it said its limit resets.
+    // A later 429 can put the time off while a read waits, so the time is
+    // looked at again on waking.
     const resumed = (): Promise<void> | undefined => {
-        const wait = paused.until - Date.now();
+        const waitOut = async (): Promise<void> => {
+            for (let wait = paused.until - Date.now(); wait > 0; wait = paused.until - Date.now()) {
+                await new Promise(done => setTimeout(done, wait));
+            }
+        };
 
-        return wait > 0 ? new Promise(done => setTimeout(done, wait)) : undefined;
+        return paused.until > Date.now() ? waitOut() : undefined;
     };
     // A read waits while reads are paused. One refused with 429 pauses every
     // read until the time the node gives, and is sent again then, so that what
@@ -1066,7 +1081,7 @@ export function createApi(
     };
     // The revisions kept for this way of reading. Those of the ways of
     // reading used least lately are dropped.
-    const revisionsKept = (): Map<string, { found: Promise<Revision>; until: number }> => {
+    const revisionsKept = (): Map<string, RevisionKept> => {
         const key = readerKey();
         let kept = revisions.get(key);
 
@@ -1395,9 +1410,12 @@ export function createApi(
         },
         reread: () => {
             publications.clear();
+            // A revision found is kept with the labels and moderation it was
+            // read with, which can change, so a Refresh drops it too. A read
+            // still in flight is left to finish.
             for (const kept of revisions.values()) {
-                for (const [key, { until }] of kept) {
-                    if (Number.isFinite(until)) {
+                for (const [key, entry] of kept) {
+                    if (Number.isFinite(entry.until) || entry.settled) {
                         kept.delete(key);
                     }
                 }
@@ -1434,11 +1452,12 @@ export function createApi(
 
             // Kept while in flight, and for good once found. Any other answer
             // is given for a while, and a failure not at all.
-            const entry = { found, until: Infinity };
+            const entry: RevisionKept = { found, until: Infinity, settled: false };
 
             kept.set(key, entry);
             found.then(
                 answer => {
+                    entry.settled = true;
                     if (answer === undefined || answer === 'no-revision') {
                         entry.until = Date.now() + PUBLICATION_KEPT_MS;
                     }

@@ -11950,7 +11950,24 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // feed are kept for this scope alone. Every feed counts, by its DID and
     // version, since the current feed may include it, and a version is the
     // same for two feeds with the same document.
-    const feedScope = [feeds.revision, ...feeds.list.map(each => [each.did, each.version].join(' '))].join(' ');
+    // The published feeds the current feed includes count too, from the
+    // second version of each that is read: the first is the one the page was
+    // read with, and taking it in would read everything shown again.
+    const publishedIncluded = feeds.current ? publishedIncludes(feeds.list, feeds.current) : [];
+    const { read: includedPublished, again: readPublishedAgain } = usePublished(base, publishedIncluded);
+    const firstVersions = useRef(new Map<string, string>());
+    const changedVersions = publishedIncluded.map(did => {
+        const version = includedPublished[did]?.version;
+
+        if (version === undefined) {
+            return '';
+        }
+        if (!firstVersions.current.has(did)) {
+            firstVersions.current.set(did, version);
+        }
+        return firstVersions.current.get(did) === version ? '' : [did, version].join(' ');
+    }).filter(Boolean);
+    const feedScope = [feeds.revision, ...feeds.list.map(each => [each.did, each.version].join(' ')), ...changedVersions].join(' ');
     const current = feeds.current;
     // A signed-in user reads through their current feed, and is read again
     // whenever the feed changes. A visitor reads through the site's feed, or
@@ -12049,8 +12066,6 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // The current feed and the feeds it includes, which is where an author is
     // blocked: the user's own, where they can unblock them, and published ones.
     const currentHeld = feeds.list.filter(each => each.did === feeds.current);
-    const publishedIncluded = feeds.current ? publishedIncludes(feeds.list, feeds.current) : [];
-    const { read: includedPublished, again: readPublishedAgain } = usePublished(base, publishedIncluded);
     const blockedIn = (did: string) => [...currentHeld, ...(feeds.current ? includedBy(feeds.list, feeds.current) : [])]
         .filter(each => each.feed?.hides.includes(did));
     const blockedInPublished = (did: string) => publishedIncluded

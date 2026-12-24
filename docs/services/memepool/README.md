@@ -691,20 +691,21 @@ are read in one request, `GET /revisions?did=…&versionId=…&feed=` (or the
 indexer's `/revisions` for a visitor without a site feed), of at most 50
 versions, and the embeds that are no publication are looked up in one
 `GET /file-assets?did=…&versionId=…`, of at most 50. A version's contents never
-change, so a publication found at a version is kept for as long as the page is
-open, for each way of reading: the current feed at its current lists, a
-published feed at the version last read of it, or the labellers asked for. "No
-such version" and "nothing to show" are kept for five seconds and until
-Refresh, since the indexer may not have read the version yet. A failure is not
-kept. A
+change, so a publication found at a version is kept until Refresh, for each
+way of reading: the current feed at its current lists and the versions of the
+published feeds it includes, a published feed at the version last read of it,
+or the labellers asked for. Refresh drops it because the labels and moderation
+it was read with can change. "No such version" and "nothing to show" are kept
+for five seconds, since the indexer may not have read the version yet. A
+failure is not kept. A
 publication as it is (`GET /publications/:did`) is read once for everything
 that asks for it within five seconds; Refresh and every change read it anew.
 So a page makes a few requests whatever the number of cards it shows.
 
 Drawbridge limits the reads each address makes of `/memepool` in a minute
 (`ARCHON_DRAWBRIDGE_MEMEPOOL_READ_PER_SOURCE`). When a read is refused with
-`429`, the pages hold every read until the `resetAt` the answer gives and then
-send them, at most five times for one read, so a card shows as being read
+`429`, the pages hold every read until the `resetAt` the answer gives, or a
+later one that another refusal gives meanwhile, and then send them, at most five times for one read, so a card shows as being read
 meanwhile and is filled in after, and the page is not replaced by an error. An
 image that fails to load while reads are held is loaded again after.
 

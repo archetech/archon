@@ -1071,14 +1071,14 @@ describe('revisions', () => {
         expect(new URL(asked[0].url, 'https://x').searchParams.getAll('did')).toHaveLength(REVISIONS_LIMIT);
     });
 
-    it('keeps a publication found at a version for the page, and "no revision" and nothing only for a while and until reread', async () => {
+    it('keeps a publication found at a version until reread, and "no revision" and nothing only for a while', async () => {
         vi.useFakeTimers();
         const none = { error: 'no attributed publication', reason: 'no-publication' };
         const gone = { error: 'no such attributed version in the history', reason: 'no-revision' };
         const { api, asked } = faked([
             [200, [entry(DID, V0, 200, at(DID, V0)), entry(OTHER, V0, 404, gone), entry(LIST, V0, 404, none)]],
-            [200, [entry(OTHER, V0, 404, gone), entry(LIST, V0, 200, at(LIST, V0))]],
-            [200, [entry(OTHER, V0, 200, at(OTHER, V0))]],
+            [200, [entry(OTHER, V0, 200, at(OTHER, V0)), entry(LIST, V0, 404, none)]],
+            [200, [entry(DID, V0, 200, at(DID, V0)), entry(OTHER, V0, 200, at(OTHER, V0)), entry(LIST, V0, 200, at(LIST, V0))]],
         ]);
         const ask = async (reader: Api) => {
             const answers = Promise.all([reader.revision(DID, V0), reader.revision(OTHER, V0), reader.revision(LIST, V0)]);
@@ -1092,16 +1092,19 @@ describe('revisions', () => {
         expect(await ask(api.through(NEXT, 'one').through(NEXT, 'one'))).toEqual([at(DID, V0), 'no-revision', undefined]);
         expect(asked).toHaveLength(1);
 
-        // Reread drops what found nothing: the indexer may have read the version since.
-        api.reread();
-        expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), 'no-revision', at(LIST, V0)]);
-        expect(asked).toHaveLength(2);
-
-        // So does the end of the while; what was found is still given.
+        // After the while, what found nothing is read again: the indexer may
+        // have read the version since. What was found is still given.
         await vi.advanceTimersByTimeAsync(PUBLICATION_KEPT_MS + 1);
+        expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), at(OTHER, V0), undefined]);
+        expect(asked).toHaveLength(2);
+        expect(new URL(asked[1].url, 'https://x').searchParams.getAll('did')).toEqual([OTHER, LIST]);
+
+        // Reread drops everything kept, what was found among it, so that
+        // labels and moderation are read as they are now.
+        api.reread();
         expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), at(OTHER, V0), at(LIST, V0)]);
         expect(asked).toHaveLength(3);
-        expect(new URL(asked[2].url, 'https://x').searchParams.getAll('did')).toEqual([OTHER]);
+        expect(new URL(asked[2].url, 'https://x').searchParams.getAll('did')).toEqual([DID, OTHER, LIST]);
         vi.useRealTimers();
     });
 
@@ -1231,6 +1234,34 @@ describe('a read the node refuses with 429', () => {
         expect(await card).toEqual(POST);
         expect(await file).toBeUndefined();
         expect(asked).toHaveLength(3);
+    });
+
+    it('keeps a waiting read waiting while a later 429 puts the time off', async () => {
+        vi.useFakeTimers({ now: RESET - 10_000 });
+        const later: Answer = [429, { error: 'Rate limit exceeded', resetAt: (RESET + 20_000) / 1000 }];
+        const { api, asked } = faked([refused, refused, later, [200, POST], [200, POST], [200, POST]]);
+        const first = api.publication(DID);
+        const second = api.through(LIST).publication(DID);
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(asked).toHaveLength(2);
+
+        // At the first time, the first read is sent and refused again, until
+        // 20 s later. The other read, which woke after it, sees the later time
+        // and waits on, as does one asked meanwhile.
+        const waiting = api.timeline([OTHER]).catch(() => undefined);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(asked).toHaveLength(3);
+        expect(api.resumed()).toBeInstanceOf(Promise);
+
+        await vi.advanceTimersByTimeAsync(19_000);
+        expect(asked).toHaveLength(3);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await first).toEqual(POST);
+        expect(await second).toEqual(POST);
+        await waiting;
+        expect(asked).toHaveLength(6);
     });
 
     it('gives the refusal to a caller after READ_RETRIES tries, and sends a change at once', async () => {
