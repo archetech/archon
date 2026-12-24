@@ -82,7 +82,7 @@ This lands first, in its own pull request.
 - **Order and failure.**
   - Recovery restores everything else first: keys, names, Cashu and Lightning state.
   - If the index cannot be read (the Gatekeeper lacks the route, or a page fails), recovery still restores the wallet and keeps what the backup's list provides.
-  - It records each such identity's DID in the wallet's `ownedIncomplete` list, which `fixWallet` empties once it has read the whole index for that identity.
+  - It records each such identity's DID in the wallet's `ownedIncomplete` list, which `fixWallet` empties once it has read the whole index for that identity. In step 3 this list stays in the wallet as the record of which identities are incomplete. The store's own flag only says whether the store belongs to the wallet and holds its lists. Exports carry `ownedIncomplete`.
   - **How it is reported:**
     - `recoverWallet` and `recoverId` keep their return values;
     - their HTTP routes add `ownedIncomplete` to the response;
@@ -94,12 +94,18 @@ This lands first, in its own pull request.
 
 ### `fixWallet`
 
-- Today `fixWallet` only removes: it drops any owned DID that is deactivated, and any that fails to resolve.
+- Today `fixWallet` only removes, and it treats any resolution error as a reason to:
+  - remove an identity, unless it holds Cashu state or Lightning keys;
+  - remove a held DID or an alias;
+  - remove an owned DID.
+  - With a Gatekeeper that refuses connections, an identity, its held DID and its alias are all removed and stay gone. The plan makes `fixWallet` the way to finish an incomplete recovery, so users will run it exactly when DIDs do not resolve.
+- After this step, in both ports, `fixWallet` removes an identity, a held DID or an alias only if it resolves as deactivated. One that fails to resolve is kept and reported.
 - After this step:
   - it also reads the controller index for each identity and adds assets missing from `owned`, except those in `revoking`: an asset whose deletion waits to be anchored is still live, so the index still lists it;
   - it drops a DID that is deactivated or now controlled by another identity;
   - it keeps one that fails to resolve, because after a recovery that usually means the node has not synced it yet.
 - If the index cannot be read, `fixWallet` adds nothing, does the rest, and reports that `owned` may be incomplete.
+- It reads the index once per run. A failed rebuild is retried by the next `fixWallet`, not in a loop.
 - `checkWallet` counts owned DIDs that fail to resolve apart from invalid ones, since `fixWallet` now keeps them.
 
 ### Python
@@ -114,6 +120,7 @@ The Python Keymaster makes the same changes in the same pull request, with share
 - Recovery against a Gatekeeper without the index restores the wallet and reports `owned` as incomplete.
 - A backup over the limit names the cause, and `checkWallet` reports the size.
 - `fixWallet` adds a missing asset, drops one transferred away, keeps one that does not resolve, and does not re-add one whose deletion waits to be anchored.
+- With an unreachable Gatekeeper, and with a node that has not synced the DIDs, `fixWallet` removes no identity, held DID or alias, and reports them.
 - A recovery without the index lists the identity in `ownedIncomplete` in each surface, and `fixWallet` clears it after a full read.
 - In both services, the index answers with several pages, the cursor order is stable, and the parity vectors match.
 
@@ -133,16 +140,17 @@ The Python Keymaster makes the same changes in the same pull request, with share
 ### One write path, in the queue
 
 - **Migration.** A version 2 wallet, whether an existing one on first load or one just saved through `saveWallet`, is migrated:
-  - every entry is written to the store, the store is marked complete, and then the wallet is saved without its lists, as version 3;
+  - every entry is written to the store, the store is marked complete, and then the wallet is saved without its lists, as version 3. A store that already held entries of the same seed, as in the merge below, is marked complete only if the wallet's `ownedIncomplete` list is empty;
   - writing an entry that already exists changes nothing, so a migration that stops part way is repeated on the next load, and the wallet keeps its lists until the store has them all;
   - a migration that fails, for example for lack of space, leaves the version 2 wallet in place and usable, reports the failure, and is tried again on the next load.
+  - Until it succeeds, assets are read from and changed in the version 2 wallet's lists. A removal there also removes any entry the failed migration already wrote to the store, so a later migration cannot bring it back.
 - **Turns.** Migration, replacing the store, and every entry write take a turn in the wallet queue (`enqueue`; `_lock` in Python), as `saveWallet`, `newWallet`, `changePassphrase` and `mutateWallet` already do.
   - A migration on first load therefore cannot overwrite a `saveWallet` that runs meanwhile, and an asset creation cannot write an old seed's entry into a store just emptied for a new one.
   - `mutateWallet` already loads the wallet inside its turn, so it uses a load that does not queue again.
 - **Which wallet a store belongs to.** The store records a fingerprint of the wallet's seed (a keyed hash under a key derived from the seed), and whether it is complete.
   - A finished migration, or a new wallet with no identities, marks it complete.
   - When a version 3 wallet loads and the store's fingerprint is another seed's, or the store has none, the store does not belong to it. Examples: `wallet.json` copied without its log, only the wallet key restored in Redis, or two wallet files swapped. The store is then emptied, given the wallet's fingerprint, and marked incomplete.
-  - The Keymaster rebuilds an incomplete store from the step 2 index. It stays incomplete until every page of every identity has been read.
+  - The Keymaster rebuilds an incomplete store from the step 2 index, trying once when the wallet loads. Retries are left to `fixWallet`. Each page is written in its own turn in the queue, and that turn checks `revoking` before it adds an entry. The store stays incomplete until every page of every identity has been read.
   - The wallet opens either way. `checkWallet` reports an incomplete store, and `fixWallet` retries the rebuild.
 - **Every way a wallet is replaced**, `saveWallet` (`PUT /wallet`, `restore-wallet-file`, uploads), `newWallet(mnemonic, overwrite)` and `recoverWallet`, goes through these rules.
   - A wallet from another seed empties the store by the fingerprint.
@@ -217,4 +225,4 @@ An export holds every list, and #2304 measured 9.6 MB at 100,000 owned assets, m
 
 - Raising `maxOpBytes`, or splitting a backup across several operations.
 - Keeping a backup's content in IPFS with only its CID in the operation. A backup is for when the node that held the wallet is lost, and IPFS content is held only where it is pinned, which is usually that node. The operation is gossiped to other nodes; its IPFS content is not.
-- Listing assets from the Gatekeeper instead of keeping a local list. Every listing would tell a remote Gatekeeper's operator which identity is asking, where the local list never does and recovery does so once.
+- Listing assets from the Gatekeeper instead of keeping a local list. Every listing would tell a remote Gatekeeper's operator which identity is asking. With the local list, only recovery, a rebuild and `fixWallet` ask, and only when the list is incomplete or being checked.
