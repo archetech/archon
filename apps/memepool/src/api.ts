@@ -569,7 +569,8 @@ export interface Api {
     attach(file: Blob, filename: string, type: string): Promise<AttachedFile>;
     // What a file asset embedded in text is at a version, as the service
     // describes it, or nothing where the DID at that version is no file asset
-    // the service describes, such as an image asset.
+    // the service describes, such as an image asset. A file and "no file
+    // asset" are kept for the life of the page and asked of the service once.
     fileAsset(did: string, versionId: string): Promise<EmbeddedFile | undefined>;
     // Has the service store a paper's PDF or its source, and gives the
     // reference a paper of the reader's then carries.
@@ -774,17 +775,31 @@ export const BODY_LIMIT = 1_000_000;
 // How many bodies one Api keeps once read.
 const BODIES_KEPT = 4;
 
+// A file asset lookup that found nothing to keep: a 404, or an answer that
+// is not a file asset's description.
+class NotKept extends Error {}
+
+// What the pages keep of versions for the life of the page: the DID each
+// version belongs to, and what each DID at a version is as a file asset.
+interface PageKept {
+    owners: Map<string, string>;
+    // By DID and version: a file, or null for what is no file asset. A lookup
+    // still in flight is kept too, so that every embed of one asks once.
+    files: Map<string, Promise<EmbeddedFile | null>>;
+}
+
 export function createApi(
     bases: { memepool: string; memeplex: string; node?: string },
     fetcher: typeof fetch = (...args) => fetch(...args),
     labellers: string[] = [],
     hideLabels: string[] = [],
     feed?: string,
-    // The DIDs that versions were found to belong to. A version belongs to
-    // one DID for good, so what is found is kept while the page is open, and
-    // shared with the Api instances that `labelledBy` and `through` make.
-    owners: Map<string, string> = new Map(),
+    // What is found of versions, kept while the page is open and shared with
+    // the Api instances that `labelledBy` and `through` make. A version's
+    // contents never change, so neither does what is found of them.
+    kept: PageKept = { owners: new Map(), files: new Map() },
 ): Api {
+    const { owners, files } = kept;
     // The bodies read last, by CID, so that what shows a body and what checks
     // passages against it read it once. A CID names one body for good.
     const bodies = new Map<string, Promise<Uint8Array | undefined>>();
@@ -942,19 +957,52 @@ export function createApi(
 
             return json(response);
         },
+        // The service answers null for what the node resolved at that version
+        // and is no file asset, such as an image asset, and 404 for what it
+        // cannot answer yet. A file and null are kept for the life of the
+        // page; a 404, a malformed answer and a failure are not, so the next
+        // lookup asks again.
         async fileAsset(did, versionId) {
-            const response = await call(bases.memepool, `/file-assets/${encodeURIComponent(did)}?${new URLSearchParams({ versionId })}`);
+            const key = `${did} ${versionId}`;
+            let found = files.get(key);
 
-            if (response.status === 404) {
-                return undefined;
+            if (!found) {
+                const lookup = (async () => {
+                    const response = await call(bases.memepool, `/file-assets/${encodeURIComponent(did)}?${new URLSearchParams({ versionId })}`);
+
+                    if (response.status === 404) {
+                        throw new NotKept();
+                    }
+
+                    const file = await json(response) as { filename?: unknown; type?: unknown; bytes?: unknown; cid?: unknown } | null;
+
+                    if (file === null) {
+                        return null;
+                    }
+                    if (typeof file.filename === 'string' && typeof file.type === 'string' && typeof file.bytes === 'number'
+                        && typeof file.cid === 'string' && /^[A-Za-z0-9]{1,128}$/.test(file.cid)) {
+                        return { filename: file.filename, type: file.type, bytes: file.bytes, cid: file.cid };
+                    }
+                    throw new NotKept();
+                })();
+                files.set(key, lookup);
+                lookup.catch(() => {
+                    if (files.get(key) === lookup) {
+                        files.delete(key);
+                    }
+                });
+                found = lookup;
             }
 
-            const file = await json(response) as { filename?: unknown; type?: unknown; bytes?: unknown; cid?: unknown };
-
-            return typeof file.filename === 'string' && typeof file.type === 'string' && typeof file.bytes === 'number'
-                && typeof file.cid === 'string' && /^[A-Za-z0-9]{1,128}$/.test(file.cid)
-                ? { filename: file.filename, type: file.type, bytes: file.bytes, cid: file.cid }
-                : undefined;
+            try {
+                return await found ?? undefined;
+            }
+            catch (error) {
+                if (error instanceof NotKept) {
+                    return undefined;
+                }
+                throw error;
+            }
         },
         async file(kind, file) {
             const response = await fetcher(`${bases.memepool}/api/v1/files?kind=${kind}`, {
@@ -1260,8 +1308,8 @@ export function createApi(
         },
         addressOwner,
         zap: async (did, amount, note, publication) => json(await post('/zaps', { did, amount, memo: note, ...(publication ? { publication } : {}) })),
-        labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding, undefined, owners),
-        through: did => createApi(bases, fetcher, [], [], did, owners),
+        labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding, undefined, kept),
+        through: did => createApi(bases, fetcher, [], [], did, kept),
         feeds: async () => json(await call(bases.memepool, '/feeds')),
         feed: async did => json(await call(bases.memepool, `/feeds/${encodeURIComponent(did)}`)),
         async createFeed(doc) {

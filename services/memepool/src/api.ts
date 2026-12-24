@@ -36,6 +36,7 @@ export interface LoginKeymaster {
         didDocumentData?: unknown;
         didDocumentRegistration?: { registry?: string; type?: string };
         didDocumentMetadata?: { versionSequence?: string | number; deactivated?: boolean; versionId?: string };
+        didResolutionMetadata?: { error?: string };
     }>;
     // Makes an image asset of the bytes, which the node's IPFS pins. Needed
     // only by a service that takes images.
@@ -2653,6 +2654,14 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // node. The asset is whatever its owner made it, so a name or type that
     // the service would not take is given as the service would store it. An
     // image asset is none: text shows it as the image.
+    //
+    // A version's contents never change, so both a file and "not a file"
+    // (200 with null, for anything the node resolved at that version that is
+    // no file asset) are cached for good. Most embeds are images, and the
+    // pages ask about every embed. A blocked or malformed DID, a missing
+    // version and a version the node cannot resolve get an uncached 404,
+    // since a block list can change and the node may resolve the version
+    // later.
     router.get('/file-assets/:did', async (req, res) => {
         const none = () => { res.status(404).json({ error: 'no file asset at that version' }); };
         const did = String(req.params.did);
@@ -2664,15 +2673,15 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         }
 
         try {
-            const file = embeddedFile(await keymaster.resolveDID(did, { versionId }));
+            const resolved = await keymaster.resolveDID(did, { versionId });
 
-            if (!file) {
+            if (resolved.didResolutionMetadata?.error || resolved.didDocumentMetadata?.versionId !== versionId) {
                 none();
                 return;
             }
 
             res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-            res.json(file);
+            res.json(embeddedFile(resolved));
         }
         catch {
             none();
