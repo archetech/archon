@@ -3147,98 +3147,108 @@ class Keymaster:
         except Exception:
             return False
 
+    async def _wallet_did_state(self, did: str) -> str:
+        # A wallet entry is removed only when its DID resolves as deactivated.
+        # A DID that does not resolve may only be unknown to this node for now
+        # (the Gatekeeper is down or has not synced), so it is reported and kept.
+        try:
+            doc = await self.resolve_did(did)
+        except Exception:
+            return "unresolved"
+        if (doc.get("didResolutionMetadata") or {}).get("error"):
+            return "unresolved"
+        if (doc.get("didDocumentMetadata") or {}).get("deactivated"):
+            return "deactivated"
+        return "active"
+
     async def check_wallet(self) -> dict[str, int]:
         wallet = await self.load_wallet()
-        checked = 0
-        invalid = 0
-        deleted = 0
-        await self.resolve_seed_bank()
+        counts = {"checked": 0, "unresolved": 0, "deleted": 0}
+        # Reading the wallet's keys fails for a key problem, which is raised.
+        # Resolving the seed bank fails only because the Gatekeeper cannot
+        # answer, so the seed bank is then counted as one unresolved DID.
+        await self.hd_key_pair()
+        try:
+            seed_bank = await self.resolve_seed_bank()
+            seed_bank_ok = not (seed_bank.get("didResolutionMetadata") or {}).get("error")
+        except Exception:
+            seed_bank_ok = False
+        if not seed_bank_ok:
+            counts["unresolved"] += 1
+            counts["checked"] += 1
+
+        async def count(did: str) -> None:
+            state = await self._wallet_did_state(did)
+            if state == "deactivated":
+                counts["deleted"] += 1
+            elif state == "unresolved":
+                counts["unresolved"] += 1
+            counts["checked"] += 1
 
         for info in wallet["ids"].values():
-            try:
-                doc = await self.resolve_did(info["did"])
-                if doc.get("didDocumentMetadata", {}).get("deactivated"):
-                    deleted += 1
-            except Exception:
-                invalid += 1
-            checked += 1
-
-        for did in wallet.get("aliases", {}).values():
-            try:
-                doc = await self.resolve_did(did)
-                if doc.get("didDocumentMetadata", {}).get("deactivated"):
-                    deleted += 1
-            except Exception:
-                invalid += 1
-            checked += 1
+            await count(info["did"])
 
         for id_info in wallet["ids"].values():
             for field in ("owned", "held"):
                 for did in id_info.get(field, []):
-                    try:
-                        doc = await self.resolve_did(did)
-                        if doc.get("didDocumentMetadata", {}).get("deactivated"):
-                            deleted += 1
-                    except Exception:
-                        invalid += 1
-                    checked += 1
+                    await count(did)
 
-        return {"checked": checked, "invalid": invalid, "deleted": deleted}
+        for did in wallet.get("aliases", {}).values():
+            await count(did)
+
+        return counts
 
     async def fix_wallet(self) -> dict[str, Any]:
-        ids_removed = 0
         ids_kept: list[str] = []
-        owned_removed = 0
-        held_removed = 0
-        aliases_removed = 0
+        removed = {"ids": 0, "owned": 0, "held": 0, "aliases": 0}
+        unresolved = {"ids": 0, "owned": 0, "held": 0, "aliases": 0}
         async with self._lock:
             wallet = await self.load_wallet()
             for name in list(wallet["ids"].keys()):
-                try:
-                    doc = await self.resolve_did(wallet["ids"][name]["did"])
-                    if doc.get("didDocumentMetadata", {}).get("deactivated"):
-                        raise KeymasterError("deactivated")
-                except Exception:
+                state = await self._wallet_did_state(wallet["ids"][name]["did"])
+                if state == "unresolved":
+                    unresolved["ids"] += 1
+                elif state == "deactivated":
                     # Ecash and Lightning funds do not depend on the DID resolving.
                     if has_cashu_state(wallet["ids"][name]) or has_lightning_keys(wallet["ids"][name]):
                         ids_kept.append(name)
                         continue
                     del wallet["ids"][name]
-                    ids_removed += 1
+                    removed["ids"] += 1
 
             for id_info in wallet["ids"].values():
                 for field in ("owned", "held"):
                     items = list(id_info.get(field, []))
                     kept = []
                     for did in items:
-                        try:
-                            doc = await self.resolve_did(did)
-                            if doc.get("didDocumentMetadata", {}).get("deactivated"):
-                                raise KeymasterError("deactivated")
-                            kept.append(did)
-                        except Exception:
-                            if field == "owned":
-                                owned_removed += 1
-                            else:
-                                held_removed += 1
+                        state = await self._wallet_did_state(did)
+                        if state == "deactivated":
+                            removed[field] += 1
+                            continue
+                        if state == "unresolved":
+                            unresolved[field] += 1
+                        kept.append(did)
                     if items:
                         id_info[field] = kept
 
             for alias, did in list(wallet.get("aliases", {}).items()):
-                try:
-                    doc = await self.resolve_did(did)
-                    if doc.get("didDocumentMetadata", {}).get("deactivated"):
-                        raise KeymasterError("deactivated")
-                except Exception:
+                state = await self._wallet_did_state(did)
+                if state == "deactivated":
                     del wallet["aliases"][alias]
-                    aliases_removed += 1
+                    removed["aliases"] += 1
+                elif state == "unresolved":
+                    unresolved["aliases"] += 1
 
             await self._save_loaded_wallet(wallet, overwrite=True)
         return {
-            "idsRemoved": ids_removed,
-            "ownedRemoved": owned_removed,
-            "heldRemoved": held_removed,
-            "aliasesRemoved": aliases_removed,
+            "idsRemoved": removed["ids"],
+            "ownedRemoved": removed["owned"],
+            "heldRemoved": removed["held"],
+            "aliasesRemoved": removed["aliases"],
+            "idsUnresolved": unresolved["ids"],
+            "ownedUnresolved": unresolved["owned"],
+            "heldUnresolved": unresolved["held"],
+            "aliasesUnresolved": unresolved["aliases"],
             **({"idsKept": ids_kept} if ids_kept else {}),
         }
 

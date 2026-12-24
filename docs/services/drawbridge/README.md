@@ -131,10 +131,12 @@ Each surface therefore carries a bucket of its own, on the same middleware
 | | `ARCHON_DRAWBRIDGE_PUBLIC_READ_GLOBAL` | 1200 | requests, whole bucket |
 | `/explorer/**` | `ARCHON_DRAWBRIDGE_EXPLORER_READ_PER_SOURCE` | 600 | requests, per source |
 | | `ARCHON_DRAWBRIDGE_EXPLORER_READ_GLOBAL` | 6000 | requests, whole bucket |
-| `/memeplex/**` | `ARCHON_DRAWBRIDGE_MEMEPLEX_READ_PER_SOURCE` | 600 | requests, per source |
-| | `ARCHON_DRAWBRIDGE_MEMEPLEX_READ_GLOBAL` | 6000 | requests, whole bucket |
-| `/memepool/**`, reads | `ARCHON_DRAWBRIDGE_MEMEPOOL_READ_PER_SOURCE` | 300 | requests, per source |
-| | `ARCHON_DRAWBRIDGE_MEMEPOOL_READ_GLOBAL` | 3000 | requests, whole bucket |
+| `/memeplex/**` | `ARCHON_DRAWBRIDGE_MEMEPLEX_READ_PER_SOURCE` | 1200 | requests, per source |
+| | `ARCHON_DRAWBRIDGE_MEMEPLEX_READ_GLOBAL` | 30000 | requests, whole bucket |
+| `/memepool/api/**`, reads | `ARCHON_DRAWBRIDGE_MEMEPOOL_READ_PER_SOURCE` | 1200 | requests, per source |
+| | `ARCHON_DRAWBRIDGE_MEMEPOOL_READ_GLOBAL` | 30000 | requests, whole bucket |
+| `/memepool/**` page addresses, reads | `ARCHON_DRAWBRIDGE_MEMEPOOL_PAGE_PER_SOURCE` | 300 | requests, per source |
+| | `ARCHON_DRAWBRIDGE_MEMEPOOL_PAGE_GLOBAL` | 30000 | requests, whole bucket |
 | `/memepool/**`, writes | `ARCHON_DRAWBRIDGE_MEMEPOOL_WRITE_PER_SOURCE` | 30 | requests, per source |
 | | `ARCHON_DRAWBRIDGE_MEMEPOOL_WRITE_GLOBAL` | 600 | requests, whole bucket |
 | `POST /names/poppy/*` except `/names/poppy/api/*` | `ARCHON_DRAWBRIDGE_POPPY_AUTH_PER_SOURCE` | 120 | requests, per source |
@@ -144,6 +146,8 @@ Each surface therefore carries a bucket of its own, on the same middleware
 | `/api/v1/lightning/**` without the admin key | `ARCHON_DRAWBRIDGE_LIGHTNING_PER_SOURCE` | 120 | requests, per source |
 | | `ARCHON_DRAWBRIDGE_LIGHTNING_GLOBAL` | 1200 | requests, whole bucket |
 | all of the above | `ARCHON_DRAWBRIDGE_PUBLIC_RATE_LIMIT_WINDOW` | 60s | window |
+
+**Memepool's API, page addresses and files are limited apart.** A page that draws many cards spends the API's read budget (`/memepool/api/**`, matched without regard to case, as the service matches its routes). The page must still load when that budget is spent, so page addresses such as `/memepool/p/<did>` have a bucket of their own. The service reads the indexer for each of them to describe the publication in the page's head, so they are counted. The files it sends from disk are not counted: `/memepool/assets/**`, `/memepool/pdfjs/**` and files at the top level such as an icon. Each global bucket is a backstop sized for many readers at once, since it alone bounds requests whose source does not identify a client (Tor, an untrusted proxy).
 
 **The explorer is separate because it is chatty.** One page load is dozens of
 asset requests; sharing a budget with DID resolution would let a single visitor

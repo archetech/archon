@@ -244,11 +244,11 @@ class StubService:
 
     async def check_wallet(self):
         self.calls.append(("check_wallet",))
-        return {"checked": 1, "invalid": 0, "deleted": 0}
+        return {"checked": 1, "unresolved": 0, "deleted": 0}
 
     async def fix_wallet(self):
         self.calls.append(("fix_wallet",))
-        return {"idsRemoved": 0, "ownedRemoved": 0, "heldRemoved": 0, "aliasesRemoved": 0}
+        return {"idsRemoved": 0, "ownedRemoved": 0, "heldRemoved": 0, "aliasesRemoved": 0, "idsUnresolved": 0, "ownedUnresolved": 0, "heldUnresolved": 0, "aliasesUnresolved": 0}
 
     async def decrypt_mnemonic(self) -> str:
         self.calls.append(("decrypt_mnemonic",))
@@ -1076,8 +1076,8 @@ def test_wallet_identity_alias_key_and_asset_handlers(stub_service: StubService)
     assert created_wallet == {"wallet": {"version": 2, "seed": {}, "current": "Alice"}}
     assert backed_up_wallet == {"ok": True}
     assert recovered_wallet == {"wallet": {"version": 2, "ids": {}, "current": None}}
-    assert checked_wallet == {"check": {"checked": 1, "invalid": 0, "deleted": 0}}
-    assert fixed_wallet == {"fix": {"idsRemoved": 0, "ownedRemoved": 0, "heldRemoved": 0, "aliasesRemoved": 0}}
+    assert checked_wallet == {"check": {"checked": 1, "unresolved": 0, "deleted": 0}}
+    assert fixed_wallet == {"fix": {"idsRemoved": 0, "ownedRemoved": 0, "heldRemoved": 0, "aliasesRemoved": 0, "idsUnresolved": 0, "ownedUnresolved": 0, "heldUnresolved": 0, "aliasesUnresolved": 0}}
     assert mnemonic["mnemonic"].startswith("abandon abandon")
     assert current_id == {"current": "Alice"}
     assert set_current == {"ok": True}

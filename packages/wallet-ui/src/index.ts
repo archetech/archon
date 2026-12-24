@@ -57,3 +57,5 @@ export { default as IdentitiesTab } from './components/IdentitiesTab';
 export { default as DidCommTab } from './components/DidCommTab';
 export { useOptionalWalletNavigation } from './contexts/WalletNavigation';
 export { useIsMounted, whileMounted } from './hooks/useIsMounted';
+export { describeWalletCheck, describeWalletFix } from './utils/walletCheck';
+export type { WalletCheckCounts, WalletFixCounts, WalletCheckReport } from './utils/walletCheck';

@@ -3626,14 +3626,24 @@ function KeymasterUI({ keymaster, title, challengeDID, grantDID, onWalletUpload,
     async function checkWallet() {
         setCheckingWallet(true);
         try {
-            const { checked, invalid, deleted } = await keymaster.checkWallet();
+            const { checked, unresolved, deleted } = await keymaster.checkWallet();
+            // The fix removes only deactivated DIDs. A DID that does not resolve
+            // may only be unknown to the node for now, so it is a reason to
+            // wait, not to fix.
+            const wait = `${unresolved} DIDs did not resolve. The node may be unreachable or still syncing. Check again later; fixing the wallet keeps them.`;
 
-            if (invalid === 0 && deleted === 0) {
+            if (unresolved === 0 && deleted === 0) {
                 showError(`${checked} DIDs checked, no problems found`);
             }
-            else if (await showConfirm(`${checked} DIDs checked\n${invalid} invalid DIDs found\n${deleted} deleted DIDs found\n\nFix wallet?`)) {
-                const { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved } = await keymaster.fixWallet();
-                showError(`${idsRemoved} IDs removed\n${ownedRemoved} owned DIDs removed\n${heldRemoved} held DIDs removed\n${aliasesRemoved} aliases removed`);
+            else if (deleted === 0) {
+                showError(`${checked} DIDs checked\n${wait}`);
+            }
+            else if (await showConfirm(`${checked} DIDs checked\n${deleted} deactivated DIDs found\n` + (unresolved > 0 ? wait + '\n' : '') + '\nRemove the deactivated DIDs from the wallet?')) {
+                const fix = await keymaster.fixWallet();
+                const kept = fix.idsUnresolved + fix.ownedUnresolved + fix.heldUnresolved + fix.aliasesUnresolved;
+                showError(`${fix.idsRemoved} IDs removed\n${fix.ownedRemoved} owned DIDs removed\n${fix.heldRemoved} held DIDs removed\n${fix.aliasesRemoved} aliases removed` +
+                    (kept > 0 ? `\n${kept} entries kept because their DIDs did not resolve` : '') +
+                    (fix.idsKept?.length > 0 ? '\nDeactivated IDs kept because they hold Cashu or Lightning state: ' + fix.idsKept.join(', ') : ''));
                 refreshAll();
             }
 

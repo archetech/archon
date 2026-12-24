@@ -102,7 +102,10 @@ export interface WalletFile {
 
 export interface CheckWalletResult {
     checked: number;
-    invalid: number;
+    // DIDs that did not resolve: the Gatekeeper failed, did not know them or
+    // returned an error. They may resolve later, so fixWallet keeps them.
+    unresolved: number;
+    // DIDs that resolve as deactivated, which fixWallet removes.
     deleted: number;
 }
 
@@ -111,6 +114,11 @@ export interface FixWalletResult {
     ownedRemoved: number;
     heldRemoved: number;
     aliasesRemoved: number;
+    // Entries kept because their DIDs did not resolve.
+    idsUnresolved: number;
+    ownedUnresolved: number;
+    heldUnresolved: number;
+    aliasesUnresolved: number;
     // Identities that would have been removed but hold Cashu proofs or journal
     // records, which are the funds themselves, or Lightning keys, the only way to
     // reach theirs.

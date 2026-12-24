@@ -24,6 +24,44 @@ export interface MemepoolProxyOptions {
     logger?: { error(detail: unknown, message: string): void };
 }
 
+// The path after `/memepool` as the service will see it, with dot segments
+// resolved, or undefined where what follows the mount is not a path at all.
+export function memepoolPath(originalUrl: string): string | undefined {
+    try {
+        return new URL(originalUrl.replace(/^\/memepool/, '') || '/', 'http://memepool').pathname;
+    }
+    catch {
+        return undefined;
+    }
+}
+
+// Whether a path is the service's API. The service matches its routes without
+// regard to case, so `/API/v1` reaches the API as `/api/v1` does.
+export function isMemepoolApiPath(path: string): boolean {
+    const lower = path.toLowerCase();
+    return lower === '/api' || lower.startsWith('/api/');
+}
+
+// How a request to `/memepool` is limited:
+// - `api`: the service's API;
+// - `page`: a page address such as `/p/<did>`, for which the service reads the
+//   indexer to describe the publication in the page's head;
+// - `file`: a file of the pages that the service sends from disk: the built
+//   scripts and styles (`/assets/`), PDF.js's data (`/pdfjs/`), and files at
+//   the top level such as `index.html` or an icon.
+// Anything that is not a read, or not a path, is `api`, the tightest.
+export function memepoolRequestKind(req: express.Request): 'api' | 'page' | 'file' {
+    const path = memepoolPath(req.originalUrl);
+    if (path === undefined || (req.method !== 'GET' && req.method !== 'HEAD') || isMemepoolApiPath(path)) {
+        return 'api';
+    }
+    const lower = path.toLowerCase();
+    if (lower.startsWith('/assets/') || lower.startsWith('/pdfjs/') || /^\/[^/]+\.[a-z0-9]+$/.test(lower)) {
+        return 'file';
+    }
+    return 'page';
+}
+
 export function memepoolProxy({ memepoolURL, logger }: MemepoolProxyOptions): express.RequestHandler {
     return async (req, res) => {
         if (memepoolURL === '') {
@@ -32,17 +70,14 @@ export function memepoolProxy({ memepoolURL, logger }: MemepoolProxyOptions): ex
         }
         // The path as the service will see it, with dot segments resolved, so
         // that one written to look like a page cannot reach the API.
-        let path: string;
+        const path = memepoolPath(req.originalUrl);
 
-        try {
-            path = new URL(req.originalUrl.replace(/^\/memepool/, '') || '/', 'http://memepool').pathname;
-        }
-        catch {
+        if (path === undefined) {
             // What follows the mount is not a path at all, such as `//`.
             res.status(400).json({ error: 'Invalid path' });
             return;
         }
-        const api = path === '/api' || path.startsWith('/api/');
+        const api = isMemepoolApiPath(path);
         const reading = req.method === 'GET' || req.method === 'HEAD';
 
         if (api ? !METHODS.has(req.method) : !reading) {
