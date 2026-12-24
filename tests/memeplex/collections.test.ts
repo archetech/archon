@@ -3,7 +3,7 @@ import Gatekeeper from '@didcid/gatekeeper';
 import DbJsonMemory from '@didcid/gatekeeper/db/json-memory';
 import MemoryClient from '@didcid/ipfs/memory';
 import { COLLECTION_ENTRIES, COLLECTION_LIMIT, MemeplexIndex, WALK_ENTRIES, readCollection, readCollectionOrWhy } from '@didcid/memeplex';
-import type { ResolvedVersion } from '@didcid/memeplex';
+import type { ContentsEntry, ResolvedVersion } from '@didcid/memeplex';
 import { IndexerClient } from '@didcid/memeplex/client';
 import { History } from './attribution-vectors.ts';
 import { agent, cid, exported } from './grant-vectors.ts';
@@ -116,6 +116,22 @@ async function stored(value: unknown) {
 
     documents.set(key, body);
     return { cid: key, type: 'application/json', bytes: Buffer.byteLength(body) };
+}
+
+// Contents as the indexer serves them: each member as the index gives it,
+// with the preview a collection's contents give it.
+function served(index: MemeplexIndex, entries: ContentsEntry[]): unknown {
+    const each = (list: ContentsEntry[]): ContentsEntry[] => list.map(({ publication, entries: below, ...entry }) => {
+        const preview = publication ? index.contentsPreviewOf(publication) : undefined;
+
+        return {
+            ...entry,
+            ...(publication ? { publication: preview ? { ...publication, preview } : publication } : {}),
+            ...(below ? { entries: each(below) } : {}),
+        };
+    });
+
+    return JSON.parse(JSON.stringify(each(entries)));
 }
 
 // An index filled with every history, given each document it wants.
@@ -295,7 +311,8 @@ describe('where a publication is published', () => {
         // The confirmed members in reading order are one, two, essay, three.
         // Two is listed at its first version, which is given with it.
         expect(index.publishedIn(d.one)).toStrictEqual([{ did: d.book, title: 'The Book', next: d.two, nextVersion: versionOf('two', 0) }]);
-        expect(index.publishedIn(d.two)).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.one, next: d.essay }]);
+        // One's entry gives it a title, which is given with it; the essay's gives none.
+        expect(index.publishedIn(d.two)).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.one, previousTitle: 'Chapter one', next: d.essay }]);
         expect(index.publishedIn(d.twoNext)).toStrictEqual(index.publishedIn(d.two));
         expect(index.publishedIn(d.essay)).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.two, previousVersion: versionOf('two', 0), next: d.three }]);
         expect(index.publishedIn(d.three)).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.essay }]);
@@ -375,12 +392,12 @@ describe('the indexer', () => {
     it('gives a collection its contents and a member the collections it is published in, alike by GET and POST', async () => {
         const book = await both(`/publications/${d.book}`, {}, {});
 
-        expect(book.body.contents).toStrictEqual(JSON.parse(JSON.stringify(index.contents(d.book))));
+        expect(book.body.contents).toStrictEqual(served(index, index.contents(d.book)!));
         expect(book.body.publishedIn).toStrictEqual([]);
 
         const two = await both(`/publications/${d.twoNext}`, {}, {});
 
-        expect(two.body.publishedIn).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.one, next: d.essay }]);
+        expect(two.body.publishedIn).toStrictEqual([{ did: d.book, title: 'The Book', previous: d.one, previousTitle: 'Chapter one', next: d.essay }]);
         expect(two.body.contents).toBeUndefined();
 
         const hidden = await both(`/publications/${d.three}`, { hides: bob.did }, { hides: [bob.did] });
@@ -478,6 +495,61 @@ describe('the indexer', () => {
     }, 60_000);
 });
 
+describe('a short post in a collection', () => {
+    // An album of Alice's lists a short post that embeds an image, under an
+    // entry title that repeats the post's words.
+    const w = new Map<string, ResolvedVersion[]>();
+    const n: Record<string, string> = {};
+    const at = (name: string) => w.get(n[name])!.at(-1)!.didDocumentMetadata!.versionId!;
+    const keep = keeper(w, n);
+    const object = (fields: Record<string, unknown>) => ({ memeplex: { ...by(alice, aliceGrant), ...fields } });
+    let index: MemeplexIndex;
+    let app: ReturnType<typeof createIndexerApp>;
+    let image: string;
+
+    beforeAll(async () => {
+        image = versionOf('one');
+        const album = await keep('album', await History.create(web, object({ kind: 'collection', title: 'The Album', content: await stored({ collection: 1, entries: [] }) }), 450));
+
+        await keep('cat', await History.create(web, object({
+            kind: 'post', text: `A cat.\n\n![a cat](v:${image})`, relations: [{ relation: 'part-of', target: n.album, targetVersion: at('album') }],
+        }), 460));
+        await keep('album', await album.update(web, { didDocumentData: object({
+            kind: 'collection', title: 'The Album', content: await stored({ collection: 1, entries: [{ did: n.cat, title: 'A cat.' }] }),
+        }) }, 470));
+
+        index = new MemeplexIndex();
+        index.put(d.aliceGrant, evidence.get(d.aliceGrant)!);
+        for (const [did, history] of w) index.put(did, history);
+        for (const key of [...index.wantedDocuments()]) index.setDocument(key, documents.get(key));
+        app = createIndexerApp({ index, status: () => ({ ready: true, ...index.size }), version: { version: 'test', commit: 'test' } });
+    }, 120_000);
+
+    it('has a preview made from its text in the contents, with the image it embeds', async () => {
+        const expected = { excerpt: 'A cat.', image: { version: image, words: 'a cat' } };
+        const got = await request(app).get(`/api/v1/publications/${n.album}`);
+        const posted = await request(app).post(`/api/v1/publications/${n.album}`).send({});
+
+        expect(got.status).toBe(200);
+        expect(posted.body).toStrictEqual(got.body);
+        expect(got.body.contents[0].publication.preview).toStrictEqual(expected);
+        expect(index.contentsPreviewOf(index.publication(n.cat)!)).toStrictEqual(expected);
+        // Read again, from the lead kept for the version shown.
+        expect(index.contentsPreviewOf(index.publication(n.cat)!)).toStrictEqual(expected);
+    });
+
+    it('has no preview where a list shows its text, as on its own read and on a timeline', async () => {
+        const own = await request(app).get(`/api/v1/publications/${n.cat}`);
+        const timeline = await request(app).get('/api/v1/timeline').query({ author: alice.did });
+
+        expect(own.status).toBe(200);
+        expect(own.body.preview).toBeUndefined();
+        expect(index.previewOf(index.publication(n.cat)!)).toBeUndefined();
+        expect(timeline.body.publications.map((each: { did: string }) => each.did)).toStrictEqual([n.cat]);
+        expect(timeline.body.publications[0].preview).toBeUndefined();
+    });
+});
+
 describe('walking a collection and the collections in it', () => {
     // Alice's series lists an introduction, a volume and an ending. The volume
     // is a collection that lists two chapters, a post that does not state it
@@ -511,7 +583,7 @@ describe('walking a collection and the collections in it', () => {
         }) }, 580));
         await keep('series', await series.update(web, { didDocumentData: object({
             kind: 'collection', title: 'The Series', relations: [part('volume')],
-            content: await stored({ collection: 1, entries: [{ did: n.intro }, { did: n.volume }, { did: n.ending, version: at('ending') }] }),
+            content: await stored({ collection: 1, entries: [{ did: n.intro, title: 'Introduction' }, { did: n.volume }, { did: n.ending, version: at('ending') }] }),
         }) }, 590));
 
         index = new MemeplexIndex();
@@ -523,7 +595,8 @@ describe('walking a collection and the collections in it', () => {
     it('reads each confirmed member in order, and a member that is a collection followed by its own members', () => {
         // The series reads intro, volume, first, second, ending.
         expect(index.walk(n.series, n.intro)).toStrictEqual({ did: n.series, title: 'The Series', next: n.volume });
-        expect(index.walk(n.series, n.volume)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.intro, next: n.first });
+        // The intro's entry gives it a title, which is given with it.
+        expect(index.walk(n.series, n.volume)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.intro, previousTitle: 'Introduction', next: n.first });
         expect(index.walk(n.series, n.first)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.volume, next: n.second });
         // The ending's entry fixes its version, which is given with it.
         expect(index.walk(n.series, n.second)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.first, next: n.ending, nextVersion: at('ending') });
@@ -534,8 +607,8 @@ describe('walking a collection and the collections in it', () => {
         // From the volume: first, the series and its members, whose volume is
         // the one walked, then second.
         expect(index.walk(n.volume, n.first)).toStrictEqual({ did: n.volume, title: 'The Volume', next: n.series });
-        expect(index.walk(n.volume, n.series)).toStrictEqual({ did: n.volume, title: 'The Volume', previous: n.first, next: n.intro });
-        expect(index.walk(n.volume, n.ending)).toStrictEqual({ did: n.volume, title: 'The Volume', previous: n.intro, next: n.second });
+        expect(index.walk(n.volume, n.series)).toStrictEqual({ did: n.volume, title: 'The Volume', previous: n.first, next: n.intro, nextTitle: 'Introduction' });
+        expect(index.walk(n.volume, n.ending)).toStrictEqual({ did: n.volume, title: 'The Volume', previous: n.intro, previousTitle: 'Introduction', next: n.second });
         expect(index.walk(n.volume, n.second)).toStrictEqual({ did: n.volume, title: 'The Volume', previous: n.ending, previousVersion: at('ending') });
     });
 
@@ -558,7 +631,7 @@ describe('walking a collection and the collections in it', () => {
         }
         index.setBlocked([n.first]);
         try {
-            expect(index.walk(n.series, n.volume)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.intro, next: n.second });
+            expect(index.walk(n.series, n.volume)).toStrictEqual({ did: n.series, title: 'The Series', previous: n.intro, previousTitle: 'Introduction', next: n.second });
         }
         finally {
             index.setBlocked([]);
@@ -681,7 +754,7 @@ describe('what one read of a large collection builds and gives', () => {
         const book = await request(app).get(`/api/v1/publications/${d.book}`);
 
         expect(JSON.stringify(book.body.contents)).not.toContain('omitted');
-        expect(book.body.contents).toStrictEqual(JSON.parse(JSON.stringify(index.contents(d.book))));
+        expect(book.body.contents).toStrictEqual(served(index, index.contents(d.book)!));
     });
 
     it('enters no further collection in a walk once WALK_ENTRIES entries have been read', async () => {

@@ -1383,7 +1383,8 @@ a heading only when entries are under it. `/publications/:did` of any
 publication gives `publishedIn`: each collection it is published in, by the
 rule above, with its `title`, and the confirmed members before and after it in
 reading order (`previous`, `next`), each with the version its entry names, where
-it names one (`previousVersion`, `nextVersion`). `/collections?author=` lists an author's
+it names one (`previousVersion`, `nextVersion`), and the title its entry gives,
+where it gives one (`previousTitle`, `nextTitle`). `/collections?author=` lists an author's
 published collections.
 
 ### Moderation

@@ -16369,6 +16369,35 @@ describe('collections', () => {
     const LABELLER = 'did:cid:bagaaieralabellerlabellerlabellerlabellerlabellerlabel';
     const SPAM = [{ tag: 'spam', author: LABELLER, hides: true as const }];
 
+    it('shows a short post\'s thumbnail under its entry, and leaves out an excerpt that repeats the entry\'s title', async () => {
+        const { api, state } = reading();
+        const image = { did: 'did:cid:bagaaieracatimage', version: 'bagaaieracatimageversion', words: 'A cat' };
+        const imaged = (did: string, text: string) => post(did, BOB, text, { preview: { excerpt: text, image } });
+
+        state.known[ONE] = imaged(ONE, 'A cat on the  mat.');
+        state.known[TWO] = imaged(TWO, 'Another cat.');
+        state.known[BOOK] = book(BOB, {
+            contents: [
+                { did: ONE, title: ' A cat on the mat. ', publication: state.known[ONE], confirmed: true },
+                { did: TWO, title: 'The second cat', publication: state.known[TWO], confirmed: true },
+            ],
+        });
+        go(`p/${BOOK}`);
+        render(<App api={api} />);
+
+        const contents = await screen.findByRole('navigation', { name: 'Contents' });
+        const [one, two] = [...contents.querySelectorAll('li.contents-member')] as HTMLElement[];
+
+        const thumb = await within(one).findByRole('img', { name: 'A cat' });
+
+        expect(thumb.getAttribute('src')).toBe(`/memepool/api/v1/images/${encodeURIComponent(image.did)}?versionId=${image.version}`);
+        expect(within(one).getByRole('link', { name: 'A cat on the mat.' })).toBeTruthy();
+        expect(one.querySelector('.opening')).toBeNull();
+        // An excerpt that is not the entry's title stays.
+        expect(await within(two).findByRole('img', { name: 'A cat' })).toBeTruthy();
+        expect(two.querySelector('.opening')?.textContent).toBe('Another cat.');
+    });
+
     it('reads nothing of a folded heading\'s members until the reader opens it', async () => {
         const { api, state } = reading();
         const pictured = titled(ONE, BOB, 'Chapter One', { preview: { image: { version: 'bagaaierafoldedimage', words: 'A figure' } } });
@@ -16764,6 +16793,23 @@ describe('collections', () => {
         await user.click(await screen.findByText('The second chapter.'));
         await waitFor(() => expect(window.location.pathname).toBe(`/p/${TWO}`));
         expect(document.querySelector('.walking')).toBeNull();
+    });
+
+    it('names the members before and after by the titles their entries give, then by their own', async () => {
+        const { api, state } = reading();
+
+        state.known[TWO] = two({ publishedIn: [{ did: BOOK, title: 'A Living Book', previous: ONE, previousTitle: 'The opening', next: MINE }] });
+        state.known[MINE] = titled(MINE, BOB, 'Chapter Three');
+        state.walks[`${BOOK} ${TWO}`] = { did: BOOK, title: 'A Living Book', previous: ONE, previousTitle: 'The opening', next: MINE, nextTitle: 'The third' };
+        go(`p/${TWO}`);
+        render(<App api={api} />);
+
+        await waitFor(() => expect(document.querySelector('.in-collection')?.textContent).toBe('In A Living Book · Previous: The opening · Next: Chapter Three'));
+        cleanup();
+
+        go(`p/${TWO}/in/${BOOK}`);
+        render(<App api={api} />);
+        await waitFor(() => expect(document.querySelector('.walking:not([hidden] *)')?.textContent).toBe('Reading A Living Book · Previous: The opening · Next: The third'));
     });
 
     it('reads a publication opened without a walk by itself', async () => {

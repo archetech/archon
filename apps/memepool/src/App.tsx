@@ -2666,9 +2666,10 @@ function Stated({ object, open = false, publishedIn }: { object: NonNullable<Pub
         );
 }
 
-// A publication that another names, by its title, as a link to it.
-// A link to a publication by its title. With `version`, following it shows that version.
-function PublicationLink({ did, version, within }: { did: string; version?: string; within?: string }) {
+// A link to a publication by its title. With `version`, following it shows
+// that version. With `named`, the title a collection's entry gives it, which
+// is used in place of its own.
+function PublicationLink({ did, version, within, named }: { did: string; version?: string; within?: string; named?: string }) {
     const now = useNow(did);
     const showVersion = useContext(ShowsVersion);
 
@@ -2680,7 +2681,7 @@ function PublicationLink({ did, version, within }: { did: string; version?: stri
             // The pages follow the link; the version to show is said first.
             onClick={event => { if (version && plainClick(event)) { showVersion?.(did, version); } }}
         >
-            <MathLine text={nameOf(did, now ?? undefined)} />
+            <MathLine text={named?.trim() || nameOf(did, now ?? undefined)} />
         </a>
     );
 }
@@ -2987,7 +2988,9 @@ function MemberDates({ publication }: { publication: Publication }) {
 
 // What a list shows of an article or paper under its title: its summary, or
 // without one the excerpt the indexer made of its body (`preview`), and the
-// first image its body embeds. `otherwise` is shown where there is none.
+// first image its body embeds. A collection's contents show the same of a
+// short post, which the indexer makes from its text. `otherwise` is shown
+// where there is none.
 function ListedPreview({ summary, excerpt, image, otherwise, source = false }: {
     summary?: string; excerpt?: string; image?: { did?: string; version: string; words: string }; otherwise?: ReactNode; source?: boolean;
 }) {
@@ -3077,10 +3080,16 @@ function OmittedMember({ entry, named, within }: { entry: ContentsEntry & { did:
     );
 }
 
+// Text as a title is compared with another: its runs of white space as one
+// space, and none at either end.
+const spaced = (text: string) => text.replace(/\s+/g, ' ').trim();
+
 // A member in a collection's contents, by the entry's title or the member's,
 // with its date and, under it, its summary or excerpt and image. A member that
 // is not published, or that the reader's feed leaves out, is a short line, and
-// so is one the indexer gave without its publication.
+// so is one the indexer gave without its publication. A short post's excerpt
+// is left out where it repeats the entry's title, as it often does for a post
+// that has no title of its own.
 function ContentsMember({ entry, within, author }: { entry: ContentsEntry & { did: string }; within?: string; author?: string }) {
     const named = entry.title?.trim();
 
@@ -3091,12 +3100,18 @@ function ContentsMember({ entry, within, author }: { entry: ContentsEntry & { di
         return <span className="muted absent" title={entry.did}><MathLine text={named || short(entry.did)} />: not published</span>;
     }
 
+    const object = entry.publication.memeplex;
+    const parts = object ? previewOf(object, entry.publication.preview) : undefined;
+    const untitled = object?.kind === 'post' && !(typeof object.title === 'string' && object.title.trim());
+    const excerpt = parts?.excerpt;
+    const repeats = untitled && named && excerpt !== undefined && spaced(excerpt) === spaced(named);
+
     // Labelled as any listed publication is: a label that hides collapses it to one line.
     return (
         <Collapsed publication={entry.publication} what={entry.publication.memeplex ? whatIs(entry.publication.memeplex) : 'Post'}>
             <MemberLine publication={entry.publication} did={entry.did} version={entry.version} named={named} within={within} author={author} confirmed={Boolean(entry.confirmed)} />
             <Labels publication={entry.publication} />
-            {entry.publication.memeplex && <ListedPreview {...previewOf(entry.publication.memeplex, entry.publication.preview)} />}
+            {parts && <ListedPreview {...parts} {...(repeats ? { excerpt: undefined } : {})} />}
         </Collapsed>
     );
 }
@@ -3315,8 +3330,8 @@ function WalkLine({ walk }: { walk?: PublishedIn }) {
     return (
         <p className="muted note in-collection walking">
             Reading <a className="own" href={pathOf({ publication: walk.did })} title={walk.did}><MathLine text={walk.title.trim() || short(walk.did)} /></a>
-            {walk.previous && <>{' · '}Previous: <PublicationLink did={walk.previous} version={walk.previousVersion} within={walk.did} /></>}
-            {walk.next && <>{' · '}Next: <PublicationLink did={walk.next} version={walk.nextVersion} within={walk.did} /></>}
+            {walk.previous && <>{' · '}Previous: <PublicationLink did={walk.previous} version={walk.previousVersion} within={walk.did} named={walk.previousTitle} /></>}
+            {walk.next && <>{' · '}Next: <PublicationLink did={walk.next} version={walk.nextVersion} within={walk.did} named={walk.nextTitle} /></>}
         </p>
     );
 }
@@ -3337,8 +3352,8 @@ function InCollections({ publishedIn: all, walk }: { publishedIn?: PublishedIn[]
             {publishedIn.map(each => (
                 <p key={each.did} className="muted note in-collection">
                     In <a className="own" href={pathOf({ publication: each.did })} title={each.did}><MathLine text={each.title.trim() || short(each.did)} /></a>
-                    {each.previous && <>{' · '}Previous: <PublicationLink did={each.previous} version={each.previousVersion} /></>}
-                    {each.next && <>{' · '}Next: <PublicationLink did={each.next} version={each.nextVersion} /></>}
+                    {each.previous && <>{' · '}Previous: <PublicationLink did={each.previous} version={each.previousVersion} named={each.previousTitle} /></>}
+                    {each.next && <>{' · '}Next: <PublicationLink did={each.next} version={each.nextVersion} named={each.nextTitle} /></>}
                 </p>
             ))}
         </>
