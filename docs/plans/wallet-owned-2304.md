@@ -154,6 +154,7 @@ The Python Keymaster makes the same changes in the same pull request, with share
   - The wallet opens either way. `checkWallet` reports an incomplete store, and `fixWallet` retries the rebuild.
 - **Every way a wallet is replaced**, `saveWallet` (`PUT /wallet`, `restore-wallet-file`, uploads), `newWallet(mnemonic, overwrite)` and `recoverWallet`, goes through these rules.
   - **Order.** The incoming wallet is saved first, as it arrives. The store is changed only afterwards, when that wallet is loaded and migrated. A failed save therefore leaves the old wallet and its untouched store.
+  - **In the same process.** `saveWallet` and `newWallet` run that load and migration in the same turn of the queue, after the save and before the new wallet goes into the in-memory cache. The fingerprint check and migration happen there, not only at the next start, so a running Keymaster never pairs a new wallet with the old seed's entries or skips a rebuild. A test replaces the wallet in a running Keymaster and lists its assets at once.
   - **Another seed.** A wallet from another seed empties the store by the fingerprint, at that load.
   - **The same seed.** A version 2 wallet with the same seed is migrated into the existing store:
     - entries of identities the incoming wallet does not have are removed, so `newWallet(mnemonic, overwrite)` with an empty wallet leaves no entries;
@@ -180,7 +181,10 @@ Everything that reads or changes `owned` uses the store, in both Keymasters:
 - `listAssets`, `listIssued`, `checkWallet`, `fixWallet`, asset transfer and grant revocation.
 - `revokeDID` keeps its order: it adds the asset to `revoking`, then removes it from the store.
 - `listRevocations`, when a deletion is displaced, adds the asset back to the store first and then removes it from `revoking`, so a crash leaves it in at least one.
-- `removeId`, and `fixWallet` when it drops an identity, remove that identity's entries in the same turn.
+- `removeId`, and `fixWallet` when it drops an identity, save the wallet without the identity first, then remove that identity's entries.
+  - If the save fails, nothing has changed.
+  - If the process stops between the two writes, the identity's entries are left behind. Every load removes entries under any identity prefix that matches none of the wallet's identities, the same rule as a same-seed replacement.
+  - A test interrupts between the two writes and checks that the next load removes the leftover entries.
 - **Order.** `listAssets` returns assets in one order on every backend and in both ports: sorted by DID. Today it is insertion order, which hashed keys cannot keep.
 
 ### Entries and encryption
