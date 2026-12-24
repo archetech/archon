@@ -545,8 +545,8 @@ export interface Api {
     // publication, in the same way of reading, while it is in flight and for
     // `PUBLICATION_KEPT_MS` after, unless `reread` is called.
     publication(did: string): Promise<Publication | undefined>;
-    // Drops the publications kept as they are, so that the next ask reads
-    // anew, as a Refresh does.
+    // Drops the publications kept as they are, and the revisions kept that
+    // found none, so that the next ask reads anew, as a Refresh does.
     reread(): void;
     // While reads wait because the node refused one with 429, a promise that
     // settles when they are sent again; otherwise nothing.
@@ -558,10 +558,13 @@ export interface Api {
     // A publication as it was at one of its versions, which is what a response
     // to it cites. 'no-revision' when that version is not in its history: no
     // other version stands in for it.
-    // A version's contents never change, so what is found, 'no-revision' and
-    // "nothing the reader can be shown" are kept for the life of the page, for
-    // each way of reading (the feed read through, at the scope `through` was
-    // given, or the labellers asked for). A failure is not kept. The versions
+    // A version's contents never change, so a publication found at the
+    // version is kept for the life of the page, for each way of reading (the
+    // feed read through, at the scope `through` was given or the published
+    // feed's version, or the labellers asked for). 'no-revision' and "nothing
+    // the reader can be shown" are given for `PUBLICATION_KEPT_MS`, and until
+    // `reread`, since the indexer may not have read the version yet. A
+    // failure is not kept. The versions
     // asked for in one turn of the event loop are read together, in one
     // request for up to `REVISIONS_LIMIT` of them.
     revision(did: string, versionId: string): Promise<Publication | 'no-revision' | undefined>;
@@ -881,9 +884,16 @@ interface PageKept {
     // By DID and version: a file, or null for what is no file asset. A lookup
     // still in flight is kept too, so that every embed of one asks once.
     files: Map<string, Promise<EmbeddedFile | null>>;
-    // By the way of reading, then by DID and version. A read still in flight
-    // is kept too.
-    revisions: Map<string, Map<string, Promise<Revision>>>;
+    // By the way of reading, then by DID and version, with when the answer
+    // stops being given: never for a publication found at the version, and
+    // `PUBLICATION_KEPT_MS` after it was read for any other answer, since the
+    // indexer may not have read the version yet. A read still in flight is
+    // kept too.
+    revisions: Map<string, Map<string, { found: Promise<Revision>; until: number }>>;
+    // The version of each published feed that `published` last read, which
+    // is the scope of a read through that feed: a new version of its lists
+    // starts a fresh set of revisions.
+    versions: Map<string, string>;
     // By the way of reading and DID, with when the answer stops being given.
     publications: Map<string, { reading: Promise<Publication | undefined>; until: number }>;
     // Batches of revisions by the way of reading, and the batch of file assets.
@@ -897,7 +907,7 @@ interface PageKept {
 const READERS_KEPT = 4;
 
 export const pageKept = (): PageKept => ({
-    owners: new Map(), files: new Map(), revisions: new Map(), publications: new Map(), batches: new Map(), paused: { until: 0 },
+    owners: new Map(), files: new Map(), revisions: new Map(), versions: new Map(), publications: new Map(), batches: new Map(), paused: { until: 0 },
 });
 
 // When reads may be sent again after a 429: the `resetAt` the node gives, in
@@ -923,12 +933,13 @@ export function createApi(
     // the Api instances that `labelledBy` and `through` make. A version's
     // contents never change, so neither does what is found of them.
     kept: PageKept = pageKept(),
-    // What the feed's lists are made of (`through`).
+    // What the feed's lists are made of (`through`). Without one, a published
+    // feed's is the version `published` last read of it.
     scope = '',
 ): Api {
-    const { owners, files, revisions, publications, batches, paused } = kept;
+    const { owners, files, revisions, versions, publications, batches, paused } = kept;
     // The way this Api reads publications, which what is kept of them is kept for.
-    const readerKey = feed ? `feed ${feed} ${scope}` : `labels ${labellers.join(',')} ${hideLabels.join(',')}`;
+    const readerKey = () => (feed ? `feed ${feed} ${scope || versions.get(feed) || ''}` : `labels ${labellers.join(',')} ${hideLabels.join(',')}`);
     // The bodies read last, by CID, so that what shows a body and what checks
     // passages against it read it once. A CID names one body for good.
     const bodies = new Map<string, Promise<Uint8Array | undefined>>();
@@ -1014,7 +1025,8 @@ export function createApi(
 
     // The revisions asked for in this way of reading, read together.
     const revisionBatch = (): Batch => {
-        let batch = batches.get(`revisions ${readerKey}`);
+        const key = `revisions ${readerKey()}`;
+        let batch = batches.get(key);
 
         if (!batch) {
             batch = new Batch(async keys => {
@@ -1027,7 +1039,7 @@ export function createApi(
 
                 return json(await call(reader, `/revisions?${query}`));
             }, REVISIONS_LIMIT);
-            batches.set(`revisions ${readerKey}`, batch);
+            batches.set(key, batch);
         }
 
         return batch;
@@ -1054,16 +1066,17 @@ export function createApi(
     };
     // The revisions kept for this way of reading. Those of the ways of
     // reading used least lately are dropped.
-    const revisionsKept = (): Map<string, Promise<Revision>> => {
-        let kept = revisions.get(readerKey);
+    const revisionsKept = (): Map<string, { found: Promise<Revision>; until: number }> => {
+        const key = readerKey();
+        let kept = revisions.get(key);
 
         if (kept) {
-            revisions.delete(readerKey);
+            revisions.delete(key);
         }
         else {
             kept = new Map();
         }
-        revisions.set(readerKey, kept);
+        revisions.set(key, kept);
         while (revisions.size > READERS_KEPT) {
             revisions.delete(revisions.keys().next().value!);
         }
@@ -1352,7 +1365,7 @@ export function createApi(
         },
         relations: async (did, offset = 0) => json(await call(reader, `/relations/${encodeURIComponent(did)}${querying(reading(paging([], offset)))}`)),
         publication(did) {
-            const key = `${readerKey} ${did}`;
+            const key = `${readerKey()} ${did}`;
             const known = publications.get(key);
 
             if (known && known.until > Date.now()) {
@@ -1380,7 +1393,16 @@ export function createApi(
 
             return asked;
         },
-        reread: () => publications.clear(),
+        reread: () => {
+            publications.clear();
+            for (const kept of revisions.values()) {
+                for (const [key, { until }] of kept) {
+                    if (Number.isFinite(until)) {
+                        kept.delete(key);
+                    }
+                }
+            }
+        },
         resumed,
         async walk(did, within) {
             const response = await call(reader, `/publications/${encodeURIComponent(did)}?${reading(new URLSearchParams({ in: within }))}`);
@@ -1392,8 +1414,8 @@ export function createApi(
             const key = `${did} ${versionId}`;
             const known = kept.get(key);
 
-            if (known) {
-                return known;
+            if (known && known.until > Date.now()) {
+                return known.found;
             }
 
             const found = revisionBatch().ask(did, versionId).then(({ status, body }): Revision => {
@@ -1410,12 +1432,23 @@ export function createApi(
                 return publication.versions?.[publication.current ?? -1]?.opid === versionId ? publication : undefined;
             });
 
-            kept.set(key, found);
-            found.catch(() => {
-                if (kept.get(key) === found) {
-                    kept.delete(key);
-                }
-            });
+            // Kept while in flight, and for good once found. Any other answer
+            // is given for a while, and a failure not at all.
+            const entry = { found, until: Infinity };
+
+            kept.set(key, entry);
+            found.then(
+                answer => {
+                    if (answer === undefined || answer === 'no-revision') {
+                        entry.until = Date.now() + PUBLICATION_KEPT_MS;
+                    }
+                },
+                () => {
+                    if (kept.get(key) === entry) {
+                        kept.delete(key);
+                    }
+                },
+            );
 
             return found;
         },
@@ -1617,8 +1650,24 @@ export function createApi(
         withdrawFeed: async did => json(await post(`/feeds/${encodeURIComponent(did)}/publish`, undefined, 'DELETE')),
         async published(did) {
             const response = await call(bases.memepool, `/published/${encodeURIComponent(did)}`);
+            const found = response.status === 404 ? undefined : await json(response) as PublishedFeed;
+            const version = found?.version;
 
-            return response.status === 404 ? undefined : json(response);
+            // The version read is the scope of reads through the feed. What
+            // was read through it before any version was known is taken as
+            // read at the first one known.
+            if (typeof version === 'string' && versions.get(did) !== version) {
+                const first = !versions.has(did);
+                const unscoped = revisions.get(`feed ${did} `);
+
+                versions.set(did, version);
+                if (first && unscoped && !revisions.has(`feed ${did} ${version}`)) {
+                    revisions.delete(`feed ${did} `);
+                    revisions.set(`feed ${did} ${version}`, unscoped);
+                }
+            }
+
+            return found;
         },
         async feedsBy(author, offset = 0) {
             const query = new URLSearchParams([['author', author]]);

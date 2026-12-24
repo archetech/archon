@@ -691,9 +691,12 @@ are read in one request, `GET /revisions?did=…&versionId=…&feed=` (or the
 indexer's `/revisions` for a visitor without a site feed), of at most 50
 versions, and the embeds that are no publication are looked up in one
 `GET /file-assets?did=…&versionId=…`, of at most 50. A version's contents never
-change, so what is found of each, "no such version" and "nothing to show" are
-kept for as long as the page is open, for each way of reading: the current feed
-at its current lists, or the labellers asked for. A failure is not kept. A
+change, so a publication found at a version is kept for as long as the page is
+open, for each way of reading: the current feed at its current lists, a
+published feed at the version last read of it, or the labellers asked for. "No
+such version" and "nothing to show" are kept for five seconds and until
+Refresh, since the indexer may not have read the version yet. A failure is not
+kept. A
 publication as it is (`GET /publications/:did`) is read once for everything
 that asks for it within five seconds; Refresh and every change read it anew.
 So a page makes a few requests whatever the number of cards it shows.

@@ -1071,18 +1071,61 @@ describe('revisions', () => {
         expect(new URL(asked[0].url, 'https://x').searchParams.getAll('did')).toHaveLength(REVISIONS_LIMIT);
     });
 
-    it('keeps what was found, "no revision" and nothing for the page, across the Api instances made for the same way of reading', async () => {
-        const { api, asked } = faked([[200, [
-            entry(DID, V0, 200, at(DID, V0)),
-            entry(OTHER, V0, 404, { error: 'no such attributed version in the history', reason: 'no-revision' }),
-            entry(LIST, V0, 404, { error: 'no attributed publication', reason: 'no-publication' }),
-        ]]]);
-        const ask = (reader: Api) => Promise.all([reader.revision(DID, V0), reader.revision(OTHER, V0), reader.revision(LIST, V0)]);
+    it('keeps a publication found at a version for the page, and "no revision" and nothing only for a while and until reread', async () => {
+        vi.useFakeTimers();
+        const none = { error: 'no attributed publication', reason: 'no-publication' };
+        const gone = { error: 'no such attributed version in the history', reason: 'no-revision' };
+        const { api, asked } = faked([
+            [200, [entry(DID, V0, 200, at(DID, V0)), entry(OTHER, V0, 404, gone), entry(LIST, V0, 404, none)]],
+            [200, [entry(OTHER, V0, 404, gone), entry(LIST, V0, 200, at(LIST, V0))]],
+            [200, [entry(OTHER, V0, 200, at(OTHER, V0))]],
+        ]);
+        const ask = async (reader: Api) => {
+            const answers = Promise.all([reader.revision(DID, V0), reader.revision(OTHER, V0), reader.revision(LIST, V0)]);
+
+            await vi.advanceTimersByTimeAsync(0);
+            return answers;
+        };
 
         expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), 'no-revision', undefined]);
-        expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), 'no-revision', undefined]);
+        // Within the while, every Api of the same way of reading is given the same answers.
         expect(await ask(api.through(NEXT, 'one').through(NEXT, 'one'))).toEqual([at(DID, V0), 'no-revision', undefined]);
         expect(asked).toHaveLength(1);
+
+        // Reread drops what found nothing: the indexer may have read the version since.
+        api.reread();
+        expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), 'no-revision', at(LIST, V0)]);
+        expect(asked).toHaveLength(2);
+
+        // So does the end of the while; what was found is still given.
+        await vi.advanceTimersByTimeAsync(PUBLICATION_KEPT_MS + 1);
+        expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), at(OTHER, V0), at(LIST, V0)]);
+        expect(asked).toHaveLength(3);
+        expect(new URL(asked[2].url, 'https://x').searchParams.getAll('did')).toEqual([OTHER]);
+        vi.useRealTimers();
+    });
+
+    it('reads through a published feed at the version `published` last read, so that a new version reads anew', async () => {
+        const feed = { did: LIST, author: OTHER, title: 'Feed', version: V1, follows: [], hides: [], labellers: [], hideLabels: [] };
+        const found = [200, [entry(DID, V0, 200, at(DID, V0))]] as Answer;
+        const { api, asked } = faked([found, [200, feed], [200, feed], [200, { ...feed, version: V2 }], found]);
+        const through = api.through(LIST);
+
+        // Read before any version is known, and taken as read at the first one known.
+        await through.revision(DID, V0);
+        await api.published(LIST);
+        await through.revision(DID, V0);
+        await api.published(LIST);
+        await through.revision(DID, V0);
+        expect(asked).toHaveLength(3);
+
+        // A new version of the feed's lists reads anew.
+        await api.published(LIST);
+        await through.revision(DID, V0);
+        expect(asked.map(each => each.url.split('?')[0])).toEqual([
+            '/memepool/api/v1/revisions', `/memepool/api/v1/published/${encodeURIComponent(LIST)}`, `/memepool/api/v1/published/${encodeURIComponent(LIST)}`,
+            `/memepool/api/v1/published/${encodeURIComponent(LIST)}`, '/memepool/api/v1/revisions',
+        ]);
     });
 
     it('reads anew in another way of reading: another feed, another scope of it, or other labellers', async () => {
