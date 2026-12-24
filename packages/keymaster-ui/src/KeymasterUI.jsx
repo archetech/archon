@@ -3642,7 +3642,8 @@ function KeymasterUI({ keymaster, title, challengeDID, grantDID, onWalletUpload,
                 const fix = await keymaster.fixWallet();
                 const kept = fix.idsUnresolved + fix.ownedUnresolved + fix.heldUnresolved + fix.aliasesUnresolved;
                 showError(`${fix.idsRemoved} IDs removed\n${fix.ownedRemoved} owned DIDs removed\n${fix.heldRemoved} held DIDs removed\n${fix.aliasesRemoved} aliases removed` +
-                    (kept > 0 ? `\n${kept} entries kept because their DIDs did not resolve` : ''));
+                    (kept > 0 ? `\n${kept} entries kept because their DIDs did not resolve` : '') +
+                    (fix.idsKept?.length > 0 ? '\nDeactivated IDs kept because they hold Cashu or Lightning state: ' + fix.idsKept.join(', ') : ''));
                 refreshAll();
             }
 

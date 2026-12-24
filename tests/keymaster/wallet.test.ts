@@ -893,6 +893,35 @@ describe('checkWallet', () => {
         expect(deleted).toBe(0);
     });
 
+    it('should count every DID as unresolved when the Gatekeeper is unreachable', async () => {
+        await keymaster.createId('Alice');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.addAlias('thing', asset);
+
+        const refused = new Error('connect ECONNREFUSED 127.0.0.1:4224');
+        const create = jest.spyOn(gatekeeper, 'createDID').mockRejectedValue(refused);
+        const resolve = jest.spyOn(gatekeeper, 'resolveDID').mockRejectedValue(refused);
+        try {
+            // The seed bank, the identity, the owned asset and the alias.
+            expect(await keymaster.checkWallet()).toStrictEqual({ checked: 4, unresolved: 4, deleted: 0 });
+        }
+        finally {
+            create.mockRestore();
+            resolve.mockRestore();
+        }
+    });
+
+    it('should still raise an error reading the wallet keys', async () => {
+        await keymaster.createId('Alice');
+        const keys = jest.spyOn(keymaster, 'hdKeyPair').mockRejectedValue(new Error('cannot decrypt mnemonic'));
+        try {
+            await expect(keymaster.checkWallet()).rejects.toThrow('cannot decrypt mnemonic');
+        }
+        finally {
+            keys.mockRestore();
+        }
+    });
+
     it('should detect revoked credentials in wallet', async () => {
         const credentials = await helper.setupCredentials();
         await keymaster.addAlias('credential-0', credentials[0]);

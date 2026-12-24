@@ -432,3 +432,26 @@ def test_wallet_not_found_error_is_on_the_package_surface():
 
     assert keymaster.WalletNotFoundError is WalletNotFoundError
     assert "WalletNotFoundError" in keymaster.__all__
+
+
+def test_check_wallet_counts_every_did_as_unresolved_when_the_gatekeeper_is_unreachable(testbed, monkeypatch):
+    _issue_case(testbed)
+
+    async def refused(*args, **kwargs):
+        raise ConnectionError("connect ECONNREFUSED 127.0.0.1:4224")
+
+    monkeypatch.setattr(testbed.gatekeeper, "create_did", refused)
+    monkeypatch.setattr(testbed.gatekeeper, "resolve_did", refused)
+    # The seed bank, the identity, the owned and held asset, and the alias.
+    assert run(testbed.keymaster.check_wallet()) == {"checked": 5, "unresolved": 5, "deleted": 0}
+
+
+def test_check_wallet_still_raises_an_error_reading_the_wallet_keys(testbed, monkeypatch):
+    run(testbed.keymaster.create_id("Alice"))
+
+    async def broken():
+        raise KeymasterError("cannot decrypt mnemonic")
+
+    monkeypatch.setattr(testbed.keymaster, "hd_key_pair", broken)
+    with pytest.raises(KeymasterError, match="cannot decrypt mnemonic"):
+        run(testbed.keymaster.check_wallet())

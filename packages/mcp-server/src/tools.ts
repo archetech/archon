@@ -206,6 +206,7 @@ const FixWalletOutputSchema = z.object({
     ownedUnresolved: z.number(),
     heldUnresolved: z.number(),
     aliasesUnresolved: z.number(),
+    idsKept: z.array(z.string()).optional(),
 }).passthrough();
 const ViewPollOutputSchema = z.object({
     description: z.string(),

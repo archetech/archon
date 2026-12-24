@@ -197,6 +197,10 @@ program
             if (unresolved > 0) {
                 console.log(`${fix.idsUnresolved} IDs and ${fix.ownedUnresolved} owned DIDs and ${fix.heldUnresolved} held DIDs and ${fix.aliasesUnresolved} aliases did not resolve and were kept`);
             }
+
+            if (fix.idsKept && fix.idsKept.length > 0) {
+                console.log(`Deactivated IDs kept because they hold Cashu or Lightning state: ${fix.idsKept.join(', ')}`);
+            }
         }
         catch (error) {
             fail(error.error || error);

@@ -3164,7 +3164,18 @@ class Keymaster:
     async def check_wallet(self) -> dict[str, int]:
         wallet = await self.load_wallet()
         counts = {"checked": 0, "unresolved": 0, "deleted": 0}
-        await self.resolve_seed_bank()
+        # Reading the wallet's keys fails for a key problem, which is raised.
+        # Resolving the seed bank fails only because the Gatekeeper cannot
+        # answer, so the seed bank is then counted as one unresolved DID.
+        await self.hd_key_pair()
+        try:
+            seed_bank = await self.resolve_seed_bank()
+            seed_bank_ok = not (seed_bank.get("didResolutionMetadata") or {}).get("error")
+        except Exception:
+            seed_bank_ok = False
+        if not seed_bank_ok:
+            counts["unresolved"] += 1
+            counts["checked"] += 1
 
         async def count(did: str) -> None:
             state = await self._wallet_did_state(did)

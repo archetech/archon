@@ -613,8 +613,20 @@ export default class Keymaster implements KeymasterInterface {
             checked += 1;
         };
 
-        // Validate keys
-        await this.resolveSeedBank();
+        // Reading the wallet's keys fails for a key problem, which is raised.
+        // Resolving the seed bank fails only because the Gatekeeper cannot
+        // answer, so the seed bank is then counted as one unresolved DID.
+        await this.hdKeyPair();
+        try {
+            const seedBank = await this.resolveSeedBank();
+            if (seedBank.didResolutionMetadata?.error) {
+                throw new KeymasterError(seedBank.didResolutionMetadata.error);
+            }
+        }
+        catch {
+            unresolved += 1;
+            checked += 1;
+        }
 
         for (const name of Object.keys(wallet.ids)) {
             await count(wallet.ids[name].did);

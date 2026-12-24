@@ -469,6 +469,9 @@ async def cmd_fix_wallet(km: Keymaster, args: argparse.Namespace) -> None:
             f"{ids_unresolved} IDs and {owned_unresolved} owned DIDs and "
             f"{held_unresolved} held DIDs and {aliases_unresolved} aliases did not resolve and were kept"
         )
+    ids_kept = result.get("idsKept") or []
+    if ids_kept:
+        print(f"Deactivated IDs kept because they hold Cashu or Lightning state: {', '.join(ids_kept)}")
 
 
 async def cmd_import_wallet(km: Keymaster, args: argparse.Namespace) -> None:
