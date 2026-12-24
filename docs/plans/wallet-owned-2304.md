@@ -40,31 +40,40 @@ Three pull requests, each useful without the next.
 - `backupWallet` and `backupId` leave `owned` out of what they encrypt. A backup keeps everything that cannot be rebuilt: the seed, counter, identities, account and key index, names, `held`, `revoking`, addresses, Nostr keys, `dmail` tags and `notices`.
 - `revoking` stays. It lists assets whose deletion a node has accepted and a chain has not yet anchored. They are no longer in `owned`, and `listRevocations` reports their state from this list, so no controller query can find them. It is small: it holds only deletions waiting to be anchored.
 - `held` stays. Its credentials are controlled by their issuers, so a node cannot find them by controller.
-- **Recovery rebuilds `owned`.** After `recoverWallet` or `recoverId`, each identity's `owned` is filled with what the Gatekeeper finds that the identity controls, using the rules `createAsset` uses for `owned` today: only DIDs whose registration `type` is `asset`, and none with a `validUntil`, since those are garbage-collected and are never added. Agents an identity names as controller are not assets and are left out. This needs a way to ask the Gatekeeper for them:
-  - **Proposed:** both Gatekeepers index each DID's `didDocument.controller` beside the search index, and answer a query for the DIDs a controller controls. Today the search index covers only `didDocumentData`. A controller is public in every DID document, so the index reveals nothing new. Both ports change together, with parity vectors and documentation in `docs/services/gatekeeper/README.md`.
+- **Recovery rebuilds `owned`.** After `recoverWallet` or `recoverId`, each identity's `owned` is filled with what the Gatekeeper finds that the identity controls, using the rules the wallet keeps for `owned` today:
+  - only DIDs whose registration `type` is `asset`; agents that name the identity as controller are not assets;
+  - none with a `validUntil`, since those are garbage-collected and `createAsset` never adds them;
+  - none that are deactivated, since `revokeDID` removes them and `fixWallet` drops them;
+  - none in the recovered `revoking` list, since a deletion waiting to be anchored has already left `owned`. This needs a way to ask the Gatekeeper for them:
+  - **Proposed:** both Gatekeepers index each DID's `didDocument.controller` beside the search index, and answer a query for the DIDs a controller controls. Today the search index covers only `didDocumentData`. The answer is paged, with a limit and a cursor: one controller can have 100,000 assets, which would not fit in one response under the JSON limit. Recovery reads the pages one at a time and adds each to the list. Parity tests cover several pages. A controller is public in every DID document, so the index reveals nothing new. Both ports change together, with parity vectors and documentation in `docs/services/gatekeeper/README.md`.
   - **Alternative:** the Keymaster pages through every DID the Gatekeeper holds and resolves each one. This needs no Gatekeeper change, but it costs one resolution per DID on the node, and it needs the Gatekeeper's DID listing (`POST /api/v1/dids/`), which a Keymaster pointed at another node's Drawbridge may not be able to use. It is acceptable only as a one-time recovery.
   - Either way, a node lists only assets it holds. Recovery on a node that has not yet synced the assets finds fewer, and `fixWallet` can fill in the rest later.
   - **Privacy.** Asking a Gatekeeper which DIDs an identity controls tells its operator which identity is recovering. Controllers are public in every DID document, so the answer reveals nothing new, but the question links this client to that identity. Recovery therefore asks the Gatekeeper the Keymaster is configured with, normally the node's own. The documentation says that recovering through another operator's Gatekeeper discloses this once, at recovery. That is unlike listing assets from a remote Gatekeeper, which would disclose it every time (see below).
 - **Backups that are still too large.** A backup that still exceeds 64 KB, for example from many dmail tags, fails with an error that says which part is large, not `Invalid operation: size`. #2304 says nothing warns a user as the limit approaches, and this fixes that.
-- **Old backups.** A backup that includes `owned` keeps its list: recovery takes the union of that list and what the Gatekeeper finds, so assets the node has not synced yet are not dropped.
+- **Old backups.** A backup that includes `owned` keeps its list: recovery takes the union of that list and what the Gatekeeper finds, so assets the node has not synced yet are not dropped. Its deactivated entries are dropped by the same rules.
 - **Python.** The Python Keymaster changes in the same pull request, with shared fixtures for what a backup contains.
 - Tests:
   - a wallet with 100,000 owned assets backs up within 64 KB;
-  - recovery rebuilds `owned` from the Gatekeeper;
+  - recovery rebuilds `owned` from the Gatekeeper over several pages, without deactivated, expiring or revoking assets;
   - an old backup that includes `owned` still restores;
   - a backup over the limit names the cause.
 
 ### 3. Owned assets outside the wallet
 
-- `owned` moves to a store of its own beside the wallet, in each wallet backend (JSON, in-memory JSON, SQLite, Redis, MongoDB, Chrome extension storage, cache). Adding or removing one DID writes one entry, not the whole wallet, so `addToOwned` and `removeFromOwned` stop going through `mutateWallet`.
-- **The list stays encrypted.** It links assets to an identity, and the wallet's own encryption protects it today. Each entry is encrypted with a key derived from the wallet's seed, not from the passphrase, so `changePassphrase` keeps working unchanged in both Keymasters and needs no re-encryption of the store. The store then reveals only how many entries there are.
-- **Migration.** On first load, a wallet that still holds `owned` lists moves them to the new store and saves the wallet without them. A wallet that has been moved cannot be opened by an older Keymaster, so the release notes must say so.
+- `owned` moves to a store of its own beside the wallet, in each wallet backend (JSON, in-memory JSON, SQLite, Redis, MongoDB, the browser's `localStorage` used by the standalone clients (`WalletWeb`), Chrome extension storage, cache). Adding or removing one DID writes one entry, not the whole wallet, so `addToOwned` and `removeFromOwned` stop going through `mutateWallet`.
+- **The list stays encrypted.** It links assets to an identity, and the wallet's own encryption protects it today. Each entry's key is an HMAC of the asset DID and its value is the DID encrypted, both under keys derived from the wallet's seed. So the backend shows neither the DIDs nor which identity owns them, only how many entries there are. The keys come from the seed, not the passphrase, so `changePassphrase` keeps working unchanged in both Keymasters and needs no re-encryption of the store.
+- **Migration.** On first load, a wallet that still holds `owned` lists moves them to the new store and saves the wallet without them, as version 3.
+  - Both Keymasters refuse any wallet version other than 2 today, so an older Keymaster refuses a migrated wallet with "Unsupported wallet version" instead of opening it and starting a new `owned` list beside the store. The release notes must say this.
+- **Recovery.** `recoverWallet` and `recoverId` write the rebuilt list (the Gatekeeper's answer plus any `owned` in the backup) to the store, replacing what it held for those identities, before the recovered wallet is saved. Where the backend has transactions (SQLite, MongoDB) both writes are one transaction. Elsewhere the store is written first, so an interruption leaves the old wallet with a store that a repeated recovery rewrites.
 - **Callers.** Everything that reads or changes `owned` uses the store: `listAssets`, `listIssued`, `checkWallet`, `fixWallet`, asset transfer and grant revocation, in both Keymasters, plus the Python `wallet_store.py` backends.
 - Tests:
   - creating an asset takes the same time with 100 and 100,000 owned;
   - migration moves the lists and leaves a wallet without them;
   - every backend passes the same store tests in both ports;
-  - after `changePassphrase`, the owned list still reads.
+  - after `changePassphrase`, the owned list still reads;
+  - an older wallet version check refuses a version 3 wallet;
+  - recovery replaces the store's entries for the recovered identities;
+  - the backend's stored keys and values contain no asset DID.
 
 ## Not in this plan
 
