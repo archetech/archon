@@ -15,7 +15,7 @@ import MemoryClient from '@didcid/ipfs/memory';
 import { MemeplexClient } from '@didcid/memeplex/client';
 import { createMemepoolApp } from '../../services/memepool/src/api.ts';
 import { DEFAULT_CORS_OPTIONS } from '../../services/drawbridge/server/src/cors-options.ts';
-import { memepoolProxy } from '../../services/drawbridge/server/src/memepool-proxy.ts';
+import { isMemepoolPageRead, memepoolProxy } from '../../services/drawbridge/server/src/memepool-proxy.ts';
 
 // Drawbridge's public mount of the node's Memepool service, with the real
 // service behind it: a user signs in and stays signed in through the mount.
@@ -311,4 +311,26 @@ it('passes on the bytes of an image as they were sent', async () => {
     finally {
         await new Promise(resolve => upstream.close(resolve));
     }
+});
+
+describe('isMemepoolPageRead', () => {
+    const read = (method: string, originalUrl: string) => isMemepoolPageRead({ method, originalUrl } as never);
+
+    it('treats reads of the pages and their files as page reads', () => {
+        for (const url of ['/memepool', '/memepool/', '/memepool/p/did:cid:abc', '/memepool/assets/index-abc.js', '/memepool/assets/index.css?v=1']) {
+            expect(read('GET', url)).toBe(true);
+        }
+        expect(read('HEAD', '/memepool/p/did:cid:abc')).toBe(true);
+    });
+
+    it('counts every read of the API, however the path is written', () => {
+        for (const url of ['/memepool/api', '/memepool/api/v1/timeline', '/memepool/p/../api/v1/timeline', '/memepool/%2e%2e/api/v1/me', '/memepool/p/%2E%2E/%2e%2e/api/v1/me']) {
+            expect(read('GET', url)).toBe(false);
+        }
+    });
+
+    it('counts writes and paths that are not paths', () => {
+        expect(read('POST', '/memepool/p/did:cid:abc')).toBe(false);
+        expect(read('GET', '/memepool//')).toBe(false);
+    });
 });

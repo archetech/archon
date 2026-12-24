@@ -16,7 +16,7 @@ import { devRequestLog, redactLoggedUrl, requestLogOptions } from './log-redacti
 import { buildProxyBody, proxyHeraldRequest } from './herald-proxy.js';
 import { proxyRequest } from './proxy.js';
 import { memeplexProxy } from './memeplex-proxy.js';
-import { memepoolProxy } from './memepool-proxy.js';
+import { isMemepoolPageRead, memepoolProxy } from './memepool-proxy.js';
 import { cashuProxyHandlers, publicCashuMintUrl } from './cashu-proxy.js';
 import { nodeCashuPayments } from './cashu-payment.js';
 import { DEFAULT_CORS_OPTIONS } from './cors-options.js';
@@ -351,7 +351,10 @@ async function main() {
         logger,
     });
 
-    const memepoolRateLimit = byMethod({
+    // Reads of the pages themselves (the page, its scripts and styles) are not
+    // counted: a page that draws many cards spends the read budget on the API,
+    // and the page must still load when that budget is spent.
+    const memepoolApiRateLimit = byMethod({
         read: publicRateLimit({
             store,
             name: 'memepool',
@@ -369,6 +372,9 @@ async function main() {
             logger,
         }),
     });
+    const memepoolRateLimit: express.RequestHandler = (req, res, next) => isMemepoolPageRead(req)
+        ? next()
+        : memepoolApiRateLimit(req, res, next);
 
     const nameWriteRateLimit = publicRateLimit({
         store,

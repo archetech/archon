@@ -24,6 +24,25 @@ export interface MemepoolProxyOptions {
     logger?: { error(detail: unknown, message: string): void };
 }
 
+// The path after `/memepool` as the service will see it, with dot segments
+// resolved, or undefined where what follows the mount is not a path at all.
+export function memepoolPath(originalUrl: string): string | undefined {
+    try {
+        return new URL(originalUrl.replace(/^\/memepool/, '') || '/', 'http://memepool').pathname;
+    }
+    catch {
+        return undefined;
+    }
+}
+
+// A read of the pages themselves: anything outside `/api`. These are the
+// page, its scripts, styles and fonts, which the service serves from disk.
+export function isMemepoolPageRead(req: express.Request): boolean {
+    const path = memepoolPath(req.originalUrl);
+    return (req.method === 'GET' || req.method === 'HEAD')
+        && path !== undefined && path !== '/api' && !path.startsWith('/api/');
+}
+
 export function memepoolProxy({ memepoolURL, logger }: MemepoolProxyOptions): express.RequestHandler {
     return async (req, res) => {
         if (memepoolURL === '') {
@@ -32,12 +51,9 @@ export function memepoolProxy({ memepoolURL, logger }: MemepoolProxyOptions): ex
         }
         // The path as the service will see it, with dot segments resolved, so
         // that one written to look like a page cannot reach the API.
-        let path: string;
+        const path = memepoolPath(req.originalUrl);
 
-        try {
-            path = new URL(req.originalUrl.replace(/^\/memepool/, '') || '/', 'http://memepool').pathname;
-        }
-        catch {
+        if (path === undefined) {
             // What follows the mount is not a path at all, such as `//`.
             res.status(400).json({ error: 'Invalid path' });
             return;

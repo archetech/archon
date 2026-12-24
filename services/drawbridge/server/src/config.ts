@@ -107,15 +107,19 @@ const config = {
     // A page of a Memeplex client is many reads of the index: a timeline, then
     // a thread, ratings and tags for what it shows.
     memeplexReadPerSource: positiveInt('ARCHON_DRAWBRIDGE_MEMEPLEX_READ_PER_SOURCE',
-        process.env.ARCHON_DRAWBRIDGE_MEMEPLEX_READ_PER_SOURCE, 600),
+        process.env.ARCHON_DRAWBRIDGE_MEMEPLEX_READ_PER_SOURCE, 1200),
     memeplexReadGlobal: positiveInt('ARCHON_DRAWBRIDGE_MEMEPLEX_READ_GLOBAL',
-        process.env.ARCHON_DRAWBRIDGE_MEMEPLEX_READ_GLOBAL, 6000),
-    // Memepool's reads are who is signed in and their grant. Its writes are
-    // sign-ins and what a user publishes, each an operation on the node.
+        process.env.ARCHON_DRAWBRIDGE_MEMEPLEX_READ_GLOBAL, 30000),
+    // Memepool's API reads are everything a signed-in reader sees: timelines,
+    // threads and the cards in them, read through the reader's feed. Reads of
+    // the pages themselves are not counted. The global bucket is a backstop for
+    // many readers at once, and alone bounds requests from a source that does
+    // not identify a client. Its writes are sign-ins and what a user publishes,
+    // each an operation on the node.
     memepoolReadPerSource: positiveInt('ARCHON_DRAWBRIDGE_MEMEPOOL_READ_PER_SOURCE',
-        process.env.ARCHON_DRAWBRIDGE_MEMEPOOL_READ_PER_SOURCE, 300),
+        process.env.ARCHON_DRAWBRIDGE_MEMEPOOL_READ_PER_SOURCE, 1200),
     memepoolReadGlobal: positiveInt('ARCHON_DRAWBRIDGE_MEMEPOOL_READ_GLOBAL',
-        process.env.ARCHON_DRAWBRIDGE_MEMEPOOL_READ_GLOBAL, 3000),
+        process.env.ARCHON_DRAWBRIDGE_MEMEPOOL_READ_GLOBAL, 30000),
     memepoolWritePerSource: positiveInt('ARCHON_DRAWBRIDGE_MEMEPOOL_WRITE_PER_SOURCE',
         process.env.ARCHON_DRAWBRIDGE_MEMEPOOL_WRITE_PER_SOURCE, 30),
     memepoolWriteGlobal: positiveInt('ARCHON_DRAWBRIDGE_MEMEPOOL_WRITE_GLOBAL',
