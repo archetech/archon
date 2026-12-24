@@ -170,7 +170,7 @@ It then uses `ARCHON_NODE_URL` and `ARCHON_PASSPHRASE` during setup, creates the
 | Wallet | `new-wallet` | Create a new wallet |
 | Wallet | `show-wallet` | Display wallet contents |
 | Wallet | `check-wallet` | Validate DIDs in wallet |
-| Wallet | `fix-wallet` | Remove invalid DIDs from wallet |
+| Wallet | `fix-wallet` | Remove deactivated DIDs from wallet |
 | Wallet | `import-wallet <phrase>` | Create wallet from recovery phrase |
 | Wallet | `show-mnemonic` | Show recovery phrase |
 | Wallet | `backup-wallet-file <file>` | Backup wallet to file |

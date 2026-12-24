@@ -336,8 +336,8 @@ decrement the counter — account numbers are never reused.
 | `POST /api/v1/wallet/new` | Body: `{ "mnemonic"?: string, "overwrite"?: boolean }`. Generates a new mnemonic if not supplied. Returns `{ "wallet": WalletFile }`. |
 | `POST /api/v1/wallet/backup` | Encrypts the wallet to a new backup asset DID, records that DID on the seed bank document (see §3.5), and returns `{ "ok": "<backup DID>" }`. |
 | `POST /api/v1/wallet/recover` | Restores the wallet from the seed bank using the current passphrase. Returns `{ "wallet": WalletFile }`. |
-| `POST /api/v1/wallet/check` | Walks every DID owned/held/aliased and verifies it resolves. Returns `{ "check": { checked, invalid, deleted } }`. |
-| `POST /api/v1/wallet/fix` | Removes invalid/deleted entries identified by `check`. Returns `{ "fix": { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved, idsKept? } }`; `idsKept` names identities it would have removed but kept because they hold Cashu state or Lightning keys. |
+| `POST /api/v1/wallet/check` | Resolves every identity, owned DID, held DID and alias. Returns `{ "check": { checked, unresolved, deleted } }`: `deleted` counts DIDs that resolve as deactivated, and `unresolved` counts DIDs that did not resolve, which may only mean the Gatekeeper is unreachable or has not synced. |
+| `POST /api/v1/wallet/fix` | Removes the entries whose DIDs resolve as deactivated and keeps those whose DIDs do not resolve. Returns `{ "fix": { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved, idsUnresolved, ownedUnresolved, heldUnresolved, aliasesUnresolved, idsKept? } }`; the `*Unresolved` fields count the entries kept because they did not resolve, and `idsKept` names deactivated identities kept because they hold Cashu state or Lightning keys. |
 | `GET /api/v1/wallet/mnemonic` | Returns the decrypted BIP39 mnemonic as `{ "mnemonic": string }`. |
 | `POST /api/v1/wallet/passphrase` | Body: `{ "passphrase": "<new>" }`. Re-encrypts `mnemonicEnc` and the wallet body with a new passphrase. Returns `{ "ok": boolean }`. |
 | `GET /api/v1/export/wallet/encrypted` | Returns the on-disk `WalletEncFile` (no decryption). Useful for manual backup. |

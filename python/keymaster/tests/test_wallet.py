@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 
 import pytest
 
@@ -286,8 +287,98 @@ def test_check_and_fix_wallet_count_owned_and_held_entries(testbed):
     check = run(testbed.keymaster.check_wallet())
     fixed = run(testbed.keymaster.fix_wallet())
 
-    assert check == {"checked": 3, "invalid": 2, "deleted": 0}
-    assert fixed == {"idsRemoved": 0, "ownedRemoved": 1, "heldRemoved": 1, "aliasesRemoved": 0}
+    assert check == {"checked": 3, "unresolved": 2, "deleted": 0}
+    assert fixed == {
+        "idsRemoved": 0,
+        "ownedRemoved": 0,
+        "heldRemoved": 0,
+        "aliasesRemoved": 0,
+        "idsUnresolved": 0,
+        "ownedUnresolved": 1,
+        "heldUnresolved": 1,
+        "aliasesUnresolved": 0,
+    }
+    wallet = run(testbed.keymaster.load_wallet())
+    assert wallet["ids"]["Alice"]["owned"] == ["did:cid:mock1"]
+    assert wallet["ids"]["Alice"]["held"] == ["did:cid:mock2"]
+
+
+def _issue_case(testbed):
+    bob = run(testbed.keymaster.create_id("Bob"))
+    asset = run(testbed.keymaster.create_asset({"name": "thing"}))
+    run(testbed.keymaster.add_to_held(asset))
+    run(testbed.keymaster.add_alias("thing", asset))
+    return bob, asset
+
+
+ALL_UNRESOLVED = {
+    "idsRemoved": 0,
+    "ownedRemoved": 0,
+    "heldRemoved": 0,
+    "aliasesRemoved": 0,
+    "idsUnresolved": 1,
+    "ownedUnresolved": 1,
+    "heldUnresolved": 1,
+    "aliasesUnresolved": 1,
+}
+
+
+def test_fix_wallet_keeps_every_entry_when_the_gatekeeper_is_unreachable(testbed, monkeypatch):
+    bob, asset = _issue_case(testbed)
+    before = deepcopy(run(testbed.keymaster.load_wallet()))
+
+    async def refused(did, options=None):
+        raise ConnectionError("connect ECONNREFUSED 127.0.0.1:4224")
+
+    monkeypatch.setattr(testbed.gatekeeper, "resolve_did", refused)
+    fixed = run(testbed.keymaster.fix_wallet())
+    monkeypatch.undo()
+
+    assert fixed == ALL_UNRESOLVED
+    wallet = run(testbed.keymaster.load_wallet())
+    assert wallet == before
+    assert wallet["ids"]["Bob"]["did"] == bob
+    assert wallet["ids"]["Bob"]["held"] == [asset]
+    assert wallet["aliases"] == {"thing": asset}
+
+
+def test_fix_wallet_keeps_every_entry_the_gatekeeper_does_not_know(testbed):
+    bob, asset = _issue_case(testbed)
+    before = deepcopy(run(testbed.keymaster.load_wallet()))
+    testbed.gatekeeper.docs.clear()
+
+    assert run(testbed.keymaster.fix_wallet()) == ALL_UNRESOLVED
+    assert run(testbed.keymaster.load_wallet()) == before
+
+
+def test_check_wallet_counts_unresolved_apart_from_deactivated(testbed):
+    run(testbed.keymaster.create_id("Alice"))
+    revoked = run(testbed.keymaster.create_asset({"name": "revoked"}))
+    kept = run(testbed.keymaster.create_asset({"name": "kept"}))
+    run(testbed.keymaster.add_alias("revoked", revoked))
+    run(testbed.keymaster.add_alias("kept", kept))
+    run(testbed.keymaster.revoke_did(revoked))
+    # revoke_did drops the asset from the owned list; list it again, as a
+    # copy of the wallet that did not revoke it would.
+    run(testbed.keymaster.add_to_owned(revoked))
+    del testbed.gatekeeper.docs[kept]
+
+    assert run(testbed.keymaster.check_wallet()) == {"checked": 5, "unresolved": 2, "deleted": 2}
+
+    fixed = run(testbed.keymaster.fix_wallet())
+    assert fixed == {
+        "idsRemoved": 0,
+        "ownedRemoved": 1,
+        "heldRemoved": 0,
+        "aliasesRemoved": 1,
+        "idsUnresolved": 0,
+        "ownedUnresolved": 1,
+        "heldUnresolved": 0,
+        "aliasesUnresolved": 1,
+    }
+    wallet = run(testbed.keymaster.load_wallet())
+    assert wallet["ids"]["Alice"]["owned"] == [kept]
+    assert wallet["aliases"] == {"kept": kept}
 
 
 # Reading never creates: an empty store is refused, and provisioning is the

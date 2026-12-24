@@ -6,6 +6,7 @@ import {
 import { useWalletContext } from "@didcid/wallet-ui";
 import { useSnackbar } from "@didcid/wallet-ui";
 import { WarningModal } from "@didcid/wallet-ui";
+import { describeWalletCheck, describeWalletFix } from "@didcid/wallet-ui";
 import { MnemonicModal } from "@didcid/wallet-ui";
 import { PassphraseModal } from "@didcid/wallet-ui";
 import WalletWeb from "@didcid/keymaster/wallet/web";
@@ -37,7 +38,7 @@ const WalletTab = () => {
         pendingWallet,
         setPendingWallet,
     } = useWalletContext();
-    const { setError, setSuccess } = useSnackbar();
+    const { setError, setSuccess, setWarning } = useSnackbar();
 
     const handleClickOpen = () => {
         setOpen(true);
@@ -68,17 +69,14 @@ const WalletTab = () => {
         }
         setCheckingWallet(true);
         try {
-            const { checked, invalid, deleted } = await keymaster.checkWallet();
+            const report = describeWalletCheck(await keymaster.checkWallet());
 
-            if (invalid === 0 && deleted === 0) {
-                setSuccess(`${checked} DIDs checked, no problems found`);
+            if (report.kind === 'ok') {
+                setSuccess(report.message);
+            } else if (report.kind === 'unresolved') {
+                setWarning(report.message);
             } else {
-                const msg =
-                    `${checked} DIDs checked.\n` +
-                    `${invalid} invalid DIDs found.\n` +
-                    `${deleted} deleted DIDs found.\n\n` +
-                    `Would you like to fix these?`;
-                setCheckResultMessage(msg);
+                setCheckResultMessage(report.message);
                 setShowFixModal(true);
             }
         } catch (error: any) {
@@ -94,11 +92,7 @@ const WalletTab = () => {
             return;
         }
         try {
-            const { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved } =
-                await keymaster.fixWallet();
-            setSuccess(
-                `${idsRemoved} IDs removed\n${ownedRemoved} owned DIDs removed\n${heldRemoved} held DIDs removed\n${aliasesRemoved} aliases removed`
-            );
+            setSuccess(describeWalletFix(await keymaster.fixWallet()));
         } catch (error: any) {
             setError(error);
         }
@@ -284,7 +278,7 @@ const WalletTab = () => {
             />
 
             <WarningModal
-                title="Fix Wallet?"
+                title="Remove Deactivated DIDs?"
                 warningText={checkResultMessage}
                 isOpen={showFixModal}
                 onClose={handleCloseFixModal}

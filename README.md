@@ -210,7 +210,7 @@ Commands:
   decrypt-json <did>                    Decrypt an encrypted JSON DID
   encrypt-file <file> <did>             Encrypt a file for a DID
   encrypt-message <message> <did>       Encrypt a message for a DID
-  fix-wallet                            Remove invalid DIDs from the wallet
+  fix-wallet                            Remove deactivated DIDs from the wallet
   get-alias <alias>                     Get DID assigned to alias
   get-asset <id>                        Get asset by name or DID
   get-asset-file <id> [file]            Save a file asset to a file

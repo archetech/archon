@@ -442,12 +442,12 @@ async def cmd_change_passphrase(km: Keymaster, args: argparse.Namespace) -> None
 async def cmd_check_wallet(km: Keymaster, args: argparse.Namespace) -> None:
     result = await km.check_wallet()
     checked = result.get("checked", 0)
-    invalid = result.get("invalid", 0)
+    unresolved = result.get("unresolved", 0)
     deleted = result.get("deleted", 0)
-    if invalid == 0 and deleted == 0:
+    if unresolved == 0 and deleted == 0:
         print(f"{checked} DIDs checked, no problems found")
     else:
-        print(f"{checked} DIDs checked, {invalid} invalid DIDs found, {deleted} deleted DIDs found")
+        print(f"{checked} DIDs checked, {deleted} deactivated DIDs found, {unresolved} DIDs did not resolve")
 
 
 async def cmd_fix_wallet(km: Keymaster, args: argparse.Namespace) -> None:
@@ -460,6 +460,15 @@ async def cmd_fix_wallet(km: Keymaster, args: argparse.Namespace) -> None:
         f"{ids_removed} IDs and {owned_removed} owned DIDs and "
         f"{held_removed} held DIDs and {aliases_removed} aliases were removed"
     )
+    ids_unresolved = result.get("idsUnresolved", 0)
+    owned_unresolved = result.get("ownedUnresolved", 0)
+    held_unresolved = result.get("heldUnresolved", 0)
+    aliases_unresolved = result.get("aliasesUnresolved", 0)
+    if ids_unresolved + owned_unresolved + held_unresolved + aliases_unresolved > 0:
+        print(
+            f"{ids_unresolved} IDs and {owned_unresolved} owned DIDs and "
+            f"{held_unresolved} held DIDs and {aliases_unresolved} aliases did not resolve and were kept"
+        )
 
 
 async def cmd_import_wallet(km: Keymaster, args: argparse.Namespace) -> None:
@@ -1752,7 +1761,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("change-passphrase", "Re-encrypt wallet with a new passphrase", cmd_change_passphrase)
     sp.add_argument("new_passphrase")
     add("check-wallet", "Validate DIDs in wallet", cmd_check_wallet)
-    add("fix-wallet", "Remove invalid DIDs from the wallet", cmd_fix_wallet)
+    add("fix-wallet", "Remove deactivated DIDs from the wallet", cmd_fix_wallet)
     sp = add("import-wallet", "Create new wallet from a recovery phrase", cmd_import_wallet)
     sp.add_argument("recovery_phrase")
     add("show-wallet", "Show wallet", cmd_show_wallet)

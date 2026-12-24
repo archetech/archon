@@ -296,13 +296,13 @@ program
     .description('Validate DIDs in wallet')
     .action(async () => {
         try {
-            const { checked, invalid, deleted } = await keymaster.checkWallet();
+            const { checked, unresolved, deleted } = await keymaster.checkWallet();
 
-            if (invalid === 0 && deleted === 0) {
+            if (unresolved === 0 && deleted === 0) {
                 console.log(`${checked} DIDs checked, no problems found`);
             }
             else {
-                console.log(`${checked} DIDs checked, ${invalid} invalid DIDs found, ${deleted} deleted DIDs found`);
+                console.log(`${checked} DIDs checked, ${deleted} deactivated DIDs found, ${unresolved} DIDs did not resolve`);
             }
         }
         catch (error: any) {
@@ -312,12 +312,18 @@ program
 
 program
     .command('fix-wallet')
-    .description('Remove invalid DIDs from the wallet')
+    .description('Remove deactivated DIDs from the wallet')
     .action(async () => {
         try {
-            const { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved } = await keymaster.fixWallet();
+            const fix = await keymaster.fixWallet();
+            const { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved } = fix;
+            const unresolved = fix.idsUnresolved + fix.ownedUnresolved + fix.heldUnresolved + fix.aliasesUnresolved;
 
             console.log(`${idsRemoved} IDs and ${ownedRemoved} owned DIDs and ${heldRemoved} held DIDs and ${aliasesRemoved} aliases were removed`);
+
+            if (unresolved > 0) {
+                console.log(`${fix.idsUnresolved} IDs and ${fix.ownedUnresolved} owned DIDs and ${fix.heldUnresolved} held DIDs and ${fix.aliasesUnresolved} aliases did not resolve and were kept`);
+            }
         }
         catch (error: any) {
             fail(error.error || error.message || error);
