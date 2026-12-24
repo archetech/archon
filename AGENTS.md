@@ -647,6 +647,7 @@ These rules apply to coding agents working in this repository.
 - A page's own address and its image must be absolute URLs, so they are included only when `ARCHON_MEMEPOOL_PUBLIC_URL` is set.
 - A publication's preview image is the first image asset its text embeds. Without one it is the author's avatar, where the author names one the service serves (`Previews.avatar`, `servesAvatar`), shown as a small card (`face`), as an author's page is. A file asset is never read for a preview.
 - The pages work out where they are served from by the address of their own script (`setRoot` in `main.tsx`).
+- The pages set the tab's title (`document.title`) whenever the page shown changes, to the title the service writes into the head at that address (`headOf` in `pages.ts`), and to the site's name while what the address names is read. The rules are written twice, in `apps/memepool/src/title.ts` and `pages.ts`, and both suites run `tests/fixtures/memepool-titles.json`; a change to one changes the other and the fixture. Titles, subtitles, summaries and names are plain text there (`plain`, `plainOf`), never passed through `wordsOf`, which takes Markdown marks out of a post's text for a description (#2313).
 
 ### Pages: visitors and the landing page
 
