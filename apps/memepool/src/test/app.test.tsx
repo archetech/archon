@@ -376,6 +376,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             return { total: all.length, publications: all.slice(offset, offset + PAGE) };
         }),
         publication: vi.fn(async (did: string) => state.known[did]),
+        reread: vi.fn(),
+        resumed: vi.fn(() => undefined),
         walk: vi.fn(async (did: string, within: string) => state.walks[`${within} ${did}`]),
         state: vi.fn(async (did: string) => state.states[did]),
         target: vi.fn(async (did: string): Promise<string | undefined> => state.targets[did]),
@@ -6298,10 +6300,12 @@ describe('a file embedded in what is written', () => {
         // The Api the pages use, asking a service that knows these file assets.
         const asked: string[] = [];
         const service = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, (async (url: string) => {
-            asked.push(url);
-            const [, did, versionId] = /\/file-assets\/([^?]+)\?versionId=(.+)$/.exec(url)!;
+            const query = new URL(url, 'http://here').searchParams;
+            const versions = query.getAll('versionId');
+            const entries = query.getAll('did').map((did, at) => ({ did, versionId: versions[at], status: 200, body: state.fileAssets[`${did} ${versions[at]}`] ?? null }));
 
-            return new Response(JSON.stringify(state.fileAssets[`${decodeURIComponent(did)} ${versionId}`] ?? null), { status: 200 });
+            asked.push(...entries.map(({ did, versionId }) => `${did} ${versionId}`));
+            return new Response(JSON.stringify(entries), { status: 200 });
         }) as unknown as typeof fetch);
         vi.mocked(api.fileAsset).mockImplementation(service.fileAsset);
         render(<App api={api} />);
@@ -6320,9 +6324,9 @@ describe('a file embedded in what is written', () => {
         await shown();
 
         const once = [
-            ...images.map((did, at) => `/memepool/api/v1/file-assets/${encodeURIComponent(did)}?versionId=bagaaieraimagev${at}`),
-            `/memepool/api/v1/file-assets/${encodeURIComponent('did:cid:bagaaieraimage')}?versionId=bagaaieraimagestoredversion`,
-            `/memepool/api/v1/file-assets/${encodeURIComponent(DATA)}?versionId=${SHORT}`,
+            ...images.map((did, at) => `${did} bagaaieraimagev${at}`),
+            'did:cid:bagaaieraimage bagaaieraimagestoredversion',
+            `${DATA} ${SHORT}`,
         ];
         expect([...asked].sort()).toStrictEqual([...once].sort());
     });
@@ -9842,7 +9846,7 @@ describe('finding publications and authors', () => {
         await waitFor(() => expect(window.location.pathname + window.location.search).toBe('/search?q=anchoring'));
         await waitFor(() => expect(listedTexts('Publications')).toStrictEqual(['Anchoring on a chain.', 'Anchoring again, by Carol.']));
         // Read through the user's feed, which applies its lists.
-        expect(api.through).toHaveBeenCalledWith(HOME_FEED);
+        expect(api.through).toHaveBeenCalledWith(HOME_FEED, expect.any(String));
         expect(api.search).toHaveBeenCalledWith('anchoring', 0);
         expect(screen.getByRole('heading', { name: 'Search for anchoring' })).toBeTruthy();
         // Nothing is marked new, and the timeline is not shown.
@@ -10927,7 +10931,7 @@ describe('the services\' client', () => {
         expect(urls.find(url => url.startsWith('/memepool/api/v1/activity'))).toContain(named);
         expect(urls).toContain(`/memepool/api/v1/threads/did%3Acid%3A1?${named}`);
         expect(urls).toContain(`/memepool/api/v1/publications/did%3Acid%3A1?${named}`);
-        expect(urls).toContain(`/memepool/api/v1/publications/did%3Acid%3A1?versionId=bafyversion&${named}`);
+        expect(urls).toContain(`/memepool/api/v1/revisions?${named}&did=did%3Acid%3A1&versionId=bafyversion`);
         expect(urls).toContain(`/memepool/api/v1/boosts/did%3Acid%3A1?${named}`);
         expect(urls).toContain(`/memepool/api/v1/tags/did%3Acid%3A1?${named}`);
         expect(urls.every(url => url.startsWith('/memepool/') && !/labellers|hideLabels|hides/.test(url))).toBe(true);
@@ -10995,13 +10999,13 @@ describe('the services\' client', () => {
         expect(urls.find(url => url.startsWith('/memeplex/api/v1/activity'))).toContain(query);
         expect(urls).toContain(`/memeplex/api/v1/threads/did%3Acid%3A1?${query}`);
         expect(urls).toContain(`/memeplex/api/v1/publications/did%3Acid%3A1?${query}`);
-        expect(urls).toContain(`/memeplex/api/v1/publications/did%3Acid%3A1?versionId=bafyversion&${query}`);
+        expect(urls).toContain(`/memeplex/api/v1/revisions?${query}&did=did%3Acid%3A1&versionId=bafyversion`);
         expect(urls.filter(url => /boosts|tags/.test(url)).every(url => !url.includes('labellers'))).toBe(true);
 
         // Without labellers, no read asks for labels or names hiding labels.
         const plain = answering({});
-        await Promise.all([plain.api.publication('did:cid:1'), plain.api.labelledBy([], ['spam', 'nsfw']).revision('did:cid:1', 'bafyversion')]);
-        expect(plain.asked.map(each => each.url)).toStrictEqual(['/memeplex/api/v1/publications/did%3Acid%3A1', '/memeplex/api/v1/publications/did%3Acid%3A1?versionId=bafyversion']);
+        await Promise.all([plain.api.publication('did:cid:1'), plain.api.labelledBy([], ['spam', 'nsfw']).revision('did:cid:1', 'bafyversion')].map(read => read.catch(() => undefined)));
+        expect(plain.asked.map(each => each.url)).toStrictEqual(['/memeplex/api/v1/publications/did%3Acid%3A1', '/memeplex/api/v1/revisions?did=did%3Acid%3A1&versionId=bafyversion']);
     });
 
     it('reads an object\'s last version from the node, anchored or not', async () => {
@@ -11282,20 +11286,21 @@ describe('the services\' client', () => {
 
     it('reads a publication at a version, and takes no other version for it', async () => {
         const at = (opid: string) => ({ ...post('did:cid:1', ALICE, 'First.'), current: 0, versions: [{ opid, type: 'create', outcome: 'attributed' }] });
-        const path = (version: string) => `GET /memeplex/api/v1/publications/did%3Acid%3A1?versionId=${version}`;
+        const path = (version: string) => `GET /memeplex/api/v1/revisions?did=did%3Acid%3A1&versionId=${version}`;
+        const one = (versionId: string, status: number, body: unknown) => ({ status: 200, body: [{ did: 'did:cid:1', versionId, status, body }] });
         const { api } = answering({
-            [path('v1')]: { status: 200, body: at('v1') },
-            // An indexer that does not know the question answers with the publication as it is.
-            [path('v0')]: { status: 200, body: at('v1') },
-            [path('gone')]: { status: 404, body: { error: 'no such attributed version in the history', reason: 'no-revision' } },
-            [path('none')]: { status: 404, body: { error: 'no attributed publication', reason: 'no-publication' } },
+            [path('v1')]: one('v1', 200, at('v1')),
+            // An answer of another version is not taken for the one asked for.
+            [path('v0')]: one('v0', 200, at('v1')),
+            [path('gone')]: one('gone', 404, { error: 'no such attributed version in the history', reason: 'no-revision' }),
+            [path('none')]: one('none', 404, { error: 'no attributed publication', reason: 'no-publication' }),
         });
 
         expect(await api.revision('did:cid:1', 'v1')).toMatchObject({ did: 'did:cid:1', current: 0 });
         expect(await api.revision('did:cid:1', 'v0')).toBeUndefined();
         expect(await api.revision('did:cid:1', 'gone')).toBe('no-revision');
         expect(await api.revision('did:cid:1', 'none')).toBeUndefined();
-        expect(await api.revision('did:cid:1', 'unrouted')).toBeUndefined();
+        await expect(api.revision('did:cid:1', 'unrouted')).rejects.toMatchObject({ status: 404 });
     });
 
     it('asks the indexer for the kinds wanted, and keeps no other kind an indexer gives', async () => {
@@ -11340,10 +11345,13 @@ describe('the services\' client', () => {
 
     it('reads what a file asset is at a version from the service, and nothing for what is none', async () => {
         const described = { filename: 'counts.csv', type: 'text/csv', bytes: 40, cid: 'bafyfile' };
+        const path = (did: string) => `GET /memepool/api/v1/file-assets?did=${encodeURIComponent(did)}&versionId=bafyv1`;
+        const one = (did: string, body: unknown) => ({ status: 200, body: [{ did, versionId: 'bafyv1', status: 200, body }] });
         const { api } = answering({
-            'GET /memepool/api/v1/file-assets/did%3Acid%3Afile?versionId=bafyv1': { status: 200, body: described },
-            'GET /memepool/api/v1/file-assets/did%3Acid%3Aodd?versionId=bafyv1': { status: 200, body: { ...described, cid: '../x' } },
-            'GET /memepool/api/v1/file-assets/did%3Acid%3Abroken?versionId=bafyv1': { status: 502, body: { error: 'down' } },
+            [path('did:cid:file')]: one('did:cid:file', described),
+            [path('did:cid:image')]: one('did:cid:image', null),
+            [path('did:cid:odd')]: one('did:cid:odd', { ...described, cid: '../x' }),
+            [path('did:cid:broken')]: { status: 502, body: { error: 'down' } },
         });
 
         expect(await api.fileAsset('did:cid:file', 'bafyv1')).toStrictEqual(described);
@@ -13591,6 +13599,22 @@ describe('published feeds', () => {
     };
     const section = (heading: string) => screen.getByRole('heading', { name: heading }).closest('section') as HTMLElement;
     const names = (root: HTMLElement) => [...root.querySelectorAll('.identity .mono')].map(each => each.getAttribute('title'));
+
+    it('reads through the current feed at a new scope once a published feed it includes has a new version', async () => {
+        const { api, state } = keeping([[HOME, homeOf([BOB], { includes: [PUBLISHED] })]]);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+        const scopes = () => vi.mocked(api.through).mock.calls.filter(([feed]) => feed === HOME).map(([, scope]) => scope as string);
+
+        await screen.findByText('From Carol.');
+        await waitFor(() => expect(api.published).toHaveBeenCalledWith(PUBLISHED));
+        // The version the page was first read with does not change the scope.
+        expect(scopes().some(scope => scope.includes('bafyfeedversion'))).toBe(false);
+
+        state.publishedFeeds[PUBLISHED] = bobs({ version: 'bafyrepublished', hides: [] });
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await waitFor(() => expect(scopes().some(scope => scope.includes(`${PUBLISHED} bafyrepublished`))).toBe(true));
+    });
 
     it('publishes a feed after a confirmation that lists who it follows and blocks, with what its included feeds add', async () => {
         const { api, state } = keeping([

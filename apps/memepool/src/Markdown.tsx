@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
@@ -102,9 +102,15 @@ export interface Embedding {
     // The card for an object that `object` gave.
     // `version` is the version the embed names.
     card: (object: unknown, version: string) => ReactNode;
-    // Counts the reads of what the text is shown in. An embed is read anew at
-    // each, and shows what it showed meanwhile.
+    // Counts the reads of what the text is shown in. An embed asks again at
+    // each, and shows what it showed meanwhile. What a version was found to be
+    // is kept for the page (`Api.revision`, `Api.fileAsset`), so only what was
+    // not found because a read failed is read anew.
     read?: number;
+    // While the node refuses reads for a time, a promise that settles when
+    // that time is over; otherwise nothing. An image that fails to load then
+    // is loaded again after it, since it was most likely refused too.
+    resumed?: () => Promise<void> | undefined;
 }
 
 export const Embeds = createContext<Embedding | undefined>(undefined);
@@ -915,6 +921,9 @@ export function ViewPdf({ address, name }: { address: string; name: string }) {
     );
 }
 
+// How many times an image refused while reads wait is loaded again.
+const IMAGE_ATTEMPTS = 3;
+
 // Whether what is rendered is inside a card, where an embed stays in its paragraph.
 const InCard = createContext(false);
 
@@ -927,14 +936,14 @@ const InCard = createContext(false);
 function Embed({ did: named, version, words }: { did?: string; version: string; words: string }) {
     const embeds = useContext(Embeds);
     const inCard = useContext(InCard);
-    const { held, of, imageless, setImageless } = useEmbedded(named, version);
+    const { held, of, imageless, attempt, failed } = useEmbedded(named, version);
 
     const address = named !== undefined ? `${named}?versionId=${version}` : `v:${version}`;
     const byWords = <span className="muted" title={address}>{words}</span>;
 
     if (inCard) {
         return embeds && isImage(held, of, imageless)
-            ? <span className="embed"><img src={embeds.image(held!.did!, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={() => setImageless(true)} /></span>
+            ? <span className="embed"><img key={attempt} src={embeds.image(held!.did!, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={failed} /></span>
             : byWords;
     }
     if (!embeds) {
@@ -962,7 +971,7 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
 
     return (
         <p className="embed">
-            <img src={embeds.image(held.did, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={() => setImageless(true)} />
+            <img key={attempt} src={embeds.image(held.did, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={failed} />
         </p>
     );
 }
@@ -989,7 +998,7 @@ function isImage(held: Held | undefined, of: string, imageless: boolean): boolea
 // being read shows nothing, and one that is no image shows `otherwise`.
 export function Thumbnail({ image, otherwise }: { image: { did?: string; version: string; words: string }; otherwise?: ReactNode }) {
     const embeds = useContext(Embeds);
-    const { held, of, imageless, setImageless } = useEmbedded(image.did, image.version);
+    const { held, of, imageless, attempt, failed } = useEmbedded(image.did, image.version);
 
     if (!embeds || !isImage(held, of, imageless)) {
         return embeds && held?.of !== of && !imageless ? null : <>{otherwise}</>;
@@ -997,11 +1006,12 @@ export function Thumbnail({ image, otherwise }: { image: { did?: string; version
 
     return (
         <img
+            key={attempt}
             className="thumb"
             src={embeds.image(held!.did!, image.version)}
             alt={image.words === 'image' ? '' : image.words}
             loading="lazy"
-            onError={() => setImageless(true)}
+            onError={failed}
         />
     );
 }
@@ -1012,7 +1022,20 @@ function useEmbedded(named: string | undefined, version: string) {
     const embeds = useContext(Embeds);
     const [held, setHeld] = useState<Held | undefined>(undefined);
     const [imageless, setImageless] = useState(false);
+    // How many times the image was loaded again after reads were refused for a time.
+    const [attempt, setAttempt] = useState(0);
     const of = `${named ?? ''} ${version}`;
+    const resumed = embeds?.resumed;
+    const failed = useCallback(() => {
+        const wait = attempt < IMAGE_ATTEMPTS ? resumed?.() : undefined;
+
+        if (wait) {
+            wait.then(() => setAttempt(count => count + 1));
+        }
+        else {
+            setImageless(true);
+        }
+    }, [attempt, resumed]);
     const read = embeds?.read;
     const object = embeds?.object;
     const owner = embeds?.owner;
@@ -1026,6 +1049,7 @@ function useEmbedded(named: string | undefined, version: string) {
         const fileOf = (did: string) => (fileAt ? fileAt(did, version).catch(() => undefined) : Promise.resolve(undefined));
 
         setImageless(false);
+        setAttempt(0);
         finding
             .then((did): { did?: string; found: unknown } | Promise<{ did?: string; found: unknown }> => (did === undefined || !object
                 ? { did, found: undefined }
@@ -1039,7 +1063,7 @@ function useEmbedded(named: string | undefined, version: string) {
         return () => { current = false; };
     }, [object, owner, fileAt, read, named, version, of]);
 
-    return { held, of, imageless, setImageless };
+    return { held, of, imageless, attempt, failed };
 }
 
 // Whether what is being rendered is the words of a link. An image there is the

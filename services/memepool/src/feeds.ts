@@ -40,7 +40,7 @@ export interface FeedKeymaster {
 }
 
 // The indexer's reads that the service makes through a feed.
-export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'pinned' | 'thread' | 'boosts' | 'tags' | 'responses' | 'relations'>
+export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'pinned' | 'thread' | 'boosts' | 'tags' | 'responses' | 'revisions' | 'relations'>
     & Pick<IndexerClient, 'search' | 'tagged' | 'recent' | 'authors'>;
 
 // Where the document of a published feed is read from: the node, which limits
@@ -1738,6 +1738,27 @@ export function feedRoutes(
         }
 
         return indexer!.responses(dids, { hides: feed.hides });
+    }));
+
+    // Several objects, each as it was at a version, in one read under the
+    // feed's lists: `did` and `versionId` once for each, paired in order, at
+    // most 50. The indexer checks them, and its refusal is passed on. Each
+    // entry is what `/publications/:did` with that `versionId` answers.
+    router.get('/revisions', through(async (feed, req, res) => {
+        const dids = strings(req.query.did);
+        const versions = strings(req.query.versionId);
+
+        if (!dids || !versions || dids.length === 0 || dids.length !== versions.length) {
+            res.status(400).json({ error: 'expected did parameters, each with a versionId parameter' });
+            return undefined;
+        }
+
+        const answers = await indexer!.revisions(dids.map((did, at) => ({ did, versionId: versions[at] })), lists(feed));
+
+        // As `/publications/:did` answers an object with no publication.
+        return answers.map(each => (each.status === 404 && (each.body as { reason?: unknown } | null)?.reason !== 'no-revision'
+            ? { ...each, body: NO_PUBLICATION }
+            : each));
     }));
 
     // The publications, by any author, that state a relation to an object,

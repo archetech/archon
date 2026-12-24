@@ -42,7 +42,7 @@ and this service's place in it. The rules are in [the Memeplex plan](../../plans
 
 All routes are under `/api/v1`. Those after the sign-in routes need a session,
 except `GET /identities/:did`, `GET /sites/:did`, `GET /avatars/:did`, `GET /images/:did`,
-`GET /file-assets/:did`, `GET /published/:did`, and the reads with `feed=`, which a visitor can make
+`GET /file-assets/:did`, `GET /file-assets`, `GET /published/:did`, and the reads with `feed=`, which a visitor can make
 through a published feed.
 
 | Route | Answer |
@@ -75,6 +75,7 @@ through a published feed.
 | `GET /images/:did?versionId=` | An image asset at a version, as the image it is, for text that embeds it; 404 for anything else |
 | `POST /file-assets?filename=&type=` | Stores a file the user means to embed, sent as `application/octet-stream`, 10 MB at most, and makes a file asset of it under that name and type; returns its `did`, `versionId`, `filename`, `type` and `bytes`. Counted with the user's images and paper files in the hour |
 | `GET /file-assets/:did?versionId=` | What a file asset at a version is, `{ filename, type, bytes, cid }`, for text that embeds it; 404 for an image asset and anything else |
+| `GET /file-assets?did=…&versionId=…` | Several file assets at once, `did` and `versionId` given once for each, paired in order, 1 to 50 pairs: an array in the order asked, each entry `{ did, versionId, status, body }` with what `GET /file-assets/:did` answers for it. The answer as a whole is not cached |
 | `GET /avatars/:did` | An identity's avatar, as the image it is, or 404 when it has none the service serves |
 | `GET /feeds` | The user's feeds, as `{ feeds: [{ did, title, version }], current }`: each feed's title and version, without its document (both `null` if the document cannot be read), and `current`, the DID of the current feed or `null`. Creates the user's settings vault on first use |
 | `GET /feeds/:did` | One of the user's feeds, as `{ feed, version, unavailable }`, where `unavailable` lists the DIDs in its `includes`, transitively, that were left out of its effective lists. `404` when the DID is not one of the user's feeds, and `502` when its document cannot be read |
@@ -97,6 +98,7 @@ through a published feed.
 | `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
 | `GET /boosts/:did?feed=`, `GET /tags/:did?feed=` | The indexer's boosts and tags, leaving out the feed's `hides` |
 | `GET /responses?did=…&feed=` | The indexer's boosts, tags and reply count of each of up to 100 objects, in one read, leaving out the feed's `hides` |
+| `GET /revisions?did=…&versionId=…&feed=` | The indexer's `/revisions`: up to 50 objects, each at a version, in one read with the feed's lists, each entry what `GET /publications/:did?versionId=&feed=` answers |
 | `GET /relations/:did?feed=` | The indexer's list of the publications that state a relation to the object, with the feed's effective lists. Takes `relation`, `limit` and `offset` as the indexer does. See [Relations](#relations) |
 | `GET /search?feed=&q=`, `GET /tagged?feed=&tag=`, `GET /recent?feed=` | The indexer's search, list by tag and recent list, with the feed's effective `hides`, `labellers` and `hideLabels`. Take `kind`, `titled`, `limit` and `offset` as the indexer does. `400` without `q` or `tag`. See [Finding publications](#finding-publications) |
 | `GET /authors?feed=&q=` | The indexer's authors by name, leaving out the feed's `hides`. Takes `limit` and `offset` |
@@ -263,8 +265,9 @@ dataset is an article that describes the data and embeds its files.
   paper files in the hour, and sent as `application/octet-stream`, at most
   10,000,000 bytes.
 
-The pages read what an embedded file asset is from `GET /file-assets/:did?versionId=`,
-which anyone may read, as an embedded image. It answers for an asset whose data
+The pages read what an embedded file asset is from `GET /file-assets?did=…&versionId=…`,
+which looks up every embed a render asks about in one request and gives for each
+what `GET /file-assets/:did?versionId=` gives, and which anyone may read, as an embedded image. It answers for an asset whose data
 has `file` and no `image`, with a CID and a size; a name or type that the service
 would not take is given as `file` or `application/octet-stream`. The pages show the
 asset as a card with its name, type and size and a Download link to the node's
@@ -681,6 +684,30 @@ version is displayed.
 The counts of everything a list shows are read in one request,
 `GET /responses?did=…&feed=`, of at most 100 objects, and again each time the
 list is read. They may be behind the open publication's, which reads its own.
+
+What the cards of a page show is read the same way. The versions that boosts,
+quote posts, replies and embeds name, asked for in one turn of the event loop,
+are read in one request, `GET /revisions?did=…&versionId=…&feed=` (or the
+indexer's `/revisions` for a visitor without a site feed), of at most 50
+versions, and the embeds that are no publication are looked up in one
+`GET /file-assets?did=…&versionId=…`, of at most 50. A version's contents never
+change, so a publication found at a version is kept until Refresh, for each
+way of reading: the current feed at its current lists and the versions of the
+published feeds it includes, a published feed at the version last read of it,
+or the labellers asked for. Refresh drops it because the labels and moderation
+it was read with can change. "No such version" and "nothing to show" are kept
+for five seconds, since the indexer may not have read the version yet. A
+failure is not kept. A
+publication as it is (`GET /publications/:did`) is read once for everything
+that asks for it within five seconds; Refresh and every change read it anew.
+So a page makes a few requests whatever the number of cards it shows.
+
+Drawbridge limits the reads each address makes of `/memepool` in a minute
+(`ARCHON_DRAWBRIDGE_MEMEPOOL_READ_PER_SOURCE`). When a read is refused with
+`429`, the pages hold every read until the `resetAt` the answer gives, or a
+later one that another refusal gives meanwhile, and then send them, at most five times for one read, so a card shows as being read
+meanwhile and is filled in after, and the page is not replaced by an error. An
+image that fails to load while reads are held is loaded again after.
 
 ## Pins
 

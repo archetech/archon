@@ -8,7 +8,7 @@ import MemoryClient from '@didcid/ipfs/memory';
 import { Blocklists, MemeplexIndex, validateObject } from '@didcid/memeplex';
 import { Sync } from '../../services/memeplex-indexer/src/sync.ts';
 import type { FeedGatekeeper } from '../../services/memeplex-indexer/src/sync.ts';
-import { createIndexerApp } from '../../services/memeplex-indexer/src/api.ts';
+import { createIndexerApp, MAX_REVISIONS } from '../../services/memeplex-indexer/src/api.ts';
 
 // The indexer service: docs/plans/memeplex-1436.md, "A graph anyone can
 // reconstruct". A user and a client publish through Keymasters to an in-memory
@@ -1400,6 +1400,40 @@ describe('the lists a read names', () => {
         expect((await send('/responses', { dids: 'did:cid:a' })).status).toBe(400);
     }, 60_000);
 
+    it('gives several objects at versions in one read, each as /publications/:did with that versionId and the same lists gives it', async () => {
+        const replyVersion = (await get(`/publications/${bobReply}`)).body.versions[0].opid;
+        const firstVersion = (await get(`/publications/${first}`)).body.versions[0].opid;
+        const asked: [string, string][] = [[bobReply, replyVersion], [first, firstVersion], [bobReply, 'bafyreinotinthehistory'], ['did:cid:nothing', firstVersion], [bobReply, replyVersion]];
+
+        for (const lists of [{}, { hides: bobDid }, { labellers: bobDid, hideLabels: 'spam' }]) {
+            const answer = await get('/revisions', { ...lists, did: asked.map(([did]) => did), versionId: asked.map(([, version]) => version) });
+
+            expect(answer.status).toBe(200);
+            expect(answer.body).toStrictEqual(await Promise.all(asked.map(async ([did, versionId]) => {
+                const single = await get(`/publications/${did}`, { ...lists, versionId });
+
+                return { did, versionId, status: single.status, body: single.body };
+            })));
+        }
+        // A hidden author's reply is not given, as the single read does not give it.
+        expect((await get('/revisions', { did: bobReply, versionId: replyVersion, hides: bobDid })).body[0]).toMatchObject({ status: 404, body: { reason: 'no-publication' } });
+
+        index.setBlocked([bobReply]);
+        expect((await get('/revisions', { did: bobReply, versionId: replyVersion })).body[0]).toMatchObject({ status: 404, body: { reason: 'no-publication' } });
+        index.setBlocked([]);
+
+        const many = Array.from({ length: MAX_REVISIONS + 1 }, (_, at) => `did:cid:x${at}`);
+
+        for (const query of [
+            {}, { did: first }, { versionId: firstVersion }, { did: [first, bobReply], versionId: firstVersion }, { did: 'someone', versionId: firstVersion },
+            { did: first, versionId: '' }, { did: many, versionId: many.map(() => firstVersion) }, { did: first, versionId: firstVersion, hides: 'someone' },
+        ]) {
+            expect([query, (await get('/revisions', query)).status]).toStrictEqual([query, 400]);
+        }
+        expect((await get('/revisions', { did: many.slice(1), versionId: many.slice(1).map(() => firstVersion) })).status).toBe(200);
+        expect((await send('/revisions', { dids: [first], versions: firstVersion })).status).toBe(400);
+    }, 60_000);
+
     it('marks each label whose tag is a hiding label, on every labelled read', async () => {
         const labellers = bobDid;
         const marked = [{ tag: 'spam', author: bobDid, hides: true }];
@@ -1454,6 +1488,11 @@ describe('the lists a read names', () => {
             ['/responses', { did: [first, bobPost] }, { dids: [first, bobPost] }],
             ['/responses', { did: first, hides: bobDid }, { dids: [first], hides: [bobDid] }],
             ['/responses', {}, {}],
+            ['/revisions', { did: [bobReply, first], versionId: [replyVersion, 'bafyreinotinthehistory'] }, { dids: [bobReply, first], versions: [replyVersion, 'bafyreinotinthehistory'] }],
+            ['/revisions', { did: bobReply, versionId: replyVersion, hides: bobDid, labellers: bobDid, hideLabels: 'spam' },
+                { dids: [bobReply], versions: [replyVersion], hides: [bobDid], labellers: [bobDid], hideLabels: ['spam'] }],
+            ['/revisions', { did: [bobReply, first], versionId: replyVersion }, { dids: [bobReply, first], versions: [replyVersion] }],
+            ['/revisions', {}, {}],
         ];
 
         for (const [path, query, body] of cases) {

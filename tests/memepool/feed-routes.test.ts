@@ -90,7 +90,7 @@ function indexerWith(reads: Partial<FeedIndexer>): FeedIndexer {
     const none = async () => { throw new Error('not asked of this indexer'); };
 
     return {
-        publication: none, timeline: none, activity: none, pinned: none, thread: none, boosts: none, tags: none, responses: none, relations: none,
+        publication: none, timeline: none, activity: none, pinned: none, thread: none, boosts: none, tags: none, responses: none, revisions: none, relations: none,
         search: none, tagged: none, recent: none, authors: none,
         ...reads,
     } as FeedIndexer;

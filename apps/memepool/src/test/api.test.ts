@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, createApi, FeedChanged, FeedConflict, PINS_LIMIT, RESPONSES_LIMIT, StillPublished } from '../api';
+import {
+    ApiError, createApi, FeedChanged, FeedConflict, FILE_ASSETS_LIMIT, PINS_LIMIT, PUBLICATION_KEPT_MS, READ_RETRIES, RESPONSES_LIMIT, REVISIONS_LIMIT, StillPublished,
+} from '../api';
 import type {
     AdminBlocklists, AdminRegistries, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, AttachedFile, FeedAt, FeedDocument,
     FeedList, FileRef, FoundAuthor, Me, MoveResult, Moves, Publication, PublishedFeed, Reply, Responses, Saved, SeenState, ZapInvoice,
@@ -343,12 +345,15 @@ describe('sending files', () => {
 
 describe('file assets', () => {
     const file = { filename: 'data.csv', type: 'text/csv', bytes: 12, cid: FILE_CID };
+    // The service's answer to a batch lookup: an entry for each DID and version, in order.
+    const entry = (did: string, versionId: string, status: number, body: unknown) => ({ did, versionId, status, body });
+    const lookup = (pairs: [string, string][]) => `/memepool/api/v1/file-assets?${new URLSearchParams(pairs.flatMap(([did, version]) => [['did', did], ['versionId', version]]))}`;
 
     it('reads a file asset at a version', async () => {
-        const { api, asked } = faked([[200, file]]);
+        const { api, asked } = faked([[200, [entry(DID, V1, 200, file)]]]);
 
         expect(await api.fileAsset(DID, V1)).toEqual(file);
-        expect(asked[0].url).toBe(`/memepool/api/v1/file-assets/${encodeURIComponent(DID)}?versionId=${V1}`);
+        expect(asked[0].url).toBe(lookup([[DID, V1]]));
     });
 
     it.each([
@@ -359,61 +364,77 @@ describe('file assets', () => {
         ['a CID with other characters', { ...file, cid: '../ipfs' }],
         ['a CID that is too long', { ...file, cid: 'a'.repeat(129) }],
     ])('reads nothing from a malformed answer with %s', async (_, answer) => {
-        const { api } = faked([[200, answer]]);
+        const { api } = faked([[200, [entry(DID, V1, 200, answer)]]]);
 
         expect(await api.fileAsset(DID, V1)).toBeUndefined();
     });
 
     it('reads nothing for what the service answers is no file asset', async () => {
-        const { api } = faked([[200, null]]);
+        const { api } = faked([[200, [entry(DID, V1, 200, null)]]]);
 
         expect(await api.fileAsset(DID, V1)).toBeUndefined();
     });
 
+    it('looks up every DID and version asked about in one turn together, each once', async () => {
+        const { api, asked } = faked([[200, [entry(DID, V1, 200, file), entry(OTHER, V1, 200, null), entry(DID, V2, 404, { error: 'no file asset at that version' })]]]);
+
+        expect(await Promise.all([api.fileAsset(DID, V1), api.fileAsset(OTHER, V1), api.through('did:cid:feed').fileAsset(DID, V1), api.fileAsset(DID, V2)]))
+            .toStrictEqual([file, undefined, file, undefined]);
+        expect(asked.map(each => each.url)).toStrictEqual([lookup([[DID, V1], [OTHER, V1], [DID, V2]])]);
+    });
+
+    it('looks up at most FILE_ASSETS_LIMIT a request', async () => {
+        const dids = Array.from({ length: FILE_ASSETS_LIMIT + 1 }, (_, at) => didOf(at));
+        const { api, asked } = faked([
+            [200, dids.slice(0, FILE_ASSETS_LIMIT).map(did => entry(did, V1, 200, null))],
+            [200, [entry(dids[FILE_ASSETS_LIMIT], V1, 200, file)]],
+        ]);
+
+        const found = await Promise.all(dids.map(did => api.fileAsset(did, V1)));
+
+        expect(found[FILE_ASSETS_LIMIT]).toEqual(file);
+        expect(asked).toHaveLength(2);
+        expect(new URL(asked[0].url, 'https://x').searchParams.getAll('did')).toHaveLength(FILE_ASSETS_LIMIT);
+    });
+
     it('asks once for a DID and version that gave a file or nothing, for the life of the page, across the Api instances it makes', async () => {
-        const { api, asked } = faked([[200, file], [200, null]]);
+        const { api, asked } = faked([[200, [entry(DID, V1, 200, file)]], [200, [entry(OTHER, V1, 200, null)]]]);
 
         expect(await api.fileAsset(DID, V1)).toEqual(file);
         expect(await api.fileAsset(DID, V1)).toEqual(file);
         expect(await api.through('did:cid:feed').fileAsset(DID, V1)).toEqual(file);
         expect(await api.fileAsset(OTHER, V1)).toBeUndefined();
         expect(await api.labelledBy([OTHER]).fileAsset(OTHER, V1)).toBeUndefined();
-        expect(asked.map(each => each.url)).toStrictEqual([
-            `/memepool/api/v1/file-assets/${encodeURIComponent(DID)}?versionId=${V1}`,
-            `/memepool/api/v1/file-assets/${encodeURIComponent(OTHER)}?versionId=${V1}`,
-        ]);
+        expect(asked.map(each => each.url)).toStrictEqual([lookup([[DID, V1]]), lookup([[OTHER, V1]])]);
     });
 
     it('shares a lookup still in flight', async () => {
-        const { api, asked } = faked([[200, file]]);
+        const { api, asked } = faked([[200, [entry(DID, V1, 200, file)]]]);
+        const first = api.fileAsset(DID, V1);
 
-        expect(await Promise.all([api.fileAsset(DID, V1), api.fileAsset(DID, V1), api.through('did:cid:feed').fileAsset(DID, V1)])).toStrictEqual([file, file, file]);
+        await Promise.resolve();
+        expect(await Promise.all([first, api.fileAsset(DID, V1), api.through('did:cid:feed').fileAsset(DID, V1)])).toStrictEqual([file, file, file]);
         expect(asked).toHaveLength(1);
     });
 
-    it('asks again after a 404, a malformed answer or a failure', async () => {
+    it('asks again after a 404, a malformed answer, an answer without the entry or a failure', async () => {
         const { api, asked } = faked([
-            [404, { error: 'no file asset at that version' }],
-            [200, { ...file, cid: '../x' }],
+            [200, [entry(DID, V1, 404, { error: 'no file asset at that version' })]],
+            [200, [entry(DID, V1, 200, { ...file, cid: '../x' })]],
+            [200, [entry(OTHER, V1, 200, file)]],
             [502, { error: 'down' }],
             new TypeError('Failed to fetch'),
-            [200, file],
+            [200, [entry(DID, V1, 200, file)]],
         ]);
 
         expect(await api.fileAsset(DID, V1)).toBeUndefined();
         expect(await api.fileAsset(DID, V1)).toBeUndefined();
+        expect(await refusal(api.fileAsset(DID, V1))).toBeInstanceOf(Error);
         expect(await refusal(api.fileAsset(DID, V1))).toBeInstanceOf(ApiError);
         expect(await refusal(api.fileAsset(DID, V1))).toBeInstanceOf(TypeError);
         expect(await api.fileAsset(DID, V1)).toEqual(file);
         expect(await api.fileAsset(DID, V1)).toEqual(file);
-        expect(asked).toHaveLength(5);
-    });
-
-    it('reads nothing for a 404, and passes on any other failure', async () => {
-        const { api } = faked([[404, { error: 'no file asset at that version' }], [500, { error: 'the service could not answer' }]]);
-
-        expect(await api.fileAsset(DID, V1)).toBeUndefined();
-        expect(await refusal(api.fileAsset(DID, V1))).toBeInstanceOf(ApiError);
+        expect(asked).toHaveLength(6);
     });
 
     it('gives the node\'s stream addresses, on the node where there is one and on this origin otherwise', () => {
@@ -549,6 +570,7 @@ describe('reads of publications', () => {
         const { api } = faked([[404, { error: 'no attributed publication', reason: 'no-publication' }], [502, { error: 'the indexer did not answer' }]]);
 
         expect(await api.publication(DID)).toBeUndefined();
+        api.reread();
         expect(await refusal(api.publication(DID))).toBeInstanceOf(ApiError);
     });
 
@@ -572,26 +594,22 @@ describe('reads of publications', () => {
             versions: [...POST.versions, { opid, type: 'update', outcome: 'attributed', position: { block: 980300, time: '2026-12-15T00:30:00Z' } }],
             current,
         });
-        const { api, asked } = faked([
+        const dids = [DID, OTHER, LIST, NEXT, CLIENT, didOf(1), didOf(2), didOf(3)];
+        const answers = [
             [200, at(V1, 1)],
             [200, at(V2, 1)],
             [200, at(V1)],
             [200, { state: 'published' }],
             [404, { error: 'no such attributed version in the history', reason: 'no-revision' }],
             [404, { error: 'no attributed publication', reason: 'no-publication' }],
-            [404, new Raw('not json')],
+            [404, 'not json'],
             [404, null],
-        ]);
+        ] as const;
+        const { api, asked } = faked([[200, dids.map((did, index) => ({ did, versionId: V1, status: answers[index][0], body: answers[index][1] }))]]);
 
-        expect(await api.revision(DID, V1)).toEqual(at(V1, 1));
-        expect(await api.revision(DID, V1)).toBeUndefined();
-        expect(await api.revision(DID, V1)).toBeUndefined();
-        expect(await api.revision(DID, V1)).toBeUndefined();
-        expect(await api.revision(DID, V1)).toBe('no-revision');
-        expect(await api.revision(DID, V1)).toBeUndefined();
-        expect(await api.revision(DID, V1)).toBeUndefined();
-        expect(await api.revision(DID, V1)).toBeUndefined();
-        expect(asked[0].url).toBe(`/memeplex/api/v1/publications/${encodeURIComponent(DID)}?versionId=${V1}`);
+        expect(await Promise.all(dids.map(did => api.revision(did, V1))))
+            .toEqual([at(V1, 1), undefined, undefined, undefined, 'no-revision', undefined, undefined, undefined]);
+        expect(asked.map(each => each.url)).toEqual([`/memeplex/api/v1/revisions?${new URLSearchParams(dids.flatMap(did => [['did', did], ['versionId', V1]]))}`]);
     });
 
     it('carries labellers, and hiding labels only with labellers', async () => {
@@ -1017,5 +1035,247 @@ describe('settings', () => {
 
         expect(error).toBeInstanceOf(ApiError);
         expect([error.status, error.message]).toEqual([409, 'the service answered 409']);
+    });
+});
+
+describe('revisions', () => {
+    const entry = (did: string, versionId: string, status: number, body: unknown) => ({ did, versionId, status, body });
+    const at = (did: string, opid: string): Publication => ({ ...POST, did, versions: [{ ...POST.versions[0], opid }], current: 0 });
+
+    it('reads the versions asked for in one turn together, each once, through a feed at the service', async () => {
+        const { api, asked } = faked([[200, [entry(DID, V0, 200, at(DID, V0)), entry(OTHER, V1, 404, { error: 'no attributed publication', reason: 'no-publication' })]]]);
+        const feed = api.through(LIST);
+
+        expect(await Promise.all([feed.revision(DID, V0), feed.revision(OTHER, V1), feed.revision(DID, V0)])).toEqual([at(DID, V0), undefined, at(DID, V0)]);
+        expect(asked.map(each => each.url)).toEqual([
+            `/memepool/api/v1/revisions?feed=${encodeURIComponent(LIST)}&did=${encodeURIComponent(DID)}&versionId=${V0}&did=${encodeURIComponent(OTHER)}&versionId=${V1}`,
+        ]);
+    });
+
+    it('carries the labellers to the indexer', async () => {
+        const { api, asked } = faked([[200, [entry(DID, V0, 200, at(DID, V0))]]]);
+
+        await api.labelledBy([OTHER], ['spam']).revision(DID, V0);
+        expect(asked[0].url).toBe(`/memeplex/api/v1/revisions?labellers=${encodeURIComponent(OTHER)}&hideLabels=spam&did=${encodeURIComponent(DID)}&versionId=${V0}`);
+    });
+
+    it('reads at most REVISIONS_LIMIT versions a request', async () => {
+        const dids = Array.from({ length: REVISIONS_LIMIT + 1 }, (_, index) => didOf(index));
+        const { api, asked } = faked([
+            [200, dids.slice(0, REVISIONS_LIMIT).map(did => entry(did, V0, 200, at(did, V0)))],
+            [200, [entry(dids[REVISIONS_LIMIT], V0, 200, at(dids[REVISIONS_LIMIT], V0))]],
+        ]);
+
+        await Promise.all(dids.map(did => api.revision(did, V0)));
+        expect(asked).toHaveLength(2);
+        expect(new URL(asked[0].url, 'https://x').searchParams.getAll('did')).toHaveLength(REVISIONS_LIMIT);
+    });
+
+    it('keeps a publication found at a version until reread, and "no revision" and nothing only for a while', async () => {
+        vi.useFakeTimers();
+        const none = { error: 'no attributed publication', reason: 'no-publication' };
+        const gone = { error: 'no such attributed version in the history', reason: 'no-revision' };
+        const { api, asked } = faked([
+            [200, [entry(DID, V0, 200, at(DID, V0)), entry(OTHER, V0, 404, gone), entry(LIST, V0, 404, none)]],
+            [200, [entry(OTHER, V0, 200, at(OTHER, V0)), entry(LIST, V0, 404, none)]],
+            [200, [entry(DID, V0, 200, at(DID, V0)), entry(OTHER, V0, 200, at(OTHER, V0)), entry(LIST, V0, 200, at(LIST, V0))]],
+        ]);
+        const ask = async (reader: Api) => {
+            const answers = Promise.all([reader.revision(DID, V0), reader.revision(OTHER, V0), reader.revision(LIST, V0)]);
+
+            await vi.advanceTimersByTimeAsync(0);
+            return answers;
+        };
+
+        expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), 'no-revision', undefined]);
+        // Within the while, every Api of the same way of reading is given the same answers.
+        expect(await ask(api.through(NEXT, 'one').through(NEXT, 'one'))).toEqual([at(DID, V0), 'no-revision', undefined]);
+        expect(asked).toHaveLength(1);
+
+        // After the while, what found nothing is read again: the indexer may
+        // have read the version since. What was found is still given.
+        await vi.advanceTimersByTimeAsync(PUBLICATION_KEPT_MS + 1);
+        expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), at(OTHER, V0), undefined]);
+        expect(asked).toHaveLength(2);
+        expect(new URL(asked[1].url, 'https://x').searchParams.getAll('did')).toEqual([OTHER, LIST]);
+
+        // Reread drops everything kept, what was found among it, so that
+        // labels and moderation are read as they are now.
+        api.reread();
+        expect(await ask(api.through(NEXT, 'one'))).toEqual([at(DID, V0), at(OTHER, V0), at(LIST, V0)]);
+        expect(asked).toHaveLength(3);
+        expect(new URL(asked[2].url, 'https://x').searchParams.getAll('did')).toEqual([DID, OTHER, LIST]);
+        vi.useRealTimers();
+    });
+
+    it('reads through a published feed at the version `published` last read, so that a new version reads anew', async () => {
+        const feed = { did: LIST, author: OTHER, title: 'Feed', version: V1, follows: [], hides: [], labellers: [], hideLabels: [] };
+        const found = [200, [entry(DID, V0, 200, at(DID, V0))]] as Answer;
+        const { api, asked } = faked([found, [200, feed], [200, feed], [200, { ...feed, version: V2 }], found]);
+        const through = api.through(LIST);
+
+        // Read before any version is known, and taken as read at the first one known.
+        await through.revision(DID, V0);
+        await api.published(LIST);
+        await through.revision(DID, V0);
+        await api.published(LIST);
+        await through.revision(DID, V0);
+        expect(asked).toHaveLength(3);
+
+        // A new version of the feed's lists reads anew.
+        await api.published(LIST);
+        await through.revision(DID, V0);
+        expect(asked.map(each => each.url.split('?')[0])).toEqual([
+            '/memepool/api/v1/revisions', `/memepool/api/v1/published/${encodeURIComponent(LIST)}`, `/memepool/api/v1/published/${encodeURIComponent(LIST)}`,
+            `/memepool/api/v1/published/${encodeURIComponent(LIST)}`, '/memepool/api/v1/revisions',
+        ]);
+    });
+
+    it('reads anew in another way of reading: another feed, another scope of it, or other labellers', async () => {
+        const answer = [200, [entry(DID, V0, 200, at(DID, V0))]] as Answer;
+        const { api, asked } = faked([answer, answer, answer, answer]);
+
+        await api.through(NEXT, 'one').revision(DID, V0);
+        await api.through(NEXT, 'two').revision(DID, V0);
+        await api.through(LIST, 'one').revision(DID, V0);
+        await api.labelledBy([OTHER]).revision(DID, V0);
+        expect(asked).toHaveLength(4);
+    });
+
+    it('does not keep a failure', async () => {
+        const { api, asked } = faked([[503, { error: 'the index is still being built' }], [200, [entry(DID, V0, 200, at(DID, V0))]]]);
+
+        expect(await refusal(api.revision(DID, V0))).toBeInstanceOf(ApiError);
+        expect(await api.revision(DID, V0)).toEqual(at(DID, V0));
+        expect(await api.revision(DID, V0)).toEqual(at(DID, V0));
+        expect(asked).toHaveLength(2);
+    });
+});
+
+describe('publications as they are', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('gives one read to every ask while it is in flight and for a while after, in the same way of reading', async () => {
+        vi.useFakeTimers();
+        const { api, asked } = faked([[200, POST], [200, POST], [200, POST]]);
+
+        expect(await Promise.all([api.publication(DID), api.publication(DID), api.labelledBy([]).publication(DID)])).toEqual([POST, POST, POST]);
+        expect(await api.publication(DID)).toEqual(POST);
+        expect(asked).toHaveLength(1);
+        await api.through(LIST).publication(DID);
+        expect(asked).toHaveLength(2);
+        vi.advanceTimersByTime(PUBLICATION_KEPT_MS + 1);
+        await api.publication(DID);
+        expect(asked).toHaveLength(3);
+    });
+
+    it('reads anew after reread or a change', async () => {
+        const { api, asked } = faked([[200, POST], [200, POST], [200, { did: OTHER }], [200, POST]]);
+
+        await api.publication(DID);
+        api.through(LIST).reread();
+        await api.publication(DID);
+        await api.withdraw(DID);
+        await api.publication(DID);
+        expect(asked.map(each => each.method)).toEqual(['GET', 'GET', 'DELETE', 'GET']);
+    });
+
+    it('does not keep a failure', async () => {
+        const { api, asked } = faked([[502, { error: 'down' }], [200, POST]]);
+
+        expect(await refusal(api.publication(DID))).toBeInstanceOf(ApiError);
+        expect(await api.publication(DID)).toEqual(POST);
+        expect(asked).toHaveLength(2);
+    });
+});
+
+describe('a read the node refuses with 429', () => {
+    const RESET = Date.UTC(2026, 11, 24, 18, 0, 0);
+    const refused: Answer = [429, { error: 'Rate limit exceeded', resetAt: RESET / 1000 }];
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('pauses every read until the time the node gives, and sends them all then', async () => {
+        vi.useFakeTimers({ now: RESET - 30_000 });
+        const { api, asked } = faked([refused, [200, POST], [200, { total: 0, publications: [] }]]);
+        const reading = api.publication(DID);
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(asked).toHaveLength(1);
+        expect(api.resumed()).toBeInstanceOf(Promise);
+
+        // Asked while reads wait: nothing is sent.
+        const timeline = api.timeline([OTHER]);
+
+        await vi.advanceTimersByTimeAsync(29_000);
+        expect(asked).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await reading).toEqual(POST);
+        expect(await timeline).toEqual({ total: 0, publications: [] });
+        expect(asked.map(each => each.url)).toEqual([
+            `/memeplex/api/v1/publications/${encodeURIComponent(DID)}`,
+            `/memeplex/api/v1/publications/${encodeURIComponent(DID)}`,
+            `/memeplex/api/v1/timeline?author=${encodeURIComponent(OTHER)}`,
+        ]);
+        expect(api.resumed()).toBeUndefined();
+    });
+
+    it('waits for the batch reads of cards too, so they are shown once read and not as failures', async () => {
+        vi.useFakeTimers({ now: RESET - 10_000 });
+        const { api, asked } = faked([refused, [200, [{ did: DID, versionId: V0, status: 200, body: POST }]], [200, [{ did: DID, versionId: V0, status: 200, body: null }]]]);
+        const card = api.revision(DID, V0);
+        const file = api.fileAsset(DID, V0);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(await card).toEqual(POST);
+        expect(await file).toBeUndefined();
+        expect(asked).toHaveLength(3);
+    });
+
+    it('keeps a waiting read waiting while a later 429 puts the time off', async () => {
+        vi.useFakeTimers({ now: RESET - 10_000 });
+        const later: Answer = [429, { error: 'Rate limit exceeded', resetAt: (RESET + 20_000) / 1000 }];
+        const { api, asked } = faked([refused, refused, later, [200, POST], [200, POST], [200, POST]]);
+        const first = api.publication(DID);
+        const second = api.through(LIST).publication(DID);
+
+        await vi.advanceTimersByTimeAsync(0);
+        expect(asked).toHaveLength(2);
+
+        // At the first time, the first read is sent and refused again, until
+        // 20 s later. The other read, which woke after it, sees the later time
+        // and waits on, as does one asked meanwhile.
+        const waiting = api.timeline([OTHER]).catch(() => undefined);
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(asked).toHaveLength(3);
+        expect(api.resumed()).toBeInstanceOf(Promise);
+
+        await vi.advanceTimersByTimeAsync(19_000);
+        expect(asked).toHaveLength(3);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(await first).toEqual(POST);
+        expect(await second).toEqual(POST);
+        await waiting;
+        expect(asked).toHaveLength(6);
+    });
+
+    it('gives the refusal to a caller after READ_RETRIES tries, and sends a change at once', async () => {
+        vi.useFakeTimers({ now: RESET - 1_000 });
+        const again: Answer = [429, { error: 'Rate limit exceeded', resetAt: (Date.now() + 1_000) / 1000 }];
+        const { api, asked } = faked([...Array.from({ length: READ_RETRIES + 1 }, () => again), [200, { did: DID }]]);
+        const reading = refusal(api.publication(DID));
+
+        await vi.advanceTimersByTimeAsync(1_000 * (READ_RETRIES + 1));
+        expect(((await reading) as ApiError).status).toBe(429);
+        expect(asked).toHaveLength(READ_RETRIES + 1);
+
+        // A change is not held back by a pause.
+        await api.withdraw(DID);
+        expect(asked).toHaveLength(READ_RETRIES + 2);
     });
 });

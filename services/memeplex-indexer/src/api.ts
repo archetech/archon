@@ -41,6 +41,10 @@ const MAX_AUTHORS = 1000;
 const MAX_LABELS = 100;
 // The most objects one read of responses asks about: a page of a timeline.
 const MAX_RESPONSES = 100;
+// The most versions one read of revisions asks for: the cards a page shows at
+// once. Each is a DID and a version, so a GET of this many stays well within
+// the length a URL may have.
+export const MAX_REVISIONS = 50;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 500;
 // The largest JSON body a POST read takes, the same as Drawbridge's body limit.
@@ -124,8 +128,10 @@ interface Params {
     tag: string | undefined | null;
     // The relation a list of relations asks for. Null when not a string.
     relation: string | undefined | null;
-    // The objects a read of responses asks about.
+    // The objects a read of responses or revisions asks about.
     dids: string[] | undefined;
+    // The versions a read of revisions asks for, one for each of `dids`.
+    versions: string[] | undefined;
 }
 
 // A collection's DID, undefined when absent and null when anything else.
@@ -154,6 +160,7 @@ function fromQuery(query: Record<string, unknown>): Params {
         tag: text(query.tag),
         relation: text(query.relation),
         dids: strings(query.did),
+        versions: strings(query.versionId),
     };
 }
 
@@ -190,6 +197,7 @@ function fromBody(body: unknown): Params | undefined {
         tag: text(fields.tag),
         relation: text(fields.relation),
         dids: fields.dids === undefined ? [] : Array.isArray(fields.dids) ? strings(fields.dids) : undefined,
+        versions: fields.versions === undefined ? [] : Array.isArray(fields.versions) ? strings(fields.versions) : undefined,
     };
 }
 
@@ -462,6 +470,32 @@ const responses: Read = (index, params) => {
     }])));
 };
 
+// Several objects, each as it was at a version, which is what the cards of a
+// page show: `did` and `versionId` once for each, paired in order, at most
+// MAX_REVISIONS. Each entry is `{ did, versionId, status, body }`, in the order
+// asked, where `status` and `body` are exactly what `/publications/:did` with
+// that `versionId` and the same lists answers.
+const revisions: Read = (index, params) => {
+    const { dids, versions } = params;
+
+    if (!dids || !versions || dids.length === 0 || dids.length > MAX_REVISIONS || versions.length !== dids.length
+        || !dids.every(isDid) || versions.some(version => version === '')) {
+        return refused(`expected 1 to ${MAX_REVISIONS} did parameters, each with a versionId parameter`);
+    }
+
+    const error = listsError(params);
+
+    if (error) {
+        return error;
+    }
+
+    return ok(dids.map((did, at) => {
+        const answer = publication(index, { ...params, versionId: versions[at], within: undefined }, did);
+
+        return { did, versionId: versions[at], status: answer.status, body: answer.body };
+    }));
+};
+
 // The publications that state a relation to an object or to any object of its
 // publication, by any author, newest first, each with the relations it states
 // to it (`stated`); with `relation`, those that state that one.
@@ -573,6 +607,7 @@ const READS: [string, Read][] = [
     ['/ratings/:did', ratings],
     ['/tags/:did', tags],
     ['/responses', responses],
+    ['/revisions', revisions],
     ['/relations/:did', relations],
     ['/search', search],
     ['/tagged', tagged],
