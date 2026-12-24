@@ -143,6 +143,9 @@ The Python Keymaster makes the same changes in the same pull request, with share
 
 - **Version 3** has no `owned` lists: they are in the store. Every load inside the Keymaster reads this form and never reads the store as a whole. That includes `fetchIdInfo`, and with it `createAsset` and nearly every other operation, plus the CLI's passphrase check and the service's startup. What `WalletCache` holds is this form, so a later `mutateWallet` never writes the lists back into the wallet.
 - **Version 2** holds every identity's `owned` list. It is built only when a wallet is handed out: public `loadWallet` (which `GET /wallet` returns), `exportEncryptedWallet` and downloads in the wallets and standalone clients.
+- **Two methods.** The internal form gets a method of its own, `loadStoredWallet` (private in both ports), which `fetchIdInfo`, `mutateWallet`, `changePassphrase`, `createAsset` and the other internal paths call instead of `loadWallet`.
+  - Public `loadWallet` calls it and then adds every identity's list from the store.
+  - So only a caller that hands a wallet out reads the whole store, and no internal mutation ever sees or saves the lists.
   - So version 2 always means "lists inside" and version 3 always means "lists in the store".
   - An export still opens in an older Keymaster, which gives users a way back.
 - **Released Keymasters** accept versions 1 and 2 and refuse anything above. One of them therefore refuses a version 3 wallet with "Unsupported wallet version" instead of opening it and starting a list of its own. The release notes say so.
@@ -154,7 +157,11 @@ The Python Keymaster makes the same changes in the same pull request, with share
   - every entry is written to the store, the store is marked complete, and then the wallet is saved without its lists, as version 3. A store that already held entries of the same seed, as in the merge below, is marked complete only if the wallet's `ownedIncomplete` list is empty;
   - writing an entry that already exists changes nothing, so a migration that stops part way is repeated on the next load, and the wallet keeps its lists until the store has them all;
   - a migration that fails, for example for lack of space, leaves the version 2 wallet in place and usable, reports the failure, and is tried again on the next load.
-  - Until it succeeds, assets are read from and changed in the version 2 wallet's lists. A removal there also removes any entry the failed migration already wrote to the store, so a later migration cannot bring it back.
+  - Until it succeeds, assets are read from and changed in the version 2 wallet's lists.
+  - A removal there first removes any entry the failed migration already wrote to the store, then saves the wallet without the DID.
+    - If the process stops between the two writes, the removal has not taken effect: the wallet still lists the DID, and the next migration writes it back. The operation reported no success, so it is repeated like any interrupted one.
+    - A removal that completed is never undone, because the store no longer holds the DID and the wallet no longer lists it.
+  - A test interrupts between the two writes and checks both outcomes.
 - **Turns.** Migration, replacing the store, and every entry write take a turn in the wallet queue (`enqueue`; `_lock` in Python), as `saveWallet`, `newWallet`, `changePassphrase` and `mutateWallet` already do.
   - A migration on first load therefore cannot overwrite a `saveWallet` that runs meanwhile, and an asset creation cannot write an old seed's entry into a store just emptied for a new one.
   - `mutateWallet` already loads the wallet inside its turn, so it uses a load that does not queue again.
