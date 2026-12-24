@@ -131,7 +131,8 @@ export interface ContentsEntry {
     version?: string;
     title?: string;
     // As the indexer serves it, with `labels` when asked with labellers, and
-    // `preview` for an article or paper whose body it has read.
+    // `preview` for an article or paper whose body it has read and for a
+    // short post (`contentsPreviewOf`).
     publication?: Publication & { labels?: Label[]; preview?: Preview };
     // Set by the indexer, in place of `publication`, on a member whose
     // publication did not fit in what one read of the contents gives.
@@ -149,20 +150,32 @@ export interface PublishedIn {
     previous?: string;
     // The version of `previous` the collection's entry names, where it names one.
     previousVersion?: string;
+    // The title the collection's entry gives `previous`, where it gives one.
+    previousTitle?: string;
     next?: string;
     // The version of `next` the collection's entry names, where it names one.
     nextVersion?: string;
+    // The title the collection's entry gives `next`, where it gives one.
+    nextTitle?: string;
 }
 
+// The entry that lists a member, as a walk of contents keeps it for the
+// member's neighbours: the version it names and the title it gives.
+type Listing = Pick<ContentsEntry, 'version' | 'title'>;
+
 // The members on either side of `did` among those in `order`, each with the
-// version its entry names, where it names one.
-function neighboursIn(order: Map<string, string | undefined>, did: string): Omit<PublishedIn, 'did' | 'title'> {
+// version its entry names and the title it gives, where it has them.
+function neighboursIn(order: Map<string, Listing>, did: string): Omit<PublishedIn, 'did' | 'title'> {
     const members = [...order.keys()];
     const at = members.indexOf(did);
     const neighbour = (index: number, name: 'previous' | 'next') => {
-        const version = order.get(members[index]);
+        const { version, title } = order.get(members[index])!;
 
-        return { [name]: members[index], ...(version !== undefined ? { [`${name}Version`]: version } : {}) };
+        return {
+            [name]: members[index],
+            ...(version !== undefined ? { [`${name}Version`]: version } : {}),
+            ...(title !== undefined ? { [`${name}Title`]: title } : {}),
+        };
     };
 
     return {
@@ -170,6 +183,10 @@ function neighboursIn(order: Map<string, string | undefined>, did: string): Omit
         ...(at >= 0 && at < members.length - 1 ? neighbour(at + 1, 'next') : {}),
     };
 }
+
+// How many leads of short posts' texts the index keeps for collections'
+// contents: those of the largest collection a document may list, five times.
+const TEXT_LEADS = 10_000;
 
 // How many collections a walk enters one inside another, the top one included.
 export const WALK_DEPTH = 8;
@@ -1153,12 +1170,12 @@ export class MemeplexIndex {
 
         return collections.sort(newestFirst).map(collection => {
             // The confirmed members in reading order, each once, with the
-            // version the entry where it is first listed names, if any.
-            const order = new Map<string, string | undefined>();
+            // version and title of the entry where it is first listed, if any.
+            const order = new Map<string, Listing>();
             const walk = (entries: ContentsEntry[]) => {
                 for (const entry of entries) {
                     if (entry.confirmed && !order.has(entry.publication!.did!)) {
-                        order.set(entry.publication!.did!, entry.version);
+                        order.set(entry.publication!.did!, { version: entry.version, title: entry.title });
                     }
                     if (entry.entries) {
                         walk(entry.entries);
@@ -1191,7 +1208,7 @@ export class MemeplexIndex {
             return undefined;
         }
 
-        const order = new Map<string, string | undefined>();
+        const order = new Map<string, Listing>();
         const entered = new Set<string>([collection.did!]);
         let read = 0;
         const visit = (contents: ContentsEntry[], depth: number) => {
@@ -1200,7 +1217,7 @@ export class MemeplexIndex {
 
                 read += 1;
                 if (reached && !order.has(reached.did!) && !entered.has(reached.did!)) {
-                    order.set(reached.did!, entry.version);
+                    order.set(reached.did!, { version: entry.version, title: entry.title });
 
                     if (kindOf(reached) === 'collection' && depth < WALK_DEPTH && read < WALK_ENTRIES) {
                         entered.add(reached.did!);
@@ -1796,6 +1813,39 @@ export class MemeplexIndex {
         const read = body !== undefined ? this.bodyStore.get(body) : undefined;
 
         return read ? previewOf(read.lead, typeof object!.title === 'string' ? object!.title : undefined) : undefined;
+    }
+
+    // The leads of short posts' texts, by the `versionId` of the version
+    // shown, so that a collection's contents do not parse a member's text on
+    // every read. At most TEXT_LEADS are kept; the oldest is dropped first.
+    private textLeads = new Map<string, Lead>();
+
+    // What a collection's contents show of a member in place of a summary:
+    // the preview of an article or paper (`previewOf`), or for a short post,
+    // a post with no body, the same preview made from its `text`. A list
+    // that shows a short post's text in full has no use for it, so only the
+    // contents give it.
+    contentsPreviewOf(publication: Publication): Preview | undefined {
+        const object = publication.memeplex;
+
+        if (publication.state !== 'published' || !object || object.kind !== 'post' || bodyOf(object) !== undefined || typeof object.text !== 'string') {
+            return this.previewOf(publication);
+        }
+
+        const versionId = publication.versions[publication.current ?? -1]?.opid;
+        let lead = versionId === undefined ? undefined : this.textLeads.get(versionId);
+
+        if (!lead) {
+            lead = leadOf(object.text);
+            if (versionId !== undefined) {
+                this.textLeads.set(versionId, lead);
+                if (this.textLeads.size > TEXT_LEADS) {
+                    this.textLeads.delete(this.textLeads.keys().next().value!);
+                }
+            }
+        }
+
+        return previewOf(lead);
     }
 
     // How many bodies publications refer to, how many have been read, and how

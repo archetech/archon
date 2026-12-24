@@ -225,11 +225,12 @@ function listsError(params: Params): Answer | undefined {
 // A publication as a read gives it: with `labellers`, a copy with its
 // `labels`, each marked when its tag is in `hideLabels`; and for an article or
 // paper whose body has been read, a copy with its `preview`, which a list
-// shows in place of a summary.
-function labelling(index: MemeplexIndex, { labellers, hides, hideLabels }: Params) {
+// shows in place of a summary. A member of a collection's contents (`member`)
+// also has a preview where it is a short post, made from its text.
+function labelling(index: MemeplexIndex, { labellers, hides, hideLabels }: Params, member = false) {
     return <T extends Publication>(publication: T): T => {
         const labelled = labellers ? index.labelled(publication, labellers, hides ?? NONE, hideLabels ?? NONE) : publication;
-        const preview = index.previewOf(publication);
+        const preview = member ? index.contentsPreviewOf(publication) : index.previewOf(publication);
 
         return preview ? { ...labelled, preview } : labelled;
     };
@@ -282,6 +283,7 @@ const publication: Read = (index, params, did) => {
     }
 
     const label = labelling(index, params);
+    const labelMember = labelling(index, params, true);
     const contents = params.versionId === undefined ? index.contents(did, hides) : undefined;
     const presentation = contents ? index.presentation(did, hides) : undefined;
     // Members are given their publications in reading order until the next
@@ -289,7 +291,7 @@ const publication: Read = (index, params, did) => {
     // that has `omitted` in place of its publication.
     let left = CONTENTS_BYTES;
     const member = (publication: Publication): Pick<ContentsEntry, 'publication' | 'omitted'> => {
-        const shown = left > 0 ? label(publication) : undefined;
+        const shown = left > 0 ? labelMember(publication) : undefined;
         const bytes = shown ? Buffer.byteLength(JSON.stringify(shown)) : Infinity;
 
         if (!shown || bytes > left) {

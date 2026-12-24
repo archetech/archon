@@ -6,7 +6,8 @@ import { mentioning } from './mentions';
 // which is where everything read comes from.
 
 // What a list shows of an article or paper: an excerpt from the top of its
-// body, and the first embed in its body, which is shown only where it is an image.
+// body, and the first embed in its body, which is shown only where it is an
+// image. A collection's contents give the same for a short post, from its text.
 export interface Preview {
     excerpt?: string;
     image?: { did?: string; version: string; words: string };
@@ -58,9 +59,13 @@ export interface PublishedIn {
     previous?: string;
     // The version of `previous` its entry fixes, where it fixes one.
     previousVersion?: string;
+    // The title its entry gives `previous`, where it gives one.
+    previousTitle?: string;
     next?: string;
     // The version of `next` its entry fixes, where it fixes one.
     nextVersion?: string;
+    // The title its entry gives `next`, where it gives one.
+    nextTitle?: string;
 }
 
 // One entry of a collection's contents as the indexer gives it: a heading,
