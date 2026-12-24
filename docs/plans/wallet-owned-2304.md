@@ -37,7 +37,7 @@ Three pull requests, each useful without the next.
 
 ### 2. Backups without what can be rebuilt
 
-- `backupWallet` and `backupId` leave `owned` out of what they encrypt. A backup keeps everything that cannot be rebuilt: the seed, counter, identities, account and key index, names, `held`, `revoking`, addresses, Nostr keys, `dmail` tags and `notices`.
+- `backupWallet` and `backupId` leave `owned` out of what they encrypt, and nothing else. Every other field of the wallet and of each `IDInfo` is kept as it is now, including `held`, `revoking`, `cashu`, `cashuInbox`, `lightning`, addresses, Nostr keys, `dmail` tags, `notices` and any custom field, so recovery loses no balance, pending transfer or credential. The shared fixtures include those fields.
 - `revoking` stays. It lists assets whose deletion a node has accepted and a chain has not yet anchored. They are no longer in `owned`, and `listRevocations` reports their state from this list, so no controller query can find them. It is small: it holds only deletions waiting to be anchored.
 - `held` stays. Its credentials are controlled by their issuers, so a node cannot find them by controller.
 - **Recovery rebuilds `owned`.** After `recoverWallet` or `recoverId`, each identity's `owned` is filled with what the Gatekeeper finds that the identity controls, using the rules the wallet keeps for `owned` today:
@@ -67,14 +67,22 @@ Three pull requests, each useful without the next.
 ### 3. Owned assets outside the wallet
 
 - `owned` moves to a store of its own beside the wallet, in each wallet backend (JSON, in-memory JSON, SQLite, Redis, MongoDB, the browser's `localStorage` used by the standalone clients (`WalletWeb`), Chrome extension storage, cache). Adding or removing one DID writes one entry, not the whole wallet, so `addToOwned` and `removeFromOwned` stop going through `mutateWallet`.
-- **The list stays encrypted.** It links assets to an identity, and the wallet's own encryption protects it today. Each entry's key is an HMAC of the asset DID and its value is the DID encrypted, both under keys derived from the wallet's seed. So the backend shows neither the DIDs nor which identity owns them, only how many entries there are. The keys come from the seed, not the passphrase, so `changePassphrase` keeps working unchanged in both Keymasters and needs no re-encryption of the store.
+- **The list stays encrypted.** It links assets to an identity, and the wallet's own encryption protects it today. A wallet can hold several identities, so each entry belongs to one:
+  - its key is a keyed hash of the identity's DID followed by a keyed hash of the identity and asset DIDs together;
+  - its value is the identity and asset DIDs, encrypted with authentication.
+  - The keys come from the wallet's seed. Listing one identity's assets reads the entries under its prefix.
+  - The backend shows neither the DIDs nor which identity owns them, only how many entries each anonymous identity has. The keys come from the seed, not the passphrase, so `changePassphrase` keeps working unchanged in both Keymasters and needs no re-encryption of the store.
 - **Migration.** On first load, a wallet that still holds `owned` lists moves them to the new store and saves the wallet without them, as version 3.
+  - The store is written first, every entry, and the wallet is saved only after that succeeds.
+  - Writing an entry that already exists changes nothing, so the move can be repeated. If the store write fails, the wallet is unchanged. If the process stops after the store write and before the wallet save, the wallet is still version 2 with its lists, and the next load moves them again.
+  - A version 3 wallet is therefore never saved before its entries are in the store.
   - Both Keymasters refuse any wallet version other than 2 today, so an older Keymaster refuses a migrated wallet with "Unsupported wallet version" instead of opening it and starting a new `owned` list beside the store. The release notes must say this.
 - **Recovery.** `recoverWallet` and `recoverId` write the rebuilt list (the Gatekeeper's answer plus any `owned` in the backup) to the store, replacing what it held for those identities, before the recovered wallet is saved. Where the backend has transactions (SQLite, MongoDB) both writes are one transaction. Elsewhere the store is written first, so an interruption leaves the old wallet with a store that a repeated recovery rewrites.
 - **Callers.** Everything that reads or changes `owned` uses the store: `listAssets`, `listIssued`, `checkWallet`, `fixWallet`, asset transfer and grant revocation, in both Keymasters, plus the Python `wallet_store.py` backends.
 - Tests:
   - creating an asset takes the same time with 100 and 100,000 owned;
-  - migration moves the lists and leaves a wallet without them;
+  - migration moves the lists and leaves a wallet without them, and a migration interrupted after the store write (the wallet save fails) loads as version 2 and completes on the next load;
+  - in a wallet with two identities, each lists, transfers and revokes only its own assets;
   - every backend passes the same store tests in both ports;
   - after `changePassphrase`, the owned list still reads;
   - an older wallet version check refuses a version 3 wallet;
