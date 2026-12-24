@@ -55,7 +55,8 @@ This lands first, in its own pull request.
 
 - **What it holds.** Both Gatekeepers keep a map from a controller to the DIDs it controls.
   - It lists only DIDs whose registration `type` is `asset`. An agent's resolved document can name the agent itself as `controller` (agents are self-controlled), so a controller alone does not make a DID an asset. The parity vectors include a self-controlled agent that the index leaves out.
-  - The index leaves out deactivated DIDs and DIDs whose registration has a `validUntil`, which are the rules the wallet keeps for `owned`. `createAsset` never adds an asset with `validUntil`, and `revokeDID` and `fixWallet` remove deactivated ones. The Keymaster can take the answer as it is, without resolving each DID.
+  - The index leaves out deactivated DIDs and DIDs whose registration has a `validUntil`, which are the rules the wallet keeps for `owned`.
+  - `transferAsset` and `transfer_asset` follow the same rule, as `createAsset` does: today they add a transferred asset to `owned` even when it has a `validUntil`. After this step they do not, so no wallet records an asset the index would drop. Expiring assets already in a wallet's list are removed by `fixWallet` once they are garbage-collected, and a rebuild leaves them out sooner. A regression test transfers an expiring asset. `createAsset` never adds an asset with `validUntil`, and `revokeDID` and `fixWallet` remove deactivated ones. The Keymaster can take the answer as it is, without resolving each DID.
   - It is updated wherever the search index is updated on a history write, and built from the replay snapshot at startup, as the search index is.
   - It costs about one DID of memory per DID held.
 - **The read.**
@@ -67,6 +68,10 @@ This lands first, in its own pull request.
 
 ### Backups
 
+- **A new backup field.** A backup made by this step is stored under a new field in the backup asset's data, `backupV2` in place of `backup`.
+  - Released Keymasters read only `backup`, so they refuse such a backup as missing instead of restoring it with an empty list and starting a new one.
+  - Keymasters with this step read both: `backup` restores as before, `backupV2` rebuilds `owned` as below.
+  - The seed bank's `wallet` and an identity's `backupStore` keep pointing to the newest backup asset, whichever field it uses.
 - `backupWallet` and `backupId` leave `owned` out of what they encrypt, and nothing else. They serialize a copy without it and never delete the field from the live wallet or `IDInfo`, which `fetchIdInfo` returns as the cached object. A test checks that making a backup leaves the live wallet unchanged.
 - The rest of each `IDInfo` is kept as it is now. Every other field of the wallet and of each `IDInfo` is kept as it is now, including `held`, `revoking`, `cashu`, `cashuInbox`, `lightning`, addresses, Nostr keys, `dmail` tags, `notices` and any custom field. The shared fixtures include those fields.
 - `held` stays because its credentials are controlled by their issuers. `revoking` stays because those assets have already left `owned`, `listRevocations` reads them from it, and the index does not list them.
@@ -118,7 +123,7 @@ The Python Keymaster makes the same changes in the same pull request, with share
 
 ### Tests
 
-- A wallet with 100,000 owned assets backs up within 64 KB.
+- A wallet with 100,000 owned assets backs up within 64 KB, under `backupV2`. A released Keymaster refuses that backup, and an old `backup` still restores.
 - Recovery rebuilds `owned` from the index over several pages, without deactivated or expiring assets.
 - An old backup's DID that was transferred away is not restored, and one the node cannot resolve is kept.
 - Recovery against a Gatekeeper without the index restores the wallet and reports `owned` as incomplete.
@@ -153,7 +158,8 @@ The Python Keymaster makes the same changes in the same pull request, with share
 - **Turns.** Migration, replacing the store, and every entry write take a turn in the wallet queue (`enqueue`; `_lock` in Python), as `saveWallet`, `newWallet`, `changePassphrase` and `mutateWallet` already do.
   - A migration on first load therefore cannot overwrite a `saveWallet` that runs meanwhile, and an asset creation cannot write an old seed's entry into a store just emptied for a new one.
   - `mutateWallet` already loads the wallet inside its turn, so it uses a load that does not queue again.
-- **Which wallet a store belongs to.** The store records a fingerprint of the wallet's seed (a keyed hash under a key derived from the seed), and whether it is complete.
+- **Which wallet a store belongs to.** The store records a fingerprint of the wallet's seed, and whether it is complete.
+  - The fingerprint is a keyed hash under a key derived from the decrypted mnemonic's seed, never from `seed.mnemonicEnc`, whose salt, nonce and ciphertext change on every `changePassphrase`. A passphrase change therefore keeps the same fingerprint and the same store.
   - A finished migration, or a new wallet with no identities, marks it complete.
   - When a version 3 wallet loads and the store's fingerprint is another seed's, or the store has none, the store does not belong to it. Examples: `wallet.json` copied without its log, only the wallet key restored in Redis, or two wallet files swapped. The store is then emptied, given the wallet's fingerprint, and marked incomplete.
   - The Keymaster rebuilds an incomplete store from the step 2 index, trying once when the wallet loads. Retries are left to `fixWallet`. Each page is written in its own turn in the queue, and that turn checks `revoking` before it adds an entry. The store stays incomplete until every page of every identity has been read.
@@ -236,7 +242,7 @@ An export holds every list, and #2304 measured 9.6 MB at 100,000 owned assets, m
 - An export includes each identity's `owned` and restores elsewhere with it, at 100,000 assets, through both services.
 - `listRevocations` and `revokeDID` leave an asset in at least one list when interrupted. `removeId` removes the identity's entries.
 - In a wallet with two identities, each lists, transfers and revokes only its own assets, sorted by DID.
-- After `changePassphrase`, the list still reads, and no stored key or value contains an asset DID.
+- After `changePassphrase`, the fingerprint is unchanged, the store is not emptied and the list still reads. No stored key or value contains an asset DID.
 - The JSON log ignores and truncates a cut-short record, is rewritten when removed and superseded records outnumber live ones, and two wallets in one folder keep separate logs.
 - Every backend passes the same store tests in both ports, and each port reads the other's stores.
 
