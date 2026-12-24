@@ -19,14 +19,17 @@ What the code does today:
 
 `owned` is not the only list in `IDInfo` that grows with use. `revoking`, `dmail` (tags for each dmail) and `notices` grow too. `owned` is by far the largest in #2304's measurements.
 
-## Goals of this plan
+## Goals
+
+These are #2304's "done when" items.
 
 - An interrupted save leaves the previous wallet intact.
 - A wallet with 100,000 owned assets can be backed up and recovered.
+- The time to create an asset does not grow with the number already owned.
 - Existing wallets and backups still load.
 - The TypeScript and Python Keymasters behave the same.
 
-#2304's remaining goal, that the time to create an asset does not grow with the number already owned, needs `owned` out of the wallet. That is a separate plan (see "Later" below).
+Three steps, each useful without the next. Step 3 depends on step 2's controller index.
 
 ## Step 1: atomic saves and a request limit
 
@@ -103,15 +106,70 @@ The Python Keymaster makes the same changes in the same pull request, with share
 - `fixWallet` adds a missing asset, drops one transferred away and keeps one that does not resolve.
 - In both services, the index answers with several pages, the cursor order is stable, and the parity vectors match.
 
-## Later: `owned` outside the wallet
+## Step 3: `owned` outside the wallet
 
-Moving `owned` to a store of its own, so that creating an asset no longer rewrites the wallet, needs its own plan. The review of this one found what that plan has to cover:
+`owned` moves out of the wallet into a store of its own, so adding or removing one asset writes one entry, not the whole wallet. `addToOwned` and `removeFromOwned` stop going through `mutateWallet`.
 
-- **The JSON backend.** It is one file rewritten whole. Writing one entry needs a design of its own, such as a separate file or directory with its own atomic writes.
-- **Every way a wallet arrives.** `saveWallet` (`PUT /wallet`, `restore-wallet-file`, uploads in the UIs), `newWallet(mnemonic, overwrite)` and wallet exports all replace or copy the wallet. An exported wallet without `owned` would restore elsewhere with an empty list. Loading another wallet must not delete the first wallet's list.
-- **Encryption and privacy.** Entries are encrypted and namespaced per identity without exposing asset DIDs. Keys come from the seed, so passphrase changes need no re-encryption. Another seed's entries are never read.
-- **Migration** with a version marker that older Keymasters refuse, written store-first so an interruption leaves a wallet that can migrate again.
-- **Every backend** in both ports, including `WalletWeb` (`localStorage`, used by the standalone clients), and the callers of `owned`: `listAssets`, `listIssued`, `checkWallet`, `fixWallet`, asset transfer and grant revocation.
+### The rule: the list follows the wallet
+
+The store belongs to the wallet beside it and is replaced whenever the wallet is replaced. Whenever a wallet arrives with `owned` lists in it, it is first saved as it is, lists included. The store then takes the lists by the same migration that converts an existing wallet (below). So there is one write path, and its crash behaviour is tested once.
+
+- **Migration.** A wallet that holds `owned` lists, whether an existing wallet on first load or one just saved with its lists, is migrated:
+  - every entry is written to the store, then the wallet is saved without its lists, as version 3;
+  - writing an entry that already exists changes nothing, so a migration that stops part way is simply repeated on the next load: the wallet still holds its lists until the store has them all;
+  - both Keymasters refuse any wallet version other than 2 today, so an older Keymaster refuses a version 3 wallet with "Unsupported wallet version" instead of opening it and starting a new list beside the store. The release notes say so.
+- **Which wallet a store belongs to.** The store records a fingerprint of the wallet's seed, a keyed hash under a key derived from the seed.
+  - When a wallet loads and the store's fingerprint is another seed's, or the store has none, the store is stale: it is emptied and given the wallet's fingerprint before anything is migrated into it.
+  - Entries written for another seed are never read.
+- **Every way a wallet is replaced** goes through this rule:
+  - `saveWallet` (`PUT /wallet`, `restore-wallet-file`, uploads in the wallets and standalone clients);
+  - `newWallet(mnemonic, overwrite)`;
+  - `recoverWallet`.
+  - A wallet from another seed empties the store by the fingerprint check. The same seed keeps it.
+  - A replaced wallet takes its list with it, as it does today, where the list is inside the wallet. Whoever wants the old wallet back keeps an export of it.
+- **Exports carry the list.** Everything that hands out a wallet adds each identity's `owned` from the store to the copy it gives out: `loadWallet` (which `GET /wallet` returns), `exportEncryptedWallet`, and downloads in the wallets and standalone clients. An export restores elsewhere with its list, through `saveWallet` and migration as above. Backups still leave `owned` out (step 2).
+- **Recovery.**
+  - `recoverWallet` keeps the seed, so it keeps the store.
+  - For each identity it restores, and in `recoverId`, it adds the rebuilt list (step 2) to the store, saves the wallet, and then removes that identity's entries that are not in the rebuilt list.
+  - An interruption leaves extra entries at most, and `fixWallet` drops them.
+
+### Entries and encryption
+
+The list links assets to an identity, and the wallet's encryption protects it today. The store protects it the same way.
+
+- **Keys.** All keys are derived from the wallet's seed, with a separate label for each use. They are not derived from the passphrase, so `changePassphrase` needs no change and re-encrypts nothing.
+- **Entries.** Each entry belongs to one identity, since a wallet can hold several. Its key is a keyed hash of the identity's DID followed by a keyed hash of the identity and asset DIDs together. Its value is the two DIDs, encrypted with authentication.
+- **Listing.** Listing an identity's assets reads the entries under its prefix.
+- **What the backend shows.** Neither DID, only how many entries each anonymous identity has.
+
+### Backends
+
+- **SQLite, Redis and MongoDB** keep entries as rows or keys beside the wallet and write one at a time.
+- **The JSON backend** keeps the wallet in one file, which is rewritten whole. Its entries go to a second file beside it, `wallet-owned.log`:
+  - each addition or removal appends one encrypted record and flushes it;
+  - when removed records outnumber live ones, the file is rewritten without them, through a temporary file and a rename as in step 1;
+  - a record cut short by a crash is ignored when the file is read;
+  - so a change costs one append, and a rewrite happens only when the file has doubled in size.
+- **In-memory JSON, `WalletWeb` and Chrome extension storage** (`localStorage` and `chrome.storage`, used by the standalone clients and the browser extension) keep entries under one key each, beside the wallet's key.
+- **The cache backend** passes entries through to the backend it wraps.
+- **Python** has the same stores in `wallet_store.py`. Both ports read each other's stores, as they read each other's wallets today, and shared fixtures check it.
+
+### Callers
+
+Everything that reads or changes `owned` uses the store, in both Keymasters: `listAssets`, `listIssued`, `checkWallet`, `fixWallet`, asset transfer and grant revocation.
+
+### Tests
+
+- Creating an asset takes the same time with 100 and 100,000 owned.
+- Migration moves the lists and leaves a version 3 wallet. A migration whose wallet save fails loads as version 2 and completes on the next load.
+- An older version check refuses a version 3 wallet.
+- `saveWallet` and `newWallet` with another seed empty the store, and with the same seed keep it. A store with another seed's fingerprint is emptied on load.
+- An export includes each identity's `owned`, and restores elsewhere with it.
+- In a wallet with two identities, each lists, transfers and revokes only its own assets.
+- After `changePassphrase`, the list still reads.
+- No stored key or value contains an asset DID.
+- The JSON log ignores a truncated last record and is rewritten when removals outnumber entries.
+- Every backend passes the same store tests in both ports, and each port reads the other's stores.
 
 ## Not in this plan
 
