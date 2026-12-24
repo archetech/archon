@@ -9559,6 +9559,69 @@ describe('the title of the tab', () => {
         await waitFor(() => expect(document.title).toBe(titleOf('a/did:cid:bagaaieralongname')));
     });
 
+    // Every title given to the tab while `run` runs, in order.
+    const titlesWritten = async (run: () => Promise<void>) => {
+        const written: string[] = [];
+        const own = Object.getOwnPropertyDescriptor(Document.prototype, 'title')!;
+
+        Object.defineProperty(document, 'title', {
+            configurable: true,
+            get: () => own.get!.call(document),
+            set: (value: string) => { written.push(value); own.set!.call(document, value); },
+        });
+        try {
+            await run();
+        }
+        finally {
+            delete (document as { title?: string }).title;
+        }
+
+        return written;
+    };
+
+    it.each([`a/${AUTHOR}`, `p/${POSTED}`, `f/${FEED}`])('keeps the service\'s title on a direct load of %s while what it names is read', async path => {
+        const { api } = fromCases();
+        const title = titleOf(path);
+
+        window.history.replaceState(null, '', `/${path}`);
+        document.title = title;
+
+        const written = await titlesWritten(async () => {
+            render(<App api={api} />);
+            await screen.findByRole('link', { name: 'Memepool' });
+            await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+            await new Promise(settled => setTimeout(settled, 50));
+        });
+
+        expect(written.filter(each => each !== title)).toStrictEqual([]);
+        expect(document.title).toBe(title);
+    });
+
+    it('shows a published feed\'s title from the read made when its page is shown again, not from an earlier one', async () => {
+        const { api, state } = fromCases();
+        const gate: { open?: () => void } = {};
+
+        render(<App api={api} />);
+        await listedPost();
+        go(`f/${FEED}`);
+        await waitFor(() => expect(document.title).toBe(titleOf(`f/${FEED}`)));
+        go('');
+        await waitFor(() => expect(document.title).toBe('Memepool'));
+
+        state.publishedFeeds[FEED] = { ...state.publishedFeeds[FEED]!, title: 'Renamed_feed', version: 'bafytwo' };
+        const held = new Promise<void>(resolve => { gate.open = resolve; });
+        vi.mocked(api.published).mockImplementation(async (did: string) => {
+            await held;
+
+            return state.publishedFeeds[did];
+        });
+        go(`f/${FEED}`);
+        await new Promise(settled => setTimeout(settled, 50));
+        expect(document.title).toBe('Memepool');
+        await act(async () => { gate.open!(); });
+        await waitFor(() => expect(document.title).toBe('Renamed_feed on Memepool'));
+    });
+
     it.each(titleCases.cases)('is what the service writes for $path once the reader goes there', async ({ path, title }) => {
         const { api } = fromCases();
 

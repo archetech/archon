@@ -11917,14 +11917,17 @@ function Signed(props: ReaderProps) {
 // by a click or by Back and Forward. Until what the address names has been
 // read, including while a publication an address names is read with the last
 // page still shown (`arriving`), the tab shows the site's name, not the last
-// page's title, except at the address the page was loaded at, where the
-// service's title is right.
+// page's title. The page the browser loaded keeps the service's title until
+// what its address names is known: on the first renders `address` is made
+// from state that the address has not been read into yet, so it is only
+// taken as that page's once it names the same route. Going anywhere else
+// before then ends the wait.
 // A publication is the one open where it is that one, and otherwise read as
 // the pages read it; a name is asked of the service, which gives none for a
 // blocked author; a published feed is what its page read (`feedRead`).
 function useTabTitle(address: string, arriving: boolean, open: Publication | null, api: Api, feedRead: { did: string; found: PublishedFeed | null } | null): void {
     const people = useContext(People);
-    const loadedAt = useRef<string | null>(address);
+    const loadedAt = useRef<string | null>(window.location.pathname + window.location.search);
     const [known, setKnown] = useState<{ address: string; about?: About } | null>(null);
     const route = useMemo(() => {
         const at = new URL(address, window.location.origin);
@@ -11972,11 +11975,24 @@ function useTabTitle(address: string, arriving: boolean, open: Publication | nul
     const title = waiting ? SITE : tabTitle(route, about);
 
     useEffect(() => {
-        if (address !== loadedAt.current) {
-            loadedAt.current = null;
-        }
-        if (waiting && loadedAt.current !== null) {
-            return;
+        const loaded = loadedAt.current;
+
+        if (loaded !== null) {
+            const sameRoute = (one: string, other: string) => {
+                const [a, b] = [one, other].map(each => new URL(each, window.location.origin));
+
+                return JSON.stringify(routeOf(a)) === JSON.stringify(routeOf(b));
+            };
+
+            if (!sameRoute(window.location.pathname + window.location.search, loaded)) {
+                loadedAt.current = null;
+            }
+            else if (!sameRoute(address, loaded) || waiting) {
+                return;
+            }
+            else {
+                loadedAt.current = null;
+            }
         }
         document.title = title;
     }, [address, title, waiting]);
@@ -12388,9 +12404,13 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         : open?.did ? { publication: open.did, ...(listingBoosts ? { boosts: true as const } : listingRelated ? { related: true as const } : marked ? { reply: marked.reply } : walking ? { within: walking } : {}) } : finding ? finding : feedPage ? { feed: feedPage } : publishedPage ? { published: publishedPage, list: publishedList } : notifying ? { notifications: true } : settingsShown ? { settings: true } : savedShown ? { saved: true } : adminPage ? { admin: true } : author ? { author, list: listing } : listing === 'articles' || listing === 'papers' ? { timeline: listing } : null);
     const addressed = useRef(address);
     // What the published feed whose page is shown was read as, for the tab's title.
-    const [feedRead, setFeedRead] = useState<{ did: string; found: PublishedFeed | null } | null>(null);
+    // Each time a published feed's page is shown is a visit of its own, and
+    // only a read made during the current visit counts, so that coming back
+    // to a feed does not show what an earlier visit read.
+    const feedVisit = useMemo(() => ({ did: publishedPage }), [publishedPage]);
+    const [feedRead, setFeedRead] = useState<{ visit: object; did: string; found: PublishedFeed | null } | null>(null);
 
-    useTabTitle(address, arriving, open, api, feedRead);
+    useTabTitle(address, arriving, open, api, feedRead?.visit === feedVisit ? feedRead : null);
     // Counts the times the reader has gone somewhere, by an address or within
     // the pages, so that a publication an earlier address named is not shown
     // once the reader has gone elsewhere.
@@ -13616,7 +13636,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                         listed={!unstored}
                         onMade={did => { feeds.choose(did); setPublishedPage(null); setReadingFeed(null); setFeedPage(did); }}
                         onOpen={setOpen}
-                        onRead={found => setFeedRead({ did: publishedPage, found })}
+                        onRead={found => setFeedRead({ visit: feedVisit, did: publishedPage, found })}
                     />
                 ) : savedShown && saving ? (
                     <SavedPage api={api} me={me} saving={saving} onOpen={opening} />
