@@ -1056,6 +1056,12 @@ export class IndexerClient {
         return await this.read('/activity', { ...page, authors: [author] }) as { total: number; publications: (Labelled & { mentionedAt?: string })[] };
     }
 
+    // The publications an author pinned to their profile, newest pin first,
+    // each with the tag object that pins it (`pin`).
+    async pinned(author: string, page: { limit?: number; offset?: number } & ReadLists = {}): Promise<{ total: number; publications: (Labelled & { pin: PinRef })[] }> {
+        return await this.read('/pinned', { ...page, authors: [author] }) as { total: number; publications: (Labelled & { pin: PinRef })[] };
+    }
+
     // The feeds an author has published and not withdrawn, newest first.
     async feeds(author: string, page: { limit?: number; offset?: number } = {}): Promise<{ total: number; publications: Publication[] }> {
         const query = new URLSearchParams([['author', author]]);
@@ -1138,6 +1144,16 @@ export class IndexerClient {
     async authors(q: string, page: { limit?: number; offset?: number } & Pick<ReadLists, 'hides'> = {}): Promise<{ total: number; authors: FoundAuthor[] }> {
         return await this.read('/authors', { limit: page.limit, offset: page.offset, hides: page.hides, q }) as { total: number; authors: FoundAuthor[] };
     }
+}
+
+// The tag object that pins a publication to its author's profile: its first
+// DID, its head where it is a chain, the grant it is held under, and the
+// version of the publication it names.
+export interface PinRef {
+    did: string;
+    head?: string;
+    grant?: string;
+    version: string;
 }
 
 // A page of a view that finds publications. `total` counts at most

@@ -379,6 +379,19 @@ export const TIMELINE_KINDS = ['post', 'paper', 'reply'] as const;
 // The kinds of object an author's activity holds.
 export const ACTIVITY_KINDS = ['post', 'paper', 'reply', 'rating', 'tag'] as const;
 
+// The tag an author puts on a publication of their own to pin it to their
+// profile, and the kinds of publication a pin can name: those an author's
+// page lists. A pin is a reader convention (docs/plans/memeplex-reference-1436.md,
+// "Pins"), not a rule of validity.
+export const PINNED = 'pinned';
+export const PINNABLE_KINDS = ['post', 'paper', 'reply', 'feed', 'collection'] as const;
+
+// A publication an author pinned, and the tag object that pins it.
+export interface Pinned {
+    publication: Publication;
+    pin: Publication;
+}
+
 // The DIDs an object's data mentions.
 function mentionsOf(data: Record<string, unknown> | undefined): string[] {
     const mentions = data?.mentions;
@@ -1050,7 +1063,34 @@ export class MemeplexIndex {
             .sort(newestFirst);
     }
 
-    // The document of a collection's publication, read and following every
+    // The publications an author pinned, newest pin first by when the tag's
+    // creation was anchored. A pin is a published `pinned` tag of the author's
+    // whose target is a publication of the same author that is published and
+    // of a kind an author's page lists. It names the publication through any
+    // object of its chain, and shows the publication as it is now, whichever
+    // version the tag names. Anyone else's `pinned` tag pins nothing. A
+    // publication is listed once, at its newest pin; one that is blocked or
+    // hidden is left out, and so are pins that are.
+    pinned(author: string, hides: Hidden = NONE): Pinned[] {
+        const listed = new Set<string>();
+
+        return this.under(this.byLabel, MemeplexIndex.labelKey(author, PINNED), hides)
+            .filter(pin => pin.state === 'published' && kindOf(pin) === 'tag' && pin.memeplex!.tag === PINNED && pin.memeplex!.author === author)
+            .sort(newestFirst)
+            .flatMap(pin => {
+                const { target } = pin.memeplex!;
+                const first = typeof target === 'string' ? this.firstOf.get(target) : undefined;
+                const publication = first === undefined ? undefined : this.publications.get(first);
+
+                if (!publication || listed.has(first!) || publication.state !== 'published' || publication.memeplex?.author !== author
+                    || !(PINNABLE_KINDS as readonly string[]).includes(kindOf(publication) ?? '') || this.excluded(publication, hides)) {
+                    return [];
+                }
+                listed.add(first!);
+                return [{ publication, pin }];
+            });
+    }
+
     // rule: undefined while it has not been handed over, and when it could
     // not be read or breaks a rule.
     private documentFor(collection: Publication): CollectionDocument | undefined {

@@ -861,7 +861,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // finding publications and authors through one.
     // Everything else is for a user who has signed in.
     const open = (req: Request): boolean => (req.method === 'GET' || req.method === 'HEAD')
-        && (/^\/(identities|sites|avatars|images|file-assets|published|publications|threads|boosts|tags|relations)\/[^/]+$/.test(req.path) || /^\/(timeline|activity|responses)$/.test(req.path)
+        && (/^\/(identities|sites|avatars|images|file-assets|published|publications|threads|boosts|tags|relations)\/[^/]+$/.test(req.path) || /^\/(timeline|activity|pinned|responses)$/.test(req.path)
             || /^\/(search|tagged|recent|authors)$/.test(req.path));
 
     // The DID signed in with a request's session cookie, which marks the

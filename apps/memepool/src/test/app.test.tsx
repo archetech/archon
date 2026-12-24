@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App, { coauthorsIn, collectionProblem, namesOf, relationTargetIn, responsesAt, SEEN_WRITE_MS, short, STANDING_POLL_MS, tagWord } from '../App';
 import { ApiError, createApi, FeedChanged, FeedConflict, StillPublished } from '../api';
-import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, Preferences, Publication, PublishedFeed, PublishedIn, Responses, Saved, Seen, SeenState } from '../api';
+import type { AdminBlocklists, AdminSession, AdminSettings, AdminStatus, AdminUse, Api, Coauthor, CollectionEntry, CollectionFields, EmbeddedFile, FeedDocument, Label, Me, MoveResult, Moves, PinnedPublication, Preferences, Publication, PublishedFeed, PublishedIn, Responses, Saved, Seen, SeenState } from '../api';
 import { chosen, readDrafts, removed, written } from '../drafts';
 import type { Draft, DraftRecord } from '../drafts';
 import { linkTo, pathOf, routeOf, setRoot } from '../route';
@@ -277,6 +277,8 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
         notMoved: {} as Record<string, MoveResult['reason']>,
         // The collections the indexer lists as published, newest first.
         collectionObjects: [] as Publication[],
+        // The publications the indexer lists as pinned, newest pin first.
+        pinned: [] as PinnedPublication[],
         // The entries the service stores for each collection, by DID.
         collectionEntries: {} as Record<string, CollectionEntry[]>,
         collectionTexts: {} as Record<string, string>,
@@ -508,6 +510,11 @@ function services(start: { me?: Me; timeline?: Publication[] } = {}) {
             const all = state.feedObjects.filter(each => each.memeplex?.author === author);
 
             return { total: all.length, publications: all.slice(offset, offset + PAGE) };
+        }),
+        pinned: vi.fn(async (author: string) => {
+            const all = state.pinned.filter(each => each.memeplex?.author === author);
+
+            return { total: all.length, publications: all };
         }),
         collectionsBy: vi.fn(async (author: string, offset = 0) => {
             const all = state.collectionObjects.filter(each => each.memeplex?.author === author);
@@ -3998,7 +4005,7 @@ describe('a post that is listed, and what an open one offers', () => {
 
         await user.click(more);
         expect(more.getAttribute('aria-expanded')).toBe('true');
-        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Retract']);
+        expect(screen.getAllByRole('menuitem').map(each => each.textContent)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Pin to profile', 'Copy link', 'Copy embed', 'Copy DID', 'View source', 'View DID', 'Retract']);
         // The first is where the keyboard is, and the arrows go round.
         expect(document.activeElement?.textContent).toBe('Withdraw');
         await user.keyboard('{ArrowUp}');
@@ -4061,7 +4068,7 @@ describe('a post that is listed, and what an open one offers', () => {
         await user.click((await screen.findByText('As I left it.')).closest('article')!);
         await waitFor(() => expect(editWaits()).not.toBeNull());
         // An embed is of a version, and the one waiting is not one yet.
-        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Copy link', 'Copy DID', 'View source', 'View DID']);
+        expect(await offered(user)).toStrictEqual(['Withdraw', 'Move…', 'Add to collection…', 'Pin to profile', 'Copy link', 'Copy DID', 'View source', 'View DID']);
 
         // An earlier version is there to copy, and is not withdrawn by itself.
         await user.selectOptions(screen.getByLabelText('Version'), 'bafyone');
@@ -18792,5 +18799,123 @@ describe('a draft\'s revisions', () => {
 
         expect(chosen(both, 'r2', 'r1')).toStrictEqual({ ...both, current: one('b', 'r2'), others: [] });
         expect(chosen(both, 'r1', 'r2')).toStrictEqual({ ...both, others: [] });
+    });
+});
+
+describe('pins', () => {
+    const mine = () => under(post('did:cid:1', ALICE, 'Start here.'), 'did:cid:grant');
+    const pinnedAs = (publication: Publication, pin: string, grant = 'did:cid:grant'): PinnedPublication => ({
+        ...publication, pin: { did: pin, grant, version: publication.versions[0].opid! },
+    });
+    const at = (path: string) => window.history.replaceState(null, '', `/${path}`);
+
+    it('offers Pin to profile in the menu of the reader\'s own publication only, and Unpin from profile once it is pinned', async () => {
+        const { api } = services({ me: granted, timeline: [mine(), post('did:cid:2', BOB, 'From Bob.')] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('From Bob.')).closest('article')!);
+        expect(await offered(user)).not.toContain('Pin to profile');
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+
+        await user.click((await screen.findByText('Start here.')).closest('article')!);
+        await choose(user, 'Pin to profile');
+        await waitFor(() => expect(api.publish).toHaveBeenCalledWith({ kind: 'tag', target: 'did:cid:1', targetVersion: 'op-did:cid:1', tag: 'pinned' }));
+        // Shown as pinned at once, while it waits to be anchored.
+        await waitFor(async () => expect(await offered(user)).toContain('Unpin from profile'));
+
+        await choose(user, 'Unpin from profile');
+        await waitFor(() => expect(api.withdraw).toHaveBeenCalledWith('did:cid:new1'));
+        await waitFor(async () => expect(await offered(user)).toContain('Pin to profile'));
+    });
+
+    it('offers neither to a user whose grant does not allow a tag', async () => {
+        const { api } = services({ me: { ...granted, actions: ['memeplex:post'] }, timeline: [mine()] });
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Start here.')).closest('article')!);
+        const names = await offered(user);
+
+        expect(names).not.toContain('Pin to profile');
+        expect(names).not.toContain('Unpin from profile');
+    });
+
+    it('shows an author\'s pinned publications above the tabs, marked Pinned, to a visitor as to anyone', async () => {
+        const { api, state } = services({ timeline: [post('did:cid:2', BOB, 'Bob\'s latest.')] });
+        state.pinned = [pinnedAs(post('did:cid:3', BOB, 'Read this first.'), 'did:cid:pin')];
+        at(`a/${BOB}`);
+        render(<App api={api} />);
+
+        const pinned = await screen.findByRole('region', { name: 'Pinned' });
+        const tabs = screen.getByRole('tablist', { name: 'What of this author\'s is listed' });
+
+        expect(within(pinned).getByText('Read this first.')).toBeTruthy();
+        expect(within(pinned).getByText('Pinned')).toBeTruthy();
+        expect(pinned.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(api.pinned).toHaveBeenCalledWith(BOB);
+        // Whichever tab is open.
+        await userEvent.setup().click(screen.getByRole('tab', { name: 'Replies' }));
+        expect(within(screen.getByRole('region', { name: 'Pinned' })).getByText('Read this first.')).toBeTruthy();
+    });
+
+    it('asks before pinning a second publication, then unpins the first and pins the new one', async () => {
+        const { api, state } = services({ me: granted, timeline: [mine()] });
+        const old = under(post('did:cid:3', ALICE, 'Pinned before.'), 'did:cid:grant');
+
+        state.pinned = [pinnedAs(old, 'did:cid:oldpin')];
+        state.known['did:cid:1'] = mine();
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('Start here.')).closest('article')!);
+        await choose(user, 'Pin to profile');
+        let asked = await screen.findByRole('alertdialog', { name: 'Pin to profile' });
+
+        expect(asked.textContent).toContain('Memepool pins one publication to your profile.');
+        await user.click(within(asked).getByRole('button', { name: 'Cancel' }));
+        expect(api.withdraw).not.toHaveBeenCalled();
+        expect(api.publish).not.toHaveBeenCalled();
+
+        await choose(user, 'Pin to profile');
+        asked = await screen.findByRole('alertdialog', { name: 'Pin to profile' });
+        await user.click(within(asked).getByRole('button', { name: 'Continue' }));
+        await waitFor(() => expect(api.publish).toHaveBeenCalledWith({ kind: 'tag', target: 'did:cid:1', targetVersion: 'op-did:cid:1', tag: 'pinned' }));
+        expect(api.withdraw).toHaveBeenCalledWith('did:cid:oldpin');
+        expect(vi.mocked(api.withdraw).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.publish).mock.invocationCallOrder[0]);
+
+        // The author's page shows the new pin, which waits, and not the old one, which the indexer still lists.
+        cleanup();
+        at(`a/${ALICE}`);
+        render(<App api={api} />);
+
+        const pinned = await screen.findByRole('region', { name: 'Pinned' });
+
+        expect(await within(pinned).findByText('Start here.')).toBeTruthy();
+        expect(within(pinned).queryByText('Pinned before.')).toBeNull();
+        expect(within(pinned).getByText('Pinned').title).toBe('Waiting to be anchored');
+    });
+
+    it('shows no badge for a `pinned` tag, from anyone', async () => {
+        const { api, state } = services({ me: granted, timeline: [post('did:cid:2', BOB, 'From Bob.')] });
+        state.responses = { boosts: [], tags: [{ tag: 'pinned', authors: [BOB] }, { tag: 'later', authors: [BOB] }] };
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        await user.click((await screen.findByText('From Bob.')).closest('article')!);
+        expect(await screen.findByRole('button', { name: 'Add tag later, 1' })).toBeTruthy();
+        expect(screen.queryByRole('button', { name: /pinned/ })).toBeNull();
+        expect(screen.queryByText(/pinned 1/)).toBeNull();
+    });
+
+    it('shows no label for a `pinned` tag', async () => {
+        const { api } = services({ me: granted, timeline: [post('did:cid:2', BOB, 'From Bob.', { labels: [{ tag: 'pinned', author: BOB }, { tag: 'satire', author: BOB }] })] });
+        localStorage.setItem('memepool.follows', JSON.stringify([BOB]));
+        render(<App api={api} />);
+
+        expect(await screen.findByText('satire')).toBeTruthy();
+        expect(screen.queryByText('pinned')).toBeNull();
     });
 });

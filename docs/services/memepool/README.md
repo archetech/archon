@@ -92,6 +92,7 @@ through a published feed.
 | `DELETE /settings` | Removes everything the service keeps for the user, signs them out in every browser and returns `true`: each feed's vault and the settings vault are revoked and the settings alias is removed. `409` with `{ error, published: [{ did, published }] }` while any of the user's feeds is published, and nothing is removed. `502` when a feed's document cannot be read or a revocation fails; the feeds already revoked are first removed from the settings, so a retry continues from what is left. Allowed for an author on the site's block lists |
 | `GET /timeline?feed=` | The indexer's timeline for the user and the feed's effective `follows`, or for `author` alone when given, with the feed's effective lists. Through a published feed, the timeline is of its `follows` alone. Takes `kind`, `titled`, `limit` and `offset` as the indexer does |
 | `GET /activity?feed=` | The indexer's activity for the user, or for `author` when given, with the feed's lists. A visitor gives `author`. Takes `kind`, `limit` and `offset` |
+| `GET /pinned?feed=&author=` | The indexer's list of the publications `author` pinned to their profile, with the feed's lists. Takes `limit` and `offset`. `400` without one `author`. See [Pins](#pins) |
 | `GET /publications/:did?feed=` | The indexer's publication, with the feed's lists, at `versionId` when given |
 | `GET /threads/:did?feed=` | The indexer's thread, with the feed's lists |
 | `GET /boosts/:did?feed=`, `GET /tags/:did?feed=` | The indexer's boosts and tags, leaving out the feed's `hides` |
@@ -680,6 +681,31 @@ version is displayed.
 The counts of everything a list shows are read in one request,
 `GET /responses?did=…&feed=`, of at most 100 objects, and again each time the
 list is read. They may be behind the open publication's, which reads its own.
+
+## Pins
+
+An author pins a publication of their own to their profile with a `tag` whose
+value is `pinned`, naming the publication's current version, and unpins it by
+withdrawing the tag (`docs/plans/memeplex-reference-1436.md`, "Pins"). Only the
+author's own pins count, and a pin follows the publication, so an edit shows
+its latest version. The service publishes and withdraws the tag as it does any
+tag, under a grant that allows `memeplex:tag`, and reads pins through the
+reader's feed (`GET /pinned?feed=&author=`).
+
+The `⋯` menu of the reader's own published publication offers Pin to profile,
+or Unpin from profile where it is pinned. The pages pin one publication at a
+time: pinning another asks first, then withdraws the pin on the one pinned and
+pins the new one. Unpinning a pin that another site holds asks first too, since
+it is withdrawn by continuing it here. A pin or unpin is shown to its author at
+once and waits as their other responses do, until the indexer lists the pin or
+shows its tag withdrawn.
+
+An author's page shows what they pinned above its tabs, each marked Pinned,
+whichever tab is open, to visitors as to users. Where the indexer lists more
+than one, as it does for an author who pinned several through another client,
+all are shown, newest pin first. Block lists, hidden authors and labels apply
+to them as to any list. A `pinned` tag is never shown as a tag badge or a
+label, whoever applied it.
 
 ## Zaps
 

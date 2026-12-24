@@ -40,7 +40,7 @@ export interface FeedKeymaster {
 }
 
 // The indexer's reads that the service makes through a feed.
-export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'thread' | 'boosts' | 'tags' | 'responses' | 'relations'>
+export type FeedIndexer = Pick<IndexerClient, 'publication' | 'timeline' | 'activity' | 'pinned' | 'thread' | 'boosts' | 'tags' | 'responses' | 'relations'>
     & Pick<IndexerClient, 'search' | 'tagged' | 'recent' | 'authors'>;
 
 // Where the document of a published feed is read from: the node, which limits
@@ -1677,6 +1677,22 @@ export function feedRoutes(
         }
 
         return indexer!.activity(author ?? userOf(req), { ...page, ...lists(feed) });
+    }));
+
+    // The publications one author pinned to their profile, under the feed's moderation.
+    router.get('/pinned', through(async (feed, req, res) => {
+        const page = paging(req, res);
+        const { author } = req.query;
+
+        if (!page) {
+            return undefined;
+        }
+        if (!isDid(author)) {
+            res.status(400).json({ error: 'expected one author parameter' });
+            return undefined;
+        }
+
+        return indexer!.pinned(author, { limit: page.limit, offset: page.offset, ...lists(feed) });
     }));
 
     router.get('/publications/:did', through(async (feed, req, res) => {

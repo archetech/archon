@@ -140,6 +140,19 @@ export interface Related {
 // publication. `passage` is the passage of the version that the label is on,
 // as published: the indexer does not check it, and never marks a label on a
 // passage as hiding.
+// The tag object that pins a publication to its author's profile: its first
+// DID, its head where it is a chain, the grant it is held under, and the
+// version of the publication it names.
+export interface PinRef {
+    did: string;
+    head?: string;
+    grant?: string;
+    version: string;
+}
+
+// A publication its author pinned, with the tag that pins it.
+export type PinnedPublication = Publication & { pin: PinRef };
+
 export interface Label {
     tag: string;
     author: string;
@@ -491,6 +504,9 @@ export interface Api {
     // first: replies, quote posts, boosts, tags, and papers that list the
     // author as a coauthor. Ratings are not asked for.
     activity(author: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
+    // The publications an author pinned to their profile, newest pin first,
+    // each with the tag object that pins it.
+    pinned(author: string): Promise<{ total: number; publications: PinnedPublication[] }>;
     thread(did: string): Promise<Reply[]>;
     // How each coauthor a paper lists stands towards the revision shown.
     coauthors(did: string): Promise<Coauthor[]>;
@@ -588,13 +604,13 @@ export interface Api {
     // visitor.
     zap(did: string, amount: number, note: string, publication?: string): Promise<ZapInvoice>;
     // The same services, with every read of publications from the indexer
-    // (timeline, activity, thread, publication, revision and relations) asking for the
+    // (timeline, activity, pinned, thread, publication, revision and relations) asking for the
     // labels these DIDs applied, with those in `hideLabels` marked. With no
     // labellers, nothing is asked for.
     labelledBy(labellers: string[], hideLabels?: string[]): Api;
     // The same services, with every read the Memepool service offers through
-    // a feed (timeline, activity, thread, publication, revision, responses
-    // and relations) made through the user's feed with this DID. The service
+    // a feed (timeline, activity, pinned, thread, publication, revision,
+    // responses and relations) made through the user's feed with this DID. The service
     // applies the feed's lists, so the reads carry no lists of their own.
     through(feed: string): Api;
     // The user's feeds, by title, and which one is current.
@@ -1010,6 +1026,7 @@ export function createApi(
 
             return json(await call(reader, `/activity?${reading(query)}`));
         },
+        pinned: async author => json(await call(reader, `/pinned?${reading(new URLSearchParams([['author', author]]))}`)),
         thread: async did => json(await call(reader, `/threads/${encodeURIComponent(did)}${querying(reading(new URLSearchParams()))}`)),
         async coauthors(did) {
             return json(await call(bases.memeplex, `/coauthors/${encodeURIComponent(did)}`));

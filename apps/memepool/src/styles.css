@@ -76,6 +76,9 @@ h1 a.home { color: inherit; text-decoration: none; }
     margin-bottom: 0.75rem;
 }
 
+/* What an author pinned, above the tabs of their page, each marked Pinned. */
+.pinned .pin-mark { font-size: 0.85rem; font-weight: 600; margin: 0 0 0.25rem; }
+
 /* A question asked before something is done, over the page, which is inert while it is shown. */
 .asking {
     position: fixed;

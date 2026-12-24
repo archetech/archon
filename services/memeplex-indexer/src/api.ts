@@ -359,6 +359,42 @@ const activity: Read = (index, params) => {
     return listsError(params) ?? paged(index.activity(authors[0], kinds, params.hides ?? NONE), limit, offset, labelling(index, params));
 };
 
+// The publications one author pinned to their profile, newest pin first, each
+// labelled as a listed publication is and with `pin`: the tag object that
+// pins it, by its first DID, with its head where it is a chain, the grant it
+// is held under, and the version it names, for the author to withdraw.
+const pinned: Read = (index, params) => {
+    const { authors } = params;
+    const limit = count(params.limit, DEFAULT_LIMIT, MAX_LIMIT);
+    const offset = count(params.offset, 0, Number.MAX_SAFE_INTEGER);
+
+    if (!authors || authors.length !== 1 || !isDid(authors[0]) || !limit || offset === undefined) {
+        return refused(`expected one author parameter, limit 1 to ${MAX_LIMIT}, and offset`);
+    }
+
+    const error = listsError(params);
+
+    if (error) {
+        return error;
+    }
+
+    const label = labelling(index, params);
+    const list = index.pinned(authors[0], params.hides ?? NONE);
+
+    return ok({
+        total: list.length,
+        publications: list.slice(offset, offset + limit).map(({ publication, pin }) => ({
+            ...label(publication),
+            pin: {
+                did: pin.did,
+                ...(pin.head !== undefined ? { head: pin.head } : {}),
+                ...(typeof pin.memeplex!.grant === 'string' ? { grant: pin.memeplex!.grant } : {}),
+                version: pin.memeplex!.targetVersion,
+            },
+        })),
+    });
+};
+
 const thread: Read = (index, params, did) => {
     const label = labelling(index, params);
 
@@ -531,6 +567,7 @@ const READS: [string, Read][] = [
     ['/publications/:did', publication],
     ['/timeline', timeline],
     ['/activity', activity],
+    ['/pinned', pinned],
     ['/threads/:did', thread],
     ['/boosts/:did', boosts],
     ['/ratings/:did', ratings],
