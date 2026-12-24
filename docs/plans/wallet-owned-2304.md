@@ -153,8 +153,12 @@ The Python Keymaster makes the same changes in the same pull request, with share
   - The Keymaster rebuilds an incomplete store from the step 2 index, trying once when the wallet loads. Retries are left to `fixWallet`. Each page is written in its own turn in the queue, and that turn checks `revoking` before it adds an entry. The store stays incomplete until every page of every identity has been read.
   - The wallet opens either way. `checkWallet` reports an incomplete store, and `fixWallet` retries the rebuild.
 - **Every way a wallet is replaced**, `saveWallet` (`PUT /wallet`, `restore-wallet-file`, uploads), `newWallet(mnemonic, overwrite)` and `recoverWallet`, goes through these rules.
-  - A wallet from another seed empties the store by the fingerprint.
-  - A version 2 wallet with the same seed is migrated into the existing store, which merges the two lists. If an asset moved between two of the wallet's identities since the export, it appears under both until `fixWallet` settles it by the index.
+  - **Order.** The incoming wallet is saved first, as it arrives. The store is changed only afterwards, when that wallet is loaded and migrated. A failed save therefore leaves the old wallet and its untouched store.
+  - **Another seed.** A wallet from another seed empties the store by the fingerprint, at that load.
+  - **The same seed.** A version 2 wallet with the same seed is migrated into the existing store:
+    - entries of identities the incoming wallet does not have are removed, so `newWallet(mnemonic, overwrite)` with an empty wallet leaves no entries;
+    - for the identities it has, the lists are merged: an asset created after the export is real and is kept;
+    - if an asset moved between two of the wallet's identities since the export, it appears under both until `fixWallet` settles it by the index.
   - A replaced wallet takes its list with it, as it does today. Whoever wants the old wallet back keeps an export of it.
 
 ### Never delete on an incomplete list
@@ -212,7 +216,7 @@ An export holds every list, and #2304 measured 9.6 MB at 100,000 owned assets, m
 - `saveWallet` while a first-load migration runs keeps the saved wallet, and `createAsset` alongside `saveWallet` writes no entry into the wrong store.
 - An older version check refuses a version 3 wallet, and an export (version 2) opens in it.
 - A version 3 wallet that loads with another seed's store, or none, opens, empties the store, rebuilds from the index and reports it incomplete until the rebuild finishes.
-- `saveWallet` and `newWallet` with another seed empty the store. With the same seed, the lists merge.
+- `saveWallet` and `newWallet` with another seed empty the store, and a failed save leaves the old wallet and store untouched. With the same seed, entries of omitted identities are removed and the lists of kept identities merge.
 - Recovery against a Gatekeeper without the index removes no entry, and recovery with the index removes only entries that resolve as gone.
 - An export includes each identity's `owned` and restores elsewhere with it, at 100,000 assets, through both services.
 - `listRevocations` and `revokeDID` leave an asset in at least one list when interrupted. `removeId` removes the identity's entries.
