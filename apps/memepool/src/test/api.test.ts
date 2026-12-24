@@ -364,6 +364,51 @@ describe('file assets', () => {
         expect(await api.fileAsset(DID, V1)).toBeUndefined();
     });
 
+    it('reads nothing for what the service answers is no file asset', async () => {
+        const { api } = faked([[200, null]]);
+
+        expect(await api.fileAsset(DID, V1)).toBeUndefined();
+    });
+
+    it('asks once for a DID and version that gave a file or nothing, for the life of the page, across the Api instances it makes', async () => {
+        const { api, asked } = faked([[200, file], [200, null]]);
+
+        expect(await api.fileAsset(DID, V1)).toEqual(file);
+        expect(await api.fileAsset(DID, V1)).toEqual(file);
+        expect(await api.through('did:cid:feed').fileAsset(DID, V1)).toEqual(file);
+        expect(await api.fileAsset(OTHER, V1)).toBeUndefined();
+        expect(await api.labelledBy([OTHER]).fileAsset(OTHER, V1)).toBeUndefined();
+        expect(asked.map(each => each.url)).toStrictEqual([
+            `/memepool/api/v1/file-assets/${encodeURIComponent(DID)}?versionId=${V1}`,
+            `/memepool/api/v1/file-assets/${encodeURIComponent(OTHER)}?versionId=${V1}`,
+        ]);
+    });
+
+    it('shares a lookup still in flight', async () => {
+        const { api, asked } = faked([[200, file]]);
+
+        expect(await Promise.all([api.fileAsset(DID, V1), api.fileAsset(DID, V1), api.through('did:cid:feed').fileAsset(DID, V1)])).toStrictEqual([file, file, file]);
+        expect(asked).toHaveLength(1);
+    });
+
+    it('asks again after a 404, a malformed answer or a failure', async () => {
+        const { api, asked } = faked([
+            [404, { error: 'no file asset at that version' }],
+            [200, { ...file, cid: '../x' }],
+            [502, { error: 'down' }],
+            new TypeError('Failed to fetch'),
+            [200, file],
+        ]);
+
+        expect(await api.fileAsset(DID, V1)).toBeUndefined();
+        expect(await api.fileAsset(DID, V1)).toBeUndefined();
+        expect(await refusal(api.fileAsset(DID, V1))).toBeInstanceOf(ApiError);
+        expect(await refusal(api.fileAsset(DID, V1))).toBeInstanceOf(TypeError);
+        expect(await api.fileAsset(DID, V1)).toEqual(file);
+        expect(await api.fileAsset(DID, V1)).toEqual(file);
+        expect(asked).toHaveLength(5);
+    });
+
     it('reads nothing for a 404, and passes on any other failure', async () => {
         const { api } = faked([[404, { error: 'no file asset at that version' }], [500, { error: 'the service could not answer' }]]);
 

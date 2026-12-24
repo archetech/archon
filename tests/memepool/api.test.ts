@@ -2100,6 +2100,7 @@ describe('storing an image', () => {
 // A file a user means to embed, such as the data behind a publication, is
 // stored by the service as a file asset.
 describe('storing a file to embed', () => {
+    const IMMUTABLE = 'private, max-age=31536000, immutable';
     const CSV = Buffer.from('year,count\n2025,3\n2026,5\n');
     const send = (by: { post: (path: string) => request.Test }, bytes: Buffer, query: Record<string, string> = { filename: 'counts.csv', type: 'text/csv' }, type = 'application/octet-stream') =>
         by.post('/api/v1/file-assets').query(query).set('Content-Type', type).send(bytes);
@@ -2233,21 +2234,56 @@ describe('storing a file to embed', () => {
         const odd = await alice.createAsset({ file: { cid: await gatekeeper.addData(bytes), filename: '../x\u202e.sh', type: 'text/html; charset=x', bytes: 8 } }, { registry: 'hyperswarm' });
         expect((await describedAt(odd, await versionOf(odd))).body).toMatchObject({ filename: 'file', type: 'application/octet-stream' });
 
-        // An image asset is shown as the image, and is no file asset.
+        // A file is cached for good, since a version's contents never change.
+        expect((await describedAt(file, first)).headers['cache-control']).toBe(IMMUTABLE);
+
+        // An image asset is shown as the image, and is no file asset. That
+        // answer cannot change either, so it is cached like a file.
         const image = await alice.createImage(await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer(), { registry: 'hyperswarm' });
-        expect((await describedAt(image, await versionOf(image))).status).toBe(404);
+        const notFile = await describedAt(image, await versionOf(image));
+        expect([notFile.status, notFile.body, notFile.headers['cache-control']]).toStrictEqual([200, null, IMMUTABLE]);
 
         // Nor is an identity, an asset that holds no file, or one whose file has no CID or size.
-        expect((await describedAt(aliceDid, await versionOf(aliceDid))).status).toBe(404);
+        const identity = await describedAt(aliceDid, await versionOf(aliceDid));
+        expect([identity.status, identity.body]).toStrictEqual([200, null]);
         for (const data of [{ note: 'no file' }, { file: { filename: 'a', bytes: 1 } }, { file: { cid: '../x', filename: 'a', bytes: 1 } }, { file: { cid: 'bafyx', filename: 'a', bytes: -1 } }]) {
             const asset = await alice.createAsset(data, { registry: 'hyperswarm' });
+            const answer = await describedAt(asset, await versionOf(asset));
 
-            expect([data, (await describedAt(asset, await versionOf(asset))).status]).toStrictEqual([data, 404]);
+            expect([data, answer.status, answer.body]).toStrictEqual([data, 200, null]);
         }
 
-        // Without a version, nothing is described.
-        expect((await request(app).get(`/api/v1/file-assets/${encodeURIComponent(file)}`)).status).toBe(404);
-        expect((await describedAt(file, 'bafynosuchversion')).status).toBe(404);
+        // Without a version, or at one the node cannot resolve, nothing is
+        // described, and the answer is not cached: the node may resolve it later.
+        const unversioned = await request(app).get(`/api/v1/file-assets/${encodeURIComponent(file)}`);
+        expect([unversioned.status, unversioned.headers['cache-control']]).toStrictEqual([404, undefined]);
+        const unknown = await describedAt(file, 'bafynosuchversion');
+        expect([unknown.status, unknown.headers['cache-control']]).toStrictEqual([404, undefined]);
+        const malformed = await describedAt('did:cid:x/..', first);
+        expect([malformed.status, malformed.headers['cache-control']]).toStrictEqual([404, undefined]);
+
+        // A version asked for by an alias resolves to its operation's
+        // canonical CID, and is described as the version asked for would be.
+        const real = service.resolveDID.bind(service);
+        const aliased = jest.spyOn(service, 'resolveDID').mockImplementationOnce(async (id: string, options?: any) =>
+            ({ ...await real(id, { ...options, versionId: first }) as any, didDocumentMetadata: { versionId: first } }));
+        try {
+            const alias = await describedAt(file, 'bafyaliasofthefirstversion');
+            expect([alias.status, alias.body.filename, alias.headers['cache-control']]).toStrictEqual([200, 'notes.txt', IMMUTABLE]);
+        }
+        finally {
+            aliased.mockRestore();
+        }
+
+        // Nor when resolution fails.
+        const failing = jest.spyOn(service, 'resolveDID').mockRejectedValueOnce(new Error('node down'));
+        try {
+            const failed = await describedAt(image, await versionOf(image));
+            expect([failed.status, failed.headers['cache-control']]).toStrictEqual([404, undefined]);
+        }
+        finally {
+            failing.mockRestore();
+        }
     }, 120_000);
 
     // A link preview takes its image from an image asset alone.
@@ -2839,7 +2875,8 @@ describe('block lists', () => {
 
         expect((await described()).status).toBe(200);
         blockedDids.add(file);
-        expect((await described()).status).toBe(404);
+        const listed = await described();
+        expect([listed.status, listed.headers['cache-control']]).toStrictEqual([404, undefined]);
     }, 120_000);
 });
 

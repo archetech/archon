@@ -6284,6 +6284,49 @@ describe('a file embedded in what is written', () => {
         await waitFor(() => expect(within(files).getAllByRole('link')).toHaveLength(2));
     });
 
+    it('asks the service about each embed of an open article once, also when the thread is read again', async () => {
+        const { api, state } = services({ me: granted });
+        withFiles(state);
+        const images = ['did:cid:bagaaieraimageone', 'did:cid:bagaaieraimagetwo', 'did:cid:bagaaieraimagethree'];
+        openArticle(state, [
+            'Charts and their data.',
+            ...images.map((did, at) => `![chart ${at}](${did}?versionId=bagaaieraimagev${at})`),
+            '![a chart](v:bagaaieraimagestoredversion)',
+            `![counts.csv](${DATA}?versionId=${SHORT})`,
+            `![chart 0 again](${images[0]}?versionId=bagaaieraimagev0)`,
+        ].join('\n\n'));
+        // The Api the pages use, asking a service that knows these file assets.
+        const asked: string[] = [];
+        const service = createApi({ memepool: '/memepool', memeplex: '/memeplex' }, (async (url: string) => {
+            asked.push(url);
+            const [, did, versionId] = /\/file-assets\/([^?]+)\?versionId=(.+)$/.exec(url)!;
+
+            return new Response(JSON.stringify(state.fileAssets[`${decodeURIComponent(did)} ${versionId}`] ?? null), { status: 200 });
+        }) as unknown as typeof fetch);
+        vi.mocked(api.fileAsset).mockImplementation(service.fileAsset);
+        render(<App api={api} />);
+        const user = userEvent.setup();
+
+        const shown = async () => {
+            const files = await screen.findByRole('region', { name: 'Files' });
+            await waitFor(() => expect(within(files).getAllByRole('link').map(link => link.getAttribute('aria-label'))).toStrictEqual(['Download counts.csv']));
+            await waitFor(() => expect(screen.getAllByRole('link', { name: 'Download counts.csv' })).toHaveLength(2));
+            for (const name of ['chart 0', 'chart 1', 'chart 2', 'a chart', 'chart 0 again']) {
+                expect(await screen.findByRole('img', { name })).toBeTruthy();
+            }
+        };
+        await shown();
+        await user.click(screen.getByRole('button', { name: 'Refresh' }));
+        await shown();
+
+        const once = [
+            ...images.map((did, at) => `/memepool/api/v1/file-assets/${encodeURIComponent(did)}?versionId=bagaaieraimagev${at}`),
+            `/memepool/api/v1/file-assets/${encodeURIComponent('did:cid:bagaaieraimage')}?versionId=bagaaieraimagestoredversion`,
+            `/memepool/api/v1/file-assets/${encodeURIComponent(DATA)}?versionId=${SHORT}`,
+        ];
+        expect([...asked].sort()).toStrictEqual([...once].sort());
+    });
+
     it('lists nothing after an article that embeds no file', async () => {
         const { api, state } = services({ me: granted });
         openArticle(state, 'A chart.\n\n![a chart](v:bagaaieraimagestoredversion)');
