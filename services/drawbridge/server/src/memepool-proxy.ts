@@ -35,12 +35,31 @@ export function memepoolPath(originalUrl: string): string | undefined {
     }
 }
 
-// A read of the pages themselves: anything outside `/api`. These are the
-// page, its scripts, styles and fonts, which the service serves from disk.
-export function isMemepoolPageRead(req: express.Request): boolean {
+// Whether a path is the service's API. The service matches its routes without
+// regard to case, so `/API/v1` reaches the API as `/api/v1` does.
+export function isMemepoolApiPath(path: string): boolean {
+    const lower = path.toLowerCase();
+    return lower === '/api' || lower.startsWith('/api/');
+}
+
+// How a request to `/memepool` is limited:
+// - `api`: the service's API;
+// - `page`: a page address such as `/p/<did>`, for which the service reads the
+//   indexer to describe the publication in the page's head;
+// - `file`: a file of the pages that the service sends from disk: the built
+//   scripts and styles (`/assets/`), PDF.js's data (`/pdfjs/`), and files at
+//   the top level such as `index.html` or an icon.
+// Anything that is not a read, or not a path, is `api`, the tightest.
+export function memepoolRequestKind(req: express.Request): 'api' | 'page' | 'file' {
     const path = memepoolPath(req.originalUrl);
-    return (req.method === 'GET' || req.method === 'HEAD')
-        && path !== undefined && path !== '/api' && !path.startsWith('/api/');
+    if (path === undefined || (req.method !== 'GET' && req.method !== 'HEAD') || isMemepoolApiPath(path)) {
+        return 'api';
+    }
+    const lower = path.toLowerCase();
+    if (lower.startsWith('/assets/') || lower.startsWith('/pdfjs/') || /^\/[^/]+\.[a-z0-9]+$/.test(lower)) {
+        return 'file';
+    }
+    return 'page';
 }
 
 export function memepoolProxy({ memepoolURL, logger }: MemepoolProxyOptions): express.RequestHandler {
@@ -58,7 +77,7 @@ export function memepoolProxy({ memepoolURL, logger }: MemepoolProxyOptions): ex
             res.status(400).json({ error: 'Invalid path' });
             return;
         }
-        const api = path === '/api' || path.startsWith('/api/');
+        const api = isMemepoolApiPath(path);
         const reading = req.method === 'GET' || req.method === 'HEAD';
 
         if (api ? !METHODS.has(req.method) : !reading) {
