@@ -200,7 +200,9 @@ Everything that reads or changes `owned` uses the store, in both Keymasters:
   - A last record cut short by a crash is ignored when reading, and the file is truncated to the last whole record before the next append, so that append is not joined onto it.
   - When removed and superseded records (an asset added again appends a record) outnumber live ones, the file is rewritten without them, through a temporary file and a rename as in step 1.
   - Appends and rewrites hold a file lock, since a CLI beside a service can append while a rewrite runs.
-- **`WalletWeb` and the browser extension** keep entries in IndexedDB. `localStorage` holds about 5 million characters per origin, so a wallet with more than about 11,000 assets would run out of space while migrating. The extension's `chrome.storage.local` allows about 10 MB, and the repository requests no `unlimitedStorage`.
+- **`WalletWeb` and the browser extension** keep the wallet where it is today (`localStorage` and `chrome.storage.local`), and the store's entries in IndexedDB, which they do not use yet.
+  - IndexedDB's quota is a share of the disk, far above either limit below.
+  - Migration writes the entries to IndexedDB, then saves the version 3 wallet in its usual place. If IndexedDB is unavailable or refuses a write, the version 2 wallet stays as it is and usable, as on every backend. `localStorage` holds about 5 million characters per origin, so a wallet with more than about 11,000 assets would run out of space while migrating. The extension's `chrome.storage.local` allows about 10 MB, and the repository requests no `unlimitedStorage`.
 - **In-memory JSON** keeps entries in memory.
 - **The cache backend** passes entries through to the backend it wraps.
 - **Python** has the same stores in `wallet_store.py`. Both ports read each other's stores, as they read each other's wallets today, and shared fixtures check it.
@@ -208,6 +210,9 @@ Everything that reads or changes `owned` uses the store, in both Keymasters:
 ### Wallets too large for the request limit
 
 An export holds every list, and #2304 measured 9.6 MB at 100,000 owned assets, more than step 1's 4 MB default. `PUT /wallet` takes its own limit, `ARCHON_KEYMASTER_WALLET_LIMIT`, 32 MB by default, in both services. Other routes keep the 4 MB limit.
+- In the TypeScript service, `express.json()` is mounted for every route before the routers. The global parser therefore skips `PUT /wallet`, and that route mounts its own parser with the larger limit. Otherwise the 4 MB parser would refuse the body first.
+- The Python service checks the size per route in the same way.
+- A test sends a 9.6 MB export to `PUT /wallet` and a 5 MB body to another route in both services.
 
 ### Tests
 
