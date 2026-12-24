@@ -56,7 +56,7 @@ Three pull requests, each useful without the next.
   - Either way, a node lists only assets it holds. Recovery on a node that has not yet synced the assets finds fewer, and `fixWallet` can fill in the rest later.
   - **Privacy.** Asking a Gatekeeper which DIDs an identity controls tells its operator which identity is recovering. Controllers are public in every DID document, so the answer reveals nothing new, but the question links this client to that identity. Recovery therefore asks the Gatekeeper the Keymaster is configured with, normally the node's own. The documentation says that recovering through another operator's Gatekeeper discloses this once, at recovery. That is unlike listing assets from a remote Gatekeeper, which would disclose it every time (see below).
 - **Backups that are still too large.** A backup that still exceeds 64 KB, for example from many dmail tags, fails with an error that says which part is large, not `Invalid operation: size`. #2304 says nothing warns a user as the limit approaches, and this fixes that.
-- **Old backups.** A backup that includes `owned` keeps its list: recovery takes the union of that list and what the Gatekeeper finds, so assets the node has not synced yet are not dropped. Its deactivated entries are dropped by the same rules.
+- **Old backups.** A backup that includes `owned` keeps what it can still vouch for. Each DID in its list that the node can resolve passes the same rules as the Gatekeeper's answer: it must still be controlled by the identity, be an asset, have no `validUntil` and not be deactivated. So an asset transferred away after the backup is not brought back. A DID the node cannot resolve yet is kept, so assets the node has not synced are not lost.
 - **Python.** The Python Keymaster changes in the same pull request, with shared fixtures for what a backup contains.
 - Tests:
   - a wallet with 100,000 owned assets backs up within 64 KB;
@@ -77,7 +77,11 @@ Three pull requests, each useful without the next.
   - Writing an entry that already exists changes nothing, so the move can be repeated. If the store write fails, the wallet is unchanged. If the process stops after the store write and before the wallet save, the wallet is still version 2 with its lists, and the next load moves them again.
   - A version 3 wallet is therefore never saved before its entries are in the store.
   - Both Keymasters refuse any wallet version other than 2 today, so an older Keymaster refuses a migrated wallet with "Unsupported wallet version" instead of opening it and starting a new `owned` list beside the store. The release notes must say this.
-- **Recovery.** `recoverWallet` and `recoverId` write the rebuilt list (the Gatekeeper's answer plus any `owned` in the backup) to the store, replacing what it held for those identities, before the recovered wallet is saved. Where the backend has transactions (SQLite, MongoDB) both writes are one transaction. Elsewhere the store is written first, so an interruption leaves the old wallet with a store that a repeated recovery rewrites.
+- **The store has one namespace per seed.** Every entry key starts with a keyed hash derived from the wallet's seed. A wallet reads and writes only its own namespace, so entries written under another seed are never mixed in, and the saved wallet decides which namespace is live.
+- **Recovery.**
+  - `recoverWallet` may bring a different seed. It writes the rebuilt lists (the Gatekeeper's answer plus what an old backup can still vouch for) into the recovered seed's namespace, then saves the recovered wallet, then removes the old namespace.
+  - If it stops before the wallet is saved, the old wallet still reads its own untouched namespace, and the half-written one is unused. If it stops after, the leftover old namespace is ignored and removed on the next load, which removes every namespace but the wallet's own. No step leaves a wallet without its list.
+  - `recoverId` keeps the seed. It adds the rebuilt entries for that identity, saves the wallet, and then removes the identity's entries that are not in the rebuilt list. An interruption leaves extra entries at most, which `fixWallet` drops.
 - **Callers.** Everything that reads or changes `owned` uses the store: `listAssets`, `listIssued`, `checkWallet`, `fixWallet`, asset transfer and grant revocation, in both Keymasters, plus the Python `wallet_store.py` backends.
 - Tests:
   - creating an asset takes the same time with 100 and 100,000 owned;
@@ -86,7 +90,8 @@ Three pull requests, each useful without the next.
   - every backend passes the same store tests in both ports;
   - after `changePassphrase`, the owned list still reads;
   - an older wallet version check refuses a version 3 wallet;
-  - recovery replaces the store's entries for the recovered identities;
+  - `recoverWallet` with a different seed, interrupted before and after the wallet save, leaves a wallet that reads a complete list, and stale namespaces are removed on the next load;
+  - an old backup's DID that was transferred away is not restored, and one the node cannot resolve is kept;
   - the backend's stored keys and values contain no asset DID.
 
 ## Not in this plan
