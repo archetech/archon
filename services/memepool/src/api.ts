@@ -2675,7 +2675,10 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         try {
             const resolved = await keymaster.resolveDID(did, { versionId });
 
-            if (resolved.didResolutionMetadata?.error || resolved.didDocumentMetadata?.versionId !== versionId) {
+            // The node answers a version it cannot resolve with an error.
+            // A version it can is identified in the answer by its canonical
+            // CID, which differs from the one asked for when that is an alias.
+            if (resolved.didResolutionMetadata?.error) {
                 none();
                 return;
             }

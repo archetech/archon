@@ -2262,6 +2262,19 @@ describe('storing a file to embed', () => {
         const malformed = await describedAt('did:cid:x/..', first);
         expect([malformed.status, malformed.headers['cache-control']]).toStrictEqual([404, undefined]);
 
+        // A version asked for by an alias resolves to its operation's
+        // canonical CID, and is described as the version asked for would be.
+        const real = service.resolveDID.bind(service);
+        const aliased = jest.spyOn(service, 'resolveDID').mockImplementationOnce(async (id: string, options?: any) =>
+            ({ ...await real(id, { ...options, versionId: first }) as any, didDocumentMetadata: { versionId: first } }));
+        try {
+            const alias = await describedAt(file, 'bafyaliasofthefirstversion');
+            expect([alias.status, alias.body.filename, alias.headers['cache-control']]).toStrictEqual([200, 'notes.txt', IMMUTABLE]);
+        }
+        finally {
+            aliased.mockRestore();
+        }
+
         // Nor when resolution fails.
         const failing = jest.spyOn(service, 'resolveDID').mockRejectedValueOnce(new Error('node down'));
         try {
