@@ -99,6 +99,14 @@ function short(text: string, most: number): string {
     return `${(space > most * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
+// A title, subtitle, summary or name as written: plain text, of which only
+// what cannot be printed, with every run of space, becomes one space. Nothing
+// in it is read as Markdown, so its `_`, `*` and `~` stay. The pages give the
+// browser tab the same title (`apps/memepool/src/title.ts`).
+export function plainOf(value: string): string {
+    return value.slice(0, READ).replace(/[\p{Cc}\s]+/gu, ' ').trim();
+}
+
 // The words of a Markdown text, without its marks: what a line about it says.
 export function wordsOf(markdown: string): string {
     return markdown
@@ -216,7 +224,7 @@ async function publicationAt(did: string, site: string, previews: Previews): Pro
             break;
         }
     }
-    const title = wordsOf(text(object.title));
+    const title = plainOf(text(object.title));
     const author = text(object.author);
     // With no image of its own, its author's avatar, where they name one.
     const face = !image && author && previews.avatar && await previews.avatar(author).catch(() => false)
@@ -226,13 +234,13 @@ async function publicationAt(did: string, site: string, previews: Previews): Pro
     if (title) {
         return {
             title: short(title, TITLE),
-            line: short(wordsOf(text(object.subtitle)) || wordsOf(text(object.summary)) || words || (collection ? `A collection on ${site}.` : ''), LINE),
+            line: short(plainOf(text(object.subtitle)) || plainOf(text(object.summary)) || words || (collection ? `A collection on ${site}.` : ''), LINE),
             kind: 'article',
             ...face,
         };
     }
 
-    const name = wordsOf(await previews.name?.(author).catch(() => undefined) ?? '');
+    const name = plainOf(await previews.name?.(author).catch(() => undefined) ?? '');
 
     return {
         title: `${name ? short(name, 60) : 'A post'} on ${site}`,
@@ -252,8 +260,8 @@ async function feedAt(did: string, site: string, previews: Previews, blocked: (d
         return undefined;
     }
 
-    const title = wordsOf(text(object.title));
-    const name = wordsOf(await previews.name?.(author).catch(() => undefined) ?? '');
+    const title = plainOf(text(object.title));
+    const name = plainOf(await previews.name?.(author).catch(() => undefined) ?? '');
 
     return {
         title: `${title ? short(title, TITLE) : 'A feed'} on ${site}`,
@@ -264,7 +272,7 @@ async function feedAt(did: string, site: string, previews: Previews, blocked: (d
 
 async function authorAt(did: string, site: string, previews: Previews, blocked: boolean): Promise<Described> {
     // A listed author's page is written as for an author whose name cannot be read.
-    const name = blocked ? '' : wordsOf(await previews.name?.(did).catch(() => undefined) ?? '');
+    const name = blocked ? '' : plainOf(await previews.name?.(did).catch(() => undefined) ?? '');
 
     return {
         title: `${name ? short(name, 60) : 'An author'} on ${site}`,

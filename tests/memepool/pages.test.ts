@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { embedsIn, headOf, pagePolicy, pageRoutes, wordsOf } from '../../services/memepool/src/pages.ts';
+import { embedsIn, headOf, pagePolicy, pageRoutes, plainOf, wordsOf } from '../../services/memepool/src/pages.ts';
 import type { Previews, Shown } from '../../services/memepool/src/pages.ts';
 
 // The page at the address of a publication or an author: what it says of
@@ -902,5 +902,70 @@ describe('the policy of the pages', () => {
         expect(scripts).toBe(`'self' 'wasm-unsafe-eval' ${hash(THEME)}`);
         expect(scripts).not.toContain(hash('alert(1)'));
         expect(page.text).not.toContain('<script>alert(1)</script>');
+    });
+});
+
+// The cases the pages run too (`apps/memepool/src/test/title.test.tsx`), so
+// that a page reached by a click in the pages and the same page loaded by its
+// address have one title.
+interface TitleCases {
+    site: string;
+    publications: Record<string, Shown>;
+    names: Record<string, string>;
+    blocked: string[];
+    cases: { path: string; title: string }[];
+}
+
+const titles: TitleCases = JSON.parse(readFileSync(new URL('../fixtures/memepool-titles.json', import.meta.url), 'utf8'));
+
+describe('the title of the page at an address', () => {
+    const listed = (did: string) => titles.blocked.includes(did);
+    // The indexer gives nothing of a listed object or of an object by a listed author.
+    const fixed: Previews = {
+        publication: async did => {
+            const shown = titles.publications[did];
+
+            return shown && !listed(did) && !listed(String(shown.memeplex?.author)) ? shown : undefined;
+        },
+        name: async did => titles.names[did],
+    };
+
+    it.each(titles.cases)('is the same as the pages give the tab at $path', async ({ path, title }) => {
+        const page = (await request(app({ publicURL: 'https://node.example/memepool', previews: fixed, blocked: listed })).get(`/${path}`)).text;
+
+        expect(titles.site).toBe('Memepool');
+        expect(page).toContain(`<title>${title.replace(/[&<>"']/g, found => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[found] as string))}</title>`);
+    });
+
+    it('keeps the marks of a title as written, escaped for HTML, and still takes the marks out of a line from the text', async () => {
+        names[ALICE] = 'art_x <b>&"machina"\'s</b>';
+        known[ARTICLE] = { state: 'published', memeplex: { kind: 'post', author: ALICE, title: 'Under_scores, *stars* & ~tildes~ <i>', subtitle: 'a_b *c* ~d~', content: { cid: 'bafybody', type: 'text/markdown', bytes: 100 } } };
+
+        const article = (await request(app()).get(`/p/${ARTICLE}`)).text;
+
+        expect(article).toContain('<title>Under_scores, *stars* &amp; ~tildes~ &lt;i&gt;</title>');
+        expect(tag(article, 'og:title')).toBe('Under_scores, *stars* &amp; ~tildes~ &lt;i&gt;');
+        expect(tag(article, 'twitter:title')).toBe('Under_scores, *stars* &amp; ~tildes~ &lt;i&gt;');
+        // A subtitle is plain text too.
+        expect(tag(article, 'og:description')).toBe('a_b *c* ~d~');
+
+        const untitled = (await request(app()).get(`/p/${POST}`)).text;
+
+        expect(untitled).toContain('<title>art_x &lt;b&gt;&amp;&quot;machina&quot;&#39;s&lt;/b&gt; on Memepool</title>');
+        // The line about an untitled post is its text, without its Markdown.
+        expect(tag(untitled, 'og:description')).toBe('Just words, and a link.');
+
+        const author = (await request(app()).get(`/a/${ALICE}`)).text;
+
+        expect(tag(author, 'og:title')).toBe('art_x &lt;b&gt;&amp;&quot;machina&quot;&#39;s&lt;/b&gt; on Memepool');
+        expect(tag(author, 'description')).toBe('What art_x &lt;b&gt;&amp;&quot;machina&quot;&#39;s&lt;/b&gt; has published on Memepool.');
+
+        known[FEED] = { state: 'published', memeplex: { kind: 'feed', author: ALICE, title: 'Bitcoin_researchers *etc*', content: { cid: 'bafylists', type: 'application/json', bytes: 100 } } };
+        expect(tag((await request(app()).get(`/f/${FEED}`)).text, 'twitter:title')).toBe('Bitcoin_researchers *etc* on Memepool');
+    });
+
+    it('makes what cannot be printed, and every run of space, one space', () => {
+        expect(plainOf('  A\ttitle\n  with   space\u0007_ ')).toBe('A title with space _');
+        expect(plainOf('')).toBe('');
     });
 });

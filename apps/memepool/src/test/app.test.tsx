@@ -1555,7 +1555,6 @@ describe('reading and publishing', () => {
         const { api, state } = services({ me: granted, timeline: [post('did:cid:1', ALICE, `See:\n\n![it](${PAPER}?versionId=bafypaper)`), paper] });
         const titled = (root: ParentNode) => [...root.querySelectorAll('h3')].filter(each => each.querySelector('.katex'));
         const latexIn = (heading: Element) => [...heading.querySelectorAll('.katex annotation')].map(each => each.textContent);
-        const tab = document.title;
 
         state.known[PAPER] = paper;
         state.revisions[`${PAPER} bafypaper`] = paper;
@@ -1579,8 +1578,8 @@ describe('reading and publishing', () => {
         await waitFor(() => expect(window.location.pathname).toBe(`/p/${PAPER}`));
         await waitFor(() => expect(titled(document).length).toBeGreaterThan(0));
         expect(latexIn(titled(document)[0])).toStrictEqual(['V_b', String.raw`b \geq 2`]);
-        // The browser's tab title is the page's, which the service writes from the title as written.
-        expect(document.title).toBe(tab);
+        // The browser's tab shows the title as written, as the service writes it into the page's head.
+        await waitFor(() => expect(document.title).toBe(String(paper.memeplex!.title)));
     });
 
     it('shows a listed article\'s summary, or the excerpt the indexer gives, beside the first image its body embeds', async () => {
@@ -9456,6 +9455,117 @@ describe('the list of boosts', () => {
 
         await waitFor(() => expect(window.location.pathname).toBe('/p/did:cid:1'));
         expect(await screen.findByRole('link', { name: '1 boost' })).toBeTruthy();
+    });
+});
+
+// The title of the tab for each page, which is the title the service writes
+// into the head of the page at that address, for the cases both run.
+const titleCases: {
+    publications: Record<string, Pick<Publication, 'state' | 'memeplex'>>;
+    names: Record<string, string>;
+    blocked: string[];
+    cases: { path: string; title: string }[];
+} = JSON.parse(readFileSync(join(process.cwd(), '..', '..', 'tests', 'fixtures', 'memepool-titles.json'), 'utf8'));
+const titleOf = (path: string) => titleCases.cases.find(each => each.path === path)!.title;
+
+describe('the title of the tab', () => {
+    const POSTED = 'did:cid:bagaaierapostuntitled';
+    const TITLED = 'did:cid:bagaaierantitled';
+    const AUTHOR = 'did:cid:bagaaieraauthorartx';
+    const FEED = 'did:cid:bagaaierafeedtitled';
+    const go = (path: string) => {
+        window.history.pushState(null, '', `/${path}`);
+        fireEvent(window, new PopStateEvent('popstate'));
+    };
+    // The indexer and the service as the cases have them: nothing of a listed
+    // author is read, and the service gives no name for one.
+    const fromCases = () => {
+        const listed = (did: unknown) => titleCases.blocked.includes(String(did));
+        const known = Object.fromEntries(Object.entries(titleCases.publications)
+            .filter(([did, shown]) => !listed(did) && !listed(shown.memeplex?.author))
+            .map(([did, shown]) => [did, post(did, shown.memeplex!.author, String(shown.memeplex!.text ?? ''), { state: shown.state, memeplex: shown.memeplex })]));
+        const made = services({ me: granted, timeline: [known[POSTED]!, known[TITLED]!] });
+
+        made.state.known = known;
+        made.state.feeds = [{ did: HOME_FEED, feed: homeOf([AUTHOR]), version: 'v0' }];
+        made.state.people = Object.fromEntries(Object.entries(titleCases.names).filter(([did]) => !listed(did)).map(([did, name]) => [did, { name }]));
+        made.state.publishedFeeds[FEED] = { did: FEED, author: AUTHOR, title: String(known[FEED]!.memeplex!.title), version: 'bafyone', follows: [], hides: [], labellers: [], hideLabels: [] };
+
+        return made;
+    };
+
+    // The untitled post as a list shows it, its text rendered.
+    const listedPost = () => screen.findByText((_, element) => element?.tagName === 'P' && element.textContent === 'Just words.');
+
+    it('follows the page shown, by a click and by Back and Forward', async () => {
+        const { api } = fromCases();
+        const user = userEvent.setup();
+
+        render(<App api={api} />);
+        await user.click((await listedPost()).closest('article')!);
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${POSTED}`));
+        await waitFor(() => expect(document.title).toBe(titleOf(`p/${POSTED}`)));
+        // The name as the author wrote it, marks and all.
+        expect(document.title).toBe('artx_machina *star* ~tilde~ on Memepool');
+
+        await user.click(within(document.querySelector('.thread-open article')!).getAllByRole('button', { name: /Posts by this author|did:cid/ })[0]!);
+        await waitFor(() => expect(window.location.pathname).toBe(`/a/${AUTHOR}`));
+        await waitFor(() => expect(document.title).toBe(titleOf(`a/${AUTHOR}`)));
+
+        await user.click(await screen.findByRole('link', { name: 'Memepool' }));
+        await waitFor(() => expect(document.title).toBe(titleOf('')));
+        await user.click(await screen.findByRole('tab', { name: /^Articles/ }));
+        await waitFor(() => expect(document.title).toBe(titleOf('articles')));
+        await user.click((await screen.findByText('art_x *machina* ~struck~ `code`')).closest('article')!);
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${TITLED}`));
+        await waitFor(() => expect(document.title).toBe(titleOf(`p/${TITLED}`)));
+        expect(document.title).toBe('art_x *machina* ~struck~ `code`');
+
+        window.history.back();
+        await waitFor(() => expect(window.location.pathname).toBe('/articles'));
+        await waitFor(() => expect(document.title).toBe('Memepool'));
+        window.history.back();
+        await waitFor(() => expect(window.location.pathname).toBe('/'));
+        window.history.back();
+        await waitFor(() => expect(window.location.pathname).toBe(`/a/${AUTHOR}`));
+        await waitFor(() => expect(document.title).toBe(titleOf(`a/${AUTHOR}`)));
+        window.history.back();
+        await waitFor(() => expect(window.location.pathname).toBe(`/p/${POSTED}`));
+        await waitFor(() => expect(document.title).toBe(titleOf(`p/${POSTED}`)));
+        window.history.forward();
+        await waitFor(() => expect(window.location.pathname).toBe(`/a/${AUTHOR}`));
+        await waitFor(() => expect(document.title).toBe(titleOf(`a/${AUTHOR}`)));
+    });
+
+    it('is the site\'s name while what an address names is read, and not the last page\'s title', async () => {
+        const { api, state } = fromCases();
+        // What is held back until a test lets it through.
+        const held: { publication?: (found: Publication | undefined) => void; person?: (found: { name?: string }) => void } = {};
+
+        render(<App api={api} />);
+        go(`p/${TITLED}`);
+        await waitFor(() => expect(document.title).toBe(titleOf(`p/${TITLED}`)));
+
+        vi.mocked(api.publication).mockImplementationOnce(() => new Promise(resolve => { held.publication = resolve; }));
+        go(`p/${POSTED}`);
+        await waitFor(() => expect(document.title).toBe('Memepool'));
+        await act(async () => { held.publication!(state.known[POSTED]); });
+        await waitFor(() => expect(document.title).toBe(titleOf(`p/${POSTED}`)));
+
+        vi.mocked(api.identity).mockImplementationOnce(() => new Promise(resolve => { held.person = resolve; }));
+        go('a/did:cid:bagaaieralongname');
+        await waitFor(() => expect(document.title).toBe('Memepool'));
+        await act(async () => { held.person!(state.people['did:cid:bagaaieralongname']!); });
+        await waitFor(() => expect(document.title).toBe(titleOf('a/did:cid:bagaaieralongname')));
+    });
+
+    it.each(titleCases.cases)('is what the service writes for $path once the reader goes there', async ({ path, title }) => {
+        const { api } = fromCases();
+
+        render(<App api={api} />);
+        await listedPost();
+        go(path);
+        await waitFor(() => expect(document.title).toBe(title));
     });
 });
 

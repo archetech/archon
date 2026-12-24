@@ -1,0 +1,267 @@
+{
+    "_comment": "The title of the page at each address, as the Memepool service writes it into the page's head and the pages give the browser tab. tests/memepool/pages.test.ts and apps/memepool/src/test/title.test.tsx both run these cases. A publication is read as the indexer gives it, which is not at all where it or its author is in `blocked`; the name of an author in `blocked` is not given to the pages, as the service's /identities/:did answers 404 for one.",
+    "site": "Memepool",
+    "publications": {
+        "did:cid:bagaaierantitled": {
+            "state": "published",
+            "memeplex": {
+                "kind": "post",
+                "author": "did:cid:bagaaieraauthorartx",
+                "title": "art_x *machina* ~struck~ `code`",
+                "subtitle": "a_b",
+                "content": {
+                    "cid": "bafybody",
+                    "type": "text/markdown",
+                    "bytes": 10
+                }
+            }
+        },
+        "did:cid:bagaaierapostuntitled": {
+            "state": "published",
+            "memeplex": {
+                "kind": "post",
+                "author": "did:cid:bagaaieraauthorartx",
+                "text": "Just *words*."
+            }
+        },
+        "did:cid:bagaaierapostnameless": {
+            "state": "published",
+            "memeplex": {
+                "kind": "post",
+                "author": "did:cid:bagaaieranameless",
+                "text": "Nobody's words."
+            }
+        },
+        "did:cid:bagaaierapostblocked": {
+            "state": "published",
+            "memeplex": {
+                "kind": "post",
+                "author": "did:cid:bagaaierablockedauthor",
+                "text": "Blocked words."
+            }
+        },
+        "did:cid:bagaaierareplyuntitled": {
+            "state": "published",
+            "memeplex": {
+                "kind": "reply",
+                "author": "did:cid:bagaaieraauthorartx",
+                "text": "A reply.",
+                "target": "did:cid:bagaaierapostuntitled",
+                "targetVersion": "bagaaierapostversion"
+            }
+        },
+        "did:cid:bagaaierawithdrawn": {
+            "state": "withdrawn",
+            "memeplex": {
+                "kind": "post",
+                "author": "did:cid:bagaaieraauthorartx",
+                "title": "Gone"
+            }
+        },
+        "did:cid:bagaaieralongtitle": {
+            "state": "published",
+            "memeplex": {
+                "kind": "post",
+                "author": "did:cid:bagaaieraauthorartx",
+                "title": "The anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of publications",
+                "content": {
+                    "cid": "bafybody",
+                    "type": "text/markdown",
+                    "bytes": 10
+                }
+            }
+        },
+        "did:cid:bagaaieraspacedtitle": {
+            "state": "published",
+            "memeplex": {
+                "kind": "post",
+                "author": "did:cid:bagaaieraauthorartx",
+                "title": "A\ttitle\n  with   space\u0007"
+            }
+        },
+        "did:cid:bagaaieracollection": {
+            "state": "published",
+            "memeplex": {
+                "kind": "collection",
+                "author": "did:cid:bagaaieraauthorartx",
+                "title": "Goth_collection",
+                "content": {
+                    "cid": "bafycontents",
+                    "type": "application/json",
+                    "bytes": 10
+                }
+            }
+        },
+        "did:cid:bagaaierafeedtitled": {
+            "state": "published",
+            "memeplex": {
+                "kind": "feed",
+                "author": "did:cid:bagaaieraauthorartx",
+                "title": "Bitcoin_researchers *etc*",
+                "content": {
+                    "cid": "bafylists",
+                    "type": "application/json",
+                    "bytes": 10
+                }
+            }
+        },
+        "did:cid:bagaaieralongnamepost": {
+            "state": "published",
+            "memeplex": {
+                "kind": "post",
+                "author": "did:cid:bagaaieralongname",
+                "text": "Words."
+            }
+        }
+    },
+    "names": {
+        "did:cid:bagaaieraauthorartx": "artx_machina *star* ~tilde~",
+        "did:cid:bagaaierablockedauthor": "Blocked_name",
+        "did:cid:bagaaieralongname": "artx_machina xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "blocked": [
+        "did:cid:bagaaierablockedauthor"
+    ],
+    "cases": [
+        {
+            "path": "",
+            "title": "Memepool"
+        },
+        {
+            "path": "articles",
+            "title": "Memepool"
+        },
+        {
+            "path": "papers",
+            "title": "Memepool"
+        },
+        {
+            "path": "wallet",
+            "title": "Get an Archon wallet"
+        },
+        {
+            "path": "notifications",
+            "title": "Notifications"
+        },
+        {
+            "path": "saved",
+            "title": "Saved"
+        },
+        {
+            "path": "settings",
+            "title": "Settings"
+        },
+        {
+            "path": "admin",
+            "title": "Admin"
+        },
+        {
+            "path": "feeds/did:cid:bagaaierafeedtitled",
+            "title": "Feed"
+        },
+        {
+            "path": "search",
+            "title": "Search Memepool"
+        },
+        {
+            "path": "search?q=art_x",
+            "title": "Search Memepool"
+        },
+        {
+            "path": "t/art_x",
+            "title": "Tagged on Memepool"
+        },
+        {
+            "path": "p/did:cid:bagaaierantitled",
+            "title": "art_x *machina* ~struck~ `code`"
+        },
+        {
+            "path": "p/did:cid:bagaaierantitled/boosts",
+            "title": "art_x *machina* ~struck~ `code`"
+        },
+        {
+            "path": "p/did:cid:bagaaierantitled/related",
+            "title": "art_x *machina* ~struck~ `code`"
+        },
+        {
+            "path": "p/did:cid:bagaaierantitled/in/did:cid:bagaaieracollection",
+            "title": "art_x *machina* ~struck~ `code`"
+        },
+        {
+            "path": "p/did:cid:bagaaieracollection",
+            "title": "Goth_collection"
+        },
+        {
+            "path": "p/did:cid:bagaaierapostuntitled",
+            "title": "artx_machina *star* ~tilde~ on Memepool"
+        },
+        {
+            "path": "p/did:cid:bagaaierapostuntitled/r/did:cid:bagaaierareplyuntitled",
+            "title": "artx_machina *star* ~tilde~ on Memepool"
+        },
+        {
+            "path": "p/did:cid:bagaaierapostnameless",
+            "title": "A post on Memepool"
+        },
+        {
+            "path": "p/did:cid:bagaaierapostblocked",
+            "title": "Memepool"
+        },
+        {
+            "path": "p/did:cid:bagaaierawithdrawn",
+            "title": "Memepool"
+        },
+        {
+            "path": "p/did:cid:bagaaieraunknown",
+            "title": "Memepool"
+        },
+        {
+            "path": "p/did:cid:bagaaieraspacedtitle",
+            "title": "A title with space"
+        },
+        {
+            "path": "a/did:cid:bagaaieraauthorartx",
+            "title": "artx_machina *star* ~tilde~ on Memepool"
+        },
+        {
+            "path": "a/did:cid:bagaaieraauthorartx/papers",
+            "title": "artx_machina *star* ~tilde~ on Memepool"
+        },
+        {
+            "path": "a/did:cid:bagaaieraauthorartx/collections",
+            "title": "artx_machina *star* ~tilde~ on Memepool"
+        },
+        {
+            "path": "a/did:cid:bagaaieranameless",
+            "title": "An author on Memepool"
+        },
+        {
+            "path": "a/did:cid:bagaaierablockedauthor",
+            "title": "An author on Memepool"
+        },
+        {
+            "path": "f/did:cid:bagaaierafeedtitled",
+            "title": "Bitcoin_researchers *etc* on Memepool"
+        },
+        {
+            "path": "f/did:cid:bagaaierafeedtitled/papers",
+            "title": "Bitcoin_researchers *etc* on Memepool"
+        },
+        {
+            "path": "f/did:cid:bagaaierapostuntitled",
+            "title": "Memepool"
+        },
+        {
+            "path": "p/did:cid:bagaaieralongtitle",
+            "title": "The anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of anchoring_of…"
+        },
+        {
+            "path": "p/did:cid:bagaaieralongnamepost",
+            "title": "artx_machina xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… on Memepool"
+        },
+        {
+            "path": "a/did:cid:bagaaieralongname",
+            "title": "artx_machina xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… on Memepool"
+        }
+    ]
+}
