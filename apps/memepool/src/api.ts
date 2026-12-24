@@ -182,6 +182,9 @@ export interface Responses {
 // The most objects one read of responses asks about, which the indexer takes.
 export const RESPONSES_LIMIT = 100;
 
+// The most pins one read of the indexer's `/pinned` lists.
+export const PINS_LIMIT = 500;
+
 // Who is signed in: with a grant to publish under, or with the link that asks
 // for one and any grants made and not yet anchored.
 export interface Me {
@@ -1026,7 +1029,9 @@ export function createApi(
 
             return json(await call(reader, `/activity?${reading(query)}`));
         },
-        pinned: async author => json(await call(reader, `/pinned?${reading(new URLSearchParams([['author', author]]))}`)),
+        // Memepool keeps one pin, but another client may keep many, so the
+        // largest page the indexer gives is asked for.
+        pinned: async author => json(await call(reader, `/pinned?${reading(new URLSearchParams([['author', author], ['limit', String(PINS_LIMIT)]]))}`)),
         thread: async did => json(await call(reader, `/threads/${encodeURIComponent(did)}${querying(reading(new URLSearchParams()))}`)),
         async coauthors(did) {
             return json(await call(bases.memeplex, `/coauthors/${encodeURIComponent(did)}`));
