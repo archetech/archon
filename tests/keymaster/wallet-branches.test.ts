@@ -84,7 +84,7 @@ describe('checkWallet and fixWallet', () => {
         await keymaster.createId('Bob');
         await keymaster.revokeDID(alice);
 
-        expect(await keymaster.checkWallet()).toStrictEqual({ checked: 2, invalid: 0, deleted: 1 });
+        expect(await keymaster.checkWallet()).toStrictEqual({ checked: 2, unresolved: 0, deleted: 1 });
 
         expect(await keymaster.fixWallet()).toMatchObject({ idsRemoved: 1 });
         expect(Object.keys((await keymaster.loadWallet()).ids)).toEqual(['Bob']);
@@ -102,7 +102,7 @@ describe('checkWallet and fixWallet', () => {
         const other = new Keymaster({ gatekeeper, wallet: copy, cipher, passphrase: 'passphrase' });
         await other.revokeDID(revoked);
 
-        expect(await keymaster.checkWallet()).toStrictEqual({ checked: 3, invalid: 0, deleted: 1 });
+        expect(await keymaster.checkWallet()).toStrictEqual({ checked: 3, unresolved: 0, deleted: 1 });
 
         expect(await keymaster.fixWallet()).toMatchObject({ idsRemoved: 0, ownedRemoved: 1 });
         expect((await keymaster.loadWallet()).ids.Alice.owned).toEqual([kept]);

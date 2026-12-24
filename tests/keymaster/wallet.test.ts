@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals';
 import Gatekeeper from '@didcid/gatekeeper';
 import Keymaster from '@didcid/keymaster';
 import { WalletEncFile, WalletFile } from '@didcid/keymaster/types';
@@ -839,20 +840,20 @@ describe('checkWallet', () => {
     });
 
     it('should report no problems with empty wallet', async () => {
-        const { checked, invalid, deleted } = await keymaster.checkWallet();
+        const { checked, unresolved, deleted } = await keymaster.checkWallet();
 
         expect(checked).toBe(0);
-        expect(invalid).toBe(0);
+        expect(unresolved).toBe(0);
         expect(deleted).toBe(0);
     });
 
     it('should report no problems with wallet with only one ID', async () => {
         await keymaster.createId('Alice');
 
-        const { checked, invalid, deleted } = await keymaster.checkWallet();
+        const { checked, unresolved, deleted } = await keymaster.checkWallet();
 
         expect(checked).toBe(1);
-        expect(invalid).toBe(0);
+        expect(unresolved).toBe(0);
         expect(deleted).toBe(0);
     });
 
@@ -860,36 +861,65 @@ describe('checkWallet', () => {
         const agentDID = await keymaster.createId('Alice');
         await keymaster.revokeDID(agentDID);
 
-        const { checked, invalid, deleted } = await keymaster.checkWallet();
+        const { checked, unresolved, deleted } = await keymaster.checkWallet();
 
         expect(checked).toBe(1);
-        expect(invalid).toBe(0);
+        expect(unresolved).toBe(0);
         expect(deleted).toBe(1);
     });
 
-    it('should detect removed DIDs', async () => {
+    it('should count removed DIDs as unresolved', async () => {
         const agentDID = await keymaster.createId('Alice');
         const schemaDID = await keymaster.createSchema();
         await keymaster.addAlias('schema', schemaDID);
         await gatekeeper.removeDIDs([agentDID, schemaDID]);
 
-        const { checked, invalid, deleted } = await keymaster.checkWallet();
+        const { checked, unresolved, deleted } = await keymaster.checkWallet();
 
         expect(checked).toBe(3);
-        expect(invalid).toBe(3);
+        expect(unresolved).toBe(3);
         expect(deleted).toBe(0);
     });
 
-    it('should detect invalid DIDs', async () => {
+    it('should count unknown DIDs as unresolved', async () => {
         await keymaster.createId('Alice');
         await keymaster.addToOwned('did:cid:mock1');
         await keymaster.addToHeld('did:cid:mock2');
 
-        const { checked, invalid, deleted } = await keymaster.checkWallet();
+        const { checked, unresolved, deleted } = await keymaster.checkWallet();
 
         expect(checked).toBe(3);
-        expect(invalid).toBe(2);
+        expect(unresolved).toBe(2);
         expect(deleted).toBe(0);
+    });
+
+    it('should count every DID as unresolved when the Gatekeeper is unreachable', async () => {
+        await keymaster.createId('Alice');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.addAlias('thing', asset);
+
+        const refused = new Error('connect ECONNREFUSED 127.0.0.1:4224');
+        const create = jest.spyOn(gatekeeper, 'createDID').mockRejectedValue(refused);
+        const resolve = jest.spyOn(gatekeeper, 'resolveDID').mockRejectedValue(refused);
+        try {
+            // The seed bank, the identity, the owned asset and the alias.
+            expect(await keymaster.checkWallet()).toStrictEqual({ checked: 4, unresolved: 4, deleted: 0 });
+        }
+        finally {
+            create.mockRestore();
+            resolve.mockRestore();
+        }
+    });
+
+    it('should still raise an error reading the wallet keys', async () => {
+        await keymaster.createId('Alice');
+        const keys = jest.spyOn(keymaster, 'hdKeyPair').mockRejectedValue(new Error('cannot decrypt mnemonic'));
+        try {
+            await expect(keymaster.checkWallet()).rejects.toThrow('cannot decrypt mnemonic');
+        }
+        finally {
+            keys.mockRestore();
+        }
     });
 
     it('should detect revoked credentials in wallet', async () => {
@@ -899,10 +929,10 @@ describe('checkWallet', () => {
         await keymaster.revokeCredential(credentials[0]);
         await keymaster.revokeCredential(credentials[2]);
 
-        const { checked, invalid, deleted } = await keymaster.checkWallet();
+        const { checked, unresolved, deleted } = await keymaster.checkWallet();
 
         expect(checked).toBe(16);
-        expect(invalid).toBe(0);
+        expect(unresolved).toBe(0);
         expect(deleted).toBe(4); // 2 credentials mentioned both in held and name lists
     });
 });
@@ -943,31 +973,136 @@ describe('fixWallet', () => {
         expect(aliasesRemoved).toBe(0);
     });
 
-    it('should remove deleted DIDs', async () => {
+    it('should keep DIDs the Gatekeeper does not know', async () => {
         const agentDID = await keymaster.createId('Alice');
         const schemaDID = await keymaster.createSchema();
         await keymaster.addAlias('schema', schemaDID);
         await gatekeeper.removeDIDs([agentDID, schemaDID]);
 
-        const { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved } = await keymaster.fixWallet();
+        const fix = await keymaster.fixWallet();
 
-        expect(idsRemoved).toBe(1);
-        expect(ownedRemoved).toBe(0);
-        expect(heldRemoved).toBe(0);
-        expect(aliasesRemoved).toBe(1);
+        expect(fix).toStrictEqual({
+            idsRemoved: 0,
+            ownedRemoved: 0,
+            heldRemoved: 0,
+            aliasesRemoved: 0,
+            idsUnresolved: 1,
+            ownedUnresolved: 1,
+            heldUnresolved: 0,
+            aliasesUnresolved: 1,
+        });
+
+        const after = await keymaster.loadWallet();
+        expect(after.ids['Alice'].did).toBe(agentDID);
+        expect(after.ids['Alice'].owned).toStrictEqual([schemaDID]);
+        expect(after.aliases).toStrictEqual({ schema: schemaDID });
     });
 
-    it('should remove invalid DIDs', async () => {
+    it('should keep unknown owned and held DIDs', async () => {
         await keymaster.createId('Alice');
         await keymaster.addToOwned('did:cid:mock1');
         await keymaster.addToHeld('did:cid:mock2');
 
-        const { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved } = await keymaster.fixWallet();
+        const fix = await keymaster.fixWallet();
 
-        expect(idsRemoved).toBe(0);
-        expect(ownedRemoved).toBe(1);
-        expect(heldRemoved).toBe(1);
-        expect(aliasesRemoved).toBe(0);
+        expect(fix).toMatchObject({
+            idsRemoved: 0,
+            ownedRemoved: 0,
+            heldRemoved: 0,
+            aliasesRemoved: 0,
+            idsUnresolved: 0,
+            ownedUnresolved: 1,
+            heldUnresolved: 1,
+            aliasesUnresolved: 0,
+        });
+
+        const after = await keymaster.loadWallet();
+        expect(after.ids['Alice'].owned).toStrictEqual(['did:cid:mock1']);
+        expect(after.ids['Alice'].held).toStrictEqual(['did:cid:mock2']);
+    });
+
+    it('should keep every entry when the Gatekeeper is unreachable', async () => {
+        const bob = await keymaster.createId('Bob');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.addToHeld(asset);
+        await keymaster.addAlias('thing', asset);
+        const before = await keymaster.loadWallet();
+
+        const resolve = jest.spyOn(gatekeeper, 'resolveDID').mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:4224'));
+        let fix;
+        try {
+            fix = await keymaster.fixWallet();
+        }
+        finally {
+            resolve.mockRestore();
+        }
+
+        expect(fix).toStrictEqual({
+            idsRemoved: 0,
+            ownedRemoved: 0,
+            heldRemoved: 0,
+            aliasesRemoved: 0,
+            idsUnresolved: 1,
+            ownedUnresolved: 1,
+            heldUnresolved: 1,
+            aliasesUnresolved: 1,
+        });
+
+        const after = await keymaster.loadWallet();
+        expect(after).toStrictEqual(before);
+        expect(after.ids['Bob'].did).toBe(bob);
+        expect(after.ids['Bob'].held).toStrictEqual([asset]);
+        expect(after.aliases).toStrictEqual({ thing: asset });
+    });
+
+    it('should keep an entry whose resolution returns an error', async () => {
+        await keymaster.createId('Alice');
+        const asset = await keymaster.createAsset({ name: 'thing' });
+        await keymaster.addAlias('thing', asset);
+        const resolveDID = gatekeeper.resolveDID.bind(gatekeeper);
+
+        const resolve = jest.spyOn(gatekeeper, 'resolveDID').mockImplementation(async (did, options) => {
+            if (did === asset) {
+                return { didResolutionMetadata: { error: 'internalError' } } as DidCidDocument;
+            }
+            return resolveDID(did, options);
+        });
+        let fix;
+        try {
+            fix = await keymaster.fixWallet();
+        }
+        finally {
+            resolve.mockRestore();
+        }
+
+        expect(fix).toMatchObject({ ownedRemoved: 0, aliasesRemoved: 0, ownedUnresolved: 1, aliasesUnresolved: 1 });
+        expect((await keymaster.loadWallet()).aliases).toStrictEqual({ thing: asset });
+    });
+
+    it('should remove deactivated entries and keep unresolved ones in the same wallet', async () => {
+        await keymaster.createId('Alice');
+        const revoked = await keymaster.createAsset({ name: 'revoked' });
+        const kept = await keymaster.createAsset({ name: 'kept' });
+        await keymaster.addAlias('revoked', revoked);
+        await keymaster.addAlias('kept', kept);
+        await keymaster.revokeDID(revoked);
+        // revokeDID drops the asset from the owned list; list it again, as a
+        // copy of the wallet that did not revoke it would.
+        await keymaster.addToOwned(revoked);
+        await gatekeeper.removeDIDs([kept]);
+
+        const fix = await keymaster.fixWallet();
+
+        expect(fix).toMatchObject({
+            ownedRemoved: 1,
+            aliasesRemoved: 1,
+            ownedUnresolved: 1,
+            aliasesUnresolved: 1,
+        });
+
+        const after = await keymaster.loadWallet();
+        expect(after.ids['Alice'].owned).toStrictEqual([kept]);
+        expect(after.aliases).toStrictEqual({ kept });
     });
 
     it('should remove revoked credentials', async () => {

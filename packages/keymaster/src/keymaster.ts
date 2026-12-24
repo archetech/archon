@@ -575,85 +575,78 @@ export default class Keymaster implements KeymasterInterface {
         });
     }
 
+    // A wallet entry is removed only when its DID resolves as deactivated.
+    // A DID that does not resolve may only be unknown to this node for now
+    // (the Gatekeeper is down or has not synced), so it is reported and kept.
+    private async walletDidState(did: string): Promise<'active' | 'deactivated' | 'unresolved'> {
+        try {
+            const doc = await this.resolveDID(did);
+
+            if (doc.didResolutionMetadata?.error) {
+                return 'unresolved';
+            }
+
+            return doc.didDocumentMetadata?.deactivated ? 'deactivated' : 'active';
+        }
+        catch {
+            return 'unresolved';
+        }
+    }
+
     async checkWallet(): Promise<CheckWalletResult> {
         const wallet = await this.loadWallet();
 
         let checked = 0;
-        let invalid = 0;
+        let unresolved = 0;
         let deleted = 0;
 
-        // Validate keys
-        await this.resolveSeedBank();
+        const count = async (did: string) => {
+            const state = await this.walletDidState(did);
 
-        for (const name of Object.keys(wallet.ids)) {
-            try {
-                const doc = await this.resolveDID(wallet.ids[name].did);
-
-                if (doc.didDocumentMetadata?.deactivated) {
-                    deleted += 1;
-                }
+            if (state === 'deactivated') {
+                deleted += 1;
             }
-            catch (error) {
-                invalid += 1;
+            else if (state === 'unresolved') {
+                unresolved += 1;
             }
 
             checked += 1;
+        };
+
+        // Reading the wallet's keys fails for a key problem, which is raised.
+        // Resolving the seed bank fails only because the Gatekeeper cannot
+        // answer, so the seed bank is then counted as one unresolved DID.
+        await this.hdKeyPair();
+        try {
+            const seedBank = await this.resolveSeedBank();
+            if (seedBank.didResolutionMetadata?.error) {
+                throw new KeymasterError(seedBank.didResolutionMetadata.error);
+            }
+        }
+        catch {
+            unresolved += 1;
+            checked += 1;
+        }
+
+        for (const name of Object.keys(wallet.ids)) {
+            await count(wallet.ids[name].did);
         }
 
         for (const id of Object.values(wallet.ids)) {
-            if (id.owned) {
-                for (const did of id.owned) {
-                    try {
-                        const doc = await this.resolveDID(did);
-
-                        if (doc.didDocumentMetadata?.deactivated) {
-                            deleted += 1;
-                        }
-                    }
-                    catch (error) {
-                        invalid += 1;
-                    }
-
-                    checked += 1;
-                }
+            for (const did of id.owned ?? []) {
+                await count(did);
             }
 
-            if (id.held) {
-                for (const did of id.held) {
-                    try {
-                        const doc = await this.resolveDID(did);
-
-                        if (doc.didDocumentMetadata?.deactivated) {
-                            deleted += 1;
-                        }
-                    }
-                    catch (error) {
-                        invalid += 1;
-                    }
-
-                    checked += 1;
-                }
+            for (const did of id.held ?? []) {
+                await count(did);
             }
         }
 
-        if (wallet.aliases) {
-            for (const alias of Object.keys(wallet.aliases)) {
-                try {
-                    const doc = await this.resolveDID(wallet.aliases[alias]);
-
-                    if (doc.didDocumentMetadata?.deactivated) {
-                        deleted += 1;
-                    }
-                }
-                catch (error) {
-                    invalid += 1;
-                }
-
-                checked += 1;
-            }
+        for (const did of Object.values(wallet.aliases ?? {})) {
+            await count(did);
         }
 
-        return { checked, invalid, deleted };
+        return { checked, unresolved, deleted };
     }
 
     async fixWallet(): Promise<FixWalletResult> {
@@ -661,23 +654,21 @@ export default class Keymaster implements KeymasterInterface {
         let ownedRemoved = 0;
         let heldRemoved = 0;
         let aliasesRemoved = 0;
+        let idsUnresolved = 0;
+        let ownedUnresolved = 0;
+        let heldUnresolved = 0;
+        let aliasesUnresolved = 0;
         const idsKept: string[] = [];
 
         await this.mutateWallet(async (wallet) => {
 
             for (const name of Object.keys(wallet.ids)) {
-                let remove = false;
-                try {
-                    const doc = await this.resolveDID(wallet.ids[name].did);
+                const state = await this.walletDidState(wallet.ids[name].did);
 
-                    if (doc.didDocumentMetadata?.deactivated) {
-                        remove = true;
-                    }
-                } catch {
-                    remove = true;
+                if (state === 'unresolved') {
+                    idsUnresolved++;
                 }
-
-                if (remove) {
+                else if (state === 'deactivated') {
                     if (hasCashuState(wallet.ids[name]) || hasLightningKeys(wallet.ids[name])) {
                         idsKept.push(name);
                         continue;
@@ -689,70 +680,66 @@ export default class Keymaster implements KeymasterInterface {
 
             for (const id of Object.values(wallet.ids)) {
                 if (id.owned) {
-                    for (let i = 0; i < id.owned.length; i++) {
-                        let remove = false;
-                        try {
-                            const doc = await this.resolveDID(id.owned[i]);
+                    const kept: string[] = [];
+                    for (const did of id.owned) {
+                        const state = await this.walletDidState(did);
 
-                            if (doc.didDocumentMetadata?.deactivated) {
-                                remove = true;
-                            }
-                        } catch {
-                            remove = true;
-                        }
-
-                        if (remove) {
-                            id.owned.splice(i, 1);
-                            i--;
+                        if (state === 'deactivated') {
                             ownedRemoved++;
+                            continue;
                         }
+                        if (state === 'unresolved') {
+                            ownedUnresolved++;
+                        }
+                        kept.push(did);
                     }
+                    id.owned = kept;
                 }
 
                 if (id.held) {
-                    for (let i = 0; i < id.held.length; i++) {
-                        let remove = false;
-                        try {
-                            const doc = await this.resolveDID(id.held[i]);
+                    const kept: string[] = [];
+                    for (const did of id.held) {
+                        const state = await this.walletDidState(did);
 
-                            if (doc.didDocumentMetadata?.deactivated) {
-                                remove = true;
-                            }
-                        } catch {
-                            remove = true;
-                        }
-
-                        if (remove) {
-                            id.held.splice(i, 1);
-                            i--;
+                        if (state === 'deactivated') {
                             heldRemoved++;
+                            continue;
                         }
+                        if (state === 'unresolved') {
+                            heldUnresolved++;
+                        }
+                        kept.push(did);
                     }
+                    id.held = kept;
                 }
             }
 
             if (wallet.aliases) {
                 for (const alias of Object.keys(wallet.aliases)) {
-                    let remove = false;
-                    try {
-                        const doc = await this.resolveDID(wallet.aliases[alias]);
+                    const state = await this.walletDidState(wallet.aliases[alias]);
 
-                        if (doc.didDocumentMetadata?.deactivated) {
-                            remove = true;
-                        }
-                    } catch {
-                        remove = true;
-                    }
-
-                    if (remove) {
+                    if (state === 'deactivated') {
                         delete wallet.aliases[alias];
                         aliasesRemoved++;
+                    }
+                    else if (state === 'unresolved') {
+                        aliasesUnresolved++;
                     }
                 }
             }
         });
 
-        return { idsRemoved, ownedRemoved, heldRemoved, aliasesRemoved, ...(idsKept.length > 0 && { idsKept }) };
+        return {
+            idsRemoved,
+            ownedRemoved,
+            heldRemoved,
+            aliasesRemoved,
+            idsUnresolved,
+            ownedUnresolved,
+            heldUnresolved,
+            aliasesUnresolved,
+            ...(idsKept.length > 0 && { idsKept }),
+        };
     }
 
     async resolveSeedBank(): Promise<DidCidDocument> {

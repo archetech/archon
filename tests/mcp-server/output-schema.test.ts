@@ -35,7 +35,7 @@ const didDocument = {
 function mockKeymaster() {
     return {
         resolveDID: jest.fn<any>().mockResolvedValue(didDocument),
-        checkWallet: jest.fn<any>().mockResolvedValue({ checked: 3, invalid: 1, deleted: 0 }),
+        checkWallet: jest.fn<any>().mockResolvedValue({ checked: 3, unresolved: 1, deleted: 0 }),
         viewPoll: jest.fn<any>().mockResolvedValue({
             description: 'Best option?',
             options: ['yes', 'no'],
@@ -84,7 +84,7 @@ describe('mcp server output schemas', () => {
         expect(resolved.structuredContent).toStrictEqual(didDocument);
 
         const checked: any = await client.callTool({ name: 'archon_check_wallet', arguments: {} });
-        expect(checked.structuredContent).toStrictEqual({ checked: 3, invalid: 1, deleted: 0 });
+        expect(checked.structuredContent).toStrictEqual({ checked: 3, unresolved: 1, deleted: 0 });
 
         const poll: any = await client.callTool({ name: 'archon_view_poll', arguments: { poll: 'did:cid:poll' } });
         expect(poll.structuredContent.options).toStrictEqual(['yes', 'no']);
@@ -95,7 +95,7 @@ describe('mcp server output schemas', () => {
 
     it('rejects a declared tool whose result does not match its schema', async () => {
         const keymaster = mockKeymaster();
-        keymaster.checkWallet.mockResolvedValue({ checked: 'three', invalid: 1, deleted: 0 });
+        keymaster.checkWallet.mockResolvedValue({ checked: 'three', unresolved: 1, deleted: 0 });
         const client = await connect(keymaster);
 
         // Guards the contract itself: if drift ever makes a declared shape wrong, this is
@@ -107,6 +107,35 @@ describe('mcp server output schemas', () => {
 
         expect(response.isError).toBe(true);
         expect(response.content[0].text).toMatch(/checked/);
+    });
+
+    it('passes on the identities fixWallet keeps for their Cashu or Lightning state', async () => {
+        const fixed = {
+            idsRemoved: 1,
+            ownedRemoved: 0,
+            heldRemoved: 0,
+            aliasesRemoved: 0,
+            idsUnresolved: 0,
+            ownedUnresolved: 0,
+            heldUnresolved: 0,
+            aliasesUnresolved: 0,
+        };
+        const keymaster: any = mockKeymaster();
+        keymaster.fixWallet = jest.fn<any>().mockResolvedValue({ ...fixed, idsKept: ['Alice'] });
+        const client = await connect(keymaster);
+
+        const kept: any = await client.callTool({ name: 'archon_fix_wallet', arguments: { confirm: true } });
+        expect(kept.isError).toBeFalsy();
+        expect(kept.structuredContent).toStrictEqual({ ...fixed, idsKept: ['Alice'] });
+
+        keymaster.fixWallet.mockResolvedValue(fixed);
+        const none: any = await client.callTool({ name: 'archon_fix_wallet', arguments: { confirm: true } });
+        expect(none.isError).toBeFalsy();
+        expect(none.structuredContent).toStrictEqual(fixed);
+
+        keymaster.fixWallet.mockResolvedValue({ ...fixed, idsKept: 'Alice' });
+        const wrong: any = await client.callTool({ name: 'archon_fix_wallet', arguments: { confirm: true } });
+        expect(wrong.isError).toBe(true);
     });
 
     it('reports tool errors without tripping output validation', async () => {

@@ -43,6 +43,18 @@ beforeAll(async () => {
             if (route === 'GET /ready') {
                 reply = { body: { ready: true } };
             }
+            else if (route === 'POST /wallet/fix') {
+                requests.push(route);
+                reply = {
+                    body: {
+                        fix: {
+                            idsRemoved: 1, ownedRemoved: 0, heldRemoved: 2, aliasesRemoved: 0,
+                            idsUnresolved: 1, ownedUnresolved: 0, heldUnresolved: 1, aliasesUnresolved: 1,
+                            idsKept: ['Alice', 'Bob'],
+                        },
+                    },
+                };
+            }
             else if (route === 'POST /aliases') {
                 requests.push(route);
                 reply = { status: 400, body: { error: ALIAS_REFUSED } };
@@ -89,6 +101,18 @@ it('reports an empty alias that the node refuses, after the credential is accept
 
     expect(requests).toEqual(['POST /credentials/held', 'POST /aliases']);
     expect({ status, stdout, stderr }).toEqual({ status: 1, stdout: 'OK', stderr: ALIAS_REFUSED });
+});
+
+it('prints what fix-wallet removed, what it kept unresolved and the identities it kept for their funds', async () => {
+    const { status, stdout } = await run('fix-wallet');
+
+    expect(requests).toEqual(['POST /wallet/fix']);
+    expect(status).toBe(0);
+    expect(stdout.split('\n')).toEqual([
+        '1 IDs and 0 owned DIDs and 2 held DIDs and 0 aliases were removed',
+        '1 IDs and 0 owned DIDs and 1 held DIDs and 1 aliases did not resolve and were kept',
+        'Deactivated IDs kept because they hold Cashu or Lightning state: Alice, Bob',
+    ]);
 });
 
 it('adds no alias when none is given', async () => {

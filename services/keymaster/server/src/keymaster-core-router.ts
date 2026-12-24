@@ -436,7 +436,8 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      * @swagger
      * /wallet/check:
      *   post:
-     *     summary: Check the integrity of the wallet.
+     *     summary: Check that the wallet's DIDs resolve.
+     *     description: Resolves every identity, owned DID, held DID and alias in the wallet, and counts those that resolve as deactivated apart from those that do not resolve. A DID that does not resolve may only be unknown to the Gatekeeper for now, for example while it is unreachable or has not synced.
      *     responses:
      *       200:
      *         description: The check result object.
@@ -450,13 +451,13 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      *                   properties:
      *                     checked:
      *                       type: integer
-     *                       description: Number of IDs checked.
-     *                     invalid:
+     *                       description: Number of DIDs checked.
+     *                     unresolved:
      *                       type: integer
-     *                       description: Number of IDs found invalid.
+     *                       description: Number of DIDs that did not resolve. The fix keeps them.
      *                     deleted:
      *                       type: integer
-     *                       description: Number of IDs found deleted or deactivated.
+     *                       description: Number of DIDs that resolve as deactivated. The fix removes them.
      *       500:
      *         description: Internal server error.
      *         content:
@@ -480,7 +481,8 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      * @swagger
      * /wallet/fix:
      *   post:
-     *     summary: Fix the wallet by removing invalid or deactivated entries.
+     *     summary: Fix the wallet by removing entries whose DIDs resolve as deactivated.
+     *     description: Removes identities, owned DIDs, held DIDs and aliases whose DIDs resolve as deactivated. Entries whose DIDs do not resolve are kept and counted, because the Gatekeeper may be unreachable or not yet synced. An identity that holds Cashu state or Lightning keys is kept even when deactivated, and named in idsKept.
      *     responses:
      *       200:
      *         description: The fix result object.
@@ -500,6 +502,23 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      *                       type: integer
      *                     aliasesRemoved:
      *                       type: integer
+     *                     idsUnresolved:
+     *                       type: integer
+     *                       description: Identities kept because their DIDs did not resolve.
+     *                     ownedUnresolved:
+     *                       type: integer
+     *                       description: Owned DIDs kept because they did not resolve.
+     *                     heldUnresolved:
+     *                       type: integer
+     *                       description: Held DIDs kept because they did not resolve.
+     *                     aliasesUnresolved:
+     *                       type: integer
+     *                       description: Aliases kept because their DIDs did not resolve.
+     *                     idsKept:
+     *                       type: array
+     *                       items:
+     *                         type: string
+     *                       description: Deactivated identities kept because they hold Cashu state or Lightning keys.
      *       500:
      *         description: Internal server error.
      *         content:

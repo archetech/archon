@@ -233,7 +233,7 @@ non-empty unless forced.
 The same state makes the existing identity removals dangerous, since both ports
 delete the whole `IDInfo`. `removeId` refuses to remove an identity holding Cashu
 proofs or journal records. `fixWallet`, which removes identities whose DIDs are
-deactivated or fail to resolve, keeps such identities and reports them instead.
+deactivated, keeps such identities and reports them instead.
 
 ### Network access
 
