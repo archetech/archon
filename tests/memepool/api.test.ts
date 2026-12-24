@@ -16,7 +16,7 @@ import MemoryClient from '@didcid/ipfs/memory';
 import type { Operation } from '@didcid/gatekeeper/types';
 import { KINDS, MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/memeplex';
 import { MemeplexClient } from '@didcid/memeplex/client';
-import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_LIMIT, GRANTS_KEPT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile, servesAvatar } from '../../services/memepool/src/api.ts';
+import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_ASSETS_LIMIT, FILE_LIMIT, GRANTS_KEPT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile, servesAvatar } from '../../services/memepool/src/api.ts';
 import { pagePolicy } from '../../services/memepool/src/pages.ts';
 
 // The Memepool service: a Memeplex client whose key the service holds. Users
@@ -2877,6 +2877,34 @@ describe('block lists', () => {
         blockedDids.add(file);
         const listed = await described();
         expect([listed.status, listed.headers['cache-control']]).toStrictEqual([404, undefined]);
+    }, 120_000);
+
+    it('looks up several file assets at once, open to anyone, each as the lookup of one answers, and leaves a listed one out', async () => {
+        const file = await alice.createFile(Buffer.from('a,b\n1,2\n'), { registry: 'hyperswarm', filename: 'data.csv' });
+        const image = await alice.createImage(await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer(), { registry: 'hyperswarm' });
+        const versionOf = async (did: string) => (await gatekeeper.resolveDID(did)).didDocumentMetadata!.versionId!;
+        const asked: [string, string][] = [[file, await versionOf(file)], [image, await versionOf(image)], [file, 'bafynosuchversion'], ['did:cid:x/..', 'bafyx'], [file, await versionOf(file)]];
+        const lookup = (pairs: [string, string][]) => request(app).get(`/api/v1/file-assets?${new URLSearchParams(pairs.flatMap(([did, version]) => [['did', did], ['versionId', version]]))}`);
+        const each = async () => Promise.all(asked.map(async ([did, versionId]) => {
+            const single = await request(app).get(`/api/v1/file-assets/${encodeURIComponent(did)}`).query({ versionId });
+
+            return { did, versionId, status: single.status, body: single.body };
+        }));
+
+        const found = await lookup(asked);
+
+        expect(found.status).toBe(200);
+        expect(found.headers['cache-control']).toBeUndefined();
+        expect(found.body).toStrictEqual(await each());
+        expect(found.body.map((entry: { status: number; body: unknown }) => [entry.status, entry.body === null])).toStrictEqual([[200, false], [200, true], [404, false], [404, false], [200, false]]);
+
+        blockedDids.add(file);
+        expect((await lookup(asked)).body).toStrictEqual(await each());
+        expect((await lookup(asked)).body[0].status).toBe(404);
+
+        for (const query of ['', `did=${file}`, `did=${file}&did=${image}&versionId=a`, new URLSearchParams(Array.from({ length: FILE_ASSETS_LIMIT + 1 }, (_, at) => [['did', `did:cid:x${at}`], ['versionId', 'a']]).flat() as [string, string][]).toString()]) {
+            expect([query.slice(0, 40), (await request(app).get(`/api/v1/file-assets?${query}`)).status]).toStrictEqual([query.slice(0, 40), 400]);
+        }
     }, 120_000);
 });
 

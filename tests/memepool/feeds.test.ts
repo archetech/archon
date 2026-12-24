@@ -734,6 +734,25 @@ describe('reading through a feed', () => {
         expect((await aliceAgent.get(`/api/v1/responses?feed=${feed}`)).status).toBe(400);
         expect((await aliceAgent.get(`/api/v1/responses?did=someone&feed=${feed}`)).status).toBe(400);
 
+        // Several objects at versions, in one read under the feed's lists: each entry is what the read of one gives.
+        const asked: [string, string][] = [[post, about.targetVersion!], [carolReply, about.targetVersion!], [post, 'bagaaieranosuchversion'], [bobPost, about.targetVersion!]];
+        const revisions = await aliceAgent.get(`/api/v1/revisions?${new URLSearchParams([...asked.flatMap(([did, version]) => [['did', did], ['versionId', version]]), ['feed', feed]])}`);
+
+        expect(revisions.status).toBe(200);
+        expect(revisions.body).toStrictEqual(await Promise.all(asked.map(async ([did, versionId]) => {
+            const single = await aliceAgent.get(`/api/v1/publications/${did}?${new URLSearchParams({ versionId, feed })}`);
+
+            return { did, versionId, status: single.status, body: single.body };
+        })));
+        // Carol is hidden by the feed, so her reply is not given.
+        expect(revisions.body[1]).toMatchObject({ status: 404, body: { reason: 'no-publication' } });
+        expect(revisions.body[2]).toMatchObject({ status: 404, body: { reason: 'no-revision' } });
+        expect((await aliceAgent.get(`/api/v1/revisions?did=${post}&feed=${feed}`)).status).toBe(400);
+        expect((await aliceAgent.get(`/api/v1/revisions?feed=${feed}`)).status).toBe(400);
+        // The indexer's limit is passed on.
+        const many = Array.from({ length: 51 }, (_, at) => [['did', `did:cid:x${at}`], ['versionId', about.targetVersion!]]).flat() as [string, string][];
+        expect((await aliceAgent.get(`/api/v1/revisions?${new URLSearchParams([...many, ['feed', feed]])}`)).status).toBe(400);
+
         // What states a relation to a publication takes the feed's lists, and a hidden author's statement is left out.
         const related = await compare(`/relations/${post}`, []);
 
@@ -1257,6 +1276,8 @@ describe('published feeds', () => {
         expect((await visitor.get(`/api/v1/publications/${bob.post}?feed=${object}`)).body.did).toBe(bob.post);
         expect((await visitor.get(`/api/v1/relations/${bob.post}?feed=${object}`)).body).toStrictEqual({ total: 0, publications: [] });
         expect((await visitor.get(`/api/v1/responses?did=${bob.post}&feed=${object}`)).body).toStrictEqual({ [bob.post]: { boosts: [], tags: [], replies: 0 } });
+        const bobVersion = (await visitor.get(`/api/v1/publications/${bob.post}?feed=${object}`)).body.versions[0].opid;
+        expect((await visitor.get(`/api/v1/revisions?did=${bob.post}&versionId=${bobVersion}&feed=${object}`)).body).toMatchObject([{ did: bob.post, versionId: bobVersion, status: 200, body: { did: bob.post } }]);
         expect((await visitor.get(`/api/v1/published/${object}`)).body).toStrictEqual({
             did: object, author: aliceDid, title: 'Home', version: await versionIdOf(object), ...listsOf(feedOf([bob.did])),
         });

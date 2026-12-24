@@ -929,6 +929,16 @@ interface ReadParams extends ReadLists {
     tag?: string;
     relation?: string;
     dids?: string[];
+    versions?: string[];
+}
+
+// One entry of the indexer's `/revisions` view: what `/publications/:did`
+// answers for that DID at that version, as its status and body.
+export interface RevisionAnswer {
+    did: string;
+    versionId: string;
+    status: number;
+    body: unknown;
 }
 
 // A list in a query is one parameter of comma-separated entries, given only when
@@ -986,6 +996,7 @@ export class IndexerClient {
             if (params.tag !== undefined) body.tag = params.tag;
             if (params.relation !== undefined) body.relation = params.relation;
             if (params.dids !== undefined) body.dids = params.dids;
+            if (params.versions !== undefined) body.versions = params.versions;
 
             return await this.get(path, absent, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         }
@@ -994,6 +1005,7 @@ export class IndexerClient {
             ...(params.authors ?? []).map(author => ['author', author]),
             ...(params.kinds ?? []).map(kind => ['kind', kind]),
             ...(params.dids ?? []).map(did => ['did', did]),
+            ...(params.versions ?? []).map(version => ['versionId', version]),
             ...listing('labellers', params.labellers),
             ...listing('hides', params.hides),
             ...listing('hideLabels', params.hideLabels),
@@ -1112,6 +1124,15 @@ export class IndexerClient {
     // replies their threads hold. An object with no publication is given none.
     async responses(dids: string[], options: Pick<ReadLists, 'hides'> = {}): Promise<Record<string, ObjectResponses>> {
         return await this.read('/responses', { dids, hides: options.hides }) as Record<string, ObjectResponses>;
+    }
+
+    // Several objects, each as it was at a version, at most 50: for each, in
+    // the order asked, the status and body that `publication` with that
+    // `versionId` and the same lists is answered with.
+    async revisions(asked: { did: string; versionId: string }[], options: ReadLists = {}): Promise<RevisionAnswer[]> {
+        return await this.read('/revisions', {
+            ...options, dids: asked.map(each => each.did), versions: asked.map(each => each.versionId),
+        }) as RevisionAnswer[];
     }
 
     // The tags on an object, not counting those applied by the authors in `hides`.

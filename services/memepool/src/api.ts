@@ -313,6 +313,17 @@ export function invoiceProblem(bolt11: string, sats: number, memo: string, now: 
 export const IMAGE_LIMIT = 10_000_000;
 // The largest file of a paper the service stores, in bytes: its PDF, or its source.
 export const FILE_LIMIT = 10_000_000;
+// The most file assets one batch lookup (`GET /file-assets`) asks about: the
+// embeds a page shows at once. Each is a DID and a version, so a GET of this
+// many stays well within the length a URL may have.
+export const FILE_ASSETS_LIMIT = 50;
+// A query parameter given once or several times, as a list of strings, or
+// undefined where it is anything else.
+const listOf = (value: unknown): string[] | undefined => {
+    const list = value === undefined ? [] : Array.isArray(value) ? value : [value];
+
+    return list.every(item => typeof item === 'string') ? list as string[] : undefined;
+};
 // How long a file that has been stored may wait to be published in a paper.
 const FILE_KEPT = 60 * 60_000;
 const IMAGE_PIXELS = 40_000_000;
@@ -862,7 +873,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // finding publications and authors through one.
     // Everything else is for a user who has signed in.
     const open = (req: Request): boolean => (req.method === 'GET' || req.method === 'HEAD')
-        && (/^\/(identities|sites|avatars|images|file-assets|published|publications|threads|boosts|tags|relations)\/[^/]+$/.test(req.path) || /^\/(timeline|activity|pinned|responses)$/.test(req.path)
+        && (/^\/(identities|sites|avatars|images|file-assets|published|publications|threads|boosts|tags|relations)\/[^/]+$/.test(req.path)
+            || /^\/(timeline|activity|pinned|responses|revisions|file-assets)$/.test(req.path)
             || /^\/(search|tagged|recent|authors)$/.test(req.path));
 
     // The DID signed in with a request's session cookie, which marks the
@@ -2662,14 +2674,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     // version and a version the node cannot resolve get an uncached 404,
     // since a block list can change and the node may resolve the version
     // later.
-    router.get('/file-assets/:did', async (req, res) => {
-        const none = () => { res.status(404).json({ error: 'no file asset at that version' }); };
-        const did = String(req.params.did);
-        const versionId = typeof req.query.versionId === 'string' ? req.query.versionId : undefined;
+    const fileAssetAt = async (did: string, versionId: unknown): Promise<{ status: 200; body: ReturnType<typeof embeddedFile> } | { status: 404; body: { error: string } }> => {
+        const none = { status: 404 as const, body: { error: 'no file asset at that version' } };
 
-        if (!versionId || !isDid(did) || blocked(did)) {
-            none();
-            return;
+        if (typeof versionId !== 'string' || versionId === '' || !isDid(did) || blocked(did)) {
+            return none;
         }
 
         try {
@@ -2679,16 +2688,41 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             // A version it can is identified in the answer by its canonical
             // CID, which differs from the one asked for when that is an alias.
             if (resolved.didResolutionMetadata?.error) {
-                none();
-                return;
+                return none;
             }
 
-            res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-            res.json(embeddedFile(resolved));
+            return { status: 200, body: embeddedFile(resolved) };
         }
         catch {
-            none();
+            return none;
         }
+    };
+
+    router.get('/file-assets/:did', async (req, res) => {
+        const answer = await fileAssetAt(String(req.params.did), req.query.versionId);
+
+        if (answer.status === 200) {
+            res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+        }
+        res.status(answer.status).json(answer.body);
+    });
+
+    // Several file assets at once, each at a version: `did` and `versionId`
+    // once for each, paired in order, at most FILE_ASSETS_LIMIT, which is the
+    // embeds a page shows at once. Each entry is `{ did, versionId, status,
+    // body }`, in the order asked, where `status` and `body` are what
+    // `/file-assets/:did` answers for it. The list can hold an uncached 404,
+    // so the answer as a whole is not cached; the pages keep each 200.
+    router.get('/file-assets', async (req, res) => {
+        const dids = listOf(req.query.did);
+        const versions = listOf(req.query.versionId);
+
+        if (!dids || !versions || dids.length === 0 || dids.length > FILE_ASSETS_LIMIT || dids.length !== versions.length) {
+            res.status(400).json({ error: `expected 1 to ${FILE_ASSETS_LIMIT} did parameters, each with a versionId parameter` });
+            return;
+        }
+
+        res.json(await Promise.all(dids.map(async (did, at) => ({ did, versionId: versions[at], ...await fileAssetAt(did, versions[at]) }))));
     });
 
     // Withdraws a publication of the user's through any DID of it, as an edit

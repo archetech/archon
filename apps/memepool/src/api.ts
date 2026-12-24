@@ -182,6 +182,19 @@ export interface Responses {
 // The most objects one read of responses asks about, which the indexer takes.
 export const RESPONSES_LIMIT = 100;
 
+// The most versions one read of revisions asks for, and the most file assets
+// one batch lookup asks about, which the indexer and the service take.
+export const REVISIONS_LIMIT = 50;
+export const FILE_ASSETS_LIMIT = 50;
+
+// How long a publication as it is, once read, is given to every part of the
+// page that asks for it again, so that one render reads it once.
+export const PUBLICATION_KEPT_MS = 5_000;
+
+// How many times a read refused with 429 is sent again, each after the time
+// the node said its limit resets.
+export const READ_RETRIES = 5;
+
 // The most pins one read of the indexer's `/pinned` lists.
 export const PINS_LIMIT = 500;
 
@@ -528,7 +541,16 @@ export interface Api {
     // an object, newest first, each with what it states (`stated`), and how
     // many there are in all.
     relations(did: string, offset?: number): Promise<{ total: number; publications: Publication[] }>;
+    // A publication as it is. One read is given to every ask for the same
+    // publication, in the same way of reading, while it is in flight and for
+    // `PUBLICATION_KEPT_MS` after, unless `reread` is called.
     publication(did: string): Promise<Publication | undefined>;
+    // Drops the publications kept as they are, so that the next ask reads
+    // anew, as a Refresh does.
+    reread(): void;
+    // While reads wait because the node refused one with 429, a promise that
+    // settles when they are sent again; otherwise nothing.
+    resumed(): Promise<void> | undefined;
     // A publication's neighbours when the collection `within` and the
     // collections in it are read depth first, or undefined where that walk
     // does not reach it.
@@ -536,6 +558,12 @@ export interface Api {
     // A publication as it was at one of its versions, which is what a response
     // to it cites. 'no-revision' when that version is not in its history: no
     // other version stands in for it.
+    // A version's contents never change, so what is found, 'no-revision' and
+    // "nothing the reader can be shown" are kept for the life of the page, for
+    // each way of reading (the feed read through, at the scope `through` was
+    // given, or the labellers asked for). A failure is not kept. The versions
+    // asked for in one turn of the event loop are read together, in one
+    // request for up to `REVISIONS_LIMIT` of them.
     revision(did: string, versionId: string): Promise<Publication | 'no-revision' | undefined>;
     // The DID a version belongs to, read from the node, which resolves the
     // version alone. Nothing where the node answers that it has no such
@@ -571,6 +599,8 @@ export interface Api {
     // describes it, or nothing where the DID at that version is no file asset
     // the service describes, such as an image asset. A file and "no file
     // asset" are kept for the life of the page and asked of the service once.
+    // The lookups asked for in one turn of the event loop are made together,
+    // in one request for up to `FILE_ASSETS_LIMIT` of them.
     fileAsset(did: string, versionId: string): Promise<EmbeddedFile | undefined>;
     // Has the service store a paper's PDF or its source, and gives the
     // reference a paper of the reader's then carries.
@@ -616,7 +646,10 @@ export interface Api {
     // a feed (timeline, activity, pinned, thread, publication, revision,
     // responses and relations) made through the user's feed with this DID. The service
     // applies the feed's lists, so the reads carry no lists of their own.
-    through(feed: string): Api;
+    // `scope` names what the feed's lists are made of, such as the versions
+    // of the user's feeds: what is kept of revisions read through the feed is
+    // kept for one scope, so a change to the lists reads them anew.
+    through(feed: string, scope?: string): Api;
     // The user's feeds, by title, and which one is current.
     feeds(): Promise<FeedList>;
     // One of the user's feeds, with its document.
@@ -779,13 +812,105 @@ const BODIES_KEPT = 4;
 // is not a file asset's description.
 class NotKept extends Error {}
 
-// What the pages keep of versions for the life of the page: the DID each
-// version belongs to, and what each DID at a version is as a file asset.
+type Revision = Publication | 'no-revision' | undefined;
+
+// The answer to one entry of a batch read: what the single read would have
+// answered.
+interface Entry {
+    did: string;
+    versionId: string;
+    status: number;
+    body: unknown;
+}
+
+// Asks for what is asked for in one turn of the event loop together: each key
+// once, in requests of at most `limit` keys, which `send` makes and answers
+// with an entry for each key. A request that fails rejects every ask in it.
+class Batch {
+    private waiting = new Map<string, { asked: [string, string]; resolve: (entry: Entry) => void; reject: (error: unknown) => void }[]>();
+
+    constructor(private readonly send: (keys: [string, string][]) => Promise<Entry[]>, private readonly limit: number) {}
+
+    ask(did: string, versionId: string): Promise<Entry> {
+        return new Promise((resolve, reject) => {
+            const key = JSON.stringify([did, versionId]);
+            const waiting = this.waiting.get(key) ?? [];
+
+            waiting.push({ asked: [did, versionId], resolve, reject });
+            this.waiting.set(key, waiting);
+            if (this.waiting.size === 1 && waiting.length === 1) {
+                setTimeout(() => this.flush());
+            }
+        });
+    }
+
+    private flush() {
+        const asked = [...this.waiting];
+
+        this.waiting.clear();
+        for (let at = 0; at < asked.length; at += this.limit) {
+            const part = asked.slice(at, at + this.limit);
+            const keys = part.map(([, waiting]) => waiting[0].asked);
+
+            this.send(keys).then(
+                entries => part.forEach(([, waiting], index) => {
+                    const entry = Array.isArray(entries) ? entries[index] : undefined;
+                    const [did, versionId] = waiting[0].asked;
+
+                    // Each entry has to be of the version asked for, in the order asked.
+                    if (entry && entry.did === did && entry.versionId === versionId) {
+                        waiting.forEach(each => each.resolve(entry));
+                    }
+                    else {
+                        waiting.forEach(each => each.reject(new Error('the answer has no entry for that version')));
+                    }
+                }),
+                (error: unknown) => part.forEach(([, waiting]) => waiting.forEach(each => each.reject(error))),
+            );
+        }
+    }
+}
+
+// What the pages keep for the life of the page, shared by every Api that
+// `labelledBy` and `through` make: the DID each version belongs to, what each
+// DID at a version is as a file asset and as a publication, the publications
+// read lately, the batches asks are gathered into, and how long reads wait
+// after the node refused one with 429.
 interface PageKept {
     owners: Map<string, string>;
     // By DID and version: a file, or null for what is no file asset. A lookup
     // still in flight is kept too, so that every embed of one asks once.
     files: Map<string, Promise<EmbeddedFile | null>>;
+    // By the way of reading, then by DID and version. A read still in flight
+    // is kept too.
+    revisions: Map<string, Map<string, Promise<Revision>>>;
+    // By the way of reading and DID, with when the answer stops being given.
+    publications: Map<string, { reading: Promise<Publication | undefined>; until: number }>;
+    // Batches of revisions by the way of reading, and the batch of file assets.
+    batches: Map<string, Batch>;
+    // When reads are sent again, after a 429; 0 when they are not waiting.
+    paused: { until: number };
+}
+
+// How many ways of reading the revisions are kept for: the reader's feed, at
+// its last scopes, and the published feeds opened.
+const READERS_KEPT = 4;
+
+export const pageKept = (): PageKept => ({
+    owners: new Map(), files: new Map(), revisions: new Map(), publications: new Map(), batches: new Map(), paused: { until: 0 },
+});
+
+// When reads may be sent again after a 429: the `resetAt` the node gives, in
+// seconds, or its `Retry-After`, or a few seconds where it gives neither.
+async function resetOf(response: Response): Promise<number> {
+    const body = await response.clone().json().catch(() => undefined) as { resetAt?: unknown } | undefined;
+    const after = Number(response.headers?.get?.('Retry-After'));
+
+    if (typeof body?.resetAt === 'number' && Number.isFinite(body.resetAt)) {
+        return body.resetAt * 1000;
+    }
+
+    return Date.now() + (Number.isFinite(after) && after > 0 ? after * 1000 : 5_000);
 }
 
 export function createApi(
@@ -797,9 +922,13 @@ export function createApi(
     // What is found of versions, kept while the page is open and shared with
     // the Api instances that `labelledBy` and `through` make. A version's
     // contents never change, so neither does what is found of them.
-    kept: PageKept = { owners: new Map(), files: new Map() },
+    kept: PageKept = pageKept(),
+    // What the feed's lists are made of (`through`).
+    scope = '',
 ): Api {
-    const { owners, files } = kept;
+    const { owners, files, revisions, publications, batches, paused } = kept;
+    // The way this Api reads publications, which what is kept of them is kept for.
+    const readerKey = feed ? `feed ${feed} ${scope}` : `labels ${labellers.join(',')} ${hideLabels.join(',')}`;
     // The bodies read last, by CID, so that what shows a body and what checks
     // passages against it read it once. A CID names one body for good.
     const bodies = new Map<string, Promise<Uint8Array | undefined>>();
@@ -815,12 +944,37 @@ export function createApi(
         return query;
     };
     const querying = (query: URLSearchParams) => (String(query) ? `?${query}` : '');
-    const call = (base: string, path: string, init?: RequestInit): Promise<Response> =>
-        fetcher(`${base}/api/v1${path}`, {
+    // While the node refuses reads, they wait until it said its limit resets.
+    const resumed = (): Promise<void> | undefined => {
+        const wait = paused.until - Date.now();
+
+        return wait > 0 ? new Promise(done => setTimeout(done, wait)) : undefined;
+    };
+    // A read waits while reads are paused. One refused with 429 pauses every
+    // read until the time the node gives, and is sent again then, so that what
+    // is shown waits instead of failing. A change is sent at once and its
+    // refusal given to the caller.
+    const call = async (base: string, path: string, init?: RequestInit): Promise<Response> => {
+        const send = () => fetcher(`${base}/api/v1${path}`, {
             credentials: 'same-origin',
             ...init,
             headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
         });
+
+        if (init?.method !== undefined && init.method !== 'GET') {
+            return send();
+        }
+        for (let tries = 0; ; tries += 1) {
+            await resumed();
+
+            const response = await send();
+
+            if (response.status !== 429 || tries >= READ_RETRIES) {
+                return response;
+            }
+            paused.until = Math.max(paused.until, await resetOf(response));
+        }
+    };
     const failure = async (response: Response): Promise<ApiError> => {
         let message = `the service answered ${response.status}`;
 
@@ -840,8 +994,11 @@ export function createApi(
 
         return response.json();
     };
-    const post = (path: string, body?: unknown, method = 'POST') =>
-        call(bases.memepool, path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    // A change drops the publications kept as they are, which it may have changed.
+    const post = (path: string, body?: unknown, method = 'POST') => {
+        publications.clear();
+        return call(bases.memepool, path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    };
     // Where a read goes, and the query it carries: through the feed to the
     // Memepool service, which adds the feed's lists, or to the indexer with
     // the labellers asked for.
@@ -853,6 +1010,65 @@ export function createApi(
         }
 
         return labelling(query);
+    };
+
+    // The revisions asked for in this way of reading, read together.
+    const revisionBatch = (): Batch => {
+        let batch = batches.get(`revisions ${readerKey}`);
+
+        if (!batch) {
+            batch = new Batch(async keys => {
+                const query = reading(new URLSearchParams());
+
+                keys.forEach(([did, versionId]) => {
+                    query.append('did', did);
+                    query.append('versionId', versionId);
+                });
+
+                return json(await call(reader, `/revisions?${query}`));
+            }, REVISIONS_LIMIT);
+            batches.set(`revisions ${readerKey}`, batch);
+        }
+
+        return batch;
+    };
+    // The file assets asked about, by any Api of the page, looked up together.
+    const fileBatch = (): Batch => {
+        let batch = batches.get('files');
+
+        if (!batch) {
+            batch = new Batch(async keys => {
+                const query = new URLSearchParams();
+
+                keys.forEach(([did, versionId]) => {
+                    query.append('did', did);
+                    query.append('versionId', versionId);
+                });
+
+                return json(await call(bases.memepool, `/file-assets?${query}`));
+            }, FILE_ASSETS_LIMIT);
+            batches.set('files', batch);
+        }
+
+        return batch;
+    };
+    // The revisions kept for this way of reading. Those of the ways of
+    // reading used least lately are dropped.
+    const revisionsKept = (): Map<string, Promise<Revision>> => {
+        let kept = revisions.get(readerKey);
+
+        if (kept) {
+            revisions.delete(readerKey);
+        }
+        else {
+            kept = new Map();
+        }
+        revisions.set(readerKey, kept);
+        while (revisions.size > READERS_KEPT) {
+            revisions.delete(revisions.keys().next().value!);
+        }
+
+        return kept;
     };
 
     // The objects whose responses were asked for and not yet read, each with
@@ -967,14 +1183,12 @@ export function createApi(
             let found = files.get(key);
 
             if (!found) {
-                const lookup = (async () => {
-                    const response = await call(bases.memepool, `/file-assets/${encodeURIComponent(did)}?${new URLSearchParams({ versionId })}`);
-
-                    if (response.status === 404) {
+                const lookup = fileBatch().ask(did, versionId).then(({ status, body }) => {
+                    if (status !== 200) {
                         throw new NotKept();
                     }
 
-                    const file = await json(response) as { filename?: unknown; type?: unknown; bytes?: unknown; cid?: unknown } | null;
+                    const file = body as { filename?: unknown; type?: unknown; bytes?: unknown; cid?: unknown } | null;
 
                     if (file === null) {
                         return null;
@@ -984,7 +1198,7 @@ export function createApi(
                         return { filename: file.filename, type: file.type, bytes: file.bytes, cid: file.cid };
                     }
                     throw new NotKept();
-                })();
+                });
                 files.set(key, lookup);
                 lookup.catch(() => {
                     if (files.get(key) === lookup) {
@@ -1137,30 +1351,73 @@ export function createApi(
             }
         },
         relations: async (did, offset = 0) => json(await call(reader, `/relations/${encodeURIComponent(did)}${querying(reading(paging([], offset)))}`)),
-        async publication(did) {
-            const response = await call(reader, `/publications/${encodeURIComponent(did)}${querying(reading(new URLSearchParams()))}`);
+        publication(did) {
+            const key = `${readerKey} ${did}`;
+            const known = publications.get(key);
 
-            return response.status === 404 ? undefined : json(response);
+            if (known && known.until > Date.now()) {
+                return known.reading;
+            }
+
+            const asked = (async () => {
+                const response = await call(reader, `/publications/${encodeURIComponent(did)}${querying(reading(new URLSearchParams()))}`);
+
+                return response.status === 404 ? undefined : json(response) as Promise<Publication>;
+            })();
+            // Given to every ask while in flight, and for a while once answered. A failure is not kept.
+            const entry = { reading: asked, until: Infinity };
+
+            for (const [other, { until }] of publications) {
+                if (until <= Date.now()) {
+                    publications.delete(other);
+                }
+            }
+            publications.set(key, entry);
+            asked.then(
+                () => { entry.until = Date.now() + PUBLICATION_KEPT_MS; },
+                () => { if (publications.get(key) === entry) publications.delete(key); },
+            );
+
+            return asked;
         },
+        reread: () => publications.clear(),
+        resumed,
         async walk(did, within) {
             const response = await call(reader, `/publications/${encodeURIComponent(did)}?${reading(new URLSearchParams({ in: within }))}`);
 
             return response.status === 404 ? undefined : (await json(response) as { walk?: PublishedIn }).walk;
         },
-        async revision(did, versionId) {
-            const response = await call(reader, `/publications/${encodeURIComponent(did)}?${reading(new URLSearchParams({ versionId }))}`);
+        revision(did, versionId) {
+            const kept = revisionsKept();
+            const key = `${did} ${versionId}`;
+            const known = kept.get(key);
 
-            if (response.status === 404) {
-                const reason = await response.json().then(body => (body as { reason?: unknown } | null)?.reason, () => undefined);
-
-                return reason === 'no-revision' ? 'no-revision' : undefined;
+            if (known) {
+                return known;
             }
 
-            const publication = await json(response) as Publication;
+            const found = revisionBatch().ask(did, versionId).then(({ status, body }): Revision => {
+                if (status === 404) {
+                    return (body as { reason?: unknown } | null)?.reason === 'no-revision' ? 'no-revision' : undefined;
+                }
+                if (status !== 200) {
+                    throw new ApiError(status, (body as { error?: string } | null)?.error ?? `the service answered ${status}`);
+                }
 
-            // An answer has to be the version asked for: an indexer that does
-            // not know the question answers with the publication as it is.
-            return publication.versions?.[publication.current ?? -1]?.opid === versionId ? publication : undefined;
+                const publication = body as Publication;
+
+                // An answer has to be the version asked for.
+                return publication.versions?.[publication.current ?? -1]?.opid === versionId ? publication : undefined;
+            });
+
+            kept.set(key, found);
+            found.catch(() => {
+                if (kept.get(key) === found) {
+                    kept.delete(key);
+                }
+            });
+
+            return found;
         },
         async owner(versionId) {
             const known = owners.get(versionId);
@@ -1309,7 +1566,7 @@ export function createApi(
         addressOwner,
         zap: async (did, amount, note, publication) => json(await post('/zaps', { did, amount, memo: note, ...(publication ? { publication } : {}) })),
         labelledBy: (list, hiding = []) => createApi(bases, fetcher, list, hiding, undefined, kept),
-        through: did => createApi(bases, fetcher, [], [], did, kept),
+        through: (did, within = '') => createApi(bases, fetcher, [], [], did, kept, within),
         feeds: async () => json(await call(bases.memepool, '/feeds')),
         feed: async did => json(await call(bases.memepool, `/feeds/${encodeURIComponent(did)}`)),
         async createFeed(doc) {

@@ -1743,8 +1743,9 @@ interface Reading {
 const Publications = createContext<Reading | undefined>(undefined);
 
 // Counts the reads of the list a publication is shown in. What a boost shows
-// is read apart from that list, and is read anew when the list is: the indexer
-// may not have had it, and it may since have been withdrawn.
+// is read apart from that list, and is asked for again when the list is read.
+// A version's contents never change, so what was found of one is kept for the
+// page (`Api.revision`) and only a read that failed is made again.
 const Reads = createContext(0);
 
 // How many boosts of boosts are followed to the post they pass on.
@@ -7784,7 +7785,7 @@ function Thread({ api, me, grants, root: opened, mine, waiting, onPublished, onD
             <button className="quiet" onClick={onBack}>Back</button>{' '}
             {looking
                 ? <button className="quiet" onClick={() => see(null)}>Latest version</button>
-                : <button className="quiet" onClick={load}>Refresh</button>}{' '}
+                : <button className="quiet" onClick={() => { api.reread(); load(); }}>Refresh</button>}{' '}
             {versions}
             {/* A thread opened at a reply starts at a reply only where the walk up its conversation could go no further. */}
             {marked && root.memeplex?.kind === 'reply' && <p className="muted note">The start of this conversation could not be read, so the thread begins at the earliest reply that could.</p>}
@@ -10498,7 +10499,7 @@ function PublishedFeedPage({ base, api, me, did, list, onList, feeds, listed: fe
             </section>
             <Tabs label="What of the feed's timeline is listed" tabs={timelineTabs()} selected={list} onSelect={onList} panel="published-list" />
             <section id="published-list" role="tabpanel" aria-labelledby="published-timeline">
-                <h2 id="published-timeline">Timeline <button className="quiet" onClick={() => load()}>Refresh</button></h2>
+                <h2 id="published-timeline">Timeline <button className="quiet" onClick={() => { api.reread(); load(); }}>Refresh</button></h2>
                 {error && <p role="alert" className="error">{error}</p>}
                 {timeline === null && <p className="muted">Loading…</p>}
                 {listed?.length === 0 && <p className="muted">Nothing here yet.</p>}
@@ -10618,7 +10619,7 @@ function FoundList({ api, me, read, label, onOpen }: {
 
     return (
         <section aria-label={label}>
-            <h2>{label} <button className="quiet" onClick={() => load()}>Refresh</button></h2>
+            <h2>{label} <button className="quiet" onClick={() => { api.reread(); load(); }}>Refresh</button></h2>
             {error && <p role="alert" className="error">{error}</p>}
             {list === null && <p className="muted">Loading…</p>}
             {listed?.length === 0 && !error && <p className="muted">Nothing found.</p>}
@@ -11944,21 +11945,23 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     const doc = feeds.doc;
     // A visitor's labellers are the site's. A signed-in user's are their current feed's.
     const labellers = doc ? doc.labellers : site.labellers;
+    // What the feeds' lists are made of: each change to a feed makes a new
+    // `api`, so what is shown is read again, and the revisions kept for the
+    // feed are kept for this scope alone. Every feed counts, by its DID and
+    // version, since the current feed may include it, and a version is the
+    // same for two feeds with the same document.
+    const feedScope = [feeds.revision, ...feeds.list.map(each => [each.did, each.version].join(' '))].join(' ');
+    const current = feeds.current;
     // A signed-in user reads through their current feed, and is read again
     // whenever the feed changes. A visitor reads through the site's feed, or
     // where there is none to read through, the indexer, with the site's
     // labellers.
     const home = useMemo(
-        () => (feeds.current
-            ? base.through(feeds.current)
+        () => (current
+            ? base.through(current, feedScope)
             : siteReads ? base.through(siteReads)
                 : site.labellers.length > 0 ? base.labelledBy(site.labellers, DEFAULT_HIDE_LABELS) : base),
-        // `revision` and the feeds' versions are not read here, but each change
-        // to a feed makes a new `api`, so what is shown is read again. Every
-        // feed counts, by its DID and version, since the current feed may
-        // include it, and a version is the same for two feeds with the same document.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [base, feeds.current, feeds.revision, feeds.list.map(each => `${each.did} ${each.version}`).join(' '), site, siteReads],
+        [base, current, feedScope, site, siteReads],
     );
     // What is opened from a published feed's page is read through that feed.
     const api = useMemo(() => (readingFeed ? base.through(readingFeed) : home), [base, home, readingFeed]);
@@ -12947,8 +12950,8 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
     // indexer, as a card, and an image from the service.
     //
     // What an embed shows is read apart from the list or thread it is in, and
-    // is read anew when that is: the indexer may not have had it, and a replay
-    // may have put its version out of the history.
+    // is asked for again when that is; what was found of a version is kept
+    // for the page (`Api.revision`), so only a read that failed is made again.
     //
     // A thread that has been read shows its replies, the withdrawn among them:
     // one of the reader's that it shows waits no more.
@@ -13280,6 +13283,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
         view: api.view,
         card: object => <Quoted publication={object as Publication} />,
         read: refreshes,
+        resumed: api.resumed,
     }), [api, refreshes]);
 
     // Signed out only when the service says so: the session is a cookie the
@@ -13671,7 +13675,7 @@ function Reader({ api: base, me, onCheck, onSignedOut, onSignedIn, pollMs, featu
                             <Tabs label="What of the timeline is listed" tabs={timelineTabs(aside)} selected={listing as Tab} onSelect={list} panel="timeline-list" />
                         )}
                         <section id={author ? 'author-list' : 'timeline-list'} role="tabpanel" aria-label={HEADINGS[listing]}>
-                            <h2>{author ? HEADINGS[listing] : freshCount ? `Timeline (${freshCount} new)` : 'Timeline'} <button className="quiet" onClick={() => loadTimeline()}>Refresh</button></h2>
+                            <h2>{author ? HEADINGS[listing] : freshCount ? `Timeline (${freshCount} new)` : 'Timeline'} <button className="quiet" onClick={() => { api.reread(); loadTimeline(); }}>Refresh</button></h2>
                             {told.map((each, index) => <p key={index} role="alert" className="error">{each}</p>)}
                             {pending.map(each => <Awaited key={each.did} entry={each} author={me.did} onDismiss={dismiss} />)}
                             {author === me.did && listing === 'collections' && may(me, 'memeplex:collection') && !collecting && (
