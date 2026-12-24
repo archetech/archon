@@ -47,7 +47,8 @@ Three pull requests, each useful without the next.
   - none in the recovered `revoking` list, since a deletion waiting to be anchored has already left `owned`. This needs a way to ask the Gatekeeper for them:
   - **Chosen:** both Gatekeepers index each DID's `didDocument.controller` beside the search index, and answer a query for the DIDs a controller controls. Today the search index covers only `didDocumentData`. The answer is paged, with a limit and a cursor: one controller can have 100,000 assets, which would not fit in one response under the JSON limit. Recovery reads the pages one at a time and adds each to the list. Parity tests cover several pages. A controller is public in every DID document, so the index reveals nothing new. Both ports change together, with parity vectors and documentation in `docs/services/gatekeeper/README.md`.
     - The index is a map from controller to the DIDs it controls. It is updated wherever the search index is updated on a history write, and built from the replay snapshot at startup, as the search index is. It costs about one DID of memory per DID held.
-    - The read is public and paged. Drawbridge forwards it. Both ports run shared vectors, and `docs/services/gatekeeper/README.md` documents it. It lands in its own pull request before step 2.
+    - The read is public and paged, ordered by DID, with the last DID of a page as the cursor for the next. An asset created or transferred to the identity while recovery pages through may be missed. `fixWallet` adds it later, as it already adds assets the node had not synced. Recovery does not need a snapshot of the index.
+    - Making it public reveals nothing a caller cannot already find. Every DID document names its controller, a node's DID list (`POST /api/v1/dids/`) and its exports are public, and Hyperswarm gives every peer every operation. The index makes the lookup cheap rather than possible. Through Drawbridge it is priced and rate-limited like the other reads, and the Keymaster's recovery uses no credential for it. Drawbridge forwards it. Both ports run shared vectors, and `docs/services/gatekeeper/README.md` documents it. It lands in its own pull request before step 2.
     - Other uses: `checkWallet` and `fixWallet` can check `owned` against it, and Memepool can find what it holds without searching by author (`heldFor`).
   - **Rejected:** the Keymaster lists every DID the Gatekeeper holds (`POST /api/v1/dids/`) and resolves each one.
     - That listing is not paged, so a node with about 250,000 DIDs returns all of them in one response, and the Keymaster then resolves each to find the few it controls.
@@ -79,8 +80,10 @@ Three pull requests, each useful without the next.
   - Both Keymasters refuse any wallet version other than 2 today, so an older Keymaster refuses a migrated wallet with "Unsupported wallet version" instead of opening it and starting a new `owned` list beside the store. The release notes must say this.
 - **The store has one namespace per seed.** Every entry key starts with a keyed hash derived from the wallet's seed. A wallet reads and writes only its own namespace, so entries written under another seed are never mixed in, and the saved wallet decides which namespace is live.
 - **Recovery.**
-  - `recoverWallet` may bring a different seed. It writes the rebuilt lists (the Gatekeeper's answer plus what an old backup can still vouch for) into the recovered seed's namespace, then saves the recovered wallet, then removes the old namespace.
-  - If it stops before the wallet is saved, the old wallet still reads its own untouched namespace, and the half-written one is unused. If it stops after, the leftover old namespace is ignored and removed on the next load, which removes every namespace but the wallet's own. No step leaves a wallet without its list.
+  - `recoverWallet` with a different seed writes the rebuilt lists (the Gatekeeper's answer plus what an old backup can still vouch for) into the recovered seed's namespace, then saves the recovered wallet, then removes the old namespace.
+    - If it stops before the wallet is saved, the old wallet still reads its own untouched namespace, and the half-written one is unused.
+    - If it stops after, the old namespace is left over. On every load the store lists the namespaces it holds (each backend can list its keys by prefix) and removes every one but the wallet's own, so the leftover goes then. No step leaves a wallet without its list.
+  - `recoverWallet` with the same seed uses the wallet's own namespace and handles each identity as `recoverId` does. It removes no namespace.
   - `recoverId` keeps the seed. It adds the rebuilt entries for that identity, saves the wallet, and then removes the identity's entries that are not in the rebuilt list. An interruption leaves extra entries at most, which `fixWallet` drops.
 - **Callers.** Everything that reads or changes `owned` uses the store: `listAssets`, `listIssued`, `checkWallet`, `fixWallet`, asset transfer and grant revocation, in both Keymasters, plus the Python `wallet_store.py` backends.
 - Tests:
@@ -91,6 +94,7 @@ Three pull requests, each useful without the next.
   - after `changePassphrase`, the owned list still reads;
   - an older wallet version check refuses a version 3 wallet;
   - `recoverWallet` with a different seed, interrupted before and after the wallet save, leaves a wallet that reads a complete list, and stale namespaces are removed on the next load;
+  - `recoverWallet` with the same seed keeps its namespace and its entries;
   - an old backup's DID that was transferred away is not restored, and one the node cannot resolve is kept;
   - the backend's stored keys and values contain no asset DID.
 
