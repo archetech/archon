@@ -1,0 +1,75 @@
+# Wallet size: owned assets, backups and saves (#2304)
+
+## Problem
+
+An identity's `owned` list, every asset DID it controls, is kept in the encrypted wallet with the keys. Everything that handles the wallet as one piece gets slower and larger as the list grows. Past roughly 600–700 owned assets, a wallet can no longer be backed up. #2304 has the measurements.
+
+What the code does today:
+
+- **Backups.** `backupWallet` (`packages/keymaster/src/keymaster.ts`) puts the whole wallet, encrypted, into the `data` of one asset creation. `backupId` does the same with an identity's `IDInfo`. Both Gatekeepers refuse an operation over 64 KB (`maxOpBytes`). That limit is part of the protocol, and byte limits keep their historical acceptance (AGENTS.md), so the fix has to make backups smaller rather than raise it.
+- **The Keymaster API.** The service parses JSON with `express.json()` and its default 100 KB limit (`services/keymaster/server/src/keymaster-api.ts`), so `PUT /wallet` refuses a large wallet before any route sees it.
+- **Saves.** `WalletJson.saveWallet` (`packages/keymaster/src/db/json.ts`) writes `wallet.json` in place with `writeFileSync`. A crash or a full disk part way through leaves a truncated file, and that file holds the encrypted mnemonic. The Python `JsonWalletStore` (`python/keymaster/src/keymaster/wallet_store.py`) already writes a temporary file and renames it, and the SQLite, Redis and MongoDB stores write atomically.
+- **Changes.** `addToOwned` and `removeFromOwned` go through `mutateWallet`, which copies, compares, encrypts and saves the whole wallet to change one entry. That costs 204 ms per asset at 12,000 owned assets and 1.7 s at 100,000.
+
+`owned` is not the only list in `IDInfo` that grows with use. `revoking`, `dmail` (tags for each dmail) and `notices` grow too. `owned` is the largest by far in #2304's measurements, and the backup size has to account for the others.
+
+## Goals
+
+These are #2304's "done when" items.
+
+- A wallet with 100,000 owned assets can be backed up and recovered.
+- The time to create an asset does not grow with the number already owned.
+- An interrupted save leaves the previous wallet intact.
+- Existing wallets and backups still load.
+- The TypeScript and Python Keymasters behave the same.
+
+## Plan
+
+Three pull requests, each useful without the next.
+
+### 1. Atomic saves and a larger request limit
+
+- `WalletJson.saveWallet` writes the wallet to a temporary file in the same directory, flushes it to disk (`fsync`), and renames it over `wallet.json`, as the Python store does. A failed write leaves the previous file in place. The temporary file is removed on failure.
+- The Keymaster service takes `ARCHON_KEYMASTER_JSON_LIMIT`, defaulting to 4 MB like `ARCHON_GATEKEEPER_JSON_LIMIT`, in both services. FastAPI sets no body limit of its own, so the Python service needs only a check that it accepts the same sizes.
+- Tests:
+  - a save interrupted between writing and renaming (simulated by failing the rename) leaves the old wallet readable;
+  - both services accept a 1 MB wallet on `PUT /wallet`.
+
+### 2. Backups without what can be rebuilt
+
+- `backupWallet` and `backupId` leave `owned` and `revoking` out of what they encrypt. A backup keeps everything that cannot be rebuilt: the seed, counter, identities, account and key index, names, `held`, addresses, Nostr keys, `dmail` tags and `notices`.
+- `held` stays. Its credentials are controlled by their issuers, so a node cannot find them by controller.
+- **Recovery rebuilds `owned`.** After `recoverWallet` or `recoverId`, each identity's `owned` is filled with the assets the Gatekeeper finds whose controller is that identity. This needs a way to ask the Gatekeeper for them:
+  - **Proposed:** both Gatekeepers index each DID's `didDocument.controller` beside the search index, and answer a query for the DIDs a controller controls. Today the search index covers only `didDocumentData`. A controller is public in every DID document, so the index reveals nothing new. Both ports change together, with parity vectors and documentation in `docs/services/gatekeeper/README.md`.
+  - **Alternative:** the Keymaster pages through every DID the Gatekeeper holds and resolves each one. This needs no Gatekeeper change, but it costs one resolution per DID on the node, and it needs the Gatekeeper's DID listing (`POST /api/v1/dids/`), which a Keymaster pointed at another node's Drawbridge may not be able to use. It is acceptable only as a one-time recovery.
+  - Either way, a node lists only assets it holds. Recovery on a node that has not yet synced the assets finds fewer, and `fixWallet` can fill in the rest later.
+- **Backups that are still too large.** A backup that still exceeds 64 KB, for example from many dmail tags, fails with an error that says which part is large, not `Invalid operation: size`. #2304 says nothing warns a user as the limit approaches, and this fixes that.
+- **Old backups.** Backups that include `owned` still restore as they do now.
+- **Python.** The Python Keymaster changes in the same pull request, with shared fixtures for what a backup contains.
+- Tests:
+  - a wallet with 100,000 owned assets backs up within 64 KB;
+  - recovery rebuilds `owned` from the Gatekeeper;
+  - an old backup that includes `owned` still restores;
+  - a backup over the limit names the cause.
+
+### 3. Owned assets outside the wallet
+
+- `owned` moves to a store of its own beside the wallet, in each wallet backend (JSON, in-memory JSON, SQLite, Redis, MongoDB, Chrome extension storage, cache). Adding or removing one DID writes one entry, not the whole wallet, so `addToOwned` and `removeFromOwned` stop going through `mutateWallet`.
+- **The list stays encrypted.** It links assets to an identity, and the wallet's own encryption protects it today. Each entry is encrypted with a key derived from the wallet passphrase, as the wallet is. The store then reveals only how many entries there are.
+- **Migration.** On first load, a wallet that still holds `owned` lists moves them to the new store and saves the wallet without them. A wallet that has been moved cannot be opened by an older Keymaster, so the release notes must say so.
+- **Callers.** Everything that reads or changes `owned` uses the store: `listAssets`, `listIssued`, `checkWallet`, `fixWallet`, asset transfer and grant revocation, in both Keymasters, plus the Python `wallet_store.py` backends.
+- Tests:
+  - creating an asset takes the same time with 100 and 100,000 owned;
+  - migration moves the lists and leaves a wallet without them;
+  - every backend passes the same store tests in both ports.
+
+## Not in this plan
+
+- Raising `maxOpBytes`, or splitting a backup across several operations.
+- Keeping a backup's content in IPFS with only its CID in the operation. A backup is for when the node that held the wallet is lost, and IPFS content is held only where it is pinned, which is usually that node. The operation is gossiped to other nodes; its IPFS content is not.
+- Listing assets from the Gatekeeper instead of keeping a local list. It would tell a remote Gatekeeper's operator which identity is asking, which the local list avoids.
+
+## Open questions
+
+- Which wallet holds the 11,892 owned DIDs in #2304: the node's Keymaster wallet or the Memepool service's own wallet (`data/memepool/wallet.json`). This decides whether a wallet that must be backed up already cannot be.
+- Whether a controller index in the Gatekeeper (step 2, proposed) is acceptable, or recovery should page through every DID.
