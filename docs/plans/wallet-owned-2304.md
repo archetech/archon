@@ -30,7 +30,9 @@ What the code does today:
 
 ## Step 1: atomic saves and a request limit
 
-- **JSON.** `WalletJson.saveWallet` writes the wallet to a temporary file in the same directory, flushes it to disk (`fsync`), and renames it over `wallet.json`, as the Python store does. A failed write leaves the previous file in place, and the temporary file is removed.
+- **JSON.** `WalletJson.saveWallet` writes the wallet to a temporary file in the same directory, flushes it to disk (`fsync`), and renames it over `wallet.json`. A failed write leaves the previous file in place, and the temporary file is removed.
+  - The Python `JsonWalletStore` already renames, but does not flush, so it gains the `fsync` too.
+  - In both ports the temporary file is created with mode 0600, so the wallet is never readable by others, even for a moment.
 - **SQLite.** `WalletSQLite.saveWallet` runs its delete and insert in one transaction.
 - **Request limit.** Both Keymaster services take `ARCHON_KEYMASTER_JSON_LIMIT`, defaulting to 4 MB like `ARCHON_GATEKEEPER_JSON_LIMIT`. The Python service enforces it itself and answers 413 above it, as Express does.
 - Tests:
@@ -84,6 +86,8 @@ This lands first, in its own pull request.
   - it also reads the controller index for each identity and adds assets missing from `owned`;
   - it drops a DID that is deactivated or now controlled by another identity;
   - it keeps one that fails to resolve, because after a recovery that usually means the node has not synced it yet.
+- If the index cannot be read, `fixWallet` adds nothing, does the rest, and reports that `owned` may be incomplete.
+- `checkWallet` counts owned DIDs that fail to resolve apart from invalid ones, since `fixWallet` now keeps them.
 
 ### Python
 
