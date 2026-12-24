@@ -38,11 +38,13 @@ Three steps, each useful without the next. Step 3 depends on step 2's controller
   - In both ports the temporary file is created with mode 0600, so the wallet is never readable by others, even for a moment.
   - After the rename, both ports also flush the directory (`fsync` on its descriptor), so that after a power loss the new name survives as well as the new contents.
 - **SQLite.** `WalletSQLite.saveWallet` runs its delete and insert in one transaction.
-- **Cache.** `WalletCache.saveWallet` updates its cached copy only after the save underneath succeeds. Today it updates it first, so a failed save leaves the service running on a wallet the disk does not hold.
+- **Cache.** `WalletCache` keeps its cached copy equal to the wallet on disk.
+  - `saveWallet` replaces the copy only after the save underneath succeeds. Today it replaces it first.
+  - `updateWallet` (inherited from `AbstractBase`) changes a clone and saves that, so a failed save leaves the cached object as it was. Today it changes the cached object in place before saving.
 - **Request limit.** Both Keymaster services take `ARCHON_KEYMASTER_JSON_LIMIT`, defaulting to 4 MB like `ARCHON_GATEKEEPER_JSON_LIMIT`. The Python service enforces it itself and answers 413 above it, as Express does.
 - Tests:
   - a JSON save that fails at the rename, and a SQLite save that fails at the insert, both leave the old wallet readable;
-  - a failed save through `WalletCache` leaves the cache holding the old wallet;
+  - a failed save, and a failed `updateWallet` or Keymaster mutation, through `WalletCache` leave the cache holding the old wallet;
   - both services accept a 1 MB wallet on `PUT /wallet` and refuse one over the limit with 413.
 
 ## Step 2: backups without `owned`, rebuilt on recovery
@@ -52,7 +54,7 @@ Three steps, each useful without the next. Step 3 depends on step 2's controller
 This lands first, in its own pull request.
 
 - **What it holds.** Both Gatekeepers keep a map from a controller to the DIDs it controls.
-  - Only assets have a controller: both Gatekeepers refuse an agent that names one. So every entry is an asset.
+  - It lists only DIDs whose registration `type` is `asset`. An agent's resolved document can name the agent itself as `controller` (agents are self-controlled), so a controller alone does not make a DID an asset. The parity vectors include a self-controlled agent that the index leaves out.
   - The index leaves out deactivated DIDs and DIDs whose registration has a `validUntil`, which are the rules the wallet keeps for `owned`. `createAsset` never adds an asset with `validUntil`, and `revokeDID` and `fixWallet` remove deactivated ones. The Keymaster can take the answer as it is, without resolving each DID.
   - It is updated wherever the search index is updated on a history write, and built from the replay snapshot at startup, as the search index is.
   - It costs about one DID of memory per DID held.
@@ -65,7 +67,8 @@ This lands first, in its own pull request.
 
 ### Backups
 
-- `backupWallet` and `backupId` leave `owned` out of what they encrypt, and nothing else. Every other field of the wallet and of each `IDInfo` is kept as it is now, including `held`, `revoking`, `cashu`, `cashuInbox`, `lightning`, addresses, Nostr keys, `dmail` tags, `notices` and any custom field. The shared fixtures include those fields.
+- `backupWallet` and `backupId` leave `owned` out of what they encrypt, and nothing else. They serialize a copy without it and never delete the field from the live wallet or `IDInfo`, which `fetchIdInfo` returns as the cached object. A test checks that making a backup leaves the live wallet unchanged.
+- The rest of each `IDInfo` is kept as it is now. Every other field of the wallet and of each `IDInfo` is kept as it is now, including `held`, `revoking`, `cashu`, `cashuInbox`, `lightning`, addresses, Nostr keys, `dmail` tags, `notices` and any custom field. The shared fixtures include those fields.
 - `held` stays because its credentials are controlled by their issuers. `revoking` stays because those assets have already left `owned`, `listRevocations` reads them from it, and the index does not list them.
 - A backup that still exceeds 64 KB, for example from many dmail tags, fails with an error that names the field that is large, not `Invalid operation: size`.
 - `checkWallet` also reports the size a backup would have against the limit, so a user can see it approaching before a backup fails.
@@ -75,10 +78,11 @@ This lands first, in its own pull request.
 `recoverWallet` keeps the current seed, as it does today: it re-encrypts the current mnemonic into the recovered wallet. `recoverId` restores one identity. Both then rebuild `owned` for each identity they restore:
 
 - The Keymaster reads the controller index for the identity, page by page, using the Gatekeeper it is configured with, normally the node's own. Asking links this client to the identity for that operator. That happens once, at recovery, and the documentation says so.
+- **The current list.** In this step `owned` is still in the wallet, and recovery replaces the wallet with the backup, which has none. For each identity the backup restores, matched by `IDInfo.did`, the current wallet's list is kept as a source, under the same rules as an old backup's list. An identity's list therefore never shrinks because the index could not be read during recovery.
 - An old backup that includes `owned` keeps what it can still vouch for:
   - each DID in its list that the node can resolve must pass the index's rules: still controlled by the identity, not deactivated, no `validUntil`;
   - a DID the node cannot resolve yet is kept, so assets the node has not synced are not lost.
-- The rebuilt list is the union of the two, without any DID in the identity's `revoking` list, for the same reason as in `fixWallet` below.
+- The rebuilt list is the union of the three, without any DID in the identity's `revoking` list, for the same reason as in `fixWallet` below.
 - **Order and failure.**
   - Recovery restores everything else first: keys, names, Cashu and Lightning state.
   - If the index cannot be read (the Gatekeeper lacks the route, or a page fails), recovery still restores the wallet and keeps what the backup's list provides.
@@ -121,7 +125,9 @@ The Python Keymaster makes the same changes in the same pull request, with share
 - A backup over the limit names the cause, and `checkWallet` reports the size.
 - `fixWallet` adds a missing asset, drops one transferred away, keeps one that does not resolve, and does not re-add one whose deletion waits to be anchored.
 - With an unreachable Gatekeeper, and with a node that has not synced the DIDs, `fixWallet` removes no identity, held DID or alias, and reports them.
-- A recovery without the index lists the identity in `ownedIncomplete` in each surface, and `fixWallet` clears it after a full read.
+- A recovery without the index lists the identity in `ownedIncomplete` in each surface, keeps the identity's current list, and `fixWallet` clears it after a full read.
+- Making a backup leaves the live wallet's `owned` lists unchanged.
+- The index leaves out a self-controlled agent.
 - In both services, the index answers with several pages, the cursor order is stable, and the parity vectors match.
 
 ## Step 3: `owned` outside the wallet
@@ -134,8 +140,8 @@ The Python Keymaster makes the same changes in the same pull request, with share
 - **Version 2** holds every identity's `owned` list. It is built only when a wallet is handed out: public `loadWallet` (which `GET /wallet` returns), `exportEncryptedWallet` and downloads in the wallets and standalone clients.
   - So version 2 always means "lists inside" and version 3 always means "lists in the store".
   - An export still opens in an older Keymaster, which gives users a way back.
-- Both Keymasters accept version 1 and upgrade it, and refuse anything above 2. An older Keymaster therefore refuses a version 3 wallet with "Unsupported wallet version" instead of opening it and starting a list of its own. The release notes say so.
-- Version 3 is accepted wherever versions are checked, including `typeGuards.ts`, which the wallet UIs use, and the MCP server's wallet schema.
+- **Released Keymasters** accept versions 1 and 2 and refuse anything above. One of them therefore refuses a version 3 wallet with "Unsupported wallet version" instead of opening it and starting a list of its own. The release notes say so.
+- **Keymasters with this step**, TypeScript and Python, accept versions 1 to 3 and refuse anything above 3. Version 3 is accepted wherever versions are checked, including `typeGuards.ts`, which the wallet UIs use, and the MCP server's wallet schema.
 
 ### One write path, in the queue
 
@@ -157,7 +163,7 @@ The Python Keymaster makes the same changes in the same pull request, with share
   - **In the same process.** `saveWallet` and `newWallet` run that load and migration in the same turn of the queue, after the save and before the new wallet goes into the in-memory cache. The fingerprint check and migration happen there, not only at the next start, so a running Keymaster never pairs a new wallet with the old seed's entries or skips a rebuild. A test replaces the wallet in a running Keymaster and lists its assets at once.
   - **Another seed.** A wallet from another seed empties the store by the fingerprint, at that load.
   - **The same seed.** A version 2 wallet with the same seed is migrated into the existing store:
-    - entries of identities the incoming wallet does not have are removed, so `newWallet(mnemonic, overwrite)` with an empty wallet leaves no entries;
+    - entries of identities the incoming wallet does not have are removed, so `newWallet(mnemonic, overwrite)` with an empty wallet leaves no entries. Identities are matched by `IDInfo.did`, never by name, so an identity renamed in an export keeps its entries;
     - for the identities it has, the lists are merged: an asset created after the export is real and is kept;
     - if an asset moved between two of the wallet's identities since the export, it appears under both until `fixWallet` settles it by the index.
   - A replaced wallet takes its list with it, as it does today. Whoever wants the old wallet back keeps an export of it.
@@ -183,7 +189,7 @@ Everything that reads or changes `owned` uses the store, in both Keymasters:
 - `listRevocations`, when a deletion is displaced, adds the asset back to the store first and then removes it from `revoking`, so a crash leaves it in at least one.
 - `removeId`, and `fixWallet` when it drops an identity, save the wallet without the identity first, then remove that identity's entries.
   - If the save fails, nothing has changed.
-  - If the process stops between the two writes, the identity's entries are left behind. Every load removes entries under any identity prefix that matches none of the wallet's identities, the same rule as a same-seed replacement.
+  - If the process stops between the two writes, the identity's entries are left behind. Every load removes entries under any identity prefix that matches none of the wallet's identity DIDs, the same rule as a same-seed replacement.
   - A test interrupts between the two writes and checks that the next load removes the leftover entries.
 - **Order.** `listAssets` returns assets in one order on every backend and in both ports: sorted by DID. Today it is insertion order, which hashed keys cannot keep.
 
@@ -225,7 +231,7 @@ An export holds every list, and #2304 measured 9.6 MB at 100,000 owned assets, m
 - `saveWallet` while a first-load migration runs keeps the saved wallet, and `createAsset` alongside `saveWallet` writes no entry into the wrong store.
 - An older version check refuses a version 3 wallet, and an export (version 2) opens in it.
 - A version 3 wallet that loads with another seed's store, or none, opens, empties the store, rebuilds from the index and reports it incomplete until the rebuild finishes.
-- `saveWallet` and `newWallet` with another seed empty the store, and a failed save leaves the old wallet and store untouched. With the same seed, entries of omitted identities are removed and the lists of kept identities merge.
+- `saveWallet` and `newWallet` with another seed empty the store, and a failed save leaves the old wallet and store untouched. With the same seed, entries of omitted identities are removed and the lists of kept identities merge, and an identity renamed in the export keeps its entries.
 - Recovery against a Gatekeeper without the index removes no entry, and recovery with the index removes only entries that resolve as gone.
 - An export includes each identity's `owned` and restores elsewhere with it, at 100,000 assets, through both services.
 - `listRevocations` and `revokeDID` leave an asset in at least one list when interrupted. `removeId` removes the identity's entries.
