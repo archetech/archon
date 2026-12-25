@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { COLLECTION_BYTES, COLLECTION_DEPTH, COLLECTION_ENTRIES, ENTRY_TITLE, FeedChanged, FeedConflict, MAX_RELATIONS, MOVE_LIMIT, RELATIONS, StillPublished } from './api';
 import type { AdminBlocklists, AdminSettings, AdminStatus, Api, Coauthor, CollectionEntry, CollectionFields, ContentsEntry, EmbeddedFile, FeedDocument, FeedList, FeedLists, FileRef, Label, Me, MoveDestination, MoveRefusal, Moves, Person, PinnedPublication, Preferences, Preview, Publication, PublishedFeed, PublishedIn, PublishedOwn, Related, Relation, RelationEntry, Reply, Responses, Saved, Seen, SeenState, ZapInvoice } from './api';
+import { ImageViewer } from './ImageViewer';
 import Markdown, { Embeds, FileCard, MathLine, MathText, Thumbnail, ViewPdf, embedOf, embedsShown, pausePlaying, sized } from './Markdown';
 import type { Embedding, Mark } from './Markdown';
 import { exactText, offsetsIn, PASSAGE_LIMIT, passageAgain, passageIn } from './passage';
@@ -13964,6 +13965,7 @@ export default function App({ api, pollMs = 3000 }: { api: Api; pollMs?: number 
                                 setError('');
                             }}
                         />
+                        <ImageViewer />
                     </Publications.Provider>
                 </People.Provider>
             </Avatars.Provider>

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Markdown, { EMBED_LIMIT, Embeds, MathText, Thumbnail, embedOf, embedsShown, pausePlaying, safeUrl } from '../Markdown';
 import type { Embedding } from '../Markdown';
+import { ImageViewer } from '../ImageViewer';
 import type { EmbeddedFile } from '../api';
 import type { Pdf } from '../pdf';
 
@@ -905,5 +906,196 @@ describe('an embedded PDF', () => {
         act(() => pausePlaying());
 
         expect(screen.queryByRole('region', { name: 'paper1.pdf' })).toBeNull();
+    });
+});
+
+// An embedded image opens at full size in the image viewer, over the page,
+// with the other images of the same text.
+describe('the image viewer', () => {
+    const ONE = 'did:cid:bagaaieraimageoneoneone';
+    const TWO = 'did:cid:bagaaieraimagetwotwotwo';
+    const QUOTED = 'did:cid:bagaaieraquotedquoted';
+    const value: Embedding = {
+        object: async did => (did === QUOTED ? { text: `![inner](${ONE}?versionId=bafyq)` } : undefined),
+        image: (did, version) => `/images/${did}?versionId=${version}`,
+        card: object => <Markdown text={(object as { text: string }).text} embeds={false} />,
+    };
+    const TEXT = `![A chart](${ONE}?versionId=bafy1)\n\nBetween.\n\n![image](${TWO}?versionId=bafy2)\n\n![quoted](${QUOTED}?versionId=bafyq)`;
+    const viewing = (onOpen = vi.fn()) => {
+        render(
+            <>
+                <div onClick={onOpen}>
+                    <Embeds.Provider value={value}><Markdown text={TEXT} /></Embeds.Provider>
+                </div>
+                <ImageViewer />
+            </>,
+        );
+        return onOpen;
+    };
+    const dialog = () => screen.queryByRole('dialog');
+    const shownSrc = () => dialog()!.querySelector('img')!.getAttribute('src');
+
+    // jsdom goes back later, in a task of its own, which would reach the next
+    // test: a going back is replaced, and a test that needs one makes it.
+    beforeEach(() => {
+        window.history.replaceState(null, '', '/p/did:cid:post');
+        vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('opens an image at full size, with its text\'s other images, and not what the image is in', async () => {
+        const onOpen = viewing();
+        const button = await screen.findByRole('button', { name: 'View image: A chart' });
+
+        button.focus();
+        fireEvent.click(button);
+
+        expect(onOpen).not.toHaveBeenCalled();
+        expect(dialog()!.getAttribute('aria-label')).toBe('Image 1 of 2');
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafy1`);
+        expect(dialog()!.querySelector('img')!.getAttribute('alt')).toBe('A chart');
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
+        expect(screen.queryByRole('button', { name: 'Previous image' })).toBeNull();
+
+        fireEvent.keyDown(dialog()!, { key: 'ArrowRight' });
+        expect(dialog()!.getAttribute('aria-label')).toBe('Image 2 of 2');
+        expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafy2`);
+        expect(screen.queryByRole('button', { name: 'Next image' })).toBeNull();
+        // An image with no words of its own has no alt text to show.
+        expect(screen.queryByRole('button', { name: 'Alt text' })).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Previous image' }));
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafy1`);
+
+        fireEvent.keyDown(dialog()!, { key: 'Escape' });
+        expect(dialog()).toBeNull();
+        expect(document.activeElement).toBe(button);
+    });
+
+    it('shows a card\'s image apart from the text the card is in', async () => {
+        viewing();
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: inner' }));
+
+        expect(dialog()!.getAttribute('aria-label')).toBe('Image');
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafyq`);
+    });
+
+    it('shows the alt text on asking', async () => {
+        viewing();
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: A chart' }));
+
+        const alt = screen.getByRole('button', { name: 'Alt text' });
+
+        expect(alt.getAttribute('aria-expanded')).toBe('false');
+        fireEvent.click(alt);
+        expect(alt.getAttribute('aria-expanded')).toBe('true');
+        expect(dialog()!.querySelector('.viewer-alt-text')!.textContent).toBe('A chart');
+    });
+
+    it('makes the page behind it inert while it is open', async () => {
+        viewing();
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: A chart' }));
+
+        const page = [...document.body.children].filter(each => !each.contains(dialog()));
+
+        expect(page.length).toBeGreaterThan(0);
+        expect(page.every(each => each.hasAttribute('inert'))).toBe(true);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+        expect([...document.body.children].some(each => each.hasAttribute('inert'))).toBe(false);
+    });
+
+    it('closes on a click outside the image, and not on the image', async () => {
+        viewing();
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: A chart' }));
+
+        fireEvent.click(dialog()!.querySelector('img')!);
+        expect(dialog()).not.toBeNull();
+
+        fireEvent.click(dialog()!);
+        expect(dialog()).toBeNull();
+    });
+
+    it('moves between images with a sideways swipe and closes with a swipe down', async () => {
+        viewing();
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: A chart' }));
+
+        // jsdom has no PointerEvent, so what a touch reports is set on the event.
+        const touched = (event: Event, x: number, y: number) => {
+            Object.defineProperties(event, { pointerType: { value: 'touch' }, clientX: { value: x }, clientY: { value: y } });
+            return event;
+        };
+        const swipe = (dx: number, dy: number) => {
+            fireEvent(dialog()!, touched(createEvent.pointerDown(dialog()!), 200, 200));
+            fireEvent(dialog()!, touched(createEvent.pointerUp(dialog()!), 200 + dx, 200 + dy));
+        };
+
+        swipe(-120, 10);
+        expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafy2`);
+        swipe(120, -5);
+        expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafy1`);
+        swipe(5, 150);
+        expect(dialog()).toBeNull();
+    });
+
+    it('adds a history entry, which the browser\'s Back button takes away to close it without the pages seeing it', async () => {
+        const arrived = vi.fn();
+
+        window.addEventListener('popstate', arrived);
+        try {
+            viewing();
+            fireEvent.click(await screen.findByRole('button', { name: 'View image: A chart' }));
+
+            expect(window.history.state).toStrictEqual({ memepoolImageViewer: true });
+            expect(window.location.pathname).toBe('/p/did:cid:post');
+
+            act(() => { window.dispatchEvent(new PopStateEvent('popstate', { state: null })); });
+            expect(dialog()).toBeNull();
+            expect(arrived).not.toHaveBeenCalled();
+        }
+        finally {
+            window.removeEventListener('popstate', arrived);
+        }
+    });
+
+    it('goes back over its own history entry when closed, and the pages do not see that either', async () => {
+        const arrived = vi.fn();
+        const back = vi.spyOn(window.history, 'back').mockImplementation(() => {
+            window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+        });
+
+        window.addEventListener('popstate', arrived);
+        try {
+            viewing();
+            fireEvent.click(await screen.findByRole('button', { name: 'View image: A chart' }));
+            fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+            expect(back).toHaveBeenCalledTimes(1);
+            expect(dialog()).toBeNull();
+            expect(arrived).not.toHaveBeenCalled();
+
+            // The next going back is the reader's own, which the pages see.
+            window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+            expect(arrived).toHaveBeenCalledTimes(1);
+        }
+        finally {
+            window.removeEventListener('popstate', arrived);
+        }
+    });
+
+    it('opens a list\'s thumbnail alone', async () => {
+        render(
+            <>
+                <Embeds.Provider value={value}><Thumbnail image={{ did: TWO, version: 'bafyt', words: 'A cover' }} /></Embeds.Provider>
+                <ImageViewer />
+            </>,
+        );
+        fireEvent.click(await screen.findByRole('button', { name: 'View image: A cover' }));
+
+        expect(dialog()!.getAttribute('aria-label')).toBe('Image');
+        expect(shownSrc()).toBe(`/images/${TWO}?versionId=bafyt`);
     });
 });

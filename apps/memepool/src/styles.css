@@ -181,9 +181,10 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .preview.imaged { display: flex; gap: 0.75rem; align-items: flex-start; }
 .preview.imaged > .text:not(:where(.katex .text)) { flex: 1; min-width: 0; margin-top: 0; }
 .preview .thumb {
-    flex: 0 0 9rem; width: 9rem; aspect-ratio: 4 / 3; object-fit: cover;
+    flex: 0 0 9rem; width: 9rem; aspect-ratio: 4 / 3; overflow: hidden;
     border: 1px solid var(--line); border-radius: 6px; background: var(--ground);
 }
+.preview .thumb > img { display: block; width: 100%; height: 100%; object-fit: cover; }
 @media (max-width: 480px) {
     .preview.imaged { flex-direction: column; }
     .preview .thumb { flex: none; width: 100%; aspect-ratio: 16 / 9; }
@@ -256,10 +257,39 @@ button.identity.visit:hover strong, button.identity.visit:hover .mono, button.id
 .markdown .embed.card { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem; }
 .markdown .embed.card header { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; color: var(--soft); font-size: 0.85rem; }
 .markdown .embed.card .note { font-size: 0.85rem; margin: 0.5rem 0 0; }
+/* An image that opens in the image viewer when clicked: the image alone, with no button around it to see. */
+button.viewable { display: block; max-width: 100%; padding: 0; border: 0; border-radius: 0.4rem; background: none; color: inherit; cursor: zoom-in; }
+button.viewable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The embedded image itself, and not an avatar inside a card. */
-.markdown .embed > img { max-width: 100%; max-height: 32rem; height: auto; border-radius: 0.4rem; display: block; }
+.markdown .embed > .viewable > img { max-width: 100%; max-height: 32rem; height: auto; border-radius: 0.4rem; display: block; }
 /* An image in the text of a card is a thumbnail on a row of its own, which a card cut short still shows whole. */
-.markdown span.embed > img { max-height: 6rem; width: auto; }
+.markdown span.embed > .viewable { display: inline-block; }
+.markdown span.embed > .viewable > img { max-height: 6rem; width: auto; }
+/* The image viewer, over the whole page: the image as large as the window
+   allows, uncropped, on a dark backdrop, whatever the theme. A pinch still
+   zooms, while a swipe goes to the viewer. */
+.viewer {
+    position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+    background: rgb(0 0 0 / 0.92); color: #fff; touch-action: pinch-zoom;
+}
+.viewer > img { max-width: 100vw; max-height: 100vh; max-height: 100dvh; object-fit: contain; display: block; }
+.viewer button {
+    position: absolute; display: flex; align-items: center; justify-content: center;
+    padding: 0; border: 0; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; line-height: 1;
+}
+.viewer button:hover, .viewer button:focus-visible { background: rgb(60 60 60 / 0.85); }
+.viewer button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.viewer .viewer-close { top: 0.75rem; left: 0.75rem; width: 2.5rem; height: 2.5rem; font-size: 1.75rem; }
+.viewer .viewer-step { top: 50%; transform: translateY(-50%); width: 2.75rem; height: 2.75rem; font-size: 2rem; }
+.viewer .viewer-previous { left: 0.75rem; }
+.viewer .viewer-next { right: 0.75rem; }
+.viewer .viewer-count { position: absolute; top: 1.4rem; left: 50%; transform: translateX(-50%); font-size: 0.9rem; }
+.viewer .viewer-alt { bottom: 1rem; left: 0.75rem; padding: 0.2rem 0.5rem; border-radius: 0.25rem; font-size: 0.8rem; font-weight: 700; }
+.viewer .viewer-alt-text {
+    position: absolute; bottom: 3rem; left: 0.75rem; right: 0.75rem; max-width: 40rem; max-height: 40vh; overflow-y: auto; margin: 0;
+    padding: 0.75rem; border-radius: 0.5rem; background: rgb(0 0 0 / 0.8); overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.viewer .viewer-failed { margin: 0; }
 /* A file asset, embedded or listed after the text: its name, type and size, and a download link. */
 .file-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.5rem; overflow-wrap: anywhere; }
 .file-card .file-name { font-weight: 600; }

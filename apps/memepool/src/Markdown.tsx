@@ -9,6 +9,7 @@ import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { recordingType } from './api';
 import type { EmbeddedFile } from './api';
+import { viewFrom } from './ImageViewer';
 import PdfView from './PdfView';
 import { pathOf } from './route';
 import { pausePlaying, showOnly, shownNoLonger } from './showing';
@@ -943,7 +944,13 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
 
     if (inCard) {
         return embeds && isImage(held, of, imageless)
-            ? <span className="embed"><img key={attempt} src={embeds.image(held!.did!, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={failed} /></span>
+            ? (
+                <span className="embed">
+                    <Viewable src={embeds.image(held!.did!, version)} alt={words === 'image' ? '' : words}>
+                        <img key={attempt} src={embeds.image(held!.did!, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={failed} />
+                    </Viewable>
+                </span>
+            )
             : byWords;
     }
     if (!embeds) {
@@ -971,7 +978,9 @@ function Embed({ did: named, version, words }: { did?: string; version: string; 
 
     return (
         <p className="embed">
-            <img key={attempt} src={embeds.image(held.did, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={failed} />
+            <Viewable src={embeds.image(held.did, version)} alt={words === 'image' ? '' : words}>
+                <img key={attempt} src={embeds.image(held.did, version)} alt={words === 'image' ? '' : words} loading="lazy" onError={failed} />
+            </Viewable>
         </p>
     );
 }
@@ -1004,15 +1013,34 @@ export function Thumbnail({ image, otherwise }: { image: { did?: string; version
         return embeds && held?.of !== of && !imageless ? null : <>{otherwise}</>;
     }
 
+    const src = embeds.image(held!.did!, image.version);
+    const alt = image.words === 'image' ? '' : image.words;
+
     return (
-        <img
-            key={attempt}
-            className="thumb"
-            src={embeds.image(held!.did!, image.version)}
-            alt={image.words === 'image' ? '' : image.words}
-            loading="lazy"
-            onError={failed}
-        />
+        <Viewable src={src} alt={alt} className="thumb">
+            <img key={attempt} src={src} alt={alt} loading="lazy" onError={failed} />
+        </Viewable>
+    );
+}
+
+// An image that opens in the image viewer at full size when clicked, or on
+// Enter or Space, with the other images of the text it is in. A click on it
+// does not reach a listed publication or card, which would open it instead.
+function Viewable({ src, alt, className, children }: { src: string; alt: string; className?: string; children: ReactNode }) {
+    return (
+        <button
+            type="button"
+            className={className ? `viewable ${className}` : 'viewable'}
+            data-src={src}
+            data-alt={alt}
+            aria-label={alt ? `View image: ${alt}` : 'View image'}
+            onClick={event => {
+                event.stopPropagation();
+                viewFrom(event.currentTarget);
+            }}
+        >
+            {children}
+        </button>
     );
 }
 
