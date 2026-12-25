@@ -56,7 +56,8 @@ describe('the Memepool service\'s settings', () => {
             passphrase: '',
             registry: 'hyperswarm',
             challengesPerMinute: 60,
-            sessionHours: 24,
+            sessionHours: 168,
+            sessionDays: 30,
             trustedProxies: 0,
             gatekeeperTimeout: 120,
         });
@@ -85,6 +86,7 @@ describe('the Memepool service\'s settings', () => {
             ARCHON_MEMEPOOL_REGISTRY: 'BTC:mainnet',
             ARCHON_MEMEPOOL_CHALLENGES_PER_MINUTE: '5',
             ARCHON_MEMEPOOL_SESSION_HOURS: '1',
+            ARCHON_MEMEPOOL_SESSION_DAYS: '2',
             ARCHON_MEMEPOOL_TRUSTED_PROXIES: '2',
             ARCHON_MEMEPOOL_GATEKEEPER_TIMEOUT: '30',
         })).toStrictEqual({
@@ -110,6 +112,7 @@ describe('the Memepool service\'s settings', () => {
             registry: 'BTC:mainnet',
             challengesPerMinute: 5,
             sessionHours: 1,
+            sessionDays: 2,
             trustedProxies: 2,
             gatekeeperTimeout: 30,
         });
@@ -180,6 +183,7 @@ describe('the Memepool service\'s settings', () => {
         ['ARCHON_MEMEPOOL_PORT', '0', /ARCHON_MEMEPOOL_PORT must be a positive integer, not "0"/],
         ['ARCHON_MEMEPOOL_PORT', '80.5', /must be a positive integer/],
         ['ARCHON_MEMEPOOL_SESSION_HOURS', 'a day', /ARCHON_MEMEPOOL_SESSION_HOURS must be a positive integer, not "a day"/],
+        ['ARCHON_MEMEPOOL_SESSION_DAYS', '0', /ARCHON_MEMEPOOL_SESSION_DAYS must be a positive integer, not "0"/],
         ['ARCHON_MEMEPOOL_CHALLENGES_PER_MINUTE', '-1', /must be a positive integer/],
         ['ARCHON_MEMEPOOL_GATEKEEPER_TIMEOUT', '0', /must be a positive integer/],
         ['ARCHON_MEMEPOOL_TRUSTED_PROXIES', '-1', /ARCHON_MEMEPOOL_TRUSTED_PROXIES must be a whole number, not "-1"/],

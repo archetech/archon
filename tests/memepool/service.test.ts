@@ -78,6 +78,7 @@ beforeEach(async () => {
         registry: 'hyperswarm',
         challengesPerMinute: 60,
         sessionHours: 24,
+        sessionDays: 30,
         trustedProxies: 0,
         gatekeeperTimeout: 30,
     };

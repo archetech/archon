@@ -18,6 +18,7 @@ import { KINDS, MemeplexIndex, parseGrantLink, readGrantRequest } from '@didcid/
 import { MemeplexClient } from '@didcid/memeplex/client';
 import { AVATAR_LIMIT, BODY_LIMIT, EMBEDDED, FILE_ASSETS_LIMIT, FILE_LIMIT, GRANTS_KEPT, IMAGE_LIMIT, MOVE_LIMIT, createMemepoolApp, imageFile, servesAvatar } from '../../services/memepool/src/api.ts';
 import { pagePolicy } from '../../services/memepool/src/pages.ts';
+import { MemorySessionStore } from '../../services/memepool/src/sessions.ts';
 
 // The Memepool service: a Memeplex client whose key the service holds. Users
 // sign in with a wallet, grant the service, and publish through it. The
@@ -205,7 +206,7 @@ describe('signing in', () => {
         const answer = await agent.post('/api/v1/login').send({ response: await alice.createResponse(challenge) });
 
         expect(answer.body).toStrictEqual({ did: aliceDid });
-        expect(answer.headers['set-cookie']).toContainEqual(expect.stringMatching(/^memepool_session=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict$/));
+        expect(answer.headers['set-cookie']).toContainEqual(expect.stringMatching(/^memepool_session=[A-Za-z0-9_-]{43}; Max-Age=\d+; Path=\/; Expires=[^;]+; HttpOnly; SameSite=Strict$/));
         expect((await agent.get('/api/v1/me')).body.did).toBe(aliceDid);
     });
 
@@ -331,17 +332,100 @@ describe('signing in', () => {
         expect((await request(app).get('/api/v1/challenge')).status).toBe(200);
     });
 
-    it('ends a session at its lifetime, and at sign-out', async () => {
+    it('ends a session that is not used for its lifetime, and at sign-out', async () => {
         const agent = await signIn(alice);
 
         clock += 59_999;
-        expect((await agent.get('/api/v1/me')).status).toBe(200);
+        const unused = await signIn(bob);
+
         clock += 1;
         expect((await agent.get('/api/v1/me')).status).toBe(401);
+        clock += 59_999;
+        expect((await unused.get('/api/v1/me')).status).toBe(401);
 
         const again = await signIn(alice);
         expect((await again.post('/api/v1/logout')).body).toBe(true);
         expect((await again.get('/api/v1/me')).status).toBe(401);
+    });
+
+    it('moves the end of a session in use on, once half its lifetime has passed, up to the longest a session lasts', async () => {
+        app = createMemepoolApp({
+            grantsKept: 0,
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60_000, sessionMaxLifetime: 150_000, challengeLifetime: 60_000, now: () => clock,
+        });
+
+        // Used before half its lifetime has passed, a session ends when it would have.
+        const early = await signIn(bob);
+
+        clock += 10_000;
+        expect((await early.get('/api/v1/me')).status).toBe(200);
+        clock += 50_000;
+        expect((await early.get('/api/v1/me')).status).toBe(401);
+
+        const agent = await signIn(alice);
+
+        clock += 40_000;
+        expect((await agent.get('/api/v1/me')).status).toBe(200);
+        clock += 59_000;
+        expect((await agent.get('/api/v1/me')).status).toBe(200);
+        clock += 50_999;
+        expect((await agent.get('/api/v1/me')).status).toBe(200);
+        clock += 1;
+        expect((await agent.get('/api/v1/me')).status).toBe(401);
+    });
+
+    it('gives the cookie the longest lifetime a session can have', async () => {
+        const agent = browser();
+        const { challenge } = (await agent.get('/api/v1/challenge')).body;
+        const answer = await agent.post('/api/v1/login').send({ response: await alice.createResponse(challenge) });
+        const cookie = (answer.headers['set-cookie'] as unknown as string[]).find(each => each.startsWith('memepool_session='))!;
+
+        expect(cookie).toMatch(/; Max-Age=2592000;/);
+        expect(cookie).toMatch(/; HttpOnly/);
+        expect(cookie).toMatch(/; SameSite=Strict/);
+    });
+
+    it('keeps sessions across a restart, by the hash of their token, until they end', async () => {
+        const sessionStore = new MemorySessionStore();
+        const started = () => createMemepoolApp({
+            grantsKept: 0,
+            client, keymaster: service, name: 'Memepool', version: { version: 'test', commit: 'test' }, registries: [REGISTRY],
+            sessionLifetime: 60_000, sessionSaveDelay: 0, challengeLifetime: 60_000, now: () => clock, sessionStore,
+        });
+        const tokenOf = async (wallet: Keymaster) => {
+            const agent = browser();
+            const { challenge } = (await agent.get('/api/v1/challenge')).body;
+            const answer = await agent.post('/api/v1/login').send({ response: await wallet.createResponse(challenge) });
+
+            return /^memepool_session=([^;]+)/.exec((answer.headers['set-cookie'] as unknown as string[]).find(each => each.startsWith('memepool_session='))!)![1];
+        };
+        const me = (token: string) => request(app).get('/api/v1/me').set('Cookie', `memepool_session=${token}`);
+
+        app = started();
+        const kept = await tokenOf(alice);
+        const out = await tokenOf(bob);
+
+        // The store holds the hash of each token, and never the token.
+        const stored = sessionStore.loaded();
+        expect(stored.map(([key]) => key).sort()).toStrictEqual([kept, out].map(token => createHash('sha256').update(token).digest('base64url')).sort());
+        expect(JSON.stringify(stored)).not.toContain(kept);
+
+        expect((await request(app).post('/api/v1/logout').set('Cookie', `memepool_session=${out}`)).body).toBe(true);
+        clock += 40_000;
+        expect((await me(kept)).status).toBe(200);
+
+        app = started();
+        expect((await me(kept)).body.did).toBe(aliceDid);
+        expect((await me(out)).status).toBe(401);
+
+        // The end the session was moved to was kept too.
+        clock += 59_000;
+        app = started();
+        expect((await me(kept)).status).toBe(200);
+        clock += 60_000;
+        app = started();
+        expect((await me(kept)).status).toBe(401);
     });
 });
 

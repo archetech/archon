@@ -121,8 +121,10 @@ const config = {
     // The registry the service's own identity is created on. Not `local`.
     registry: env.ARCHON_MEMEPOOL_REGISTRY || 'hyperswarm',
     challengesPerMinute: positiveInt('ARCHON_MEMEPOOL_CHALLENGES_PER_MINUTE', env.ARCHON_MEMEPOOL_CHALLENGES_PER_MINUTE, 60),
-    // Hours a session lasts.
-    sessionHours: positiveInt('ARCHON_MEMEPOOL_SESSION_HOURS', env.ARCHON_MEMEPOOL_SESSION_HOURS, 24),
+    // Hours a session lasts unused. Use moves its end on.
+    sessionHours: positiveInt('ARCHON_MEMEPOOL_SESSION_HOURS', env.ARCHON_MEMEPOOL_SESSION_HOURS, 168),
+    // Days a session lasts at most, however much it is used.
+    sessionDays: positiveInt('ARCHON_MEMEPOOL_SESSION_DAYS', env.ARCHON_MEMEPOOL_SESSION_DAYS, 30),
     // How many proxies stand between the service and its users. With one or
     // more, the service takes a request as secure when the last of them says
     // it arrived over HTTPS, and marks its cookies for HTTPS only.

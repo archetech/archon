@@ -12,6 +12,7 @@ import { Blocklists, PERMITTED_REGISTRIES } from '@didcid/memeplex';
 import { IndexerClient, MemeplexClient } from '@didcid/memeplex/client';
 import { createMemepoolApp, EMBEDDED, imageFile, servesAvatar } from './api.js';
 import { FilePreferences } from './registries.js';
+import { FileSessionStore } from './sessions.js';
 import type { InvoiceSource } from './api.js';
 
 export interface MemepoolSettings {
@@ -40,6 +41,7 @@ export interface MemepoolSettings {
     registry: string;
     challengesPerMinute: number;
     sessionHours: number;
+    sessionDays: number;
     trustedProxies: number;
     gatekeeperTimeout: number;
 }
@@ -266,6 +268,12 @@ export async function startMemepool(
 
     await preferences.load();
 
+    // Users' sessions, kept in the data directory so that a restart or a new
+    // container signs nobody out.
+    const sessions = new FileSessionStore(settings.dataDir);
+
+    await sessions.load();
+
     // The block lists are read before the service listens, and again every
     // minute. A list that cannot be read blocks nothing until it can.
     const blocklists = new Blocklists({
@@ -361,6 +369,8 @@ export async function startMemepool(
         version,
         challengesPerMinute: settings.challengesPerMinute,
         sessionLifetime: settings.sessionHours * 60 * 60_000,
+        sessionMaxLifetime: settings.sessionDays * 24 * 60 * 60_000,
+        sessionStore: sessions,
     });
 
     app.set('trust proxy', settings.trustedProxies);
