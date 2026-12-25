@@ -36,6 +36,7 @@ BITCOIN_RPCPORT=${BITCOIN_RPCPORT:-8332}
 BITCOIN_RPCUSER=${BITCOIN_RPCUSER:-}
 BITCOIN_RPCPASSWORD=${BITCOIN_RPCPASSWORD:-}
 BITCOIN_RPCCLIENTTIMEOUT=${BITCOIN_RPCCLIENTTIMEOUT:-}
+BITCOIN_RETRY_TIMEOUT=${BITCOIN_RETRY_TIMEOUT:-}
 ANNOUNCE_ADDR=${ANNOUNCE_ADDR:-}
 P2P_BIND=${P2P_BIND:-}
 LIGHTNING_ROOT=${LIGHTNING_ROOT:-/data/lightning}
@@ -66,6 +67,8 @@ esac
 [[ -n "$BITCOIN_RPCPASSWORD" ]] || die "BITCOIN_RPCPASSWORD is required"
 [[ -z "$BITCOIN_RPCCLIENTTIMEOUT" || "$BITCOIN_RPCCLIENTTIMEOUT" =~ ^[1-9][0-9]*$ ]] \
     || die "BITCOIN_RPCCLIENTTIMEOUT must be a number of seconds, not '$BITCOIN_RPCCLIENTTIMEOUT'"
+[[ -z "$BITCOIN_RETRY_TIMEOUT" || "$BITCOIN_RETRY_TIMEOUT" =~ ^[1-9][0-9]*$ ]] \
+    || die "BITCOIN_RETRY_TIMEOUT must be a number of seconds, not '$BITCOIN_RETRY_TIMEOUT'"
 
 # The lightning dir holds the config and the wallet; lightningd keeps the
 # rest (hsm_secret, the RPC socket, TLS certificates) in its network
@@ -169,6 +172,7 @@ fi
     echo "bitcoin-rpcuser=$BITCOIN_RPCUSER"
     echo "bitcoin-rpcpassword=$BITCOIN_RPCPASSWORD"
     [[ -z "$BITCOIN_RPCCLIENTTIMEOUT" ]] || echo "bitcoin-rpcclienttimeout=$BITCOIN_RPCCLIENTTIMEOUT"
+    [[ -z "$BITCOIN_RETRY_TIMEOUT" ]] || echo "bitcoin-retry-timeout=$BITCOIN_RETRY_TIMEOUT"
     echo "wallet=sqlite3://$wallet"
     echo "log-level=$LOG_LEVEL"
     echo "log-file=$dir/lightningd.log"
