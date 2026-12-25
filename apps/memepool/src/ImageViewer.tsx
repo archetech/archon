@@ -63,15 +63,13 @@ function step(by: number) {
     }
 }
 
-// Closes the viewer and gives the focus back to what opened it. Unless the
-// reader went back, which already took the viewer's history entry away, it
-// goes back over that entry.
+// Closes the viewer. Unless the reader went back, which already took the
+// viewer's history entry away, it goes back over that entry. The focus goes
+// back to what opened it once the page is no longer inert (`Shown`).
 function close(wentBack = false) {
     if (!open) {
         return;
     }
-
-    const { opener } = open;
 
     open = null;
     changed();
@@ -79,9 +77,6 @@ function close(wentBack = false) {
     if (!wentBack && (window.history.state as Record<string, unknown> | null)?.[MARK]) {
         leaving = true;
         window.history.back();
-    }
-    if (opener instanceof HTMLElement && opener.isConnected) {
-        opener.focus();
     }
 }
 
@@ -123,10 +118,10 @@ export function ImageViewer() {
         };
     }, []);
 
-    return viewed ? <Shown images={viewed.images} at={viewed.at} /> : null;
+    return viewed ? <Shown images={viewed.images} at={viewed.at} opener={viewed.opener} /> : null;
 }
 
-function Shown({ images, at }: { images: Viewed[]; at: number }) {
+function Shown({ images, at, opener }: { images: Viewed[]; at: number; opener: Element | null }) {
     const box = useRef<HTMLDivElement>(null);
     const [host] = useState(() => document.createElement('div'));
     const [described, setDescribed] = useState<number | null>(null);
@@ -145,12 +140,19 @@ function Shown({ images, at }: { images: Viewed[]; at: number }) {
         document.documentElement.style.overflow = 'hidden';
         box.current?.querySelector<HTMLElement>('.viewer-close')?.focus();
 
+        // A browser does not focus an element in an inert page, so the focus
+        // goes back to what opened the viewer only after the page is no
+        // longer inert.
         return () => {
             quieted.forEach(each => each.removeAttribute('inert'));
             document.documentElement.style.overflow = overflow;
             host.remove();
+
+            if (opener instanceof HTMLElement && opener.isConnected) {
+                opener.focus();
+            }
         };
-    }, [host]);
+    }, [host, opener]);
 
     const keyed = (event: KeyboardEvent<HTMLDivElement>) => {
         if (event.key === 'Escape') {

@@ -970,9 +970,15 @@ describe('the image viewer', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Previous image' }));
         expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafy1`);
 
+        // jsdom focuses an element in an inert page, which a browser does
+        // not: the page must no longer be inert when the focus goes back.
+        const inertWhenFocused: boolean[] = [];
+
+        button.addEventListener('focus', () => inertWhenFocused.push(button.closest('[inert]') !== null));
         fireEvent.keyDown(dialog()!, { key: 'Escape' });
         expect(dialog()).toBeNull();
         expect(document.activeElement).toBe(button);
+        expect(inertWhenFocused).toStrictEqual([false]);
     });
 
     it('shows a card\'s image apart from the text the card is in', async () => {
