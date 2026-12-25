@@ -198,6 +198,22 @@ describe('config', () => {
         expect(result.stderr).toContain('BITCOIN_RPCCLIENTTIMEOUT');
     });
 
+    it('leaves the Bitcoin retry timeout to lightningd by default', () => {
+        expect(run({}).status).toBe(0);
+        expect(config()).not.toContain('bitcoin-retry-timeout');
+    });
+
+    it('sets the Bitcoin retry timeout from BITCOIN_RETRY_TIMEOUT', () => {
+        expect(run({ BITCOIN_RETRY_TIMEOUT: '600' }).status).toBe(0);
+        expect(lines()).toContain('bitcoin-retry-timeout=600');
+    });
+
+    it.each(['0', '10m', '-1', '6 0'])('refuses a Bitcoin retry timeout of %s', (value) => {
+        const result = run({ BITCOIN_RETRY_TIMEOUT: value });
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain('BITCOIN_RETRY_TIMEOUT');
+    });
+
     it('reads the RPC password from BITCOIN_RPCPASSWORD_FILE', () => {
         const secret = join(root, 'password');
         writeFileSync(secret, 'from-file\n');

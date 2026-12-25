@@ -809,6 +809,7 @@ ARCHON_BTC_PASS=bitcoin
 | `ARCHON_CLN_MIN_CAPACITY_SAT` | `50000` | Smallest channel the node accepts |
 | `ARCHON_CLN_LOG_LEVEL` | `info` | CLN log level |
 | `ARCHON_CLN_BITCOIN_RPC_TIMEOUT` | *(empty)* | Seconds `lightningd` waits on a Bitcoin RPC request before stopping; empty keeps its default of 60. With a pruned `bitcoind`, old blocks come from peers and can take longer, so raise this (300, say) if the node crashes with `getblock ... timed out` |
+| `ARCHON_CLN_BITCOIN_RETRY_TIMEOUT` | *(empty)* | Seconds `lightningd` keeps retrying a Bitcoin RPC request that fails, such as one that cannot connect to `bitcoind`, before stopping (`bitcoin-retry-timeout`); empty keeps its default of 60. Raise this (600, say) when `bitcoind` runs on another machine and the node crashes with `Could not connect to the server`. When it is larger than `ARCHON_CLN_BITCOIN_RPC_TIMEOUT`, `lightningd` also lets a single request take this long. While it retries, the node sees no new blocks |
 | `ARCHON_RTL_PASSWORD` | `changeme` | **Change this.** RTL web UI password |
 | `ARCHON_RTL_PORT` | `3002` | RTL web UI port |
 | `ARCHON_LNBITS_PORT` | `5000` | LNbits web UI port |
