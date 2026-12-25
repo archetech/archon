@@ -99,7 +99,7 @@ it('signs a user in through the mount, with cookies kept to the mount', async ()
     expect(login.body).toStrictEqual({ did: walletDid });
     // Two cookies in one answer: the session set, and the challenge's mark cleared.
     expect(login.headers['set-cookie']).toHaveLength(2);
-    expect(login.headers['set-cookie']).toContainEqual(expect.stringMatching(/^memepool_session=[^;]+; Path=\/memepool; HttpOnly; SameSite=Strict$/));
+    expect(login.headers['set-cookie']).toContainEqual(expect.stringMatching(/^memepool_session=[^;]+; Max-Age=\d+; Path=\/memepool; Expires=[^;]+; HttpOnly; SameSite=Strict$/));
     expect(login.headers['set-cookie']).toContainEqual(expect.stringMatching(/^memepool_challenge=; Path=\/memepool; Expires=/));
 
     expect((await browser.get('/memepool/api/v1/me')).body).toMatchObject({ did: walletDid });

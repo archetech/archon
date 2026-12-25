@@ -568,8 +568,17 @@ route that does, and it allows no credentials.
 
 Each challenge is an asset the node stores and gossips, and anyone can ask for one,
 so the service issues a limited number a minute (60 unless set otherwise).
- Sessions and challenges are held in memory: a restart signs everyone out,
-and nobody loses anything but the session.
+A session ends when it has not been used for `ARCHON_MEMEPOOL_SESSION_HOURS` (a week
+unless set otherwise), and in any case `ARCHON_MEMEPOOL_SESSION_DAYS` after the user
+signed in (30 unless set otherwise). Using it moves its end on once less than half of
+that time is left. The cookie lasts until the latest end a session can have.
+
+Sessions are kept in `sessions.json` in the service's data directory, readable only by
+the service's user, so that a restart or a new container signs nobody out. The file
+holds each session's user, its times and the SHA-256 of its token, never the token, so
+a copy of it cannot be used to sign in. Starting and ending a session are written at
+once; a moved end is written within a few seconds. Challenges are held in memory: a
+restart ends a sign-in that is under way, and nobody loses anything but that.
 
 The service keeps no record of its users or their grants. A user's grants are found
 on the node, by who made them, each time they are needed. With more than one in
@@ -1096,7 +1105,8 @@ on the host's loopback address unless `ARCHON_MEMEPOOL_HOST_BIND` says otherwise
 | `ARCHON_MEMEPOOL_PORT` | `4237` | The host port |
 | `ARCHON_MEMEPOOL_HOST_BIND` | `127.0.0.1` | The host address the port is bound to |
 | `ARCHON_MEMEPOOL_CHALLENGES_PER_MINUTE` | `60` | Challenges issued in a minute |
-| `ARCHON_MEMEPOOL_SESSION_HOURS` | `24` | How long a session lasts |
+| `ARCHON_MEMEPOOL_SESSION_HOURS` | `168` | How long a session lasts without being used. Each use moves its end on, up to `ARCHON_MEMEPOOL_SESSION_DAYS` |
+| `ARCHON_MEMEPOOL_SESSION_DAYS` | `30` | How long a session lasts at most, however much it is used, and how long the session cookie lasts |
 | `ARCHON_MEMEPOOL_TRUSTED_PROXIES` | `0` | Proxies in front of the service. With one or more, cookies are marked for HTTPS only when the last proxy says the request arrived over HTTPS |
 
 ### The service's key

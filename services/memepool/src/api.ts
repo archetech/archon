@@ -8,6 +8,8 @@ import type { FeedOptions, FeedPublisher } from './feeds.js';
 import { pagePolicy, pageRoutes } from './pages.js';
 import { MemoryPreferences, inEffect } from './registries.js';
 import type { PreferenceStore } from './registries.js';
+import { MemorySessionStore, Sessions, sessionKey } from './sessions.js';
+import type { SessionStore } from './sessions.js';
 import type { Previews } from './pages.js';
 import { imageSize } from 'image-size';
 import type { Request, Response, NextFunction } from 'express';
@@ -208,9 +210,18 @@ export interface MemepoolOptions {
     // Where the requests answered with a server error are kept for the admin
     // page. The app makes one; the router alone keeps none.
     failures?: FailureLog;
-    // Milliseconds a challenge may wait for its answer, and a session lasts.
+    // Milliseconds a challenge may wait for its answer.
     challengeLifetime?: number;
+    // Milliseconds a session lasts unused, and at most however much it is used.
     sessionLifetime?: number;
+    sessionMaxLifetime?: number;
+    // Where sessions are kept. The service keeps them in its data directory, so
+    // that a restart signs nobody out; without it they are kept in memory.
+    sessionStore?: SessionStore;
+    // Milliseconds after a session's end is moved on before that is saved,
+    // with whatever else moved meanwhile. Starting and ending a session are
+    // saved at once.
+    sessionSaveDelay?: number;
     // How many challenges the service issues in a minute. Each is an asset the
     // node stores and gossips, and anyone can ask for one.
     challengesPerMinute?: number;
@@ -540,12 +551,10 @@ interface Identity {
     lightning?: true;
 }
 
-interface Session {
-    user: string;
-    id: string;
-    started: number;
-    used: number;
-}
+// How long a session lasts unused, and at most, unless the options say otherwise.
+export const SESSION_LIFETIME = 7 * 24 * 60 * 60_000;
+export const SESSION_MAX_LIFETIME = 30 * 24 * 60 * 60_000;
+const SESSION_SAVE_DELAY = 10_000;
 
 export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     const { client, keymaster, name, version, content, images, addresses } = options;
@@ -600,7 +609,23 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     let verifying = 0;
     const perMinute = options.challengesPerMinute ?? 60;
     let issued: number[] = [];
-    const sessions = new Expiring<Session>(options.sessionLifetime ?? 24 * 60 * 60_000, now);
+    const sessionMaxLifetime = options.sessionMaxLifetime ?? SESSION_MAX_LIFETIME;
+    const sessions = new Sessions(
+        options.sessionStore ?? new MemorySessionStore(),
+        options.sessionLifetime ?? SESSION_LIFETIME,
+        sessionMaxLifetime,
+        now,
+        options.sessionSaveDelay ?? SESSION_SAVE_DELAY,
+        MAX_HELD,
+        error => console.error('Memepool: the sessions could not be saved', error),
+    );
+    // The key of the session a request's cookie names, whether or not it is
+    // still a session.
+    const keyOf = (req: Request): string | undefined => {
+        const token = cookieOf(req);
+
+        return token ? sessionKey(token) : undefined;
+    };
     const router = express.Router();
 
     // An object may carry an article's body, and a feed's lists have no limit
@@ -840,28 +865,29 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         answered.take(challenge);
         res.clearCookie(ASKED, { path: '/' });
 
-        const token = randomBytes(32).toString('base64url');
+        const token = await sessions.start(responder);
 
-        sessions.set(token, { user: responder, id: randomBytes(12).toString('base64url'), started: now(), used: now() });
-        res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: req.secure, path: '/' });
+        // The cookie lasts as long as the session can; the service ends a
+        // session that is not used before then.
+        res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: req.secure, path: '/', maxAge: sessionMaxLifetime });
         res.json({ did: responder });
     });
 
-    router.post('/logout', (req, res) => {
-        const token = cookieOf(req);
+    router.post('/logout', async (req, res) => {
+        const key = keyOf(req);
 
-        if (token) {
-            sessions.take(token);
-            asked.take(token);
+        if (key) {
+            await sessions.end(key);
+            asked.take(key);
         }
         res.clearCookie(COOKIE, { path: '/' });
         res.json(true);
     });
 
     // Ends every session of a user, in every browser, and clears this browser's cookie.
-    const signOutEverywhere = (user: string, res: Response) => {
-        for (const token of sessions.drop(each => each.user === user)) {
-            asked.take(token);
+    const signOutEverywhere = async (user: string, res: Response) => {
+        for (const key of await sessions.endAll(user)) {
+            asked.take(key);
         }
         res.clearCookie(COOKIE, { path: '/' });
     };
@@ -878,16 +904,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             || /^\/(search|tagged|recent|authors)$/.test(req.path));
 
     // The DID signed in with a request's session cookie, which marks the
-    // session as used.
+    // session as used and moves its end on.
     const userOf = (req: Request): string | undefined => {
         const token = cookieOf(req);
-        const session = token ? sessions.get(token) : undefined;
 
-        if (session) {
-            session.used = now();
-        }
-
-        return session?.user;
+        return token ? sessions.use(token) : undefined;
     };
 
     // The admin routes are refused to anyone who is not an admin, and on a
@@ -896,7 +917,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         ...options.admin,
         userOf,
         sessions: req => {
-            const token = cookieOf(req);
+            const token = keyOf(req);
 
             return sessions.entries()
                 .sort(([, one], [, other]) => other.used - one.used)
@@ -908,18 +929,18 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                     current: key === token,
                 }));
         },
-        endSession: (req, res, id) => {
+        endSession: async (req, res, id) => {
             const found = sessions.entries().find(([, session]) => session.id === id);
 
             if (!found) {
                 return { ended: false, self: false };
             }
 
-            const [token] = found;
-            const self = token === cookieOf(req);
+            const [key] = found;
+            const self = key === keyOf(req);
 
-            sessions.take(token);
-            asked.take(token);
+            await sessions.end(key);
+            asked.take(key);
             if (self) {
                 res.clearCookie(COOKIE, { path: '/' });
             }
@@ -1229,7 +1250,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
 
                     return chosen ? [[kind, chosen.did]] : [];
                 })),
-                ...(missing.length ? { missing: { registries: missing, link: await asking(cookieOf(req) ?? user, missing) } } : {}),
+                ...(missing.length ? { missing: { registries: missing, link: await asking(keyOf(req) ?? user, missing) } } : {}),
                 ...(awaited.length ? { awaiting: awaited } : {}),
             });
             return;
@@ -1249,7 +1270,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             return;
         }
 
-        res.json({ ...said, link: await asking(cookieOf(req) ?? user, registries) });
+        res.json({ ...said, link: await asking(keyOf(req) ?? user, registries) });
     });
 
     // The grant a user publishes under, or why there is none. A change to an

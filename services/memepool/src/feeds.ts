@@ -1189,7 +1189,7 @@ export function feedRoutes(
     router: Router,
     options: FeedOptions,
     blocked: (did: string) => boolean = () => false,
-    signOut: (user: string, res: Response) => void = () => undefined,
+    signOut: (user: string, res: Response) => Promise<void> | void = () => undefined,
 ): void {
     const { indexer, publisher } = options;
     const cache = options.cache ?? new FeedCache();
@@ -1532,7 +1532,7 @@ export function feedRoutes(
             res.status(409).json({ error: 'withdraw your published feeds first', published: outcome.published });
             return;
         }
-        signOut(user, res);
+        await signOut(user, res);
         res.json(true);
     }));
 

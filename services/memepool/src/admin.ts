@@ -90,7 +90,7 @@ export interface AdminContext extends AdminOptions {
     sessions(req: Request): SessionView[];
     // Ends a session by its ID. Returns whether there was one, and whether it
     // was the request's own.
-    endSession(req: Request, res: Response, id: string): { ended: boolean; self: boolean };
+    endSession(req: Request, res: Response, id: string): Promise<{ ended: boolean; self: boolean }>;
     // Images and files the node stored in the last hour and how many users
     // stored them; how many users have reached their hourly limit, which
     // counts failed attempts too; and that limit.
@@ -231,15 +231,15 @@ export function adminRouter(context: AdminContext): Router {
         res.json(context.sessions(req));
     });
 
-    router.delete('/sessions/:id', (req, res) => {
-        const { ended, self } = context.endSession(req, res, String(req.params.id));
+    router.delete('/sessions/:id', guarded(async (req, res) => {
+        const { ended, self } = await context.endSession(req, res, String(req.params.id));
 
         if (!ended) {
             res.status(404).json({ error: 'no such session' });
             return;
         }
         res.json({ self });
-    });
+    }));
 
     // The service's own block list: the first configured list it controls,
     // which is applied, or else the one it created, which is not yet applied.
