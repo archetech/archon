@@ -967,8 +967,14 @@ describe('the image viewer', () => {
         // An image with no words of its own has no alt text to show.
         expect(screen.queryByRole('button', { name: 'Alt text' })).toBeNull();
 
-        fireEvent.click(screen.getByRole('button', { name: 'Previous image' }));
+        // The arrow that took the reader to the first image goes away there,
+        // and the focus stays in the viewer, on the other arrow.
+        const previous = screen.getByRole('button', { name: 'Previous image' });
+
+        previous.focus();
+        fireEvent.click(previous);
         expect(shownSrc()).toBe(`/images/${ONE}?versionId=bafy1`);
+        expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Next image' }));
 
         // jsdom focuses an element in an inert page, which a browser does
         // not: the page must no longer be inert when the focus goes back.

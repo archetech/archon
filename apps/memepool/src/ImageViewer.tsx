@@ -154,6 +154,17 @@ function Shown({ images, at, opener }: { images: Viewed[]; at: number; opener: E
         };
     }, [host, opener]);
 
+    // At the first or last image its arrow goes away, as on x.com. Where that
+    // arrow had the focus, the focus would leave the viewer, so it goes to
+    // the other arrow, or to Close.
+    useLayoutEffect(() => {
+        const viewer = box.current;
+
+        if (viewer && !viewer.contains(document.activeElement)) {
+            (viewer.querySelector<HTMLElement>('.viewer-step') ?? viewer.querySelector<HTMLElement>('.viewer-close'))?.focus();
+        }
+    }, [at]);
+
     const keyed = (event: KeyboardEvent<HTMLDivElement>) => {
         if (event.key === 'Escape') {
             event.preventDefault();
