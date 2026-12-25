@@ -110,10 +110,12 @@ export const sessionKey = (token: string) => createHash('sha256').update(token).
 // written to the store about once in each half of `idle` and not on every
 // request.
 //
-// Starting and ending a session are saved at once, so that a session that
-// ended does not come back after a restart. Moving an end on is saved after
-// `delay`, together with whatever else moved by then; a restart before that
-// keeps the earlier end, which is at least half of `idle` away.
+// Starting and ending a session are saved at once, and each resolves only
+// when the store has them, so that a session the user ended is not answered
+// for as ended and then brought back by a restart. Moving an end on is saved
+// after `delay`, together with whatever else moved by then, unless the
+// earlier end is no more than `delay` away; a restart before the save keeps
+// the earlier end, which is then still ahead.
 export class Sessions {
     private readonly held = new Map<string, SessionRecord>();
     private timer: ReturnType<typeof setTimeout> | undefined;
@@ -134,8 +136,9 @@ export class Sessions {
         }
     }
 
-    // Starts a session for `user` and gives its token.
-    start(user: string): string {
+    // Starts a session for `user` and gives its token once it is saved. A
+    // session that cannot be saved is not started.
+    async start(user: string): Promise<string> {
         const token = randomBytes(32).toString('base64url');
         const at = this.now();
 
@@ -143,14 +146,23 @@ export class Sessions {
         if (this.held.size >= this.most) {
             this.held.delete(this.held.keys().next().value as string);
         }
-        this.held.set(sessionKey(token), {
+        const key = sessionKey(token);
+
+        this.held.set(key, {
             user,
             id: randomBytes(12).toString('base64url'),
             started: at,
             used: at,
             ends: Math.min(at + this.idle, at + this.longest),
         });
-        this.saveNow();
+
+        try {
+            await this.saveNow();
+        }
+        catch (error) {
+            this.held.delete(key);
+            throw error;
+        }
 
         return token;
     }
@@ -167,7 +179,7 @@ export class Sessions {
         }
         if (session.ends <= at) {
             this.held.delete(key);
-            this.saveNow();
+            this.saveNow().catch(this.failed);
             return undefined;
         }
 
@@ -176,32 +188,40 @@ export class Sessions {
             const ends = Math.min(at + this.idle, session.started + this.longest);
 
             if (ends > session.ends) {
+                const soon = session.ends - at <= this.delay;
+
                 session.ends = ends;
-                this.saveLater();
+                if (soon) {
+                    this.saveNow().catch(this.failed);
+                }
+                else {
+                    this.saveLater();
+                }
             }
         }
 
         return session.user;
     }
 
-    // Ends the session with a key, and says whether there was one.
-    end(key: string): boolean {
+    // Ends the session with a key, and says, once that is saved, whether
+    // there was one.
+    async end(key: string): Promise<boolean> {
         const had = this.held.delete(key);
 
         if (had) {
-            this.saveNow();
+            await this.saveNow();
         }
 
         return had;
     }
 
-    // Ends every session of a user, and gives their keys.
-    endAll(user: string): string[] {
+    // Ends every session of a user, and gives their keys once that is saved.
+    async endAll(user: string): Promise<string[]> {
         const ended = [...this.held].filter(([, session]) => session.user === user).map(([key]) => key);
 
         ended.forEach(key => this.held.delete(key));
         if (ended.length > 0) {
-            this.saveNow();
+            await this.saveNow();
         }
 
         return ended;
@@ -224,24 +244,25 @@ export class Sessions {
         }
     }
 
-    private saveNow() {
+    private saveNow(): Promise<void> {
         if (this.timer !== undefined) {
             clearTimeout(this.timer);
             this.timer = undefined;
         }
         this.prune();
-        this.store.save([...this.held].map(([key, session]) => [key, { ...session }])).catch(this.failed);
+
+        return this.store.save([...this.held].map(([key, session]) => [key, { ...session }]));
     }
 
     private saveLater() {
         if (this.delay <= 0) {
-            this.saveNow();
+            this.saveNow().catch(this.failed);
             return;
         }
         if (this.timer === undefined) {
             this.timer = setTimeout(() => {
                 this.timer = undefined;
-                this.saveNow();
+                this.saveNow().catch(this.failed);
             }, this.delay);
             this.timer.unref?.();
         }

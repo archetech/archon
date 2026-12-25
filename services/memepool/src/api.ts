@@ -865,7 +865,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         answered.take(challenge);
         res.clearCookie(ASKED, { path: '/' });
 
-        const token = sessions.start(responder);
+        const token = await sessions.start(responder);
 
         // The cookie lasts as long as the session can; the service ends a
         // session that is not used before then.
@@ -873,11 +873,11 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
         res.json({ did: responder });
     });
 
-    router.post('/logout', (req, res) => {
+    router.post('/logout', async (req, res) => {
         const key = keyOf(req);
 
         if (key) {
-            sessions.end(key);
+            await sessions.end(key);
             asked.take(key);
         }
         res.clearCookie(COOKIE, { path: '/' });
@@ -885,8 +885,8 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
     });
 
     // Ends every session of a user, in every browser, and clears this browser's cookie.
-    const signOutEverywhere = (user: string, res: Response) => {
-        for (const key of sessions.endAll(user)) {
+    const signOutEverywhere = async (user: string, res: Response) => {
+        for (const key of await sessions.endAll(user)) {
             asked.take(key);
         }
         res.clearCookie(COOKIE, { path: '/' });
@@ -929,7 +929,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
                     current: key === token,
                 }));
         },
-        endSession: (req, res, id) => {
+        endSession: async (req, res, id) => {
             const found = sessions.entries().find(([, session]) => session.id === id);
 
             if (!found) {
@@ -939,7 +939,7 @@ export function createMemepoolRouter(options: MemepoolOptions): express.Router {
             const [key] = found;
             const self = key === keyOf(req);
 
-            sessions.end(key);
+            await sessions.end(key);
             asked.take(key);
             if (self) {
                 res.clearCookie(COOKIE, { path: '/' });

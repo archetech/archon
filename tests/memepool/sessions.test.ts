@@ -23,9 +23,9 @@ describe('sessions', () => {
         jest.useRealTimers();
     });
 
-    it('saves a new session at once, by the hash of its token', () => {
+    it('saves a new session at once, by the hash of its token', async () => {
         const sessions = made(60_000);
-        const token = sessions.start('did:cid:alice');
+        const token = await sessions.start('did:cid:alice');
         const [[key, session]] = store.loaded();
 
         expect(key).toBe(sessionKey(token));
@@ -33,12 +33,12 @@ describe('sessions', () => {
         expect(JSON.stringify(store.loaded())).not.toContain(token);
     });
 
-    it('saves a moved end after a delay, together with what moved meanwhile', () => {
+    it('saves a moved end after a delay, together with what moved meanwhile', async () => {
         jest.useFakeTimers();
         const save = jest.spyOn(store, 'save');
         const sessions = made(10_000);
-        const one = sessions.start('did:cid:alice');
-        const two = sessions.start('did:cid:bob');
+        const one = await sessions.start('did:cid:alice');
+        const two = await sessions.start('did:cid:bob');
 
         save.mockClear();
         clock += 6 * MINUTE;
@@ -57,32 +57,32 @@ describe('sessions', () => {
         expect(save).toHaveBeenCalledTimes(1);
     });
 
-    it('saves the end of a session at once, and drops a moved end that waits', () => {
+    it('saves the end of a session at once, and drops a moved end that waits', async () => {
         jest.useFakeTimers();
         const sessions = made(10_000);
-        const one = sessions.start('did:cid:alice');
-        const two = sessions.start('did:cid:alice');
-        const other = sessions.start('did:cid:bob');
+        const one = await sessions.start('did:cid:alice');
+        const two = await sessions.start('did:cid:alice');
+        const other = await sessions.start('did:cid:bob');
 
         clock += 6 * MINUTE;
         sessions.use(other);
-        expect(sessions.end(sessionKey(one))).toBe(true);
-        expect(sessions.end(sessionKey(one))).toBe(false);
+        expect(await sessions.end(sessionKey(one))).toBe(true);
+        expect(await sessions.end(sessionKey(one))).toBe(false);
         expect(store.loaded().map(([key]) => key)).toStrictEqual([sessionKey(two), sessionKey(other)]);
         // The moved end was saved with the ending.
         expect(store.loaded()[1][1].ends).toBe(clock + 10 * MINUTE);
 
-        expect(sessions.endAll('did:cid:alice')).toStrictEqual([sessionKey(two)]);
+        expect(await sessions.endAll('did:cid:alice')).toStrictEqual([sessionKey(two)]);
         expect(store.loaded().map(([key]) => key)).toStrictEqual([sessionKey(other)]);
         expect(sessions.use(two)).toBeUndefined();
     });
 
-    it('takes back the sessions a store kept, without those that ended', () => {
+    it('takes back the sessions a store kept, without those that ended', async () => {
         const sessions = made();
-        const kept = sessions.start('did:cid:alice');
+        const kept = await sessions.start('did:cid:alice');
 
         clock += 6 * MINUTE;
-        const later = sessions.start('did:cid:bob');
+        const later = await sessions.start('did:cid:bob');
 
         clock += 5 * MINUTE;
         const again = made();
@@ -92,21 +92,72 @@ describe('sessions', () => {
         expect(again.entries().map(([key]) => key)).toStrictEqual([sessionKey(later)]);
     });
 
-    it('reports a save that fails, and keeps the sessions', async () => {
-        const failing: SessionStore = { loaded: () => [], save: () => Promise.reject(new Error('disk full')) };
-        const sessions = made(0, failing);
-        const token = sessions.start('did:cid:alice');
+    it('starts no session it cannot save, and refuses to say one ended before that is saved', async () => {
+        let failing = true;
+        const flaky: SessionStore = { loaded: () => [], save: () => (failing ? Promise.reject(new Error('disk full')) : Promise.resolve()) };
+        const sessions = made(0, flaky);
 
+        await expect(sessions.start('did:cid:alice')).rejects.toThrow('disk full');
+        expect(sessions.entries()).toStrictEqual([]);
+
+        failing = false;
+        const token = await sessions.start('did:cid:alice');
+
+        failing = true;
+        await expect(sessions.end(sessionKey(token))).rejects.toThrow('disk full');
+        await expect(sessions.endAll('did:cid:alice')).resolves.toStrictEqual([]);
+    });
+
+    it('waits for the store before saying a session ended', async () => {
+        let release!: () => void;
+        const sessions = made();
+        const token = await sessions.start('did:cid:alice');
+
+        jest.spyOn(store, 'save').mockImplementation(() => new Promise<void>(resolve => { release = resolve; }));
+
+        let ended = false;
+        const ending = sessions.end(sessionKey(token)).then(() => { ended = true; });
+
+        await Promise.resolve();
+        expect(ended).toBe(false);
+        release();
+        await ending;
+        expect(ended).toBe(true);
+    });
+
+    it('saves a moved end at once when the earlier end is closer than the delay, so a restart keeps the session', async () => {
+        jest.useFakeTimers();
+        const sessions = made(10_000);
+        const token = await sessions.start('did:cid:alice');
+
+        clock += 10 * MINUTE - 1;
+        expect(sessions.use(token)).toBe('did:cid:alice');
+        await Promise.resolve();
+
+        clock += 1;
+        const restarted = made(10_000);
+
+        expect(restarted.use(token)).toBe('did:cid:alice');
+    });
+
+    it('reports a later save that fails, and keeps the sessions', async () => {
+        const sessions = made(0);
+        const token = await sessions.start('did:cid:alice');
+
+        jest.spyOn(store, 'save').mockRejectedValue(new Error('disk full'));
+        clock += 6 * MINUTE;
+        expect(sessions.use(token)).toBe('did:cid:alice');
+        await Promise.resolve();
         await Promise.resolve();
         expect(failed).toHaveBeenCalledWith(new Error('disk full'));
         expect(sessions.use(token)).toBe('did:cid:alice');
     });
 
-    it('keeps no more sessions than its limit, putting out the oldest', () => {
+    it('keeps no more sessions than its limit, putting out the oldest', async () => {
         const sessions = new Sessions(store, 10 * MINUTE, 60 * MINUTE, () => clock, 0, 2, failed);
-        const first = sessions.start('did:cid:a');
-        const second = sessions.start('did:cid:b');
-        const third = sessions.start('did:cid:c');
+        const first = await sessions.start('did:cid:a');
+        const second = await sessions.start('did:cid:b');
+        const third = await sessions.start('did:cid:c');
 
         expect(sessions.use(first)).toBeUndefined();
         expect(sessions.use(second)).toBe('did:cid:b');
