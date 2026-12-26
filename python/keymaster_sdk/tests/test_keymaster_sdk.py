@@ -224,7 +224,7 @@ def test_backup_recover_id():
 
     doc = keymaster.resolve_did(did)
     backupStore = keymaster.resolve_did(doc["didDocumentData"]["backupStore"])
-    assert len(backupStore["didDocumentData"]["backup"]) > 0, "backup not present in backupStore"
+    assert len(backupStore["didDocumentData"]["backupV2"]) > 0, "backup not present in backupStore"
 
     keymaster.remove_id(generated_ids.pop())
     assert_equal(response, True)
