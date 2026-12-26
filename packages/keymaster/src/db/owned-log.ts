@@ -22,8 +22,12 @@ import type { OwnedEntry, OwnedState, OwnedStore } from '../types.js';
 // same log and takes the same lock.
 
 const LOCK_WAIT_MS = 30_000;
-// A lock older than this was left by a process that stopped holding it.
+// A lock older than this was left by a process that stopped holding it. The
+// holder refreshes the lock's time during long work (refreshLock), so age
+// alone marks a holder that stopped.
 const LOCK_STALE_MS = 10_000;
+// Lines written between two refreshes of the lock during a rewrite.
+const REWRITE_CHUNK = 10_000;
 
 type OwnedRecord =
     | { state: OwnedState }
@@ -155,7 +159,7 @@ export default class OwnedLog implements OwnedStore {
             }
 
             try {
-                if (Date.now() - fs.statSync(this.lockName).mtimeMs > LOCK_STALE_MS) {
+                if (this.lockIsStale()) {
                     fs.unlinkSync(this.lockName);
                     continue;
                 }
@@ -175,6 +179,24 @@ export default class OwnedLog implements OwnedStore {
         }
         finally {
             try { fs.unlinkSync(this.lockName); } catch { /* already gone */ }
+        }
+    }
+
+    // Whether the lock was last refreshed long enough ago that its holder
+    // has stopped. Throws when there is no lock.
+    lockIsStale(): boolean {
+        return Date.now() - fs.statSync(this.lockName).mtimeMs > LOCK_STALE_MS;
+    }
+
+    // Sets the lock's time to now, so a lock held through long work is not
+    // taken for one whose holder stopped.
+    protected refreshLock(): void {
+        try {
+            const now = new Date();
+            fs.utimesSync(this.lockName, now, now);
+        }
+        catch {
+            // The lock is gone; the rename below still replaces the log whole.
         }
     }
 
@@ -247,10 +269,14 @@ export default class OwnedLog implements OwnedStore {
         let fd: number | null = null;
         try {
             fd = fs.openSync(tmpName, 'wx', 0o600);
-            fs.writeFileSync(fd, parts.join(''));
+            for (let start = 0; start < parts.length; start += REWRITE_CHUNK) {
+                fs.writeSync(fd, parts.slice(start, start + REWRITE_CHUNK).join(''));
+                this.refreshLock();
+            }
             fs.fsyncSync(fd);
             fs.closeSync(fd);
             fd = null;
+            this.refreshLock();
             fs.renameSync(tmpName, this.logName);
         }
         catch (error) {

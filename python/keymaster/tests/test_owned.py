@@ -464,3 +464,74 @@ def test_recovery_removes_nothing_without_the_index(gatekeeper, monkeypatch):
     monkeypatch.undo()
     run(km.recover_wallet())
     assert run(km.list_assets("Alice")) == [kept]
+
+
+def test_log_refreshes_the_lock_it_holds_through_a_rewrite(tmp_path):
+    log_path = tmp_path / "wallet.json.owned"
+    other = OwnedLog(log_path)
+    observed: list[bool] = []
+
+    class SlowLog(OwnedLog):
+        def _refresh_lock(self) -> None:
+            # As if the work so far had taken a minute.
+            old = time.time() - 60
+            os.utime(f"{log_path}.lock", (old, old))
+            super()._refresh_lock()
+            observed.append(other.lock_is_stale())
+
+    log = SlowLog(log_path)
+    log.add_owned([{"prefix": "aa", "entry": "e1", "value": "v1"}])
+    log.clear_owned({"fingerprint": "f", "complete": False})
+
+    assert observed
+    assert True not in observed
+
+
+def test_refuses_to_save_a_version_3_wallet_on_a_backend_without_a_store(gatekeeper):
+    store = FakeWalletStore()
+    km = _on(gatekeeper, store)
+    run(km.new_wallet())
+    run(km.create_id("Alice"))
+    run(km.create_asset({"n": 1}))
+    stored = store.load_wallet()
+    assert stored["version"] == 3
+
+    other = NoStore()
+    target = _on(gatekeeper, other)
+    run(target.new_wallet())
+    before = other.load_wallet()
+
+    with pytest.raises(Exception, match="export the wallet as version 2"):
+        run(target.save_wallet(stored, overwrite=True))
+    assert other.load_wallet() == before
+    assert run(target.list_ids()) == []
+
+
+def test_rebuild_stays_incomplete_when_an_identity_is_added_between_pages(gatekeeper, monkeypatch):
+    store = FakeWalletStore()
+    km = _on(gatekeeper, store)
+    run(km.new_wallet())
+    run(km.create_id("Alice"))
+    run(km.create_asset({"n": 1}))
+    store.owned.clear_owned({"fingerprint": "another seed", "complete": True})
+
+    later = _on(gatekeeper, store)
+    listing = gatekeeper.list_controlled_assets
+    added = []
+
+    async def list_and_add(controller, after=None, limit=None):
+        if not added:
+            added.append(True)
+            # Between the rebuild's reads, outside any turn.
+            await later.create_id("Late")
+        return await listing(controller, after=after, limit=limit)
+
+    monkeypatch.setattr(gatekeeper, "list_controlled_assets", list_and_add)
+    # The first load runs the rebuild before it returns.
+    run(later.list_ids())
+    assert run(later.list_ids()) == ["Alice", "Late"]
+    assert run(later.check_wallet())["ownedStoreIncomplete"] is True
+
+    monkeypatch.undo()
+    run(later.fix_wallet())
+    assert run(later.check_wallet())["ownedStoreIncomplete"] is False

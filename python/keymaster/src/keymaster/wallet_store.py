@@ -23,9 +23,13 @@ def _state(state: dict[str, Any]) -> dict[str, Any]:
     return {"fingerprint": str(state["fingerprint"]), "complete": bool(state["complete"])}
 
 
-# A lock older than this was left by a process that stopped holding it.
+# A lock older than this was left by a process that stopped holding it. The
+# holder refreshes the lock's time during long work (_refresh_lock), so age
+# alone marks a holder that stopped.
 _LOCK_WAIT_SECONDS = 30.0
 _LOCK_STALE_SECONDS = 10.0
+# Lines written between two refreshes of the lock during a rewrite.
+_REWRITE_CHUNK = 10_000
 
 
 class OwnedLog:
@@ -120,7 +124,7 @@ class OwnedLog:
             except FileExistsError:
                 pass
             try:
-                if time.time() - os.stat(self._lock_path).st_mtime > _LOCK_STALE_SECONDS:
+                if self.lock_is_stale():
                     os.unlink(self._lock_path)
                     continue
             except FileNotFoundError:
@@ -135,6 +139,19 @@ class OwnedLog:
                 os.unlink(self._lock_path)
             except FileNotFoundError:
                 pass
+
+    def lock_is_stale(self) -> bool:
+        """Whether the lock was last refreshed long enough ago that its holder
+        has stopped. Raises FileNotFoundError when there is no lock."""
+        return time.time() - os.stat(self._lock_path).st_mtime > _LOCK_STALE_SECONDS
+
+    def _refresh_lock(self) -> None:
+        # Sets the lock's time to now, so a lock held through long work is not
+        # taken for one whose holder stopped.
+        try:
+            os.utime(self._lock_path)
+        except FileNotFoundError:
+            pass
 
     def _append(self, records: list[dict[str, Any]]) -> None:
         before = self._read()
@@ -174,9 +191,12 @@ class OwnedLog:
         fd, tmp_name = tempfile.mkstemp(prefix=f"{self._path.name}.", suffix=".tmp", dir=self._path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write("".join(parts))
+                for start in range(0, len(parts), _REWRITE_CHUNK):
+                    handle.write("".join(parts[start:start + _REWRITE_CHUNK]))
+                    self._refresh_lock()
                 handle.flush()
                 os.fsync(handle.fileno())
+            self._refresh_lock()
             os.replace(tmp_name, self._path)
         except BaseException:
             try:

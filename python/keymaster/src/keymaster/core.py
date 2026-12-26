@@ -549,8 +549,9 @@ class Keymaster:
         if wallet.get("version") != 3 or self._owned_store() is None:
             return False
         fingerprint = (await self._owned_keys_for(wallet)).fingerprint
+        scanned = [info["did"] for info in wallet["ids"].values()]
         complete = True
-        for identity in [info["did"] for info in wallet["ids"].values()]:
+        for identity in scanned:
             async def add_page(assets: list[str], identity: str = identity) -> None:
                 async with self._lock:
                     await self._add_indexed_assets(identity, assets, fingerprint)
@@ -560,7 +561,7 @@ class Keymaster:
                 complete = False
         if complete:
             async with self._lock:
-                await self._mark_owned_complete(fingerprint)
+                complete = await self._mark_owned_complete(fingerprint, set(scanned))
         return complete
 
     async def _add_indexed_assets(self, identity: str, assets: list[str], fingerprint: str) -> None:
@@ -577,14 +578,21 @@ class Keymaster:
         revoking = set(id_info.get("revoking") or [])
         store.add_owned([seal_owned(keys, identity, did) for did in assets if did not in revoking])
 
-    async def _mark_owned_complete(self, fingerprint: str) -> None:
+    async def _mark_owned_complete(self, fingerprint: str, scanned: set[str]) -> bool:
+        """Marks the store complete, unless the wallet was replaced or has an
+        identity added since the rebuild read the identities it scanned: that
+        identity's index was not read, so fix_wallet or the next load does it."""
         wallet = await self._load_stored_wallet_in_turn()
         store = self._owned_store()
         if wallet.get("version") != 3 or store is None:
-            return
+            return False
+        if any(info["did"] not in scanned for info in wallet["ids"].values()):
+            return False
         state = store.get_owned_state()
         if (await self._owned_keys_for(wallet)).fingerprint == fingerprint and state and state.get("fingerprint") == fingerprint:
             store.set_owned_state({"fingerprint": fingerprint, "complete": True})
+            return True
+        return False
 
     async def _owned_store_incomplete(self, wallet: dict[str, Any]) -> bool:
         store = self._owned_store()
@@ -649,6 +657,13 @@ class Keymaster:
         # The wallet is saved as it arrives, and only then paired with the owned
         # store, in the same turn: a failed save leaves the old wallet and its
         # store as they were.
+        if wallet.get("version") == 3 and self._owned_store() is None:
+            # Its owned lists are in the store of the backend it came from, so
+            # saved here it would have none.
+            raise KeymasterError(
+                "A version 3 wallet keeps its owned assets in a store this backend does not have; "
+                "export the wallet as version 2 and save that instead"
+            )
         stored = await self.encrypt_wallet_for_storage(wallet)
         ok = self.wallet_store.save_wallet(stored, overwrite=overwrite)
         if ok:

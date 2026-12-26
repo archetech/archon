@@ -153,6 +153,25 @@ describe('migration into the owned store', () => {
         expect(await storedVersion(db)).toBe(3);
     });
 
+    it('refuses to save a version 3 wallet on a backend without a store', async () => {
+        const db = new WalletJsonMemory();
+        const keymaster = keymasterOn(db);
+        await keymaster.newWallet();
+        await keymaster.createId('Alice');
+        await keymaster.createAsset({ n: 1 });
+        const stored = (await db.loadWallet())!;
+        expect(await storedVersion(db)).toBe(3);
+
+        const other = withoutStore();
+        const target = keymasterOn(other);
+        await target.newWallet();
+        const before = await other.loadWallet();
+
+        await expect(target.saveWallet(stored, true)).rejects.toThrow('export the wallet as version 2');
+        expect(await other.loadWallet()).toStrictEqual(before);
+        expect(await target.listIds()).toStrictEqual([]);
+    });
+
     it('keeps version 2 on a backend without a store', async () => {
         const { keymaster, db, a1, a2 } = await versionTwoWallet();
 
@@ -390,6 +409,31 @@ describe('a store of another seed', () => {
 
         expect(await keymaster.listAssets('Alice')).toStrictEqual([asset]);
         expect(await db.owned.listOwnedPrefixes()).not.toContain('stray');
+        expect((await keymaster.checkWallet()).ownedStoreIncomplete).toBe(false);
+    });
+
+    it('stays incomplete when an identity is added while the rebuild reads the index', async () => {
+        const { db } = await walletWithForeignStore();
+        const keymaster = keymasterOn(db);
+        const list = gatekeeper.listControlledAssets.bind(gatekeeper);
+        let added = false;
+        jest.spyOn(gatekeeper, 'listControlledAssets').mockImplementation(async (controller, options) => {
+            if (!added) {
+                added = true;
+                // Between the rebuild's reads, outside any turn.
+                await keymaster.createId('Late');
+            }
+            return list(controller, options);
+        });
+
+        expect(await keymaster.listIds()).toStrictEqual(['Alice']);
+        await settled(keymaster);
+
+        expect(await keymaster.listIds()).toStrictEqual(['Alice', 'Late']);
+        expect((await keymaster.checkWallet()).ownedStoreIncomplete).toBe(true);
+
+        jest.restoreAllMocks();
+        await keymaster.fixWallet();
         expect((await keymaster.checkWallet()).ownedStoreIncomplete).toBe(false);
     });
 

@@ -701,9 +701,10 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         const { fingerprint } = await this.ownedKeysFor(wallet);
+        const scanned = Object.values(wallet.ids).map(id => id.did);
         let complete = true;
 
-        for (const identity of Object.values(wallet.ids).map(id => id.did)) {
+        for (const identity of scanned) {
             try {
                 await forEachControllerPage(this.gatekeeper, identity, assets =>
                     this.enqueue(() => this.addIndexedAssets(identity, assets, fingerprint)));
@@ -714,7 +715,7 @@ export default class Keymaster implements KeymasterInterface {
         }
 
         if (complete) {
-            await this.enqueue(() => this.markOwnedComplete(fingerprint));
+            complete = await this.enqueue(() => this.markOwnedComplete(fingerprint, new Set(scanned)));
         }
         return complete;
     }
@@ -737,17 +738,25 @@ export default class Keymaster implements KeymasterInterface {
         await store.addOwned(assets.filter(did => !revoking.has(did)).map(did => sealOwned(keys, identity, did)));
     }
 
-    private async markOwnedComplete(fingerprint: string): Promise<void> {
+    // Marks the store complete, unless the wallet was replaced or has an
+    // identity added since the rebuild read the identities it scanned: that
+    // identity's index was not read, so fixWallet or the next load does it.
+    private async markOwnedComplete(fingerprint: string, scanned: Set<string>): Promise<boolean> {
         const wallet = await this.loadStoredWalletInTurn();
         const store = this.db.owned;
         if (wallet.version !== 3 || !store) {
-            return;
+            return false;
+        }
+        if (Object.values(wallet.ids).some(id => !scanned.has(id.did))) {
+            return false;
         }
         const keys = await this.ownedKeysFor(wallet);
         const state = await store.getOwnedState();
         if (keys.fingerprint === fingerprint && state?.fingerprint === fingerprint) {
             await store.setOwnedState({ fingerprint, complete: true });
+            return true;
         }
+        return false;
     }
 
     // Whether the wallet's lists are in a store that does not hold all of them.
@@ -829,6 +838,11 @@ export default class Keymaster implements KeymasterInterface {
         // Decrypt if encrypted to verify passphrase and get decrypted form
         const decrypted = await this.decryptWallet(wallet);
         const upgraded: WalletFile = await this.upgradeWallet(decrypted);
+        if (upgraded.version === 3 && !this.db.owned) {
+            // Its owned lists are in the store of the backend it came from,
+            // so saved here it would have none.
+            throw new KeymasterError('A version 3 wallet keeps its owned assets in a store this backend does not have; export the wallet as version 2 and save that instead');
+        }
         let toStore: WalletEncFile = await this.encryptWalletForStorage(upgraded);
 
         // The wallet is saved as it arrives, and only then paired with the

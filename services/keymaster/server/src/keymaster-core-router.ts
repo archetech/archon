@@ -475,6 +475,12 @@ export function createCoreRouter(options: CreateKeymasterRouterOptions): express
      *                       items:
      *                         type: string
      *                       description: DIDs of identities whose owned assets may be incomplete, because recovery could not read the controller index.
+     *                     ownedStoreIncomplete:
+     *                       type: boolean
+     *                       description: True while the owned store is being rebuilt, or could not read every identity's controller index. The fix completes it.
+     *                     ownedMigrationError:
+     *                       type: string
+     *                       description: Why the last move of the owned lists into the owned store failed. Present only after a failure; the next load tries again.
      *                     backupSize:
      *                       type: integer
      *                       description: The size of the operation a wallet backup would make, in bytes.

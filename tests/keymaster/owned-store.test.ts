@@ -292,6 +292,27 @@ describe('JSON owned log', () => {
         expect(fs.existsSync(lock)).toBe(false);
     });
 
+    it('refreshes the lock it holds through a rewrite, so another writer does not take it', async () => {
+        const other = new OwnedLog(logName);
+        const observed: boolean[] = [];
+        class SlowLog extends OwnedLog {
+            protected refreshLock(): void {
+                // As if the work so far had taken a minute.
+                const old = new Date(Date.now() - 60_000);
+                fs.utimesSync(`${logName}.lock`, old, old);
+                super.refreshLock();
+                observed.push(other.lockIsStale());
+            }
+        }
+        const log = new SlowLog(logName);
+        await log.addOwned([{ prefix: 'aa', entry: 'e1', value: 'v1' }]);
+
+        await log.clearOwned({ fingerprint: 'f', complete: false });
+
+        expect(observed.length).toBeGreaterThan(0);
+        expect(observed).not.toContain(true);
+    });
+
     it('keeps the file readable only by its owner', async () => {
         const log = new OwnedLog(logName);
         await log.addOwned([{ prefix: 'aa', entry: 'e1', value: 'v1' }]);
