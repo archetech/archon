@@ -198,10 +198,14 @@ required for the React wallet, Explorer, and any browser-based tooling.
 
 ### 2.4 Body-size limits
 
-JSON body bounded by Express's default unless overridden. Binary endpoints
-(`/files`, `/images`, IPFS attachments) are bounded by
-`ARCHON_KEYMASTER_UPLOAD_LIMIT` (default `10mb`). Limit string format is
-the same as Gatekeeper's: `<digits>(b|kb|mb)?`, case-insensitive.
+JSON bodies are bounded by `ARCHON_KEYMASTER_JSON_LIMIT` (default `4mb`,
+the same default as `ARCHON_GATEKEEPER_JSON_LIMIT`); a larger body is
+refused with `413` before any route runs. The Python service applies the
+limit itself to every body that is not `application/octet-stream`, since
+FastAPI sets no limit of its own. Binary endpoints (`/files`, `/images`,
+IPFS attachments) are bounded by `ARCHON_KEYMASTER_UPLOAD_LIMIT` (default
+`10mb`). Limit string format is the same as Gatekeeper's:
+`<digits>(b|kb|mb)?`, case-insensitive.
 
 ### 2.5 Route inventory
 
@@ -1278,6 +1282,18 @@ Implementations MAY also wrap the chosen backend in a write-through
 in-memory `WalletCache` (enabled via `ARCHON_WALLET_CACHE=true`) to avoid
 re-reading the entire wallet on every request.
 
+A save that fails MUST leave the previous wallet readable:
+
+- The JSON backend writes the wallet to a temporary file in the same
+  directory, created with mode `0600`, flushes it (`fsync`), renames it over
+  `wallet.json`, and then flushes the directory. A failed save removes the
+  temporary file.
+- The SQLite backend deletes the old row and inserts the new one in one
+  transaction.
+- `WalletCache` replaces its cached copy only after the save underneath
+  succeeds, and its `updateWallet` changes a copy, so a failed save leaves
+  the cached wallet unchanged.
+
 ### 13.1 Filesystem layout
 
 | Backend | Path |
@@ -1384,6 +1400,7 @@ labels.
 | `ARCHON_ENCRYPTED_PASSPHRASE` | empty | Older name for `ARCHON_PASSPHRASE`, still read. Set only one; the newer name wins. Both set to different values is warned about at startup — see below. |
 | `ARCHON_WALLET_CACHE` | `false` | Enables the in-memory write-through cache. |
 | `ARCHON_DEFAULT_REGISTRY` | unset (uses `hyperswarm` in code) | Default registry for created DIDs. |
+| `ARCHON_KEYMASTER_JSON_LIMIT` | `4mb` | JSON request-body size cap, including `PUT /wallet`. Larger bodies get `413`. |
 | `ARCHON_KEYMASTER_UPLOAD_LIMIT` | `10mb` | Body cap for `/files`, `/images`, dmail attachments. |
 | `ARCHON_ADMIN_API_KEY` | empty | Admin auth header value. |
 | `GIT_COMMIT` | `unknown` | Build commit. |

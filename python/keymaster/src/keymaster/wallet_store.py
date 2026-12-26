@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import tempfile
 import threading
 from typing import Any
 
@@ -22,16 +23,50 @@ class JsonWalletStore:
             if self._wallet_path.exists() and not overwrite:
                 return False
             self._data_dir.mkdir(parents=True, exist_ok=True)
-            tmp_path = self._wallet_path.with_suffix(".tmp")
-            tmp_path.write_text(json.dumps(wallet, indent=4), encoding="utf-8")
-            os.replace(tmp_path, self._wallet_path)
+            self._write_atomically(json.dumps(wallet, indent=4))
             return True
+
+    def _write_atomically(self, contents: str) -> None:
+        # Writes a temporary file beside the wallet and renames it over the
+        # wallet, so a crash or a full disk leaves either the old wallet or the
+        # new one, never a truncated file. mkstemp creates the file with mode
+        # 0600, so the wallet is never readable by others, and it is flushed
+        # before the rename. The directory is flushed after it, so the new name
+        # survives a power loss.
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f"{self._wallet_path.name}.", suffix=".tmp", dir=self._wallet_path.parent
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(contents)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_name, self._wallet_path)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except FileNotFoundError:
+                pass
+            raise
+        _sync_directory(self._wallet_path.parent)
 
     def load_wallet(self) -> dict[str, Any] | None:
         with self._lock:
             if not self._wallet_path.exists():
                 return None
             return json.loads(self._wallet_path.read_text(encoding="utf-8"))
+
+
+def _sync_directory(directory: Path) -> None:
+    # Windows cannot open a directory for fsync, and NTFS records a rename
+    # without it.
+    if os.name == "nt":
+        return
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 class SqliteWalletStore:

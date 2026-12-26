@@ -63,8 +63,17 @@ export default class WalletSQLite extends AbstractBase {
             return false;
         }
 
-        this.db.exec('DELETE FROM wallet');
-        this.db.prepare('INSERT INTO wallet (data) VALUES (?)').run(JSON.stringify(wallet));
+        // One transaction, so a failure between the delete and the insert
+        // leaves the previous wallet rather than an empty table.
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+            this.db.exec('DELETE FROM wallet');
+            this.db.prepare('INSERT INTO wallet (data) VALUES (?)').run(JSON.stringify(wallet));
+            this.db.exec('COMMIT');
+        } catch (error) {
+            this.db.exec('ROLLBACK');
+            throw error;
+        }
         return true;
     }
 

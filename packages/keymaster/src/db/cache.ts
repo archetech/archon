@@ -12,8 +12,13 @@ export default class WalletCache extends AbstractBase {
     }
 
     async saveWallet(wallet: StoredWallet, overwrite: boolean = false): Promise<boolean> {
-        this.cachedWallet = wallet;
-        return this.baseWallet.saveWallet(wallet, overwrite);
+        // Cached only once the store holds it, so the cache never shows a
+        // wallet that a failed or refused save did not write.
+        const saved = await this.baseWallet.saveWallet(wallet, overwrite);
+        if (saved) {
+            this.cachedWallet = wallet;
+        }
+        return saved;
     }
 
     async loadWallet(): Promise<StoredWallet | null> {
