@@ -4,12 +4,16 @@ import path from 'path';
 import { readFileSync } from 'fs';
 import { mnemonicToSeedSync } from '@scure/bip39';
 import { hexToBytes } from '@noble/hashes/utils.js';
+// Sets the IndexedDB globals, IDBKeyRange among them, which the store uses.
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
 import WalletJson from '../../packages/keymaster/src/db/json.ts';
 import WalletJsonMemory from '../../packages/keymaster/src/db/json-memory.ts';
 import WalletSQLite from '../../packages/keymaster/src/db/sqlite.ts';
 import WalletRedis from '../../packages/keymaster/src/db/redis.ts';
 import WalletMongo from '../../packages/keymaster/src/db/mongo.ts';
 import OwnedLog from '../../packages/keymaster/src/db/owned-log.ts';
+import OwnedIndexedDB from '../../packages/keymaster/src/db/owned-indexeddb.ts';
 import type { OwnedStore } from '../../packages/keymaster/src/types.ts';
 import {
     listOwnedAssets,
@@ -170,6 +174,11 @@ storeContract('SQLite', async () => {
             fs.rmSync(dir, { recursive: true, force: true });
         },
     };
+});
+
+storeContract('IndexedDB', async () => {
+    const store = new OwnedIndexedDB('wallet.owned', new IDBFactory());
+    return { store, close: () => store.close() };
 });
 
 // Live servers only when one is named, as the other live store tests do.

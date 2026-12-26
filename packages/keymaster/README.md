@@ -96,6 +96,8 @@ await keymaster.loadOrCreateWallet();
 const newId = await keymaster.createId('Bob');
 ```
 
+`WalletWeb` keeps the wallet in `localStorage`, and `WalletChrome` (for a browser extension) in `chrome.storage.local`, each under the wallet name (`archon-keymaster` by default). Both keep the wallet's owned assets in the IndexedDB database `<wallet name>.owned`, and the wallet itself as version 3, without its owned lists. A version 2 wallet is moved there at its first load; if IndexedDB is missing, or refuses to open or write, the wallet stays version 2 and usable, and the move is tried again at the next load.
+
 ### CLI
 
 The package includes a command-line interface for managing wallets and identities directly.

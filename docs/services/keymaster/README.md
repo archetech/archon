@@ -436,18 +436,18 @@ store (§3.7), migration and wallet replacement take a turn in the same queue
 ### 3.7 The owned store (wallet version 3)
 
 An `owned` list grows with every asset an identity creates, and with it every
-save of the wallet. The JSON, SQLite, Redis, MongoDB and in-memory JSON
-backends therefore keep owned assets in a store of their own, and the wallet
-they keep is version 3, the same document without any `owned` list. The
-browser backends (`WalletWeb`, the extension's storage) have no owned store
-yet and keep version 2 wallets. Keymasters released before version 3 refuse a
+save of the wallet. Every backend (JSON, SQLite, Redis, MongoDB, in-memory
+JSON, and the browser backends `WalletWeb` and `WalletChrome`) therefore keeps
+owned assets in a store of their own, and the wallet it keeps is version 3,
+the same document without any `owned` list. A browser backend where IndexedDB
+is missing has no store and keeps a version 2 wallet. Keymasters released before version 3 refuse a
 version 3 wallet with `Unsupported wallet version.`; exports and `GET /wallet`
 stay version 2, with every list, so they open in any Keymaster.
 
 **Migration.** A version 2 wallet loaded from a backend with a store has its
 lists written to the store first; the store is marked complete, and only then
 is the wallet saved without its lists as version 3. A migration that fails
-(for example, out of space) leaves the version 2 wallet usable, is reported
+(for example, out of space, or a browser that refuses IndexedDB) leaves the version 2 wallet usable, is reported
 by `wallet.check` as `ownedMigrationError`, and runs again at the next load.
 Entries written by a failed attempt are found again and not written twice.
 
@@ -477,6 +477,7 @@ or `wallet.fix` has read every identity's whole index.
 | SQLite | tables `wallet_owned (prefix, entry, value, PRIMARY KEY (prefix, entry))` and `wallet_owned_state (id = 1, data)` beside `wallet` |
 | Redis | a hash per identity at `<wallet key>:owned:<prefix>` (entry to value), and the state as JSON at `<wallet key>:owned-state` |
 | MongoDB (TypeScript only) | collection `<wallet key>-owned`, documents `{ _id: prefix + entry, prefix, entry, value }` and `{ _id: "state", ... }` |
+| Browser (`WalletWeb`, `WalletChrome`; TypeScript only) | the wallet stays in `localStorage` or `chrome.storage.local` under its name; the entries are in the IndexedDB database `<wallet name>.owned` (`archon-keymaster.owned` by default), object store `entries` with records `{ prefix, entry, value }` keyed by `[prefix, entry]`, and object store `state` with the state under the key `state`. Writes use strict durability where the browser supports it. |
 
 **Replacing a wallet.** `saveWallet`, `newWallet(mnemonic, overwrite)` and
 `recoverWallet` save the new wallet first and then pair it with the store in

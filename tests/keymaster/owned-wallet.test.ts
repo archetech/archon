@@ -35,7 +35,7 @@ function keymasterOn(wallet: WalletJsonMemory, passphrase = PASSPHRASE): Keymast
     return new Keymaster({ gatekeeper, wallet, cipher, passphrase });
 }
 
-// A backend that keeps owned lists inside the wallet, as the browser backends do.
+// A backend that keeps owned lists inside the wallet, as a browser backend does where IndexedDB is missing.
 function withoutStore(): WalletJsonMemory {
     const wallet = new WalletJsonMemory();
     (wallet as any).owned = undefined;
