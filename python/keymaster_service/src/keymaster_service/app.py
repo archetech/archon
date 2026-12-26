@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from contextlib import asynccontextmanager
 import hmac
 import json
@@ -1339,7 +1340,7 @@ class BodyLimit:
 
         # Read the whole body first, as express.json does, so a body without a
         # Content-Length is refused before the route runs.
-        messages: list[dict[str, Any]] = []
+        messages: deque[dict[str, Any]] = deque()
         received = 0
         while True:
             message = await receive()
@@ -1355,7 +1356,7 @@ class BodyLimit:
 
         async def replay() -> dict[str, Any]:
             if messages:
-                return messages.pop(0)
+                return messages.popleft()
             return await receive()
 
         await self.app(scope, replay, send)
